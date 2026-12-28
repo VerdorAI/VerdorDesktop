@@ -1,11 +1,14 @@
 /**
- * `[Renderer]` GitHub 官方美学融合幽篁纸墨工艺的讨论流 SDUI 原语（`kind: "comment_thread"`）。
+ * `[Renderer]` GitHub 官方美学融合幽篁纸墨工艺的讨论与活动时间线 SDUI 原语（`kind: "comment_thread"`）。
  *
  * @remarks
- * 承接 `design/0078` 与 `spec/0005` / `spec/0007` / `spec/0008`：
- * - 顶部呈现大号标题 + 浅色等宽编号 + 语义状态大胶囊（Open 翠绿 / Closed & Merged 绛梅紫 / Draft 柔灰）+ 作者时间元信息；
- * - 主楼描述与每条评论均以精致顶头卡片呈现，并由左偏垂直时间线轴贯通衔接；
- * - 响应右侧 {@link SduiEntitySidebarNode} 发出的 `verdor:sdui-thread-jump` 楼层跳转事件，平滑定位并轻闪柔环；
+ * 承接 `design/0078`（v2.2 §10）与 `spec/0005` / `spec/0007` / `spec/0008`：
+ * - 顶部呈现大号标题 + 浅色等宽编号 + 语义状态大胶囊 + 可选 PR 整体审阅结论胶囊 + 作者时间元信息；
+ * - 支持统一 `timeline[]` 四类分层节点（`comment` / `review` / `commit_group` / `event`），无 `timeline` 时
+ *   自动映射旧 `comments[]` 100% 向后兼容；
+ * - 提供 0ms 本地「全部动态 | 仅看审阅与评论」筛选，并在收到 {@link SduiEntitySidebarNode} 发出的
+ *   `verdor:sdui-thread-jump` 定位隐藏锚点时自动切回全动态并平滑滚动轻闪柔环；
+ * - 通过声明式通用跨视图属性支持行批注跳往 `diff_viewer`、提交短哈希与跨引用 0ms `open_sheet` 下钻；
  * - 底部提供幽篁素笺风格复合回复坞（零原生 `resize` 拉手，支持 `⌘/Ctrl + Enter` 快捷提交）。
  *
  * @packageDocumentation
@@ -13,8 +16,12 @@
 
 import * as React from 'react';
 import {
+  CheckCircle2,
   CircleCheck,
   CircleDot,
+  Clock,
+  ExternalLink,
+  FileWarning,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
@@ -39,6 +46,19 @@ import {
   type SduiActionHandler,
 } from './context';
 import { parseSduiPollingConfig } from './pollingScheduler';
+import { SDUI_DIFF_JUMP_EVENT, type SduiDiffJumpEventDetail } from './SduiDiffViewerNode';
+import {
+  isSafeTimelineHttpUrl,
+  normalizeReviewsSummary,
+  normalizeThreadTimeline,
+  normalizeTimelineMeta,
+  resolveThreadRoleLabelKey,
+  SduiThreadCommitGroup,
+  SduiThreadReviewCard,
+  SduiThreadStatusEventRow,
+  type NormalizedEventSource,
+  type TimelineCommitDrillTarget,
+} from './SduiThreadTimelineParts';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -50,7 +70,7 @@ export const SDUI_THREAD_JUMP_EVENT = 'verdor:sdui-thread-jump';
 
 /** {@link SDUI_THREAD_JUMP_EVENT} 事件载荷。 */
 export interface SduiThreadJumpEventDetail {
-  /** 目标楼层锚点 ID（`'root'` 表示主楼，其余为评论 `id`）。 */
+  /** 目标楼层锚点 ID（`'root'` 表示主楼，其余为评论、审阅或状态流节点 `id`）。 */
   readonly anchorId: string;
   /** 发起跳转的规范化视图 ID（去除 `:rail` 后缀），防止上下一分二双栏串扰。 */
   readonly viewId?: string;
@@ -67,44 +87,8 @@ export interface SduiCommentThreadProps extends Omit<SduiNodeProps, 'onAction'> 
 }
 
 // ==============================
-// 私有数据归一化与展示组件
+// 私有标题规整与审阅结论样式辅助
 // ==============================
-
-interface NormalizedThreadComment {
-  readonly id: string;
-  readonly author: string;
-  readonly authorAvatar?: string;
-  readonly role?: string;
-  readonly createdAt?: string;
-  readonly body: string;
-}
-
-function normalizeThreadComments(
-  raw: unknown,
-  participantFallback: string,
-): NormalizedThreadComment[] {
-  if (!Array.isArray(raw)) return [];
-  const out: NormalizedThreadComment[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const entry = raw[i];
-    if (!entry || typeof entry !== 'object') continue;
-    const rec = entry as Record<string, unknown>;
-    const body = String(rec.body ?? rec.bodyMarkdown ?? '').trim();
-    if (!body) continue;
-    const authorAvatar = String(rec.authorAvatar ?? '').trim() || undefined;
-    const role = String(rec.role ?? rec.authorAssociation ?? '').trim() || undefined;
-    const createdAt = String(rec.createdAt ?? rec.time ?? '').trim() || undefined;
-    out.push({
-      id: String(rec.id ?? `cm-${i}`),
-      author: String(rec.author ?? participantFallback),
-      ...(authorAvatar ? { authorAvatar } : {}),
-      ...(role ? { role } : {}),
-      ...(createdAt ? { createdAt } : {}),
-      body,
-    });
-  }
-  return out;
-}
 
 function stripLeadingNumberPrefix(title: string, num: number): string {
   const trimmed = title.trim();
@@ -117,20 +101,57 @@ function stripLeadingNumberPrefix(title: string, num: number): string {
   return trimmed;
 }
 
-function resolveRoleLabelKey(rawRole: string | undefined): string | null {
-  switch ((rawRole ?? '').trim().toUpperCase()) {
-    case 'OWNER':
-      return 'sdui.roles.owner';
-    case 'MEMBER':
-      return 'sdui.roles.member';
-    case 'COLLABORATOR':
-      return 'sdui.roles.collaborator';
-    case 'CONTRIBUTOR':
-      return 'sdui.roles.contributor';
-    case 'AUTHOR':
-      return 'sdui.roles.author';
+function buildHeaderReviewDecisionSpec(
+  rawDecision: string,
+  customLabel: string,
+  t: (key: string) => string,
+): {
+  readonly label: string;
+  readonly style?: React.CSSProperties;
+  readonly className?: string;
+  readonly icon: React.ReactNode;
+} | null {
+  const norm = rawDecision.trim().toUpperCase();
+  if (!norm && !customLabel) return null;
+  switch (norm) {
+    case 'APPROVED':
+      return {
+        label: customLabel || t('sdui.sidebar.decisionApproved'),
+        style: {
+          backgroundColor: 'color-mix(in srgb, var(--verdor-done) 14%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--verdor-done) 35%, transparent)',
+          color: 'var(--verdor-done)',
+        },
+        icon: <CheckCircle2 className="size-3 shrink-0" strokeWidth={2} />,
+      };
+    case 'CHANGES_REQUESTED':
+      return {
+        label: customLabel || t('sdui.sidebar.decisionChangesRequested'),
+        style: {
+          backgroundColor: 'color-mix(in srgb, var(--destructive) 14%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--destructive) 35%, transparent)',
+          color: 'var(--destructive)',
+        },
+        icon: <FileWarning className="size-3 shrink-0" strokeWidth={2} />,
+      };
+    case 'REVIEW_REQUIRED':
+      return {
+        label: customLabel || t('sdui.sidebar.decisionReviewRequired'),
+        style: {
+          backgroundColor: 'color-mix(in srgb, var(--verdor-amber) 14%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--verdor-amber) 35%, transparent)',
+          color: 'var(--verdor-amber)',
+        },
+        icon: <Clock className="size-3 shrink-0" strokeWidth={1.9} />,
+      };
     default:
-      return null;
+      return customLabel
+        ? {
+            label: customLabel,
+            className: 'border-border bg-muted/60 text-muted-foreground',
+            icon: <Clock className="size-3 shrink-0" strokeWidth={1.85} />,
+          }
+        : null;
   }
 }
 
@@ -248,15 +269,16 @@ export const EntityStatePill: React.FC<{
 });
 
 // ==============================
-// 导出 GitHub 风格讨论流原语组件
+// 导出 GitHub 风格讨论与活动流原语组件
 // ==============================
 
 /**
- * `[Renderer]` 渲染 GitHub 官方风格 Issue / PR 讨论主画幅与幽篁素笺回复坞（`kind: "comment_thread"`）。
+ * `[Renderer]` 渲染 Issue / PR 审阅裁决、活动状态流与讨论主画幅及幽篁素笺回复坞（`kind: "comment_thread"`）。
  */
 export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   node,
   props,
+  onStateChange,
   onAction,
 }) => {
   const { t } = useAppTranslation('rightSide');
@@ -288,12 +310,33 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
   const [submitting, setSubmitting] = React.useState(false);
   const submittingRef = React.useRef(false);
+  const [filterMode, setFilterMode] = React.useState<'all' | 'discussions'>('all');
+  const filterModeRef = React.useRef(filterMode);
+  filterModeRef.current = filterMode;
   const [highlightedAnchor, setHighlightedAnchor] = React.useState<string | null>(null);
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingJumpAnchorRef = React.useRef<string | null>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   const mergedSource =
     sliceData && typeof sliceData === 'object' ? { ...props, ...sliceData } : props;
+
+  // 通用跨视图声明式导航属性（零业务插件硬编码）
+  const diffTabStateKey =
+    typeof props.diffTabStateKey === 'string' ? props.diffTabStateKey.trim() : '';
+  const diffTabValue =
+    typeof props.diffTabValue === 'string' && props.diffTabValue.trim()
+      ? props.diffTabValue.trim()
+      : 'changes';
+  const diffFileStateKey =
+    typeof props.diffFileStateKey === 'string' ? props.diffFileStateKey.trim() : '';
+  const diffTargetId = typeof props.diffTargetId === 'string' ? props.diffTargetId.trim() : '';
+  const commitViewIdPrefix =
+    typeof props.commitViewIdPrefix === 'string' ? props.commitViewIdPrefix.trim() : '';
+  const commitDrillActionId =
+    typeof props.commitDrillActionId === 'string' ? props.commitDrillActionId.trim() : '';
+  const openItemActionId =
+    typeof props.openItemActionId === 'string' ? props.openItemActionId.trim() : '';
 
   const entityKind = String(mergedSource.entityKind ?? '').trim().toLowerCase();
   const repoSlug = String(mergedSource.repo ?? '').trim();
@@ -303,19 +346,80 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   const entityState = String(mergedSource.state ?? '').trim();
   const stateLabel = String(mergedSource.stateLabel ?? '').trim();
   const branchFlow = String(mergedSource.branchFlow ?? '').trim();
+  const webUrl = String(mergedSource.url ?? '').trim();
   const bodyAuthor = String(mergedSource.bodyAuthor ?? '').trim();
   const bodyAuthorAvatar = String(mergedSource.bodyAuthorAvatar ?? '').trim() || undefined;
-  const bodyAuthorRoleKey = resolveRoleLabelKey(String(mergedSource.bodyAuthorRole ?? ''));
+  const bodyAuthorRoleKey = resolveThreadRoleLabelKey(String(mergedSource.bodyAuthorRole ?? ''));
   const bodyAuthorRole = bodyAuthorRoleKey ? t(bodyAuthorRoleKey) : '';
   const bodyCreatedAt = String(mergedSource.bodyCreatedAt ?? '').trim();
   const bodyMarkdown = String(
     mergedSource.bodyMarkdown ?? mergedSource.body ?? node.text ?? '',
   ).trim();
   const participantFallback = t('sdui.thread.participantFallback');
-  const comments = React.useMemo(
-    () => normalizeThreadComments(mergedSource.comments, participantFallback),
-    [mergedSource.comments, participantFallback],
+
+  const timeline = React.useMemo(
+    () =>
+      normalizeThreadTimeline(
+        mergedSource.timeline,
+        mergedSource.comments,
+        participantFallback,
+      ),
+    [mergedSource.comments, mergedSource.timeline, participantFallback],
   );
+  const timelineRef = React.useRef(timeline);
+  timelineRef.current = timeline;
+
+  const reviewsSummary = React.useMemo(
+    () => normalizeReviewsSummary(mergedSource.reviewsSummary),
+    [mergedSource.reviewsSummary],
+  );
+  const timelineMeta = React.useMemo(
+    () => normalizeTimelineMeta(mergedSource.timelineMeta),
+    [mergedSource.timelineMeta],
+  );
+
+  const { commentOrdinals, commentCount, reviewCount, hasNonDiscussionEntries, latestReviewAnchorId } =
+    React.useMemo(() => {
+      const ordinals = new Map<string, number>();
+      let cCount = 0;
+      let rCount = 0;
+      let nonDisc = false;
+      let latestRev: string | null = null;
+      for (const entry of timeline) {
+        if (entry.entryKind === 'comment') {
+          cCount += 1;
+          ordinals.set(entry.id, cCount);
+        } else if (entry.entryKind === 'review') {
+          rCount += 1;
+          latestRev = entry.id;
+        } else {
+          nonDisc = true;
+        }
+      }
+      return {
+        commentOrdinals: ordinals,
+        commentCount: cCount,
+        reviewCount: rCount,
+        hasNonDiscussionEntries: nonDisc,
+        latestReviewAnchorId: latestRev,
+      };
+    }, [timeline]);
+
+  const discussionCount = commentCount + reviewCount;
+  const visibleTimeline = React.useMemo(
+    () =>
+      filterMode === 'discussions'
+        ? timeline.filter((e) => e.entryKind === 'comment' || e.entryKind === 'review')
+        : timeline,
+    [filterMode, timeline],
+  );
+
+  const reviewDecisionSpec = buildHeaderReviewDecisionSpec(
+    String(reviewsSummary?.decision ?? mergedSource.reviewDecision ?? ''),
+    String(reviewsSummary?.decisionLabel ?? mergedSource.reviewDecisionLabel ?? '').trim(),
+    t,
+  );
+
   const replyActionId = String(mergedSource.replyActionId ?? node.actionId ?? '').trim();
   const replyPlaceholder =
     typeof mergedSource.replyPlaceholder === 'string' && mergedSource.replyPlaceholder
@@ -331,27 +435,156 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
       : {};
   const submitShortcut = isMacPlatform() ? '⌘↵' : 'Ctrl+↵';
 
-  // 监听右侧讨论目录点击触发的楼层定位事件（按规范化 viewId 作用域过滤防止一分二双栏串扰）
+  const canJumpToDiff = Boolean(diffTabStateKey || diffFileStateKey || diffTargetId);
+  const canDrillCommit = Boolean(commitViewIdPrefix || commitDrillActionId);
+
+  const performAnchorScroll = React.useCallback((anchorId: string): boolean => {
+    if (!anchorId || !scrollRef.current) return false;
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(anchorId)
+        : anchorId.replace(/"/g, '\\"');
+    const target = scrollRef.current.querySelector<HTMLElement>(
+      `[data-sdui-thread-anchor="${escaped}"]`,
+    );
+    if (!target) return false;
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    setHighlightedAnchor(anchorId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedAnchor(null);
+    }, 1200);
+    return true;
+  }, []);
+
+  const handleJumpToDiffFile = React.useCallback(
+    (filePath: string) => {
+      const cleanPath = filePath.trim().replace(/^\/+/, '');
+      if (!cleanPath) return;
+      if (diffFileStateKey) {
+        onStateChange(diffFileStateKey, cleanPath);
+      }
+      if (diffTabStateKey) {
+        onStateChange(diffTabStateKey, diffTabValue);
+      }
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent<SduiDiffJumpEventDetail>(SDUI_DIFF_JUMP_EVENT, {
+            detail: { targetId: diffTargetId, path: cleanPath },
+          }),
+        );
+      }
+    },
+    [diffFileStateKey, diffTabStateKey, diffTabValue, diffTargetId, onStateChange],
+  );
+
+  const handleDrillCommit = React.useCallback(
+    (target: TimelineCommitDrillTarget) => {
+      const commitRef = target.shortSha || target.sha;
+      const openViewId =
+        target.openViewId || (commitViewIdPrefix && commitRef ? `${commitViewIdPrefix}${commitRef}` : '');
+      if (openViewId) {
+        void onAction({
+          actionId: commitDrillActionId || 'drill_commit',
+          actionKind: 'open_sheet',
+          payloadJson: JSON.stringify({
+            viewId: openViewId,
+            optimisticTitle: `${commitRef} ${target.message ?? ''}`.trim(),
+            ...(target.author ? { optimisticSubtitle: target.author } : {}),
+            hash: target.sha,
+            shortHash: target.shortSha,
+            ...(repoSlug ? { repo: repoSlug } : {}),
+          }),
+        });
+        return;
+      }
+      if (commitDrillActionId) {
+        void onAction({
+          actionId: commitDrillActionId,
+          actionKind: 'call_plugin_action',
+          payloadJson: JSON.stringify({
+            hash: target.sha,
+            shortHash: target.shortSha,
+            ...(repoSlug ? { repo: repoSlug } : {}),
+          }),
+        });
+        return;
+      }
+      if (isSafeTimelineHttpUrl(target.url)) {
+        void onAction({
+          actionId: 'open_commit_url',
+          actionKind: 'open_link',
+          payloadJson: JSON.stringify({ url: target.url }),
+        });
+      }
+    },
+    [commitDrillActionId, commitViewIdPrefix, onAction, repoSlug],
+  );
+
+  const handleOpenReference = React.useCallback(
+    (source: NormalizedEventSource) => {
+      if (source.openViewId) {
+        const titleHint = source.number
+          ? `#${source.number} ${source.title ?? ''}`.trim()
+          : (source.title ?? source.openViewId);
+        void onAction({
+          actionId: openItemActionId || 'open_item',
+          actionKind: 'open_sheet',
+          payloadJson: JSON.stringify({
+            viewId: source.openViewId,
+            optimisticTitle: titleHint,
+            ...(source.repo ? { optimisticSubtitle: source.repo, repo: source.repo } : {}),
+          }),
+        });
+        return;
+      }
+      if (openItemActionId && source.number) {
+        void onAction({
+          actionId: openItemActionId,
+          actionKind: 'call_plugin_action',
+          payloadJson: JSON.stringify({
+            repo: source.repo || repoSlug,
+            number: source.number,
+            kind: source.kind || 'issue',
+          }),
+        });
+        return;
+      }
+      if (isSafeTimelineHttpUrl(source.url)) {
+        void onAction({
+          actionId: 'open_reference_url',
+          actionKind: 'open_link',
+          payloadJson: JSON.stringify({ url: source.url }),
+        });
+      }
+    },
+    [onAction, openItemActionId, repoSlug],
+  );
+
+  // 监听右侧目录点击触发的楼层定位事件：若目标节点当前被筛选隐藏，则自动切回「全部动态」并在下一帧落位高亮。
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleJump = (ev: Event) => {
       const detail = (ev as CustomEvent<SduiThreadJumpEventDetail>).detail;
       const anchorId = detail?.anchorId;
-      if (!anchorId || !scrollRef.current) return;
+      if (!anchorId) return;
       if (detail.viewId && canonicalViewId && detail.viewId !== canonicalViewId) {
         return;
       }
-      const target = scrollRef.current.querySelector<HTMLElement>(
-        `[data-sdui-thread-anchor="${CSS.escape ? CSS.escape(anchorId) : anchorId}"]`,
-      );
-      if (target && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        setHighlightedAnchor(anchorId);
-        if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-        highlightTimerRef.current = setTimeout(() => {
-          highlightTimerRef.current = null;
-          setHighlightedAnchor(null);
-        }, 1200);
+      if (performAnchorScroll(anchorId)) {
+        pendingJumpAnchorRef.current = null;
+        return;
+      }
+      if (
+        anchorId !== 'root' &&
+        filterModeRef.current === 'discussions' &&
+        timelineRef.current.some((e) => e.id === anchorId)
+      ) {
+        pendingJumpAnchorRef.current = anchorId;
+        setFilterMode('all');
       }
     };
     window.addEventListener(SDUI_THREAD_JUMP_EVENT, handleJump);
@@ -362,7 +595,28 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
         highlightTimerRef.current = null;
       }
     };
-  }, [canonicalViewId]);
+  }, [canonicalViewId, performAnchorScroll]);
+
+  React.useEffect(() => {
+    const pendingAnchor = pendingJumpAnchorRef.current;
+    if (!pendingAnchor) return;
+    if (performAnchorScroll(pendingAnchor)) {
+      pendingJumpAnchorRef.current = null;
+      return;
+    }
+    if (typeof requestAnimationFrame !== 'function') return;
+    const rafId = requestAnimationFrame(() => {
+      const target = pendingJumpAnchorRef.current;
+      if (target && performAnchorScroll(target)) {
+        pendingJumpAnchorRef.current = null;
+      }
+    });
+    return () => {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [filterMode, performAnchorScroll, visibleTimeline]);
 
   const submitReply = React.useCallback(async () => {
     const clean = replyDraft.trim();
@@ -398,7 +652,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     }
   };
 
-  const isInitialLoading = threadLoading && !displayTitle && !bodyMarkdown && comments.length === 0;
+  const isInitialLoading = threadLoading && !displayTitle && !bodyMarkdown && timeline.length === 0;
   const hasHeader = Boolean(displayTitle || number > 0 || entityState);
 
   return (
@@ -427,7 +681,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
             </div>
           ) : (
             <>
-              {/* GitHub 官方同款大号标题 + 状态胶囊头 */}
+              {/* GitHub 官方同款大号标题 + 状态与整体审阅结论胶囊头 */}
               {hasHeader ? (
                 <header
                   data-slot="sdui-thread-header"
@@ -454,6 +708,37 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                         entityKind={entityKind}
                       />
                     ) : null}
+                    {reviewDecisionSpec ? (
+                      latestReviewAnchorId ? (
+                        <button
+                          type="button"
+                          data-slot="sdui-thread-review-decision"
+                          data-clickable="true"
+                          title={t('sdui.thread.jumpLatestReviewTitle')}
+                          style={reviewDecisionSpec.style}
+                          onClick={() => performAnchorScroll(latestReviewAnchorId)}
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast cursor-pointer hover:opacity-85',
+                            reviewDecisionSpec.className,
+                          )}
+                        >
+                          {reviewDecisionSpec.icon}
+                          <span>{reviewDecisionSpec.label}</span>
+                        </button>
+                      ) : (
+                        <span
+                          data-slot="sdui-thread-review-decision"
+                          style={reviewDecisionSpec.style}
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium',
+                            reviewDecisionSpec.className,
+                          )}
+                        >
+                          {reviewDecisionSpec.icon}
+                          <span>{reviewDecisionSpec.label}</span>
+                        </span>
+                      )
+                    ) : null}
                     {branchFlow ? (
                       <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-foreground/85">
                         {branchFlow}
@@ -471,8 +756,17 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                     ) : null}
                     <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-muted-foreground/85 tabular-nums">
                       <MessageSquare className="size-3" strokeWidth={1.75} />
-                      <span>{t('sdui.thread.commentCount', { count: comments.length })}</span>
+                      <span>
+                        {hasNonDiscussionEntries
+                          ? t('sdui.thread.activityCount', { count: timeline.length })
+                          : t('sdui.thread.commentCount', { count: commentCount })}
+                      </span>
                     </span>
+                    {reviewCount > 0 ? (
+                      <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular-nums">
+                        {t('sdui.thread.reviewCount', { count: reviewCount })}
+                      </span>
+                    ) : null}
                   </div>
                 </header>
               ) : null}
@@ -528,46 +822,195 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                 </article>
               ) : null}
 
-              {/* GitHub 标志性垂直讨论时间线与评论卡片 */}
-              {comments.length > 0 ? (
+              {/* 0ms 本地活动筛选条（仅当时间线含提交或状态流节点时展示） */}
+              {hasNonDiscussionEntries ? (
+                <div
+                  data-slot="sdui-thread-filter-bar"
+                  role="group"
+                  aria-label={t('sdui.thread.filterAria')}
+                  className="relative flex items-center justify-between gap-2 select-none"
+                >
+                  <div aria-hidden="true" className="ml-6 h-8 w-[1.5px] bg-border/70" />
+                  <div className="inline-flex items-center gap-1 rounded-md bg-muted/45 p-0.5 text-[11.5px]">
+                    <button
+                      type="button"
+                      data-sdui-thread-filter="all"
+                      aria-pressed={filterMode === 'all'}
+                      onClick={() => setFilterMode('all')}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded px-2 py-0.5 tx-fast cursor-pointer',
+                        filterMode === 'all'
+                          ? 'bg-card font-medium text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <span>{t('sdui.thread.filterAll')}</span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {timeline.length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-sdui-thread-filter="discussions"
+                      aria-pressed={filterMode === 'discussions'}
+                      onClick={() => setFilterMode('discussions')}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded px-2 py-0.5 tx-fast cursor-pointer',
+                        filterMode === 'discussions'
+                          ? 'bg-card font-medium text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <span>{t('sdui.thread.filterDiscussionsOnly')}</span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {discussionCount}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* 超大讨论楼层分页截断温和提示条 */}
+              {timelineMeta?.truncated ? (
+                <div
+                  data-slot="sdui-thread-truncated-notice"
+                  className="relative select-none"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="ml-6 h-3 border-l-[1.5px] border-dashed border-border/75"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border/70 bg-muted/25 px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                    <span>
+                      {t('sdui.thread.truncatedNotice', {
+                        shown: timelineMeta.shownCount || timeline.length,
+                        total: timelineMeta.totalCount || timeline.length,
+                      })}
+                    </span>
+                    {isSafeTimelineHttpUrl(webUrl) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onAction({
+                            actionId: 'open_full_history',
+                            actionKind: 'open_link',
+                            payloadJson: JSON.stringify({ url: webUrl }),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 font-medium text-emphasis tx-fast cursor-pointer hover:underline"
+                      >
+                        <span>{t('sdui.thread.viewFullHistory')}</span>
+                        <ExternalLink className="size-3" strokeWidth={1.75} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* 统一垂直时间线：支持普通评论、审阅裁决卡、连续提交组与状态流单行 */}
+              {visibleTimeline.length > 0 ? (
                 <div className="relative">
-                  {comments.map((cm, idx) => {
-                    const roleKey = resolveRoleLabelKey(cm.role);
+                  {visibleTimeline.map((entry, idx) => {
+                    const connectorHeight =
+                      idx === 0 && hasNonDiscussionEntries
+                        ? 'h-2'
+                        : entry.entryKind === 'event' || entry.entryKind === 'commit_group'
+                          ? 'h-2.5'
+                          : 'h-4';
+
+                    if (entry.entryKind === 'review') {
+                      return (
+                        <div key={entry.id} className="relative">
+                          <div
+                            aria-hidden="true"
+                            className={cn('ml-6 w-[1.5px] bg-border/70', connectorHeight)}
+                          />
+                          <SduiThreadReviewCard
+                            entry={entry}
+                            highlighted={highlightedAnchor === entry.id}
+                            avatarResolveDataKey={avatarResolveDataKey}
+                            inlineAvatarMap={inlineAvatarMap}
+                            canJumpToDiff={canJumpToDiff}
+                            onJumpToDiffFile={handleJumpToDiffFile}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (entry.entryKind === 'commit_group') {
+                      return (
+                        <div key={entry.id} className="relative">
+                          <div
+                            aria-hidden="true"
+                            className={cn('ml-6 w-[1.5px] bg-border/70', connectorHeight)}
+                          />
+                          <SduiThreadCommitGroup
+                            entry={entry}
+                            highlighted={highlightedAnchor === entry.id}
+                            avatarResolveDataKey={avatarResolveDataKey}
+                            inlineAvatarMap={inlineAvatarMap}
+                            canDrillCommit={canDrillCommit}
+                            onDrillCommit={handleDrillCommit}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (entry.entryKind === 'event') {
+                      return (
+                        <div key={entry.id} className="relative">
+                          <div
+                            aria-hidden="true"
+                            className={cn('ml-6 w-[1.5px] bg-border/70', connectorHeight)}
+                          />
+                          <SduiThreadStatusEventRow
+                            entry={entry}
+                            highlighted={highlightedAnchor === entry.id}
+                            avatarResolveDataKey={avatarResolveDataKey}
+                            inlineAvatarMap={inlineAvatarMap}
+                            onDrillCommit={handleDrillCommit}
+                            onOpenReference={handleOpenReference}
+                          />
+                        </div>
+                      );
+                    }
+
+                    const roleKey = resolveThreadRoleLabelKey(entry.role);
                     const roleText = roleKey ? t(roleKey) : '';
                     const isAuthor =
                       Boolean(bodyAuthor) &&
-                      cm.author.toLowerCase() === bodyAuthor.toLowerCase();
+                      entry.author.toLowerCase() === bodyAuthor.toLowerCase();
+                    const ordinal = commentOrdinals.get(entry.id) ?? idx + 1;
                     return (
-                      <div key={cm.id} className="relative">
-                        {/* 连接上一楼层的 GitHub 垂直细轴线 */}
+                      <div key={entry.id} className="relative">
                         <div
                           aria-hidden="true"
-                          className="ml-6 h-4 w-[1.5px] bg-border/70"
+                          className={cn('ml-6 w-[1.5px] bg-border/70', connectorHeight)}
                         />
                         <article
-                          data-sdui-thread-comment={cm.id}
-                          data-sdui-thread-anchor={cm.id}
+                          data-sdui-thread-comment={entry.id}
+                          data-sdui-thread-anchor={entry.id}
                           className={cn(
                             'overflow-hidden rounded-lg border border-border/70 bg-card/45 transition-[border-color,box-shadow] duration-200',
-                            highlightedAnchor === cm.id &&
+                            highlightedAnchor === entry.id &&
                               'border-ring/70 ring-2 ring-ring/20',
                           )}
                         >
                           <div className="flex h-9 items-center justify-between gap-2 border-b border-border/50 bg-muted/25 px-4 text-[12px] select-none">
                             <div className="flex min-w-0 items-center gap-2">
                               <EntityUserAvatar
-                                name={cm.author}
-                                avatarUrl={cm.authorAvatar}
+                                name={entry.author}
+                                avatarUrl={entry.authorAvatar}
                                 resolveDataKey={avatarResolveDataKey}
                                 inlineAvatarMap={inlineAvatarMap}
                                 size="sm"
                               />
                               <span className="truncate font-medium text-foreground">
-                                {cm.author}
+                                {entry.author}
                               </span>
-                              {cm.createdAt ? (
+                              {entry.createdAt ? (
                                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                                  {cm.createdAt}
+                                  {entry.createdAt}
                                 </span>
                               ) : null}
                             </div>
@@ -583,24 +1026,42 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                                 </span>
                               ) : null}
                               <span className="font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">
-                                #{idx + 1}
+                                #{ordinal}
                               </span>
                             </div>
                           </div>
                           <div className="px-5 py-3.5 text-[13px] leading-relaxed text-foreground select-text">
-                            <VerdorMarkdown profile="plugin-sdui" content={cm.body} />
+                            <VerdorMarkdown profile="plugin-sdui" content={entry.body} />
                           </div>
                         </article>
                       </div>
                     );
                   })}
                 </div>
+              ) : timeline.length > 0 ? (
+                <div
+                  data-slot="sdui-thread-filtered-empty"
+                  className="relative select-none"
+                >
+                  <div aria-hidden="true" className="ml-6 h-4 w-[1.5px] bg-border/60" />
+                  <div className="ml-[19px] flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground/85">
+                    <span className="size-2.5 rounded-full border border-border bg-muted" />
+                    <span>{t('sdui.thread.noFilteredDiscussions')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('all')}
+                      className="font-medium text-emphasis tx-fast cursor-pointer hover:underline"
+                    >
+                      {t('sdui.thread.filterAll')}
+                    </button>
+                  </div>
+                </div>
               ) : bodyMarkdown || bodyAuthor ? (
                 <div className="relative select-none">
                   <div aria-hidden="true" className="ml-6 h-5 w-[1.5px] bg-border/60" />
                   <div className="ml-[19px] flex items-center gap-2.5 text-[11.5px] text-muted-foreground/80">
                     <span className="size-2.5 rounded-full border border-border bg-muted" />
-                    <span>{t('sdui.thread.noFollowUp')}</span>
+                    <span>{t('sdui.thread.noActivity')}</span>
                   </div>
                 </div>
               ) : (

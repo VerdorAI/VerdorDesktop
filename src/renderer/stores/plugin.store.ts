@@ -222,6 +222,35 @@ function collectClientOnlyStateKeysFromDocument(
   }
 }
 
+function resolvePairedPluginViewDocument(
+  viewsMap: Readonly<Record<string, CachedPluginViewEntry>>,
+  pluginId: string,
+  viewId: string,
+  slot: 'compact' | 'sheet',
+  daemonId: string,
+  wsScope: string,
+): CachedPluginViewEntry['document'] | null {
+  if (slot === 'sheet' && !viewId.endsWith(':rail')) {
+    const railViewId = `${viewId}:rail`;
+    const railScopedKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact', daemonId, wsScope);
+    const railCompatKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact');
+    return (
+      (viewsMap[railScopedKey] ?? (wsScope === '__global__' ? viewsMap[railCompatKey] : undefined))
+        ?.document ?? null
+    );
+  }
+  if (slot === 'compact' && viewId.endsWith(':rail')) {
+    const sheetViewId = viewId.slice(0, -':rail'.length) || 'main';
+    const sheetScopedKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet', daemonId, wsScope);
+    const sheetCompatKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet');
+    return (
+      (viewsMap[sheetScopedKey] ?? (wsScope === '__global__' ? viewsMap[sheetCompatKey] : undefined))
+        ?.document ?? null
+    );
+  }
+  return null;
+}
+
 function collectPreservedClientOnlyState(params: {
   readonly cached: CachedPluginViewEntry | undefined;
   readonly incomingDoc: CachedPluginViewEntry['document'] | null | undefined;
@@ -1283,22 +1312,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       }));
     }
 
-    const resolvePairedDocument = (): CachedPluginViewEntry['document'] | null => {
-      const viewsMap = get().views;
-      if (slot === 'sheet' && !viewId.endsWith(':rail')) {
-        const railViewId = `${viewId}:rail`;
-        const railScopedKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact', daemonId, wsScope);
-        const railCompatKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact');
-        return (viewsMap[railScopedKey] ?? (wsScope === '__global__' ? viewsMap[railCompatKey] : undefined))?.document ?? null;
-      }
-      if (slot === 'compact' && viewId.endsWith(':rail')) {
-        const sheetViewId = viewId.slice(0, -':rail'.length) || 'main';
-        const sheetScopedKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet', daemonId, wsScope);
-        const sheetCompatKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet');
-        return (viewsMap[sheetScopedKey] ?? (wsScope === '__global__' ? viewsMap[sheetCompatKey] : undefined))?.document ?? null;
-      }
-      return null;
-    };
+    const resolvePairedDocument = (): CachedPluginViewEntry['document'] | null =>
+      resolvePairedPluginViewDocument(get().views, pluginId, viewId, slot, daemonId, wsScope);
 
     let runLoad: Promise<CachedPluginViewEntry | null> | null = null;
     runLoad = (async (): Promise<CachedPluginViewEntry | null> => {
@@ -1682,6 +1697,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             ? collectPreservedClientOnlyState({
                 cached: existingTarget,
                 incomingDoc: res.updatedDocument,
+                pairedDoc: resolvePairedPluginViewDocument(
+                  get().views,
+                  pluginId,
+                  targetViewId,
+                  targetSlot,
+                  daemonId,
+                  wsScope,
+                ),
                 viewId: targetViewId,
               })
             : {};

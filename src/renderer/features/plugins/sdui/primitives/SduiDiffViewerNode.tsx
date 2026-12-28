@@ -75,6 +75,8 @@ export interface SduiDiffJumpEventDetail {
 // ==============================
 
 const EMPTY_DRAFTS: readonly SduiPendingReviewDraft[] = [];
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 function normalizeDiffComments(
   raw: unknown,
@@ -277,6 +279,10 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const scrollRafRef = React.useRef<number | null>(null);
   const filesRef = React.useRef(files);
   filesRef.current = files;
+  const contentReadyRef = React.useRef(contentReady);
+  contentReadyRef.current = contentReady;
+  // 跨 Tab 跳文件落位缓冲：挂载时接管当前 activeFilePath，若事件到达时未就绪则暂存待水合完成当帧执行（plan/0099 P0-1）。
+  const pendingJumpPathRef = React.useRef<string | null>(activeFilePath || null);
 
   React.useEffect(() => {
     setRenderWindow((prev) => clampDiffWindow(prev, files.length, anchorIndex));
@@ -303,7 +309,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
     [],
   );
 
-  // 监听右侧 file_tree 点击触发的瞬移跳窗事件：直接重锚窗口 + instant 跳转，零沿途懒加载风暴。
+  // 监听右侧 file_tree 或讨论行批注触发的瞬移跳窗事件：若内容或目标文件尚未就绪，暂存至 pendingJumpPathRef 而非丢弃。
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleJump = (ev: Event) => {
@@ -312,7 +318,10 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
       if (detail.targetId && detail.targetId !== node.id) return;
       const curFiles = filesRef.current;
       const targetIdx = curFiles.findIndex((f) => f.path === detail.path);
-      if (targetIdx < 0) return;
+      if (!contentReadyRef.current || targetIdx < 0) {
+        pendingJumpPathRef.current = detail.path;
+        return;
+      }
 
       setRenderWindow(
         buildAnchorDiffWindow(curFiles.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1),
@@ -325,13 +334,50 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
       });
       const section = sectionsRef.current.get(detail.path);
       if (section && typeof section.scrollIntoView === 'function') {
+        pendingJumpPathRef.current = null;
         ignoreScrollUntilRef.current = performance.now() + 450;
         section.scrollIntoView({ block: 'start', behavior: 'instant' });
+      } else {
+        pendingJumpPathRef.current = detail.path;
       }
     };
     window.addEventListener(SDUI_DIFF_JUMP_EVENT, handleJump);
     return () => window.removeEventListener(SDUI_DIFF_JUMP_EVENT, handleJump);
   }, [node.id]);
+
+  // 目标文件段落挂载且视窗就绪当帧立即完成瞬移定位并保护滚动同步（防止跨 Tab 卸载重建后丢跳或回写首文件）。
+  useIsomorphicLayoutEffect(() => {
+    const targetPath = pendingJumpPathRef.current;
+    if (!targetPath || !contentReady || files.length === 0) return;
+    const targetIdx = files.findIndex((f) => f.path === targetPath);
+    if (targetIdx < 0) {
+      if (!sliceLoading) {
+        pendingJumpPathRef.current = null;
+      }
+      return;
+    }
+
+    if (!isIndexInDiffWindow(targetIdx, renderWindow)) {
+      setRenderWindow(
+        buildAnchorDiffWindow(files.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1),
+      );
+      return;
+    }
+
+    setCollapsedByPath((prev) => {
+      if (!prev[targetPath]) return prev;
+      const next = { ...prev };
+      delete next[targetPath];
+      return next;
+    });
+
+    const section = sectionsRef.current.get(targetPath);
+    if (section && typeof section.scrollIntoView === 'function') {
+      ignoreScrollUntilRef.current = performance.now() + 450;
+      section.scrollIntoView({ block: 'start', behavior: 'instant' });
+      pendingJumpPathRef.current = null;
+    }
+  }, [contentReady, files, renderWindow, sliceLoading]);
 
   const fitViewport = React.useCallback(
     (viewport: DOMRect) => {

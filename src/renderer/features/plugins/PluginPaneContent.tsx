@@ -384,6 +384,17 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         } else {
           pendingSharedStateRef.current[stateKey] = value;
         }
+      } else if (slot === 'sheet' && effectiveViewId && !effectiveViewId.endsWith(':rail')) {
+        // Sheet 侧更新共享状态（如讨论行批注跳「变更」Tab 或定位 active_file）时，
+        // 同步镜像更新已缓存的配对 :rail（compact）状态，保证跨槽位动作的 stateJson 始终一致。
+        updateLocalViewState(
+          pluginId,
+          `${effectiveViewId}:rail`,
+          'compact',
+          stateKey,
+          value,
+          workspaceRoot,
+        );
       }
     },
     [activeSharedSheetId, effectiveViewId, pluginId, sharedSheetView, slot, updateLocalViewState, workspaceRoot],

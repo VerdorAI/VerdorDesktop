@@ -2,29 +2,35 @@
  * `[Renderer]` GitHub 官方右侧元数据栏融合幽篁无框分节与 GPU 滑板目录的开放原语（`kind: "entity_sidebar"`）。
  *
  * @remarks
- * 承接 `design/0078` 与 `spec/0005` / `spec/0007` / `spec/0008`：
+ * 承接 `design/0078`（v2.2 §10）与 `spec/0005` / `spec/0007` / `spec/0008`：
  * - 零业务插件硬编码，供 Issue / PR / 工单类开放插件共享复用；
- * - 直接共享左侧 `comment_thread` 的同一个 `DataKey`（如 `issue:24:discussion`），零额外网络开销；
- * - 按 GitHub 官方右侧栏经典信息架构分节：状态与时间 → 负责人 → 彩色标签胶囊 → 里程碑进度 → 参与者头像栈 →
- *   带宿主同源 {@link useHoverPlate} GPU 滑动高亮底板的讨论楼层导航目录（点选平滑定位左侧对应楼层）→ 底部克制操作栏。
+ * - 直接共享左侧 `comment_thread` 的同一个 `DataKey`（如 `pr:slug#n:discussion` / `issue:slug#n:discussion`），零额外网络开销；
+ * - 按右侧栏信息架构分节：状态与时间 → 审阅者（Reviewers 个人权威裁决，有效锚点可点定位，截断外/待审阅为静态行）→
+ *   彩色标签胶囊 → 负责人 → 里程碑进度 → 参与者头像栈 → 带宿主同源 {@link useHoverPlate} GPU 滑动高亮底板的
+ *   动态与审阅目录（覆盖主楼 / 审阅裁决 / 评论 / 合并·关闭·重开里程碑）→ 底部克制操作栏。
  *
  * @packageDocumentation
  */
 
 import * as React from 'react';
 import {
+  Ban,
   Check,
   CheckCircle2,
   ChevronDown,
+  CircleSlash,
   Clock,
   Copy,
   ExternalLink,
   FileText,
   FileWarning,
+  GitMerge,
   MessageSquare,
   MessageSquareQuote,
   Milestone,
+  RotateCcw,
   Tag,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
@@ -50,6 +56,16 @@ import {
   SDUI_THREAD_JUMP_EVENT,
   type SduiThreadJumpEventDetail,
 } from './SduiCommentThreadNode';
+import {
+  normalizeReviewsSummary,
+  normalizeThreadTimeline,
+  type NormalizedReviewerStatus,
+  type NormalizedReviewsSummary,
+  type NormalizedTimelineEntry,
+  type ReviewerStatusState,
+  type ThreadEventType,
+  type ThreadReviewState,
+} from './SduiThreadTimelineParts';
 import { SduiPrReviewPopover, type SduiPendingReviewDraft } from './SduiDiffReviewParts';
 
 // ==============================
@@ -93,6 +109,9 @@ interface OutlineEntry {
   readonly createdAt?: string;
   readonly snippet: string;
   readonly isRoot?: boolean;
+  readonly entryKind?: 'root' | 'review' | 'comment' | 'event';
+  readonly reviewState?: ThreadReviewState;
+  readonly eventType?: ThreadEventType;
 }
 
 const HEX_COLOR_RE = /^[0-9a-fA-F]{6}$/;
@@ -141,25 +160,89 @@ function normalizeMilestone(raw: unknown): NormalizedMilestone | null {
 
 const EMPTY_PENDING_DRAFTS: readonly SduiPendingReviewDraft[] = [];
 
+function extractFirstLineSnippet(body: string): string {
+  const firstLine = body
+    .split(/\r?\n/)
+    .map((ln) => ln.replace(/^[#>*`\-\s]+/, '').trim())
+    .find(Boolean);
+  return (firstLine || body).slice(0, 64);
+}
+
+function resolveReviewerStatusDisplay(
+  state: ReviewerStatusState,
+  t: (key: string) => string,
+): { readonly label: string; readonly icon: React.ReactNode; readonly toneClass: string } {
+  switch (state) {
+    case 'approved':
+      return {
+        label: t('sdui.sidebar.reviewerApproved'),
+        toneClass: 'text-[var(--verdor-done)]',
+        icon: <CheckCircle2 className="size-3.5 shrink-0 text-[var(--verdor-done)]" strokeWidth={1.9} />,
+      };
+    case 'changes_requested':
+      return {
+        label: t('sdui.sidebar.reviewerChangesRequested'),
+        toneClass: 'text-destructive',
+        icon: <FileWarning className="size-3.5 shrink-0 text-destructive" strokeWidth={1.9} />,
+      };
+    case 'dismissed':
+      return {
+        label: t('sdui.sidebar.reviewerDismissed'),
+        toneClass: 'text-muted-foreground',
+        icon: <Ban className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.85} />,
+      };
+    case 'pending':
+      return {
+        label: t('sdui.sidebar.reviewerPending'),
+        toneClass: 'text-[var(--verdor-amber)]',
+        icon: <Clock className="size-3.5 shrink-0 text-[var(--verdor-amber)]" strokeWidth={1.85} />,
+      };
+    case 'commented':
+    default:
+      return {
+        label: t('sdui.sidebar.reviewerCommented'),
+        toneClass: 'text-muted-foreground',
+        icon: <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.85} />,
+      };
+  }
+}
+
 function buildOutlineAndParticipants(
   merged: Record<string, unknown>,
+  timeline: readonly NormalizedTimelineEntry[],
+  reviewsSummary: NormalizedReviewsSummary | null,
   labels: {
     readonly rootAuthorFallback: string;
     readonly rootSnippet: string;
-    readonly participantFallback: string;
+    readonly reviewApproved: string;
+    readonly reviewChangesRequested: string;
+    readonly reviewCommented: string;
+    readonly reviewDismissed: string;
+    readonly eventMerged: string;
+    readonly eventClosed: string;
+    readonly eventReopened: string;
   },
-): { readonly outline: OutlineEntry[]; readonly participants: NormalizedUser[] } {
+): {
+  readonly outline: OutlineEntry[];
+  readonly participants: NormalizedUser[];
+  readonly hasActivityItems: boolean;
+} {
   const seen = new Map<string, NormalizedUser>();
   const addUser = (login: string, avatarUrl?: string) => {
     const clean = login.trim();
     if (!clean) return;
     const key = clean.toLowerCase();
-    if (!seen.has(key)) {
+    const existing = seen.get(key);
+    if (!existing) {
       seen.set(key, { login: clean, ...(avatarUrl ? { avatarUrl } : {}) });
+    } else if (!existing.avatarUrl && avatarUrl) {
+      seen.set(key, { login: existing.login, avatarUrl });
     }
   };
 
   const outline: OutlineEntry[] = [];
+  let hasActivityItems = false;
+
   const author = String(merged.bodyAuthor ?? '').trim();
   const authorAvatar = String(merged.bodyAuthorAvatar ?? '').trim() || undefined;
   const createdAt = String(merged.bodyCreatedAt ?? '').trim() || undefined;
@@ -173,33 +256,126 @@ function buildOutlineAndParticipants(
       ...(createdAt ? { createdAt } : {}),
       snippet: labels.rootSnippet,
       isRoot: true,
+      entryKind: 'root',
     });
   }
 
-  if (Array.isArray(merged.comments)) {
-    for (let i = 0; i < merged.comments.length; i += 1) {
-      const item = merged.comments[i];
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const body = String(rec.body ?? '').trim();
-      if (!body) continue;
-      const cmAuthor = String(rec.author ?? labels.participantFallback).trim();
-      const cmAvatar = String(rec.authorAvatar ?? '').trim() || undefined;
-      addUser(cmAuthor, cmAvatar);
-      const firstLine = body
-        .split(/\r?\n/)
-        .map((ln) => ln.replace(/^[#>*`\-\s]+/, '').trim())
-        .find(Boolean);
+  for (const entry of timeline) {
+    if (entry.entryKind === 'comment') {
+      addUser(entry.author, entry.authorAvatar);
       outline.push({
-        id: String(rec.id ?? `cm-${i}`),
-        author: cmAuthor,
-        ...(typeof rec.createdAt === 'string' && rec.createdAt ? { createdAt: rec.createdAt } : {}),
-        snippet: (firstLine || body).slice(0, 64),
+        id: entry.id,
+        author: entry.author,
+        ...(entry.createdAt ? { createdAt: entry.createdAt } : {}),
+        snippet: extractFirstLineSnippet(entry.body),
+        entryKind: 'comment',
       });
+      continue;
+    }
+
+    if (entry.entryKind === 'review') {
+      hasActivityItems = true;
+      addUser(entry.author, entry.authorAvatar);
+      const stateText =
+        entry.stateLabel ||
+        (entry.state === 'approved'
+          ? labels.reviewApproved
+          : entry.state === 'changes_requested'
+            ? labels.reviewChangesRequested
+            : entry.state === 'dismissed'
+              ? labels.reviewDismissed
+              : labels.reviewCommented);
+      const snippet = entry.body?.trim()
+        ? `${stateText} · ${extractFirstLineSnippet(entry.body)}`
+        : stateText;
+      outline.push({
+        id: entry.id,
+        author: entry.author,
+        ...(entry.createdAt ? { createdAt: entry.createdAt } : {}),
+        snippet: snippet.slice(0, 64),
+        entryKind: 'review',
+        reviewState: entry.state,
+      });
+      continue;
+    }
+
+    if (entry.entryKind === 'commit_group') {
+      addUser(entry.actor, entry.actorAvatar);
+      for (const c of entry.commits) {
+        if (c.author) addUser(c.author, c.authorAvatar);
+      }
+      continue;
+    }
+
+    if (entry.entryKind === 'event') {
+      addUser(entry.actor, entry.actorAvatar);
+      if (
+        entry.eventType === 'merged' ||
+        entry.eventType === 'closed' ||
+        entry.eventType === 'reopened'
+      ) {
+        hasActivityItems = true;
+        const milestoneLabel =
+          entry.eventType === 'merged'
+            ? labels.eventMerged
+            : entry.eventType === 'closed'
+              ? labels.eventClosed
+              : labels.eventReopened;
+        outline.push({
+          id: entry.id,
+          author: entry.actor,
+          ...(entry.createdAt ? { createdAt: entry.createdAt } : {}),
+          snippet: milestoneLabel,
+          entryKind: 'event',
+          eventType: entry.eventType,
+        });
+      }
     }
   }
 
-  return { outline, participants: Array.from(seen.values()) };
+  for (const rev of reviewsSummary?.reviewers ?? []) {
+    if (!rev.isTeam) {
+      addUser(rev.login, rev.avatarUrl);
+    }
+  }
+
+  return { outline, participants: Array.from(seen.values()), hasActivityItems };
+}
+
+function renderOutlineEntryIcon(item: OutlineEntry): React.ReactNode {
+  if (item.isRoot) {
+    return <FileText className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />;
+  }
+  if (item.entryKind === 'review') {
+    switch (item.reviewState) {
+      case 'approved':
+        return <CheckCircle2 className="size-3 shrink-0 text-[var(--verdor-done)]" strokeWidth={1.9} />;
+      case 'changes_requested':
+        return <FileWarning className="size-3 shrink-0 text-destructive" strokeWidth={1.9} />;
+      case 'dismissed':
+        return <Ban className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
+      default:
+        return <MessageSquare className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
+    }
+  }
+  if (item.entryKind === 'event') {
+    switch (item.eventType) {
+      case 'merged':
+        return (
+          <GitMerge
+            className="size-3 shrink-0 text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+            strokeWidth={1.9}
+          />
+        );
+      case 'closed':
+        return <CircleSlash className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
+      case 'reopened':
+        return <RotateCcw className="size-3 shrink-0 text-[var(--verdor-done)]" strokeWidth={1.9} />;
+      default:
+        return null;
+    }
+  }
+  return null;
 }
 
 function resolveStateReasonKey(raw: string): string | null {
@@ -262,11 +438,11 @@ function jumpToThreadAnchor(anchorId: string, viewId?: string): void {
 }
 
 // ==============================
-// 导出右侧元信息与讨论目录轨组件
+// 导出右侧元信息与动态目录轨组件
 // ==============================
 
 /**
- * `[Renderer]` 渲染 GitHub 风格右侧元数据分节 + GPU 滑板讨论楼层目录原语（`kind: "entity_sidebar"`）。
+ * `[Renderer]` 渲染 GitHub 风格右侧元数据分节、审阅者个人裁决与 GPU 滑板动态目录原语（`kind: "entity_sidebar"`）。
  */
 export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   node,
@@ -322,6 +498,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   );
 
   const entityKind = String(merged.entityKind ?? '').trim().toLowerCase();
+  const isPR = entityKind === 'pr' || entityKind === 'pull_request';
   const repoSlug = String(merged.repo ?? '').trim();
   const targetNumber =
     typeof merged.number === 'number' && Number.isFinite(merged.number)
@@ -331,9 +508,13 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const stateLabel = String(merged.stateLabel ?? '').trim();
   const stateReasonKey = resolveStateReasonKey(String(merged.stateReason ?? ''));
   const stateReason = stateReasonKey ? t(stateReasonKey) : '';
+  const reviewsSummary = React.useMemo(
+    () => normalizeReviewsSummary(merged.reviewsSummary),
+    [merged.reviewsSummary],
+  );
   const reviewDecisionDisplay = formatReviewDecisionDisplay(
-    String(merged.reviewDecision ?? ''),
-    String(merged.reviewDecisionLabel ?? '').trim(),
+    String(reviewsSummary?.decision ?? merged.reviewDecision ?? ''),
+    String(reviewsSummary?.decisionLabel ?? merged.reviewDecisionLabel ?? '').trim(),
     t,
   );
   const author = String(merged.bodyAuthor ?? '').trim();
@@ -358,18 +539,39 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const labels = React.useMemo(() => normalizeLabels(merged.labels), [merged.labels]);
   const assignees = React.useMemo(() => normalizeUsers(merged.assignees), [merged.assignees]);
   const milestone = React.useMemo(() => normalizeMilestone(merged.milestone), [merged.milestone]);
+  const participantFallback = t('sdui.thread.participantFallback');
+  const hasExplicitTimeline = Array.isArray(merged.timeline) && merged.timeline.length > 0;
+  const timeline = React.useMemo(
+    () => normalizeThreadTimeline(merged.timeline, merged.comments, participantFallback),
+    [merged.comments, merged.timeline, participantFallback],
+  );
+  const timelineAnchorIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of timeline) ids.add(entry.id);
+    return ids;
+  }, [timeline]);
+
   const outlineLabels = React.useMemo(
     () => ({
       rootAuthorFallback: t('sdui.thread.originalPost'),
       rootSnippet: t('sdui.sidebar.rootPostSnippet'),
-      participantFallback: t('sdui.thread.participantFallback'),
+      reviewApproved: t('sdui.sidebar.reviewerApproved'),
+      reviewChangesRequested: t('sdui.sidebar.reviewerChangesRequested'),
+      reviewCommented: t('sdui.sidebar.reviewerCommented'),
+      reviewDismissed: t('sdui.sidebar.reviewerDismissed'),
+      eventMerged: t('sdui.sidebar.outlineEventMerged'),
+      eventClosed: t('sdui.sidebar.outlineEventClosed'),
+      eventReopened: t('sdui.sidebar.outlineEventReopened'),
     }),
     [t],
   );
-  const { outline, participants } = React.useMemo(
-    () => buildOutlineAndParticipants(merged, outlineLabels),
-    [merged, outlineLabels],
+  const { outline, participants, hasActivityItems } = React.useMemo(
+    () => buildOutlineAndParticipants(merged, timeline, reviewsSummary, outlineLabels),
+    [merged, outlineLabels, reviewsSummary, timeline],
   );
+
+  const reviewers: readonly NormalizedReviewerStatus[] = reviewsSummary?.reviewers ?? [];
+  const showReviewersSection = isPR || reviewers.length > 0;
 
   React.useEffect(() => {
     hoverPlate.hide();
@@ -501,7 +703,104 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           )}
         </section>
 
-        {/* 分节 2：标签（真实 GitHub 彩色胶囊） */}
+        {/* 分节 2：审阅者（Reviewers 个人权威裁决，仅有效窗口内锚点可点击定位） */}
+        {showReviewersSection ? (
+          <section data-slot="sdui-entity-reviewers" className="space-y-2 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <UserCheck className="size-3" strokeWidth={1.75} />
+                <span>{t('sdui.sidebar.reviewers')}</span>
+              </span>
+              {reviewers.length > 0 ? (
+                <span className="font-mono tabular-nums">{reviewers.length}</span>
+              ) : null}
+            </div>
+            {isInitialLoading ? (
+              <div className="h-5 w-28 rounded-full bg-muted/40 animate-pulse" aria-hidden="true" />
+            ) : reviewers.length > 0 ? (
+              <div className="space-y-1">
+                {reviewers.map((rev) => {
+                  const statusDisplay = resolveReviewerStatusDisplay(rev.state, t);
+                  const anchorId = rev.latestReviewAnchorId;
+                  const canJump = Boolean(
+                    anchorId && (!hasExplicitTimeline || timelineAnchorIds.has(anchorId)),
+                  );
+                  const displayName = rev.isTeam ? rev.login : `@${rev.login}`;
+                  const rowContent = (
+                    <>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {rev.isTeam ? (
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/60 text-muted-foreground"
+                          >
+                            <Users className="size-3" strokeWidth={1.8} />
+                          </span>
+                        ) : (
+                          <EntityUserAvatar
+                            name={rev.login}
+                            avatarUrl={rev.avatarUrl}
+                            resolveDataKey={avatarResolveDataKey}
+                            inlineAvatarMap={inlineAvatarMap}
+                            size="sm"
+                          />
+                        )}
+                        <span className="truncate font-medium text-foreground">{displayName}</span>
+                      </span>
+                      <span
+                        title={statusDisplay.label}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 text-[10.5px]',
+                          statusDisplay.toneClass,
+                        )}
+                      >
+                        {statusDisplay.icon}
+                        <span>{statusDisplay.label}</span>
+                      </span>
+                    </>
+                  );
+
+                  if (canJump && anchorId) {
+                    return (
+                      <button
+                        key={`${rev.isTeam ? 'team' : 'user'}:${rev.login}`}
+                        type="button"
+                        data-slot="sdui-entity-reviewer-row"
+                        data-sdui-reviewer-jump={anchorId}
+                        data-reviewer-state={rev.state}
+                        onClick={() => {
+                          setActiveAnchor(anchorId);
+                          jumpToThreadAnchor(anchorId, canonicalViewId);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-[11.5px] tx-fast cursor-pointer hover:bg-accent/60"
+                      >
+                        {rowContent}
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={`${rev.isTeam ? 'team' : 'user'}:${rev.login}`}
+                      data-slot="sdui-entity-reviewer-row"
+                      data-sdui-reviewer-static={rev.login}
+                      data-reviewer-state={rev.state}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[11.5px]"
+                    >
+                      {rowContent}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-muted-foreground/75">
+                {t('sdui.sidebar.noReviewers')}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* 分节 3：标签（真实 GitHub 彩色胶囊） */}
         <section className="space-y-2 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
             <Tag className="size-3" strokeWidth={1.75} />
@@ -553,7 +852,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           )}
         </section>
 
-        {/* 分节 3：负责人（Assignees） */}
+        {/* 分节 4：负责人（Assignees） */}
         <section className="space-y-2 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
             <Users className="size-3" strokeWidth={1.75} />
@@ -586,7 +885,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           )}
         </section>
 
-        {/* 分节 4：里程碑（仅存在时展示） */}
+        {/* 分节 5：里程碑（仅存在时展示） */}
         {milestone ? (
           <section className="space-y-2 px-3 py-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
@@ -614,7 +913,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           </section>
         ) : null}
 
-        {/* 分节 5：参与者头像栈 */}
+        {/* 分节 6：参与者头像栈 */}
         {participants.length > 0 ? (
           <section className="space-y-2 px-3 py-2">
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
@@ -637,13 +936,17 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           </section>
         ) : null}
 
-        {/* 分节 6：讨论楼层导航目录（带宿主同源 GPU 滑动高亮底板） */}
+        {/* 分节 7：动态与审阅导航目录（带宿主同源 GPU 滑动高亮底板） */}
         {outline.length > 0 ? (
           <section className="py-2">
             <div className="flex items-center justify-between px-3 pb-1.5 text-[11px] font-medium text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <MessageSquare className="size-3" strokeWidth={1.75} />
-                <span>{t('sdui.sidebar.outline')}</span>
+                <span>
+                  {hasActivityItems || Boolean(reviewsSummary)
+                    ? t('sdui.sidebar.activityOutline')
+                    : t('sdui.sidebar.outline')}
+                </span>
               </span>
               <span className="font-mono tabular-nums">{outline.length}</span>
             </div>
@@ -660,11 +963,13 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
               />
               {outline.map((item) => {
                 const isActive = activeAnchor === item.id;
+                const entryIcon = renderOutlineEntryIcon(item);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     data-sdui-outline-anchor={item.id}
+                    data-sdui-outline-kind={item.entryKind}
                     onMouseEnter={(e) => hoverPlate.moveTo(e.currentTarget)}
                     onClick={() => {
                       setActiveAnchor(item.id);
@@ -683,9 +988,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                     ) : null}
                     <div className="flex items-center justify-between gap-1.5 text-[11px]">
                       <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground">
-                        {item.isRoot ? (
-                          <FileText className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                        ) : null}
+                        {entryIcon}
                         <span className="truncate">{item.author}</span>
                       </span>
                       {item.createdAt ? (
