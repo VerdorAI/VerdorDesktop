@@ -358,7 +358,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 /* 重型块之后起新段适度拉开呼吸距 */
-.verdor-markdown :is(pre, blockquote, table, [data-slot="code-block"], [data-slot="diff-viewer"], [data-slot="mermaid-diagram"], [data-slot="markdown-alert"]) + p {
+.verdor-markdown :is(pre, blockquote, table, [data-slot="code-block"], [data-slot="diff-viewer"], [data-slot="markdown-diff-fence"], [data-slot="markdown-fenced-preview-block"], [data-slot="mermaid-diagram"], [data-slot="markdown-alert"]) + p {
   margin-top: calc(var(--md-block-gap) * 1.25);
 }
 
@@ -470,7 +470,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 /* 列表内嵌重块收敛留白 */
-.verdor-markdown li > :is(blockquote, pre, [data-slot="code-block"], [data-slot="diff-viewer"], [data-slot="markdown-alert"], [data-streamdown="table-wrapper"]) {
+.verdor-markdown li > :is(blockquote, pre, [data-slot="code-block"], [data-slot="diff-viewer"], [data-slot="markdown-diff-fence"], [data-slot="markdown-fenced-preview-block"], [data-slot="markdown-alert"], [data-streamdown="table-wrapper"]) {
   margin-top: 0.45em;
   margin-bottom: 0.45em;
 }

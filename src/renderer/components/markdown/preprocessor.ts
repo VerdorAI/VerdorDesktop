@@ -15,6 +15,10 @@ import {
   bindPlainAtMentionsToMarkup,
   parseMarkupSegments,
 } from '@/features/composer/composerTriggers';
+import {
+  isImplicitMetaFirstToken,
+  splitMarkdownByCodeFences,
+} from './fenceRepair';
 import { extractFrontmatterDocument } from './frontmatter';
 import type {
   MarkdownAlertKind,
@@ -69,8 +73,11 @@ export function preprocessMarkdown(
     }
   }
 
-  // 2. 切分围栏代码块保护区与普通 Markdown 区，杜绝后续规则误伤代码内容
-  const chunks = splitByCodeFences(working);
+  // 2. 切分围栏代码块保护区与普通 Markdown 区（按 Profile 决定是否启用嵌套围栏容错升格），杜绝后续规则误伤代码内容
+  const chunks = splitMarkdownByCodeFences(working, {
+    repairNestedFences: profile.repairNestedCodeFences,
+    isStreaming: Boolean(options.isStreaming),
+  });
   const headings: TocHeading[] = [];
   const slugCounts = new Map<string, number>();
   let hasBlockSyntax = false;
@@ -121,9 +128,6 @@ export function preprocessMarkdown(
     profile.id === 'chat-user' && !hasBlockSyntax
       ? rawJoined.replace(/(?<! {2})\n(?!\n)/g, '  \n')
       : rawJoined;
-
-  // 流式未闭合场景下若 Frontmatter 未提取则保持空值，避免闪烁
-  void options.isStreaming;
 
   return {
     markdown,
@@ -181,92 +185,42 @@ export function decodeFenceMetaPayload(encoded: string): string {
 }
 
 // ==============================
-// 私有解析与保护区切分实现
+// 私有围栏元数据编码、Alerts 与保护区转换实现
 // ==============================
 
-interface TextChunk {
-  readonly kind: 'markdown' | 'fence';
-  readonly content: string;
-}
-
-const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/;
-
-function splitByCodeFences(input: string): TextChunk[] {
-  const lines = input.split('\n');
-  const chunks: TextChunk[] = [];
-  let buffer: string[] = [];
-  let activeFenceChar = '';
-  let activeFenceLen = 0;
-
-  const flush = (kind: 'markdown' | 'fence') => {
-    if (buffer.length === 0) return;
-    chunks.push({ kind, content: buffer.join('\n') });
-    buffer = [];
-  };
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!activeFenceChar) {
-      const openMatch = FENCE_OPEN_RE.exec(line);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2] ?? '';
-        // CommonMark 规范：反引号围栏信息串中不得包含反引号
-        if (marker[0] === '`' && info.includes('`')) {
-          buffer.push(line);
-          continue;
-        }
-        // 前面若有普通正文，保留与围栏之间的换行
-        if (buffer.length > 0) {
-          chunks.push({ kind: 'markdown', content: `${buffer.join('\n')}\n` });
-          buffer = [];
-        }
-        activeFenceChar = marker[0];
-        activeFenceLen = marker.length;
-        buffer.push(line);
-        continue;
-      }
-      buffer.push(line);
-    } else {
-      buffer.push(line);
-      const closeRe = new RegExp(`^[ \\t]{0,3}${activeFenceChar}{${activeFenceLen},}[ \\t]*$`);
-      if (closeRe.test(line)) {
-        const hasMore = i < lines.length - 1;
-        chunks.push({
-          kind: 'fence',
-          content: hasMore ? `${buffer.join('\n')}\n` : buffer.join('\n'),
-        });
-        buffer = [];
-        activeFenceChar = '';
-        activeFenceLen = 0;
-      }
-    }
-  }
-
-  flush(activeFenceChar ? 'fence' : 'markdown');
-  return chunks;
-}
-
 /**
- * 将围栏首行 `lang meta...` 中的附加 meta 编码附加至语言名，确保 remark/rehype 传递无损。
+ * 将围栏首行 `lang meta...`（或无显式语言首词的 `title="SKILL.md"` / `SKILL.md` / `{1-3}`）中的
+ * 附加元信息安全编码进语言标识类名，确保 remark/rehype 传递无损且不被 `RAW_TEXT_LANGUAGES` 劫持。
  */
 function encodeFenceHeaderMeta(fenceBlock: string): string {
   const firstNewline = fenceBlock.indexOf('\n');
   const firstLine = firstNewline === -1 ? fenceBlock : fenceBlock.slice(0, firstNewline);
   const rest = firstNewline === -1 ? '' : fenceBlock.slice(firstNewline);
-  const match = /^([ \t]{0,3}(?:`{3,}|~{3,}))[ \t]*([^\s]*)(?:[ \t]+(.+))?$/.exec(firstLine);
-  if (!match) return fenceBlock;
+  const prefixMatch = /^([ \t]{0,3}(?:`{3,}|~{3,}))(.*)$/.exec(firstLine);
+  if (!prefixMatch) return fenceBlock;
 
-  const prefix = match[1];
-  const rawLang = (match[2] ?? '').trim();
-  const rawMeta = (match[3] ?? '').trim();
-  if (!rawMeta || rawLang.includes(VERDOR_FENCE_META_DELIMITER)) {
+  const prefix = prefixMatch[1]!;
+  const info = (prefixMatch[2] ?? '').trim();
+  if (!info || info.includes(VERDOR_FENCE_META_DELIMITER)) {
     return fenceBlock;
   }
 
-  const safeLang = rawLang || 'text';
-  const encoded = encodeFenceMetaPayload(rawMeta);
-  return `${prefix}${safeLang}${VERDOR_FENCE_META_DELIMITER}${encoded}${rest}`;
+  const firstWs = info.search(/[ \t]/);
+  const firstToken = firstWs === -1 ? info : info.slice(0, firstWs);
+  const trailingMeta = firstWs === -1 ? '' : info.slice(firstWs).trim();
+
+  // 无显式语言首词（如 `title="My Skill.md"`、`SKILL.md`、`{2-4}`）：整串编码为 `__vmeta_<base64>`，严禁回退 `text`
+  if (isImplicitMetaFirstToken(firstToken)) {
+    const encoded = encodeFenceMetaPayload(info);
+    return `${prefix}${VERDOR_FENCE_META_DELIMITER}${encoded}${rest}`;
+  }
+
+  if (!trailingMeta) {
+    return fenceBlock;
+  }
+
+  const encoded = encodeFenceMetaPayload(trailingMeta);
+  return `${prefix}${firstToken}${VERDOR_FENCE_META_DELIMITER}${encoded}${rest}`;
 }
 
 const ALERT_START_RE = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+(.+))?\s*$/i;

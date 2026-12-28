@@ -18,6 +18,11 @@ import {
 import { cn } from '@/lib/utils';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 import { FrontmatterCard } from './blocks/FrontmatterCard';
+import {
+  MarkdownPreviewContext,
+  useMarkdownPreviewContext,
+  type MarkdownPreviewContextValue,
+} from './blocks/markdownPreviewContext';
 import { MarkdownStreamingMotionContext } from './MarkdownBlockReveal';
 import { preprocessMarkdown } from './preprocessor';
 import { getMarkdownProfileConfig } from './profiles';
@@ -296,6 +301,60 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       ? 'sm'
       : 'md';
 
+  // 零环依赖注入受限 Markdown 围栏预览器（仅依赖静态上下文，绝不依赖 content/headings，确保流式块 memo 零击穿）
+  const parentPreview = useMarkdownPreviewContext();
+  const previewContextValue = React.useMemo<MarkdownPreviewContextValue>(() => {
+    const allowsPreviewByProfile =
+      profile.id === 'chat-prose' ||
+      profile.id === 'file-reader' ||
+      profile.id === 'chat-user' ||
+      profile.id === 'plugin-sdui';
+
+    if (inert || !allowsPreviewByProfile || parentPreview.depth >= parentPreview.maxDepth) {
+      return {
+        depth: parentPreview.depth,
+        maxDepth: parentPreview.maxDepth,
+        renderPreview: null,
+      };
+    }
+
+    const nextDepth = parentPreview.depth + 1;
+    const nextContext: MarkdownPreviewContextValue = {
+      depth: nextDepth,
+      maxDepth: parentPreview.maxDepth,
+      renderPreview: null,
+    };
+
+    const previewProfileId = profile.id === 'plugin-sdui' ? 'plugin-sdui' : 'chat-prose';
+    const previewBaseDir = profile.id === 'plugin-sdui' ? undefined : baseDir;
+    const previewWorkspaceRoot = profile.id === 'plugin-sdui' ? undefined : workspaceRoot;
+
+    return {
+      depth: parentPreview.depth,
+      maxDepth: parentPreview.maxDepth,
+      renderPreview: (snippet: string) => (
+        <MarkdownPreviewContext.Provider value={nextContext}>
+          <VerdorMarkdown
+            content={snippet}
+            profile={previewProfileId}
+            isStreaming={false}
+            baseDir={previewBaseDir}
+            workspaceRoot={previewWorkspaceRoot}
+            scaleOverride={effectiveScale}
+          />
+        </MarkdownPreviewContext.Provider>
+      ),
+    };
+  }, [
+    baseDir,
+    effectiveScale,
+    inert,
+    parentPreview.depth,
+    parentPreview.maxDepth,
+    profile.id,
+    workspaceRoot,
+  ]);
+
   // 空内容静默不占位
   if (!content.trim()) {
     return null;
@@ -329,33 +388,35 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       ) : null}
 
       <div ref={bodyRef} data-verdor-md-body="">
-        <MarkdownStreamingMotionContext.Provider value={effectiveStreaming}>
-          <StreamBlurRuntimeContext.Provider value={streamBlurRuntime}>
-            <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
-              <HeadingIdAllocatorContext.Provider value={headingAllocator}>
-                <Streamdown
-                  className="space-y-0"
-                  mode={effectiveStreaming ? 'streaming' : 'static'}
-                  parseIncompleteMarkdown={effectiveStreaming}
-                  isAnimating={effectiveStreaming}
-                  animated={false}
-                  controls={controls}
-                  plugins={plugins}
-                  translations={VERDOR_STREAMDOWN_TRANSLATIONS}
-                  icons={VERDOR_STREAMDOWN_ICONS}
-                  rehypePlugins={rehypePlugins}
-                  allowedTags={allowedTags}
-                  literalTagContent={literalTagContent}
-                  codeBlockRawLanguages={VERDOR_RAW_CODE_LANGUAGES}
-                  components={components}
-                  BlockComponent={VerdorDeferredBlock}
-                >
-                  {preprocessed.markdown}
-                </Streamdown>
-              </HeadingIdAllocatorContext.Provider>
-            </DeferCompletedBlocksContext.Provider>
-          </StreamBlurRuntimeContext.Provider>
-        </MarkdownStreamingMotionContext.Provider>
+        <MarkdownPreviewContext.Provider value={previewContextValue}>
+          <MarkdownStreamingMotionContext.Provider value={effectiveStreaming}>
+            <StreamBlurRuntimeContext.Provider value={streamBlurRuntime}>
+              <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
+                <HeadingIdAllocatorContext.Provider value={headingAllocator}>
+                  <Streamdown
+                    className="space-y-0"
+                    mode={effectiveStreaming ? 'streaming' : 'static'}
+                    parseIncompleteMarkdown={effectiveStreaming}
+                    isAnimating={effectiveStreaming}
+                    animated={false}
+                    controls={controls}
+                    plugins={plugins}
+                    translations={VERDOR_STREAMDOWN_TRANSLATIONS}
+                    icons={VERDOR_STREAMDOWN_ICONS}
+                    rehypePlugins={rehypePlugins}
+                    allowedTags={allowedTags}
+                    literalTagContent={literalTagContent}
+                    codeBlockRawLanguages={VERDOR_RAW_CODE_LANGUAGES}
+                    components={components}
+                    BlockComponent={VerdorDeferredBlock}
+                  >
+                    {preprocessed.markdown}
+                  </Streamdown>
+                </HeadingIdAllocatorContext.Provider>
+              </DeferCompletedBlocksContext.Provider>
+            </StreamBlurRuntimeContext.Provider>
+          </MarkdownStreamingMotionContext.Provider>
+        </MarkdownPreviewContext.Provider>
       </div>
     </div>
   );

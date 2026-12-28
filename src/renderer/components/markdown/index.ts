@@ -9,9 +9,9 @@
  * ## 核心能力分组
  *
  * - **主渲染组件与场景策略**：{@link VerdorMarkdown}、{@link MARKDOWN_PROFILES}、{@link getMarkdownProfileConfig}；
- * - **流式节奏与语义预处理**：{@link createStreamPacer}、{@link preprocessMarkdown}、{@link decodeFenceMetaPayload}；
+ * - **流式节奏、围栏容错与语义预处理**：{@link createStreamPacer}、{@link splitMarkdownByCodeFences}、{@link preprocessMarkdown}、{@link decodeFenceMetaPayload}；
  * - **独立富块渲染器**：{@link AdaptiveMarkdownTable}、{@link AlertBlock}、{@link DocumentTocPopover}、
- *   {@link FencedCodeRouter}、{@link FrontmatterCard}、{@link SafeMarkdownImage}。
+ *   {@link FencedCodeRouter}、{@link FencedMarkdownBlock}、{@link FrontmatterCard}、{@link SafeMarkdownImage}。
  *
  * @packageDocumentation
  */
@@ -49,6 +49,12 @@ export {
   type ExtractedFrontmatterDocument,
 } from './frontmatter';
 export {
+  isImplicitMetaFirstToken,
+  splitMarkdownByCodeFences,
+  type MarkdownTextChunk,
+  type SplitMarkdownCodeFencesOptions,
+} from './fenceRepair';
+export {
   VERDOR_FENCE_META_DELIMITER,
   decodeFenceMetaPayload,
   encodeFenceMetaPayload,
@@ -82,6 +88,16 @@ export {
 } from './blocks/AdaptiveMarkdownTable';
 export { AlertBlock, type AlertBlockProps } from './blocks/AlertBlock';
 export { DocumentTocPopover, type DocumentTocPopoverProps } from './blocks/DocumentTocPopover';
+export {
+  FencedMarkdownBlock,
+  type FencedMarkdownBlockProps,
+} from './blocks/FencedMarkdownBlock';
+export {
+  DEFAULT_MARKDOWN_PREVIEW_CONTEXT,
+  MarkdownPreviewContext,
+  useMarkdownPreviewContext,
+  type MarkdownPreviewContextValue,
+} from './blocks/markdownPreviewContext';
 export {
   FencedCodeRouter,
   isUnifiedDiffContent,

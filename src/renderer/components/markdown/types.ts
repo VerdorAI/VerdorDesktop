@@ -40,6 +40,8 @@ export interface MarkdownProfileConfig {
   readonly parseInlineRefs: boolean;
   /** 是否从 H1–H4 标题抽取文档目录大纲（TOC）与锚点。 */
   readonly extractToc: boolean;
+  /** 是否在预处理阶段启用嵌套代码围栏容错升格（对话三态与 `plugin-sdui` 开启，`file-reader`/`file-hover` 关闭）。 */
+  readonly repairNestedCodeFences: boolean;
   /** 围栏代码块渲染密度与能力等级。 */
   readonly codeBlockMode: 'full' | 'compact' | 'minimal';
   /** 是否将合法 `diff`/`patch` 围栏智能路由至 `<DiffViewer>`。 */

@@ -12,6 +12,8 @@ import { FileTypeColorIcon } from '@/components/icons/FileTypeColorIcons';
 import { cn } from '@/lib/utils';
 import { decodeFenceMetaPayload, VERDOR_FENCE_META_DELIMITER } from '../preprocessor';
 import type { CodeFenceMeta, MarkdownProfileConfig, MarkdownProfileId } from '../types';
+import { FencedMarkdownBlock } from './FencedMarkdownBlock';
+import { useMarkdownPreviewContext } from './markdownPreviewContext';
 
 // ==============================
 // 导出 Props 类型与元信息/差异解析辅助函数
@@ -36,6 +38,18 @@ export interface FencedCodeRouterProps {
 }
 
 const RAW_TEXT_LANGUAGES = new Set(['text', 'txt', 'ascii', 'plaintext', 'diagram']);
+const MARKDOWN_PREVIEW_LANGUAGES = new Set([
+  'markdown',
+  'md',
+  'mdx',
+  'mkd',
+  'mkdn',
+  'mdown',
+  'gfm',
+  'rmd',
+  'qmd',
+]);
+const MARKDOWN_TITLE_EXT_RE = /\.(?:md|mdx|markdown)$/i;
 const VERDOR_META_CLASS_PREFIX = 'verdor-meta-';
 const MAX_HIGHLIGHT_LINE_NUMBER = 1_000_000;
 const MAX_HIGHLIGHT_COUNT = 200;
@@ -481,11 +495,16 @@ export function FencedCodeRouter({
   onQuoteCodeLines,
 }: FencedCodeRouterProps) {
   const isFenceIncomplete = useIsCodeFenceIncomplete();
+  const previewCtx = useMarkdownPreviewContext();
   const { code, language, meta } = extractCodeFenceData(children);
   const isFileReader = profileId === 'file-reader';
   const isChatProse = profileId === 'chat-prose';
+  const hasRichMeta = Boolean(
+    meta.title || meta.startLine !== undefined || (meta.highlightLines && meta.highlightLines.length > 0),
+  );
+  const hasMarkdownFileTitle = Boolean(meta.title && MARKDOWN_TITLE_EXT_RE.test(meta.title.trim()));
 
-  if (language && RAW_TEXT_LANGUAGES.has(language)) {
+  if (language && RAW_TEXT_LANGUAGES.has(language) && !hasRichMeta) {
     return (
       <pre
         data-slot="markdown-raw-code-block"
@@ -520,6 +539,35 @@ export function FencedCodeRouter({
         language={language}
         title={meta.title}
         unboundedHeight={isFileReader}
+      />
+    );
+  }
+
+  const isMarkdownFence =
+    (language !== undefined && MARKDOWN_PREVIEW_LANGUAGES.has(language)) ||
+    ((language === undefined || RAW_TEXT_LANGUAGES.has(language)) && hasMarkdownFileTitle);
+
+  if (
+    isMarkdownFence &&
+    previewCtx.renderPreview !== null &&
+    previewCtx.depth < previewCtx.maxDepth
+  ) {
+    return (
+      <FencedMarkdownBlock
+        code={code}
+        language={language && !RAW_TEXT_LANGUAGES.has(language) ? language : 'markdown'}
+        filename={meta.title}
+        startLine={meta.startLine ?? 1}
+        highlightLines={meta.highlightLines}
+        isStreamingIncomplete={isFenceIncomplete}
+        compact={codeBlockMode !== 'full'}
+        scrollableMaxHeight={isChatProse ? 240 : undefined}
+        unboundedPreview={isFileReader}
+        scrollableLineThreshold={12}
+        collapseThreshold={isFileReader ? Number.POSITIVE_INFINITY : codeBlockMode === 'full' ? 80 : 32}
+        onQuoteLines={codeBlockMode === 'full' ? onQuoteCodeLines : undefined}
+        renderPreview={previewCtx.renderPreview}
+        className="my-3.5"
       />
     );
   }
