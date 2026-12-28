@@ -96,7 +96,6 @@ export function useResolvedWorkspaceLink({
   forceFolder = false,
 }: UseResolvedWorkspaceLinkOptions): ResolvedWorkspaceLinkResult {
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const directoryCache = useWorkspaceStore((s) => s.directoryCache);
   const supportsFsRpc = useWorkspaceStore((s) => s.supportsFsRpc);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const currentSession = useSessionStore((s) => s.view.session);
@@ -106,15 +105,16 @@ export function useResolvedWorkspaceLink({
   const rawTargetPath = getRawLocalTargetPath(route);
   const baseRoot = propWorkspaceRoot ?? storeWorkspaceRoot;
 
-  const computed = React.useMemo(() => {
+  // BUG 0198: 先在无 directoryCache 依赖下解析目标路径与 parentCacheKey，
+  // 再仅按单个父目录键精准订阅 directoryCache[parentCacheKey]，消除无关目录变动引发全历史链接重渲染。
+  const preResolved = React.useMemo(() => {
     if (!rawTargetPath) {
       return {
-        route,
-        workspaceRoot: baseRoot,
-        originWorkspaceRoot: baseRoot,
-        rawTargetPath: undefined as string | undefined,
-        isResolvedInWorkspace: false,
-        probeTarget: null as { workspaceRoot: string; parentDir: string } | null,
+        kind: 'passthrough' as const,
+        originRoot: baseRoot,
+        parentDir: '',
+        parentCacheKey: '',
+        resolution: null as WorkspacePathResolution | null,
       };
     }
 
@@ -130,6 +130,54 @@ export function useResolvedWorkspaceLink({
       registeredRepos: projectCtx.registeredRepos,
       allowRoot: true,
     });
+
+    if (resolution.kind !== 'resolved') {
+      return {
+        kind: 'unresolved' as const,
+        originRoot,
+        parentDir: '',
+        parentCacheKey: '',
+        resolution,
+      };
+    }
+
+    const parentDir = resolution.relativePath ? parentDirectory(resolution.relativePath) : '';
+    const parentCacheKey = workspaceCacheKey(resolution.workspaceRoot, parentDir);
+    return {
+      kind: 'resolved' as const,
+      originRoot,
+      parentDir,
+      parentCacheKey,
+      resolution,
+    };
+  }, [
+    activeMountIdBySession,
+    baseDir,
+    baseRoot,
+    currentSession,
+    projectsById,
+    propWorkspaceRoot,
+    rawTargetPath,
+    storeWorkspaceRoot,
+  ]);
+
+  const cachedEntries = useWorkspaceStore((s) =>
+    preResolved.parentCacheKey ? s.directoryCache[preResolved.parentCacheKey] : undefined,
+  );
+
+  const computed = React.useMemo(() => {
+    if (preResolved.kind === 'passthrough' || !rawTargetPath || !preResolved.resolution) {
+      return {
+        route,
+        workspaceRoot: baseRoot,
+        originWorkspaceRoot: baseRoot,
+        rawTargetPath: undefined as string | undefined,
+        isResolvedInWorkspace: false,
+        probeTarget: null as { workspaceRoot: string; parentDir: string } | null,
+      };
+    }
+
+    const { originRoot, resolution, parentDir } = preResolved;
 
     if (resolution.kind !== 'resolved') {
       if (resolution.externalPath && (route.kind === 'file' || route.kind === 'folder')) {
@@ -185,9 +233,6 @@ export function useResolvedWorkspaceLink({
       };
     }
 
-    const parentDir = resolution.relativePath ? parentDirectory(resolution.relativePath) : '';
-    const parentCacheKey = workspaceCacheKey(resolution.workspaceRoot, parentDir);
-    const cachedEntries = directoryCache[parentCacheKey];
     const matchedEntry = resolution.relativePath
       ? cachedEntries?.find((entry) => entry.path === resolution.relativePath)
       : undefined;
@@ -309,17 +354,12 @@ export function useResolvedWorkspaceLink({
         : null,
     };
   }, [
-    activeMountIdBySession,
-    baseDir,
     baseRoot,
-    currentSession,
-    directoryCache,
+    cachedEntries,
     forceFolder,
-    projectsById,
-    propWorkspaceRoot,
+    preResolved,
     rawTargetPath,
     route,
-    storeWorkspaceRoot,
   ]);
 
   const probeRoot = computed.probeTarget?.workspaceRoot ?? '';

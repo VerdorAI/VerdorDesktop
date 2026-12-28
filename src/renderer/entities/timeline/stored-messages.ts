@@ -10,6 +10,7 @@ import {
   mergeToolInvocationMeta,
   normalizeToolInvocationMeta,
   type StoredMessage__Output,
+  type ToolInvocationMeta__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
@@ -74,6 +75,27 @@ export function storedMessagesToTurns(
   const segmentAttributions = new Map<string, TurnSegmentAttribution>();
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
+  // BUG 0199: 预先索引同快照内可配对的 toolResult（含 toolMeta 与 isError），
+  // 使每条 toolUse + toolResult 仅执行一次 classifyActivityStep，并完整保留 design/0093 内置工具元数据。
+  const prematchedToolResults = new Map<
+    string,
+    { output: string; isError: boolean; toolMeta: ToolInvocationMeta__Output | null }
+  >();
+  for (const msg of messages) {
+    for (const block of msg.blocks ?? []) {
+      if (block?.block === 'toolResult' && block.toolResult?.toolCallId) {
+        const tcId = block.toolResult.toolCallId;
+        const prevPrematched = prematchedToolResults.get(tcId);
+        const resultMeta = normalizeToolInvocationMeta(block.toolResult.toolMeta) ?? null;
+        prematchedToolResults.set(tcId, {
+          output: block.toolResult.output,
+          isError: block.toolResult.isError,
+          toolMeta: mergeToolInvocationMeta(prevPrematched?.toolMeta, resultMeta) ?? null,
+        });
+      }
+    }
+  }
+  const consumedToolResultIds = new Set<string>();
   let repoContext = initialRepoContext;
 
   for (const msg of messages) {
@@ -145,12 +167,20 @@ export function storedMessagesToTurns(
         });
       } else if (block.block === 'toolUse' && block.toolUse) {
         const useMeta = normalizeToolInvocationMeta(block.toolUse.toolMeta) ?? null;
+        const matchedResult = prematchedToolResults.get(block.toolUse.toolCallId);
+        const mergedMeta = matchedResult
+          ? (mergeToolInvocationMeta(useMeta, matchedResult.toolMeta) ?? null)
+          : useMeta;
         const activity = classifyActivityStep(
           block.toolUse.toolName,
           block.toolUse.inputJson,
-          '',
+          matchedResult ? matchedResult.output : '',
           repoContext,
+          matchedResult?.isError ? { isError: true } : undefined,
         );
+        if (matchedResult) {
+          consumedToolResultIds.add(block.toolUse.toolCallId);
+        }
         const toolItem: ToolCallTimelineItem = {
           id: `tool-${block.toolUse.toolCallId}`,
           kind: 'tool_call',
@@ -158,14 +188,14 @@ export function storedMessagesToTurns(
           toolCallId: block.toolUse.toolCallId,
           toolName: block.toolUse.toolName,
           inputJson: block.toolUse.inputJson,
-          output: '',
-          isError: false,
-          status: 'running',
+          output: matchedResult ? matchedResult.output : '',
+          isError: matchedResult ? matchedResult.isError : false,
+          status: matchedResult ? 'completed' : 'running',
           timestampUnixMs: ts,
           activity,
           ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
           ...(activity.git ? { gitEvent: activity.git } : {}),
-          ...(useMeta ? { toolMeta: useMeta } : {}),
+          ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
         };
         if (activity.git?.kind === 'git_switch_repo') {
           repoContext = {
@@ -177,6 +207,9 @@ export function storedMessagesToTurns(
         toolIndex.set(block.toolUse.toolCallId, flatItems.length);
         flatItems.push(toolItem);
       } else if (block.block === 'toolResult' && block.toolResult) {
+        if (consumedToolResultIds.has(block.toolResult.toolCallId)) {
+          continue;
+        }
         const resultMeta = normalizeToolInvocationMeta(block.toolResult.toolMeta) ?? null;
         const existingIdx = toolIndex.get(block.toolResult.toolCallId);
         if (existingIdx !== undefined) {

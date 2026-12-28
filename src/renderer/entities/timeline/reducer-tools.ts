@@ -19,6 +19,7 @@ import {
 import { classifyActivityStep } from './classifier';
 import { safeParseJson } from './diff-parser';
 import {
+  appendBoundedToolOutput,
   deriveNextRepoContext,
   ensureActiveTurn,
   isAllowedApprovalDecision,
@@ -378,18 +379,30 @@ export function applyToolCallDelta(
   let updatedTool: ToolCallTimelineItem;
   if (existingIdx >= 0) {
     const cur = nextItems[existingIdx] as ToolCallTimelineItem;
-    const nextOutput = cur.output + ev.outputDelta;
-    const activity = classifyActivityStep(
-      cur.toolName,
-      cur.inputJson,
-      nextOutput,
-      prev.currentRepoContext,
-      {
-        previousFilePath: cur.activity.filePath,
-        ...(cur.linkedSubagentId ? { linkedSubagentId: cur.linkedSubagentId } : {}),
-        ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
-      },
-    );
+    const nextOutput = appendBoundedToolOutput(cur.output, ev.outputDelta);
+    // BUG 0198: 避免 toolCallDelta 对不断增长的 output 做 O(N²) 全量 classifyActivityStep 重算；
+    // 仅在尚未命中有效分类或小型 Git/编辑进度输出时增量重分类，完整最终分类由 toolCallCompleted 兜底。
+    const shouldReclassifyOnDelta =
+      nextOutput.length <= 16_384 &&
+      (cur.activity.verb === 'tool' ||
+        cur.activity.verb === 'edit' ||
+        cur.activity.verb === 'git_commit' ||
+        cur.activity.verb === 'git_push' ||
+        cur.activity.verb === 'git_switch_repo' ||
+        Boolean(cur.activity.git));
+    const activity = shouldReclassifyOnDelta
+      ? classifyActivityStep(
+          cur.toolName,
+          cur.inputJson,
+          nextOutput,
+          prev.currentRepoContext,
+          {
+            previousFilePath: cur.activity.filePath,
+            ...(cur.linkedSubagentId ? { linkedSubagentId: cur.linkedSubagentId } : {}),
+            ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
+          },
+        )
+      : cur.activity;
     updatedTool = {
       ...cur,
       output: nextOutput,
@@ -399,10 +412,11 @@ export function applyToolCallDelta(
     };
     nextItems[existingIdx] = updatedTool;
   } else {
+    const initialOutput = appendBoundedToolOutput('', ev.outputDelta);
     const activity = classifyActivityStep(
       ev.toolName,
       '',
-      ev.outputDelta,
+      initialOutput,
       prev.currentRepoContext,
     );
     updatedTool = {
@@ -412,7 +426,7 @@ export function applyToolCallDelta(
       toolCallId: ev.toolCallId,
       toolName: ev.toolName,
       inputJson: '',
-      output: ev.outputDelta,
+      output: initialOutput,
       isError: ev.isStderr,
       status: 'running',
       timestampUnixMs: ts,

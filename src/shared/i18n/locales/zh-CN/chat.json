@@ -37,7 +37,8 @@
     "checkpoint": "检查点",
     "checkpointTooltip": "在右侧预览本轮检查点与文件变更",
     "checkpointUnavailable": "当前对话暂无文件检查点",
-    "slashFailed": "执行失败"
+    "slashFailed": "执行失败",
+    "toolOutputTruncated": "…（输出较长，已截断中间片段以控制内存占用）…"
   },
   "activity": {
     "verbs": {

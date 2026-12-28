@@ -515,20 +515,23 @@ export function FlowTimelineViewport<T>({
     };
   }, [corridorWidthAnim, isVirtualized, scheduleMeasure]);
 
-  // 同步观测当前已挂载的可见块并完成待定键盘聚焦
+  // 同步观测当前已挂载的可见块并完成待定键盘聚焦（BUG 0198: 补齐精确依赖，仅在观测集变化或存在锚点校准锁时按需测量）
   React.useLayoutEffect(() => {
     const hostEl = listHostRef.current;
     if (!hostEl || !isVirtualized) return;
 
     const currentEls = new Set(readBlockElements(hostEl));
+    let observedChanged = false;
     for (const prevEl of observedSetRef.current) {
       if (!currentEls.has(prevEl)) {
         observerRef.current?.unobserve(prevEl);
+        observedChanged = true;
       }
     }
     for (const el of currentEls) {
       if (!observedSetRef.current.has(el)) {
         observerRef.current?.observe(el);
+        observedChanged = true;
       }
       const pending = pendingFocusRef.current;
       if (pending && el.dataset.flowBlockKey === pending.key) {
@@ -541,11 +544,22 @@ export function FlowTimelineViewport<T>({
       }
     }
     observedSetRef.current = currentEls;
-    if (pendingAnchorLockRef.current) {
+    const hasAnchorLock = Boolean(pendingAnchorLockRef.current);
+    if (hasAnchorLock) {
       alignMountedAnchorIfLocked();
     }
-    scheduleMeasure();
-  });
+    if (observedChanged || hasAnchorLock) {
+      scheduleMeasure();
+    }
+  }, [
+    alignMountedAnchorIfLocked,
+    focusedKey,
+    isVirtualized,
+    keys,
+    range.end,
+    range.start,
+    scheduleMeasure,
+  ]);
 
   // 锁定态下记录当前 scrollTop 并保持 overflow-y-auto 实体 6px 滚动条槽位不销毁
   // （规避 macOS 默认悬浮滚动条下切 overflow-y-hidden 导致 6px 宽跳变与虚拟列表缓存误清空），

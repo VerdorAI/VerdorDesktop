@@ -9,6 +9,7 @@
 
 import {
   isOptimisticTurnId,
+  tChat,
   type ContextWindowSummary,
   type RepoContext,
   type SessionUsageSummary,
@@ -97,6 +98,33 @@ export function flattenTurns(
 // ==============================
 // 内部回合管理与上下文派生辅助（@internal）
 // ==============================
+
+/** 流式工具输出单条上限（512 KB 字符数，BUG 0200）。 */
+export const MAX_STREAMING_TOOL_OUTPUT_CHARS = 512 * 1024;
+/** 流式工具输出头尾保留策略中的头部字符配额（128 KB）。 */
+export const STREAMING_TOOL_OUTPUT_HEAD_CHARS = 128 * 1024;
+/** 流式工具输出头尾保留策略中的尾部字符配额（384 KB）。 */
+export const STREAMING_TOOL_OUTPUT_TAIL_CHARS = 384 * 1024;
+
+/**
+ * 向流式工具输出追加增量片段并按 512 KB 上限执行头尾截断（`BUG 0200`），
+ * 防止主工具流或子代理工具流持续输出导致 V8 堆内存无限膨胀。
+ *
+ * @internal
+ * @param current - 当前已累积的输出文本
+ * @param delta - 本帧增量输出文本
+ * @returns 追加并按上限约束后的输出文本
+ */
+export function appendBoundedToolOutput(current: string, delta: string): string {
+  const combined = current + delta;
+  if (combined.length <= MAX_STREAMING_TOOL_OUTPUT_CHARS) {
+    return combined;
+  }
+  const head = combined.slice(0, STREAMING_TOOL_OUTPUT_HEAD_CHARS);
+  const tail = combined.slice(-STREAMING_TOOL_OUTPUT_TAIL_CHARS);
+  const notice = tChat('timeline.toolOutputTruncated');
+  return `${head}\n${notice}\n${tail}`;
+}
 
 /**
  * 将 Proto 协议的回合状态字符串映射为渲染层 {@link TimelineTurnStatus}。

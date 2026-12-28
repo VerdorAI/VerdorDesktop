@@ -201,14 +201,20 @@ describe('spec/0020 流式连续高斯模糊文本与结构化富块快速入场
     expect(spans2[3].properties.style['--sd-duration']).toBe('240ms');
     expect(Number.parseInt(spans2[3].properties.style['--sd-delay'], 10)).toBeGreaterThan(0);
 
-    // 帧 3（t=1500ms，前 3 字早已完成 240ms + delay + 60ms 窗口）：前 3 字安全落定为 0ms 防重播
+    // 帧 3（t=1500ms，前 4 字早已完成 240ms + delay + 60ms 窗口）：
+    // 已落定前缀合并为单一纯文本节点（零 data-sd-animate span、防重播且避免 DOM 爆炸，BUG 0198），新字仍走 240ms blurIn
     fakeNow = 1500;
     const tree3 = makeParagraph('幽篁流式输出');
     plugin(tree3);
-    const spans3 = tree3.children[0].children as unknown as SpanNode[];
-    expect(spans3[0].properties.style['--sd-duration']).toBe('0ms');
-    expect(spans3[4].properties.style['--sd-duration']).toBe('240ms');
-    expect(spans3[5].properties.style['--sd-duration']).toBe('240ms');
+    const nodes3 = tree3.children[0].children as unknown as Array<{
+      type?: string;
+      value?: string;
+      properties?: { style?: Record<string, string> };
+    }>;
+    expect(nodes3).toHaveLength(3);
+    expect(nodes3[0]).toEqual({ type: 'text', value: '幽篁流式' });
+    expect(nodes3[1].properties?.style?.['--sd-duration']).toBe('240ms');
+    expect(nodes3[2].properties?.style?.['--sd-duration']).toBe('240ms');
   });
 
   it('流式渲染产出逐字 sd-blurIn 波纹，同时表格/代码块/提示块走独立快速自下而上入场且静态消息零包裹', () => {

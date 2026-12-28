@@ -17,7 +17,7 @@ import {
   type ToolInvocationMeta__Output,
 } from '@shared/types/index';
 import { classifyActivityStep, isAsyncSubagentSpawnTool } from './classifier';
-import { parseTimestamp } from './reducer-helpers';
+import { appendBoundedToolOutput, parseTimestamp } from './reducer-helpers';
 import { selectAuthoritativeSubagentModel } from './subagentModel';
 import {
   tChat,
@@ -824,21 +824,33 @@ export function applySubagentToolCall(
       phase === 'completed'
         ? payload.output || existingTool?.output || ''
         : phase === 'delta'
-          ? (existingTool?.output || '') + (payload.outputDelta || '')
+          ? appendBoundedToolOutput(existingTool?.output || '', payload.outputDelta || '')
           : existingTool?.output || '';
     const linkedSubagentId = payload.linkedSubagentId || existingTool?.linkedSubagentId || '';
     const parentToolCallId = payload.parentToolCallId || existingTool?.parentToolCallId || '';
     const recognitionTier = payload.recognitionTier || existingTool?.recognitionTier || '';
 
-    const activity = classifyActivityStep(
-      effectiveToolName,
-      effectiveInput,
-      effectiveFullOutput,
-      prev.currentRepoContext,
-      // 子代理内部工具自身可能携带 recognitionTier="acp_native"（标识归属通道而非再次委派），
-      // 仅当存在 linkedSubagentId（嵌套子子代理）时才按链接子代理强制归类。
-      { linkedSubagentId, previousFilePath: existingTool?.activity.filePath },
-    );
+    const shouldReclassifySubagentDelta =
+      phase !== 'delta' ||
+      !existingTool ||
+      (effectiveFullOutput.length <= 16_384 &&
+        (existingTool.activity.verb === 'tool' ||
+          existingTool.activity.verb === 'edit' ||
+          existingTool.activity.verb === 'git_commit' ||
+          existingTool.activity.verb === 'git_push' ||
+          existingTool.activity.verb === 'git_switch_repo' ||
+          Boolean(existingTool.activity.git)));
+    const activity = shouldReclassifySubagentDelta
+      ? classifyActivityStep(
+          effectiveToolName,
+          effectiveInput,
+          effectiveFullOutput,
+          prev.currentRepoContext,
+          // 子代理内部工具自身可能携带 recognitionTier="acp_native"（标识归属通道而非再次委派），
+          // 仅当存在 linkedSubagentId（嵌套子子代理）时才按链接子代理强制归类。
+          { linkedSubagentId, previousFilePath: existingTool?.activity.filePath },
+        )
+      : existingTool.activity;
     const isRunning =
       phase === 'completed' ? false : (existingTool?.status ?? existing?.status ?? 'running') === 'running';
     const verbText = isRunning ? activity.verbLabel.active : activity.verbLabel.done;

@@ -480,11 +480,21 @@ function applyBlurTokens(
       }
 
       const tokens = splitStreamTokens(raw);
+      // BUG 0198: 已落定词元（durationMs === 0）合并为单一纯文本节点，避免长段中文在流式期间
+      // 残留数千个 `<span data-sd-animate="true" style="--sd-duration: 0ms">` DOM 节点。
+      let settledTextBuffer = '';
+      const flushSettledText = () => {
+        if (settledTextBuffer !== '') {
+          nextChildren.push({ type: 'text', value: settledTextBuffer });
+          settledTextBuffer = '';
+        }
+      };
+
       for (const token of tokens) {
         const tokenStart = state.charOffset;
         state.charOffset += token.length;
         if (ONLY_WHITESPACE_RE.test(token)) {
-          nextChildren.push({ type: 'text', value: token });
+          settledTextBuffer += token;
           continue;
         }
 
@@ -493,6 +503,12 @@ function applyBlurTokens(
           firstTiming = timing;
         }
 
+        if (timing.durationMs <= 0) {
+          settledTextBuffer += token;
+          continue;
+        }
+
+        flushSettledText();
         nextChildren.push({
           type: 'element',
           tagName: 'span',
@@ -504,6 +520,7 @@ function applyBlurTokens(
         });
         mutated = true;
       }
+      flushSettledText();
       continue;
     }
 

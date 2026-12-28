@@ -390,9 +390,15 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [activeSessionId, effectiveCaps?.supportsCheckpointUndo, hasActiveTurn, pendingApprovals.length]);
 
   // 空闲态下按需同步会话检查点摘要，驱动三模态回退菜单的文件计数与外部手改提示（零外部进程唤醒）。
+  // BUG 0199: 在挂载门禁与快照加载落稳后再延迟 180ms 发起，避免快速连续切会话时对中间跳过会话齐射重型 git diff。
   React.useEffect(() => {
     if (!timelineMountReady) return;
-    if (!activeSessionId || hasActiveTurn || (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)) {
+    if (
+      !activeSessionId ||
+      loadingSnapshot ||
+      hasActiveTurn ||
+      (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)
+    ) {
       if (!activeSessionId) {
         setCheckpointByTurnId(new Map());
         setExternalDriftFiles([]);
@@ -404,24 +410,28 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     if (typeof client.listTurnCheckpoints !== 'function') {
       return;
     }
-    void client
-      .listTurnCheckpoints({ sessionId: activeSessionId, includeFileList: false })
-      .then((resp) => {
-        if (cancelled || activeSessionIdRef.current !== activeSessionId) return;
-        const nextMap = new Map<string, TurnCheckpointSummary__Output>();
-        for (const item of resp.checkpoints ?? []) {
-          if (item.turnId) {
-            nextMap.set(item.turnId, item);
+    const timer = setTimeout(() => {
+      if (cancelled || activeSessionIdRef.current !== activeSessionId) return;
+      void client
+        .listTurnCheckpoints({ sessionId: activeSessionId, includeFileList: false })
+        .then((resp) => {
+          if (cancelled || activeSessionIdRef.current !== activeSessionId) return;
+          const nextMap = new Map<string, TurnCheckpointSummary__Output>();
+          for (const item of resp.checkpoints ?? []) {
+            if (item.turnId) {
+              nextMap.set(item.turnId, item);
+            }
           }
-        }
-        setCheckpointByTurnId(nextMap);
-        setExternalDriftFiles(resp.hasExternalUncommittedDrift ? resp.externalDriftFiles ?? [] : []);
-      })
-      .catch(() => {
-        // 静默降级：即使旧版节点未实现检查点列表查询，亦不阻塞基础对话回退操作。
-      });
+          setCheckpointByTurnId(nextMap);
+          setExternalDriftFiles(resp.hasExternalUncommittedDrift ? resp.externalDriftFiles ?? [] : []);
+        })
+        .catch(() => {
+          // 静默降级：即使旧版节点未实现检查点列表查询，亦不阻塞基础对话回退操作。
+        });
+    }, 180);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
     activeSessionId,
@@ -430,6 +440,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     effectiveCaps?.supportsCheckpointUndo,
     effectiveCaps?.supportsConversationRollback,
     hasActiveTurn,
+    loadingSnapshot,
     timelineMountReady,
   ]);
 

@@ -37,7 +37,8 @@
     "checkpoint": "Checkpoints",
     "checkpointTooltip": "Preview checkpoints and file changes for this turn",
     "checkpointUnavailable": "No file checkpoints available for this conversation",
-    "slashFailed": "Failed"
+    "slashFailed": "Failed",
+    "toolOutputTruncated": "… (Output truncated in the middle to limit memory usage) …"
   },
   "activity": {
     "verbs": {
