@@ -216,6 +216,26 @@ html[data-theme="dark"] .label-plugin-indigo {
   line-height: 1;
 }
 
+.composer-chip-leading[data-leading-icon-tone="success"] {
+  color: var(--verdor-done);
+}
+
+.composer-chip-leading[data-leading-icon-tone="danger"] {
+  color: var(--destructive);
+}
+
+.composer-chip-leading[data-leading-icon-tone="purple"] {
+  color: var(--label-plugin-indigo, var(--verdor-plum));
+}
+
+.composer-chip-leading[data-leading-icon-tone="amber"] {
+  color: var(--verdor-amber);
+}
+
+.composer-chip-leading[data-leading-icon-tone="muted"] {
+  color: var(--muted-foreground);
+}
+
 .composer-chip-leading svg {
   display: block;
 }
@@ -249,6 +269,25 @@ html[data-theme="dark"] .label-plugin-indigo {
 .dark .composer-chip-line-range,
 html[data-theme="dark"] .composer-chip-line-range {
   color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
+}
+
+/* 输入舱行内芯片插件引用尾号（#251 / @8a96102）：等宽灰化，与 InlineLabel 对齐 */
+.composer-chip-ref-suffix {
+  display: inline-flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  margin-left: 0.32em;
+  color: color-mix(in srgb, var(--muted-foreground) 86%, transparent);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.92em;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.dark .composer-chip-ref-suffix,
+html[data-theme="dark"] .composer-chip-ref-suffix {
+  color: color-mix(in srgb, var(--muted-foreground) 92%, transparent);
 }
 
 /* 对话态底部底座带中复用 SessionSkillsPopover 时令其弹层向上展开防止底边裁切 */

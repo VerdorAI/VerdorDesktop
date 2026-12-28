@@ -408,7 +408,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         leadingIcon: 'pr',
         badgeText: 'Open',
       });
-      expect(pluginPres.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'default' });
+      expect(pluginPres.leadingIcon).toBe('git-pull-request');
+      expect(pluginPres.leadingIconTone).toBe('success');
+      expect(pluginPres.trailing).toBeNull();
 
       const fileChip = createInlineChipElement(
         doc as unknown as Document,
@@ -424,14 +426,16 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(fileChip.textContent).not.toContain('×');
       expect(descendants.some((el) => Boolean(el.dataset.chipTrailing))).toBe(false);
 
-      // 插件芯片应保留尾标且同样无删除按钮
+      // 插件芯片以前置彩色状态图标表达状态，严禁尾部嵌套文字 Badge 或删除按钮
       const pluginChip = createInlineChipElement(
         doc as unknown as Document,
         pluginPres,
       ) as unknown as FakeElement;
       const pluginDesc = walkFakeElements(pluginChip);
       expect(pluginDesc.some((el) => el.tagName === 'BUTTON')).toBe(false);
-      expect(pluginDesc.some((el) => el.dataset.chipTrailing === 'badge')).toBe(true);
+      expect(pluginDesc.some((el) => el.dataset.chipTrailing === 'badge')).toBe(false);
+      expect(pluginDesc.some((el) => el.dataset.leadingIconTone === 'success')).toBe(true);
+      expect(pluginChip.textContent).not.toContain('Open');
 
       // 带代码行范围的文件芯片在仅显示文件名时补充渲染行号范围微标，且仍无尾标与删除按钮
       const rangeFilePres = resolveInlineChipPresentation(

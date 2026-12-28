@@ -4,7 +4,11 @@
  * @packageDocumentation
  */
 
-import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import type {
+  InlineLabelIconTone,
+  InlineLabelPresentation,
+  InlineLabelTone,
+} from '@shared/types/index';
 
 // ==============================
 // 导出拖拽载荷、源快照与投放区契约
@@ -44,6 +48,7 @@ export interface DraggableLabelChipPayload {
   readonly pluginMeta?: {
     readonly tone?: InlineLabelTone;
     readonly leadingIcon?: string;
+    readonly leadingIconTone?: InlineLabelIconTone;
     readonly badgeText?: string;
   };
   /** 可选：插件结构化实体标识（供拖入实况看板「状态」分组完成会话级人工登记置顶，`design/0078`）。 */

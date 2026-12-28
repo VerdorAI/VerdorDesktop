@@ -88,6 +88,8 @@ export {
   deriveAuthorInitials,
   getLinkCardToneStyle,
   parseCustomCanvasSduiDocument,
+  type LinkCardCandidateOption,
+  type LinkCardCandidateSwitcher,
   type LinkCardToneTokens,
   type UniversalLinkCardProps,
 } from './UniversalLinkCard';
@@ -152,6 +154,8 @@ export {
 export {
   createInlineLabelPresentation,
   enforceInlineLabelTrailingPolicy,
+  resolvePluginLeadingIconState,
+  type PluginLeadingIconState,
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,
   isBareUrlLabelText,

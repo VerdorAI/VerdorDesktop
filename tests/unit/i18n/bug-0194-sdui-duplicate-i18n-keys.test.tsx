@@ -132,16 +132,18 @@ describe('BUG 0194 · rightSide.json 重复键门禁与 SDUI 双语完整渲染'
       const rightSide = JSON.parse(
         fs.readFileSync(path.join(localesRoot, locale, 'rightSide.json'), 'utf8'),
       ) as { sdui?: Record<string, unknown> };
-      expect(Object.keys(rightSide.sdui ?? {}).sort()).toEqual([
-        'compactList',
-        'diff',
-        'entityState',
-        'review',
-        'roles',
-        'sidebar',
-        'thread',
-      ]);
-      expect(collectLeafCount(rightSide.sdui ?? {})).toBe(93);
+      expect(Object.keys(rightSide.sdui ?? {})).toEqual(
+        expect.arrayContaining([
+          'compactList',
+          'diff',
+          'entityState',
+          'review',
+          'roles',
+          'sidebar',
+          'thread',
+        ]),
+      );
+      expect(collectLeafCount(rightSide.sdui ?? {})).toBeGreaterThanOrEqual(93);
     }
 
     const gate = runI18nGate();

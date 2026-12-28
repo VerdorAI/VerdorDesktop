@@ -196,6 +196,31 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   opacity: 0.92;
 }
 
+/* 前导图标语义状态色（以图标形状 + 语义色直呈实体状态，禁止胶囊内嵌套文字 Badge） */
+.verdor-inline-label__leading[data-leading-icon-tone] {
+  opacity: 1;
+}
+
+.verdor-inline-label__leading[data-leading-icon-tone="success"] {
+  color: var(--verdor-done);
+}
+
+.verdor-inline-label__leading[data-leading-icon-tone="danger"] {
+  color: var(--destructive);
+}
+
+.verdor-inline-label__leading[data-leading-icon-tone="purple"] {
+  color: var(--label-plugin-indigo, var(--verdor-plum));
+}
+
+.verdor-inline-label__leading[data-leading-icon-tone="amber"] {
+  color: var(--verdor-amber);
+}
+
+.verdor-inline-label__leading[data-leading-icon-tone="muted"] {
+  color: var(--muted-foreground);
+}
+
 .verdor-inline-label__leading svg {
   display: block;
 }
@@ -235,6 +260,25 @@ html[data-theme="dark"] .verdor-inline-label__line-range {
   color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
 }
 
+/* 插件实体尾号（如 #251 / @8a96102）：等宽灰化分层次，零内嵌边框/底色套娃 */
+.verdor-inline-label__ref-suffix {
+  display: inline-flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  margin-left: 0.32em;
+  color: color-mix(in srgb, var(--muted-foreground) 84%, transparent);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.94em;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.dark .verdor-inline-label__ref-suffix,
+html[data-theme="dark"] .verdor-inline-label__ref-suffix {
+  color: color-mix(in srgb, var(--muted-foreground) 90%, transparent);
+}
+
 .verdor-inline-label__trailing {
   display: inline-flex;
   align-items: center;
@@ -242,20 +286,4 @@ html[data-theme="dark"] .verdor-inline-label__line-range {
   line-height: 1;
   flex-shrink: 0;
   opacity: 0.8;
-}
-
-.verdor-inline-label__trailing[data-trailing-kind="badge"] {
-  opacity: 1;
-}
-
-.verdor-inline-label__badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background-color: color-mix(in srgb, currentColor 11%, transparent);
-  padding: 0 5px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.35;
 }

@@ -1295,6 +1295,14 @@
       "emptyFiltered": "No matching items",
       "loadFailed": "Failed to load list. Click refresh at the top right to try again.",
       "viewTechDetail": "View technical details"
+    },
+    "linkCard": {
+      "openPluginLabel": "View details",
+      "openPluginTitle": "Open in right side panel",
+      "openRightSideLabel": "Open in panel",
+      "openRightSideTitle": "Open in side browser",
+      "candidateSwitchAria": "Switch matched repository item",
+      "candidateCountHint": "{{count}} matches"
     }
   }
 }

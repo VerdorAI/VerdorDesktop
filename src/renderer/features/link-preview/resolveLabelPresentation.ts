@@ -1,11 +1,14 @@
 import {
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,
+  type InlineLabelIconTone,
   type InlineLabelKind,
   type InlineLabelPresentation,
   type InlineLabelTone,
   type InlineLabelTrailing,
+  type LinkCardBadgeData,
   type LinkCardData,
+  type LinkCardToneKind,
 } from '@shared/types/index';
 import { isLocalImageFilePath } from './ImageHoverCard';
 import type { ClassifiedLinkTarget, FileLinkTarget } from './linkRouter';
@@ -45,15 +48,16 @@ const LOCAL_WORKSPACE_LABEL_KINDS: ReadonlySet<InlineLabelKind> = new Set([
 ]);
 
 /**
- * `[Renderer]` 强制执行 `design/0015 §3` 尾标语义克制硬规则。
+ * `[Renderer]` 强制执行 `design/0015 §3` 尾标语义克制与「禁止 Label 嵌套 Label」硬规则。
  *
  * @remarks
- * 本地 `file` / `diff` / `image` Label **严禁显示尾部外跳箭头或任何尾部徽标**，
- * 无论插件覆写与否均强制收敛为 `null`；仅外部链接、跨会话或插件特殊目标允许保留尾标。
+ * - 本地 `file` / `folder` / `diff` / `image` Label **严禁显示尾部外跳箭头或任何尾部内容**；
+ * - 所有类型的 `InlineLabel` **严禁渲染尾部嵌套状态 Badge**（防御旧数据或运行期动态注入 `{ kind: 'badge' }`），
+ *   实体状态统一通过前导图标类型与 {@link InlineLabelIconTone} 直接表达。
  *
  * @param kind - 行内标签语义类别
  * @param trailing - 期望的尾部呈现配置
- * @returns 经策略收敛后的尾部配置（本地资源恒为 `null`）
+ * @returns 经策略收敛后的尾部配置（仅允许轻量图标或 `null`）
  */
 export function enforceInlineLabelTrailingPolicy(
   kind: InlineLabelKind,
@@ -62,7 +66,158 @@ export function enforceInlineLabelTrailingPolicy(
   if (LOCAL_WORKSPACE_LABEL_KINDS.has(kind)) {
     return null;
   }
-  return trailing ?? null;
+  if (!trailing || (trailing as { readonly kind?: string }).kind !== 'icon') {
+    return null;
+  }
+  return trailing;
+}
+
+/**
+ * 插件实体前导图标类型与状态语义色派生结果。
+ */
+export interface PluginLeadingIconState {
+  /** 最终渲染的前导图标名称（如 `git-pull-request` / `git-merge` / `git-pull-request-closed` / `git-pull-request-draft`）。 */
+  readonly leadingIcon: string;
+  /** 可选语义状态色调（未确认或中性实体返回 `undefined`，继承胶囊文字色）。 */
+  readonly leadingIconTone?: InlineLabelIconTone;
+}
+
+function normalizeLeadingIconKey(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[_\s]+/g, '-');
+}
+
+function mapCardToneToIconTone(tone: LinkCardToneKind | undefined): InlineLabelIconTone | undefined {
+  switch (tone) {
+    case 'primary':
+      return 'success';
+    case 'destructive':
+      return 'danger';
+    case 'amber':
+      return 'amber';
+    case 'muted':
+      return 'muted';
+    case 'default':
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * `[Renderer]` 从插件链接卡片首条状态徽章或规则默认图标，推导行内 Label 的前导状态图标与语义色。
+ *
+ * @remarks
+ * 保持 100% 通用语义解析（零业务插件 ID 硬编码），完整覆盖：
+ * - PR 实体：Open（绿 `git-pull-request`）、Merged（紫 `git-merge`）、Closed（红 `git-pull-request-closed`）、Draft（灰 `git-pull-request-draft`）；
+ * - Issue 实体：Open（绿 `circle-dot`）、Completed（紫 `circle-check`）、Not Planned（灰 `circle-slash`）；
+ * - Commit 与离线未知占位：保持中性不误报绿/红；
+ * - 同时向后兼容旧版仅下发泛化 `git-pull-request` / `circle-dot` 图标但携带状态文本的守护进程。
+ */
+export function resolvePluginLeadingIconState(params: {
+  readonly badge?: Pick<LinkCardBadgeData, 'text' | 'tone' | 'icon'> | null;
+  readonly fallbackIcon?: string;
+}): PluginLeadingIconState {
+  const { badge, fallbackIcon } = params;
+  const rawIcon = (badge?.icon?.trim() || fallbackIcon?.trim() || 'puzzle').trim();
+  const iconNorm = normalizeLeadingIconKey(rawIcon);
+  const textNorm = (badge?.text ?? '').trim().toLowerCase();
+  const isGenericPlaceholder = textNorm === 'pr' || textNorm === 'issue' || textNorm === 'commit';
+
+  const isPrFamily =
+    iconNorm === 'pr' ||
+    iconNorm === 'git-pull-request' ||
+    iconNorm === 'git-pull-request-closed' ||
+    iconNorm === 'git-pull-request-draft' ||
+    iconNorm === 'git-merge' ||
+    iconNorm === 'pr-open' ||
+    iconNorm === 'pr-merged' ||
+    iconNorm === 'pr-closed' ||
+    iconNorm === 'pr-draft';
+
+  if (isPrFamily) {
+    if (
+      iconNorm === 'git-merge' ||
+      iconNorm === 'pr-merged' ||
+      textNorm === 'merged' ||
+      textNorm === '已合并'
+    ) {
+      return { leadingIcon: 'git-merge', leadingIconTone: 'purple' };
+    }
+    if (
+      iconNorm === 'git-pull-request-closed' ||
+      iconNorm === 'pr-closed' ||
+      badge?.tone === 'destructive' ||
+      textNorm === 'closed' ||
+      textNorm === '已关闭'
+    ) {
+      return { leadingIcon: 'git-pull-request-closed', leadingIconTone: 'danger' };
+    }
+    if (
+      iconNorm === 'git-pull-request-draft' ||
+      iconNorm === 'pr-draft' ||
+      textNorm === 'draft' ||
+      textNorm === '草稿'
+    ) {
+      return { leadingIcon: 'git-pull-request-draft', leadingIconTone: 'muted' };
+    }
+    if (
+      iconNorm === 'pr-open' ||
+      (!isGenericPlaceholder &&
+        (badge?.tone === 'primary' || textNorm === 'open' || textNorm === '开放中'))
+    ) {
+      return { leadingIcon: 'git-pull-request', leadingIconTone: 'success' };
+    }
+    return { leadingIcon: 'git-pull-request' };
+  }
+
+  const isIssueFamily =
+    iconNorm === 'issue' ||
+    iconNorm === 'circle-dot' ||
+    iconNorm === 'circle-check' ||
+    iconNorm === 'check-circle-2' ||
+    iconNorm === 'circle-slash' ||
+    iconNorm === 'issue-open' ||
+    iconNorm === 'issue-closed' ||
+    iconNorm === 'issue-not-planned';
+
+  if (isIssueFamily) {
+    if (iconNorm === 'circle-slash' || iconNorm === 'issue-not-planned') {
+      return { leadingIcon: 'circle-slash', leadingIconTone: 'muted' };
+    }
+    if (
+      iconNorm === 'circle-check' ||
+      iconNorm === 'check-circle-2' ||
+      iconNorm === 'issue-closed' ||
+      textNorm === 'closed' ||
+      textNorm === '已关闭' ||
+      textNorm === 'completed' ||
+      textNorm === '已完成'
+    ) {
+      return { leadingIcon: 'circle-check', leadingIconTone: 'purple' };
+    }
+    if (
+      iconNorm === 'issue-open' ||
+      (!isGenericPlaceholder &&
+        (badge?.tone === 'primary' || textNorm === 'open' || textNorm === '开放中'))
+    ) {
+      return { leadingIcon: 'circle-dot', leadingIconTone: 'success' };
+    }
+    return { leadingIcon: 'circle-dot' };
+  }
+
+  if (iconNorm === 'commit' || iconNorm === 'git-commit' || iconNorm === 'git-commit-horizontal') {
+    return { leadingIcon: 'git-commit-horizontal' };
+  }
+
+  const mappedTone = !isGenericPlaceholder ? mapCardToneToIconTone(badge?.tone) : undefined;
+  return {
+    leadingIcon: rawIcon,
+    ...(mappedTone ? { leadingIconTone: mappedTone } : {}),
+  };
 }
 
 /**
@@ -338,11 +493,14 @@ export function resolveLabelPresentation(
               route.plugin.openViewIdTemplate?.trim() ||
               route.plugin.openSheet,
           ));
-      const trailing: InlineLabelTrailing = firstBadge
-        ? { kind: 'badge', text: firstBadge.text, tone: firstBadge.tone }
-        : directOpenCapable
-          ? null
-          : { kind: 'icon', icon: 'arrow-up-right' };
+      // 禁止 Label 嵌套 Label：状态改由前导图标类型 + 语义色表达，尾部不再套状态徽标胶囊
+      const trailing: InlineLabelTrailing = directOpenCapable
+        ? null
+        : { kind: 'icon', icon: 'arrow-up-right' };
+      const leadingState = resolvePluginLeadingIconState({
+        badge: firstBadge,
+        fallbackIcon: route.plugin.icon || 'puzzle',
+      });
       const hasExplicitAlias =
         Boolean(explicitMarkdownName) && !isBareUrlLabelText(explicitMarkdownName, route.href);
       const displayName = hasExplicitAlias
@@ -354,7 +512,8 @@ export function resolveLabelPresentation(
 
       base = {
         kind: 'plugin',
-        leadingIcon: route.plugin.icon || 'puzzle',
+        leadingIcon: leadingState.leadingIcon,
+        ...(leadingState.leadingIconTone ? { leadingIconTone: leadingState.leadingIconTone } : {}),
         displayName,
         trailing,
         tone: 'plugin',
@@ -390,6 +549,10 @@ export function resolveLabelPresentation(
   const finalKind = pluginOverride.kind ?? base.kind;
   const finalTone = pluginOverride.tone ?? (pluginOverride.kind ? defaultToneForKind(finalKind) : base.tone);
   const finalLeading = pluginOverride.leadingIcon?.trim() || base.leadingIcon;
+  const finalLeadingIconTone =
+    pluginOverride.leadingIconTone !== undefined
+      ? pluginOverride.leadingIconTone
+      : base.leadingIconTone;
   const effectiveAlias =
     route.kind === 'plugin' && isBareUrlLabelText(explicitMarkdownName, route.href)
       ? ''
@@ -410,6 +573,7 @@ export function resolveLabelPresentation(
   return {
     kind: finalKind,
     leadingIcon: finalLeading,
+    ...(finalLeadingIconTone ? { leadingIconTone: finalLeadingIconTone } : {}),
     displayName: finalDisplayName,
     ...(finalLineRange ? { lineRange: finalLineRange } : {}),
     trailing: enforceInlineLabelTrailingPolicy(finalKind, candidateTrailing),
@@ -422,7 +586,7 @@ export function resolveLabelPresentation(
  * 为输入舱附件或非链接直接构造本地文件/Diff/图片/会话/外链/插件三段式 {@link InlineLabelPresentation}。
  *
  * @remarks
- * 供 Wave 2 输入舱与时间轴节点直接复用，同样内置本地资源禁尾标硬规则。
+ * 供 Wave 2 输入舱与时间轴节点直接复用，同样内置本地资源禁尾标与禁嵌套 Badge 硬规则。
  */
 export function createInlineLabelPresentation(
   params: {
@@ -431,6 +595,7 @@ export function createInlineLabelPresentation(
     readonly lineRange?: string;
     readonly targetKey: string;
     readonly leadingIcon?: string;
+    readonly leadingIconTone?: InlineLabelIconTone;
     readonly tone?: InlineLabelTone;
     readonly trailing?: InlineLabelTrailing;
   },
@@ -465,6 +630,7 @@ export function createInlineLabelPresentation(
   return {
     kind: params.kind,
     leadingIcon: params.leadingIcon?.trim() || defaultLeadingMap[params.kind],
+    ...(params.leadingIconTone ? { leadingIconTone: params.leadingIconTone } : {}),
     displayName: params.displayName,
     ...(finalLineRange ? { lineRange: finalLineRange } : {}),
     trailing: enforceInlineLabelTrailingPolicy(params.kind, rawTrailing),

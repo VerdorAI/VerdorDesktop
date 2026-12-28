@@ -175,6 +175,26 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
   flex-shrink: 0;
 }
 
+.verdor-drag-label-card__leading[data-leading-icon-tone="success"] {
+  color: var(--verdor-done);
+}
+
+.verdor-drag-label-card__leading[data-leading-icon-tone="danger"] {
+  color: var(--destructive);
+}
+
+.verdor-drag-label-card__leading[data-leading-icon-tone="purple"] {
+  color: var(--label-plugin-indigo, var(--verdor-plum));
+}
+
+.verdor-drag-label-card__leading[data-leading-icon-tone="amber"] {
+  color: var(--verdor-amber);
+}
+
+.verdor-drag-label-card__leading[data-leading-icon-tone="muted"] {
+  color: var(--muted-foreground);
+}
+
 .verdor-drag-label-card__leading svg {
   display: block;
 }
@@ -212,6 +232,25 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
 .dark .verdor-drag-label-card__line-range,
 html[data-theme="dark"] .verdor-drag-label-card__line-range {
   color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
+}
+
+/* 拖拽纸签插件实体引用尾号（#251 / @8a96102）：等宽灰化，与 InlineLabel 一致 */
+.verdor-drag-label-card__ref-suffix {
+  display: inline-flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  margin-left: 0.32em;
+  color: color-mix(in srgb, var(--muted-foreground) 86%, transparent);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.92em;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.dark .verdor-drag-label-card__ref-suffix,
+html[data-theme="dark"] .verdor-drag-label-card__ref-suffix {
+  color: color-mix(in srgb, var(--muted-foreground) 92%, transparent);
 }
 
 /* 对话输入舱可投放高亮呼吸环（严格仅 border-color / box-shadow 轻过渡） */

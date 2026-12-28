@@ -13,11 +13,12 @@
 
 import * as React from 'react';
 import {
-  CheckCircle2,
-  CircleDashed,
+  CircleCheck,
   CircleDot,
-  GitBranch,
   GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   MessageSquare,
   Send,
 } from 'lucide-react';
@@ -176,7 +177,7 @@ export const EntityUserAvatar: React.FC<{
   );
 });
 
-/** GitHub 官方同款语义状态大胶囊（Open 翠绿 / Closed & Merged 绛梅紫 / Draft 柔灰）。 */
+/** GitHub 官方同款语义状态大胶囊（Open 翠绿 / Merged & Issue Closed 绛紫 / PR Closed 朱红 / Draft 柔灰）。 */
 export const EntityStatePill: React.FC<{
   readonly state: string;
   readonly label?: string;
@@ -190,7 +191,8 @@ export const EntityStatePill: React.FC<{
   const isMerged = norm === 'merged';
   const isClosed = norm === 'closed';
   const isDraft = norm === 'draft';
-  const isPR = entityKind === 'pr';
+  const normKind = (entityKind ?? '').trim().toLowerCase();
+  const isPR = normKind === 'pr' || normKind === 'pull_request';
 
   const displayLabel =
     label?.trim() ||
@@ -202,30 +204,43 @@ export const EntityStatePill: React.FC<{
           ? t('sdui.entityState.draft')
           : t('sdui.entityState.open'));
 
-  const pillStyle: React.CSSProperties | undefined =
-    isMerged || isClosed
+  const pillStyle: React.CSSProperties | undefined = isMerged
+    ? {
+        backgroundColor: 'color-mix(in srgb, var(--label-plugin-indigo, var(--verdor-plum)) 15%, transparent)',
+        borderColor: 'color-mix(in srgb, var(--label-plugin-indigo, var(--verdor-plum)) 36%, transparent)',
+        color: 'var(--label-plugin-indigo, var(--verdor-plum))',
+      }
+    : isClosed && isPR
       ? {
-          backgroundColor: 'color-mix(in srgb, var(--label-plugin) 15%, transparent)',
-          borderColor: 'color-mix(in srgb, var(--label-plugin) 36%, transparent)',
-          color: 'var(--label-plugin)',
+          backgroundColor: 'color-mix(in srgb, var(--destructive) 14%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--destructive) 36%, transparent)',
+          color: 'var(--destructive)',
         }
-      : isDraft
-        ? undefined
-        : {
-            backgroundColor: 'color-mix(in srgb, var(--diff-add-fg) 15%, transparent)',
-            borderColor: 'color-mix(in srgb, var(--diff-add-fg) 36%, transparent)',
-            color: 'var(--diff-add-fg)',
-          };
+      : isClosed
+        ? {
+            backgroundColor: 'color-mix(in srgb, var(--label-plugin-indigo, var(--verdor-plum)) 15%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--label-plugin-indigo, var(--verdor-plum)) 36%, transparent)',
+            color: 'var(--label-plugin-indigo, var(--verdor-plum))',
+          }
+        : isDraft
+          ? undefined
+          : {
+              backgroundColor: 'color-mix(in srgb, var(--verdor-done) 15%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--verdor-done) 36%, transparent)',
+              color: 'var(--verdor-done)',
+            };
 
   const iconCls = compact ? 'size-3 shrink-0' : 'size-3.5 shrink-0';
   const icon = isMerged ? (
     <GitMerge className={iconCls} strokeWidth={2} />
+  ) : isClosed && isPR ? (
+    <GitPullRequestClosed className={iconCls} strokeWidth={2} />
   ) : isClosed ? (
-    <CheckCircle2 className={iconCls} strokeWidth={2} />
+    <CircleCheck className={iconCls} strokeWidth={2} />
   ) : isDraft ? (
-    <CircleDashed className={iconCls} strokeWidth={2} />
+    <GitPullRequestDraft className={iconCls} strokeWidth={2} />
   ) : isPR ? (
-    <GitBranch className={iconCls} strokeWidth={2} />
+    <GitPullRequest className={iconCls} strokeWidth={2} />
   ) : (
     <CircleDot className={iconCls} strokeWidth={2} />
   );

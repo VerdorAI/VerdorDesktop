@@ -21,10 +21,14 @@ import {
 import { useRouter } from '@tanstack/react-router';
 import {
   Activity,
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   KeyRound,
   X,
 } from 'lucide-react';
@@ -40,7 +44,10 @@ import {
 import type { LiveBoardStatusItem } from '@/entities/live-overview';
 import { LinkHoverCard } from '@/features/link-preview/LinkHoverCard';
 import { classifyLinkTarget } from '@/features/link-preview/linkRouter';
-import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
+import {
+  createInlineLabelPresentation,
+  resolvePluginLeadingIconState,
+} from '@/features/link-preview/resolveLabelPresentation';
 import { SessionDetailHoverCard } from '@/features/sidebar/SessionDetailHoverCard';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError, presentStructuredError } from '@/lib/presentError';
@@ -158,12 +165,27 @@ function trackSourcePriority(source: LiveBoardStatusItem['trackSource']): number
 function renderStatusLeadingIcon(iconName?: string): React.ReactNode {
   switch ((iconName ?? '').trim().toLowerCase()) {
     case 'git-pull-request':
+    case 'pr-open':
       return <GitPullRequest size={15} />;
+    case 'git-pull-request-closed':
+    case 'pr-closed':
+      return <GitPullRequestClosed size={15} />;
+    case 'git-pull-request-draft':
+    case 'pr-draft':
+      return <GitPullRequestDraft size={15} />;
     case 'git-merge':
+    case 'pr-merged':
       return <GitMerge size={15} />;
     case 'git-commit-horizontal':
     case 'commit':
       return <GitCommitHorizontal size={15} />;
+    case 'circle-check':
+    case 'check-circle-2':
+    case 'issue-closed':
+      return <CircleCheck size={15} />;
+    case 'circle-slash':
+    case 'issue-not-planned':
+      return <CircleSlash size={15} />;
     case 'key-round':
       return <KeyRound size={15} />;
     default:
@@ -237,6 +259,12 @@ const BoardStatusRow: React.FC<{
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('[data-slot="board-status-untrack-btn"]')) return;
     const targetKey = canonicalUrl || item.id;
+    const iconState = resolvePluginLeadingIconState({
+      badge: item.value
+        ? { text: item.value, tone: item.tone, icon: item.icon || 'git-pull-request' }
+        : undefined,
+      fallbackIcon: item.icon || 'git-pull-request',
+    });
     startPendingLabelDrag(e, {
       sourceId: dragSourceId,
       targetElement: (e.currentTarget.closest?.('a') as HTMLElement | null) ?? e.currentTarget,
@@ -244,17 +272,18 @@ const BoardStatusRow: React.FC<{
         kind: 'plugin',
         displayName: item.label,
         targetKey,
-        leadingIcon: item.icon || 'git-pull-request',
+        leadingIcon: iconState.leadingIcon,
+        ...(iconState.leadingIconTone ? { leadingIconTone: iconState.leadingIconTone } : {}),
         tone: 'plugin',
-        trailing: item.value ? { kind: 'badge', text: item.value, tone: item.tone } : null,
+        trailing: null,
       }),
       chipPayload: {
         targetKey,
         displayName: item.label,
         pluginMeta: {
           tone: 'plugin',
-          leadingIcon: item.icon || 'git-pull-request',
-          ...(item.value ? { badgeText: item.value } : {}),
+          leadingIcon: iconState.leadingIcon,
+          ...(iconState.leadingIconTone ? { leadingIconTone: iconState.leadingIconTone } : {}),
         },
         pluginEntity: {
           pluginId: item.pluginId,

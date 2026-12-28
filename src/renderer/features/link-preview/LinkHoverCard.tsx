@@ -20,7 +20,7 @@ import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
 import { createInlineVirtualAnchor, type PointerCoords } from './inlineAnchor';
 import { LinkContextMenu } from './LinkContextMenu';
 import type { ClassifiedLinkTarget } from './linkRouter';
-import { UniversalLinkCard } from './UniversalLinkCard';
+import { UniversalLinkCard, type LinkCardCandidateSwitcher } from './UniversalLinkCard';
 import { useHoverCardDisabled } from './useLinkPreviewCache';
 
 // ==============================
@@ -109,8 +109,10 @@ export interface LinkHoverCardProps {
   readonly onHoverStart?: () => void;
   /** 从内嵌卡片或右键菜单点击「在 Right Side 打开」时的回调。 */
   readonly onOpenInRightSide?: () => void;
-  /** 从 `custom-canvas` 插件卡片顶栏点击打开时的回调。 */
+  /** 从插件卡片点击查看详情时的回调。 */
   readonly onOpenPlugin?: (pluginId?: string, canonicalUrl?: string) => void;
+  /** 可选多候选切换条配置（供缺省 `#编号` 跨仓消歧使用）。 */
+  readonly candidateSwitcher?: LinkCardCandidateSwitcher;
   /** 渲染于 `<a>` 标签内部的子内容。 */
   readonly children: React.ReactNode;
 }
@@ -259,6 +261,7 @@ export function LinkHoverCard({
   onHoverStart,
   onOpenInRightSide,
   onOpenPlugin,
+  candidateSwitcher,
   children,
 }: LinkHoverCardProps) {
   const internalRef = React.useRef<HTMLAnchorElement | null>(null);
@@ -404,6 +407,15 @@ export function LinkHoverCard({
       });
     }
   }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide, syncHoverOcclusion]);
+
+  const handleOpenPluginResolved = React.useCallback(
+    (targetPluginId?: string, canonicalUrl?: string) => {
+      setHoverOpen(false);
+      syncHoverOcclusion(false);
+      onOpenPlugin?.(targetPluginId, canonicalUrl);
+    },
+    [onOpenPlugin, syncHoverOcclusion],
+  );
 
   const handleEffectiveLinkClick = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -574,7 +586,8 @@ export function LinkHoverCard({
                     source={source}
                     iconHint={route.kind === 'plugin' ? route.plugin.icon : undefined}
                     pluginId={pluginId}
-                    onOpenPlugin={onOpenPlugin}
+                    candidateSwitcher={candidateSwitcher}
+                    onOpenPlugin={onOpenPlugin ? handleOpenPluginResolved : undefined}
                     onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
                   />
                 ) : fallbackTip ? (

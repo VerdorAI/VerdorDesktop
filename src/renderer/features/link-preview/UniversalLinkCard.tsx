@@ -1,11 +1,15 @@
 import * as React from 'react';
 import {
   ArrowUpRight,
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   FileText,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Globe,
   Hash,
   Layers,
@@ -18,6 +22,7 @@ import {
   LINK_CARD_LIMITS,
   normalizePluginViewDocument,
   normalizePluginViewNode,
+  type InlineLabelIconTone,
   type LinkCardAuthorData,
   type LinkCardBadgeData,
   type LinkCardCanvasSlotData,
@@ -30,6 +35,7 @@ import {
 } from '@shared/types/index';
 import { SduiRenderer } from '@/features/plugins/sdui/SduiRenderer';
 import { parseStateJsonSafe } from '@/features/plugins/sdui/viewCache';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -37,6 +43,34 @@ import { useConnectionStore } from '@/stores/connection.store';
 // ==============================
 // 导出卡片属性与语义色板映射
 // ==============================
+
+/**
+ * 缺省编号（如 `#1234`）跨多仓匹配时的单条候选切换项描述符。
+ */
+export interface LinkCardCandidateOption {
+  /** 候选唯一标识（如完整仓库名 `owner/repo`）。 */
+  readonly id: string;
+  /** 切换按钮显示的紧凑标签（如短仓库名 `VerdorDesktop`）。 */
+  readonly label: string;
+  /** 可选次级提示（如完整 `owner/repo`）。 */
+  readonly title?: string;
+  /** 可选语义状态图标（如 `git-pull-request` / `git-merge` / `circle-dot`）。 */
+  readonly icon?: string;
+  /** 可选语义状态图标色调。 */
+  readonly iconTone?: InlineLabelIconTone;
+}
+
+/**
+ * 悬浮卡片顶部的多候选切换条配置（用于缺省 `#编号` 跨仓消歧，零原生 `<select>`）。
+ */
+export interface LinkCardCandidateSwitcher {
+  /** 全部可切换候选列表（已按 Open 优先排好序）。 */
+  readonly items: readonly LinkCardCandidateOption[];
+  /** 当前正在展示的候选 ID。 */
+  readonly activeId: string;
+  /** 用户点击切换其他候选时的回调。 */
+  readonly onSelect: (id: string) => void;
+}
 
 /**
  * {@link UniversalLinkCard} 六模板统一链接预览卡片组件属性（5 内置模板 + `custom-canvas` 插件画布）。
@@ -56,7 +90,9 @@ export interface UniversalLinkCardProps {
    * @defaultValue `false`
    */
   readonly inert?: boolean;
-  /** 点击 `custom-canvas` 顶栏打开动作按钮时的回调。 */
+  /** 可选多候选切换器（缺省 `#编号` 命中多个仓库时显示于卡片顶部，支持原地切换预览）。 */
+  readonly candidateSwitcher?: LinkCardCandidateSwitcher;
+  /** 点击插件卡片打开动作按钮时的回调。 */
   readonly onOpenPlugin?: (pluginId?: string, canonicalUrl?: string) => void;
   /** 点击通用卡片打开网页动作时的回调（默认在右侧协作浏览器展开）。 */
   readonly onOpenInRightSide?: () => void;
@@ -262,15 +298,32 @@ function renderSourceIcon(source?: PreviewLinkSourceKind, iconHint?: string): Re
   switch (normalizeIconHint(iconHint)) {
     case 'gitpullrequest':
     case 'pr':
+    case 'propen':
       return <GitPullRequest className={cls} strokeWidth={1.75} />;
+    case 'gitpullrequestclosed':
+    case 'prclosed':
+      return <GitPullRequestClosed className={cls} strokeWidth={1.75} />;
+    case 'gitpullrequestdraft':
+    case 'prdraft':
+      return <GitPullRequestDraft className={cls} strokeWidth={1.75} />;
     case 'gitmerge':
+    case 'prmerged':
       return <GitMerge className={cls} strokeWidth={1.75} />;
     case 'gitcommithorizontal':
     case 'gitcommit':
+    case 'commit':
       return <GitCommitHorizontal className={cls} strokeWidth={1.75} />;
     case 'circledot':
     case 'issue':
+    case 'issueopen':
       return <CircleDot className={cls} strokeWidth={1.75} />;
+    case 'circlecheck':
+    case 'checkcircle2':
+    case 'issueclosed':
+      return <CircleCheck className={cls} strokeWidth={1.75} />;
+    case 'circleslash':
+    case 'issuenotplanned':
+      return <CircleSlash className={cls} strokeWidth={1.75} />;
     case 'file':
     case 'filetext':
       return <FileText className={cls} strokeWidth={1.75} />;
@@ -299,21 +352,49 @@ function renderBadgeIcon(iconHint?: string, className = 'size-3 shrink-0'): Reac
   switch (normalizeIconHint(iconHint)) {
     case 'gitpullrequest':
     case 'pr':
-      return <GitPullRequest className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'propen':
+      return <GitPullRequest className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'gitpullrequestclosed':
+    case 'prclosed':
+      return <GitPullRequestClosed className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'gitpullrequestdraft':
+    case 'prdraft':
+      return <GitPullRequestDraft className={className} strokeWidth={1.8} aria-hidden="true" />;
     case 'gitmerge':
-      return <GitMerge className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'prmerged':
+      return <GitMerge className={className} strokeWidth={1.8} aria-hidden="true" />;
     case 'gitcommithorizontal':
     case 'gitcommit':
-      return <GitCommitHorizontal className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'commit':
+      return <GitCommitHorizontal className={className} strokeWidth={1.8} aria-hidden="true" />;
     case 'circledot':
     case 'issue':
-      return <CircleDot className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'issueopen':
+      return <CircleDot className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'circlecheck':
+    case 'checkcircle2':
+    case 'issueclosed':
+      return <CircleCheck className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'circleslash':
+    case 'issuenotplanned':
+      return <CircleSlash className={className} strokeWidth={1.8} aria-hidden="true" />;
     default:
       return null;
   }
 }
 
-function getToneAccentColor(tone: LinkCardToneKind): string {
+function getToneAccentColor(tone: LinkCardToneKind, iconHint?: string): string {
+  const normIcon = normalizeIconHint(iconHint);
+  if (
+    tone === 'default' &&
+    (normIcon === 'gitmerge' ||
+      normIcon === 'prmerged' ||
+      normIcon === 'circlecheck' ||
+      normIcon === 'checkcircle2' ||
+      normIcon === 'issueclosed')
+  ) {
+    return 'var(--label-plugin-indigo, var(--verdor-plum))';
+  }
   switch (tone) {
     case 'primary':
       return 'var(--verdor-done)';
@@ -336,7 +417,7 @@ function ToneBadge({
   readonly badge: LinkCardBadgeData;
   readonly compact?: boolean;
 }) {
-  const accentColor = getToneAccentColor(badge.tone);
+  const accentColor = getToneAccentColor(badge.tone, badge.icon);
   const badgeIcon = renderBadgeIcon(badge.icon, 'size-3 shrink-0');
   return (
     <span
@@ -803,21 +884,30 @@ function CustomCanvasCard({
 
 function CardFooter({
   card,
+  source,
+  pluginId,
   inert = false,
+  onOpenPlugin,
   onOpenInRightSide,
 }: {
   readonly card: LinkCardData;
+  readonly source?: PreviewLinkSourceKind;
+  readonly pluginId?: string;
   readonly inert?: boolean;
+  readonly onOpenPlugin?: (pluginId?: string, canonicalUrl?: string) => void;
   readonly onOpenInRightSide?: () => void;
 }) {
-  const showOpenButton = !inert && Boolean(onOpenInRightSide);
+  const { t } = useAppTranslation('rightSide');
+  const canOpenPluginPanel =
+    !inert && Boolean(onOpenPlugin) && (source === 'plugin' || Boolean(card.openViewId?.trim()));
+  const showOpenBrowserButton = !inert && !canOpenPluginPanel && Boolean(onOpenInRightSide);
   const rawFooter = card.footerText?.trim() ?? '';
   const rawLabel = card.label?.trim() ?? '';
   const isDuplicateSite =
     Boolean(rawFooter) && Boolean(rawLabel) && rawFooter.toLowerCase() === rawLabel.toLowerCase();
   const displayFooter = isDuplicateSite ? '' : rawFooter;
 
-  if (!displayFooter && !showOpenButton) {
+  if (!displayFooter && !canOpenPluginPanel && !showOpenBrowserButton) {
     return null;
   }
 
@@ -829,16 +919,28 @@ function CardFooter({
       <div className="flex min-w-0 items-center gap-1.5">
         {displayFooter ? <span className="truncate">{displayFooter}</span> : null}
       </div>
-      {showOpenButton ? (
+      {canOpenPluginPanel ? (
+        <button
+          type="button"
+          data-slot="link-card-open-plugin"
+          data-open-plugin="true"
+          onClick={() => onOpenPlugin?.(pluginId, card.canonicalUrl)}
+          className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+          title={t('sdui.linkCard.openPluginTitle')}
+        >
+          <span>{t('sdui.linkCard.openPluginLabel')}</span>
+          <ArrowUpRight className="-mr-0.5 size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : showOpenBrowserButton ? (
         <button
           type="button"
           data-slot="link-card-open-right-side"
           data-open-browser="true"
           onClick={onOpenInRightSide}
           className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-          title="在右侧浏览器打开"
+          title={t('sdui.linkCard.openRightSideTitle')}
         >
-          <span>右侧打开</span>
+          <span>{t('sdui.linkCard.openRightSideLabel')}</span>
           <ArrowUpRight className="-mr-0.5 size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         </button>
       ) : null}
@@ -912,6 +1014,86 @@ function TopMetaBar({
   );
 }
 
+function getCandidateIconColor(tone?: InlineLabelIconTone): string {
+  switch (tone) {
+    case 'success':
+      return 'var(--verdor-done)';
+    case 'danger':
+      return 'var(--destructive)';
+    case 'purple':
+      return 'var(--label-plugin-indigo, var(--verdor-plum))';
+    case 'amber':
+      return 'var(--verdor-amber)';
+    case 'muted':
+    default:
+      return 'var(--muted-foreground)';
+  }
+}
+
+function CandidateSwitcherBar({
+  switcher,
+}: {
+  readonly switcher: LinkCardCandidateSwitcher;
+}) {
+  const { t } = useAppTranslation('rightSide');
+  if (switcher.items.length <= 1) return null;
+
+  return (
+    <div
+      data-slot="link-card-candidate-switcher"
+      className="flex flex-col gap-1.5 border-b border-[var(--hovercard-hairline,var(--border))] bg-foreground/[0.025] px-3 py-2"
+    >
+      <div className="flex items-center justify-between gap-2 text-[10.5px] leading-none text-muted-foreground">
+        <span>{t('sdui.linkCard.candidateCountHint', { count: switcher.items.length })}</span>
+      </div>
+      <div
+        role="tablist"
+        aria-label={t('sdui.linkCard.candidateSwitchAria')}
+        className="flex flex-wrap items-center gap-1"
+      >
+        {switcher.items.map((item) => {
+          const isActive = item.id === switcher.activeId;
+          const iconNode = renderBadgeIcon(item.icon, 'size-3 shrink-0');
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-slot="link-card-candidate-option"
+              data-candidate-id={item.id}
+              data-active={isActive ? 'true' : 'false'}
+              title={item.title || item.label}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                switcher.onSelect(item.id);
+              }}
+              className={cn(
+                'inline-flex max-w-[144px] items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium leading-none tx-fast cursor-pointer',
+                isActive
+                  ? 'bg-background text-foreground shadow-2xs ring-1 ring-border/75'
+                  : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
+              )}
+            >
+              {iconNode ? (
+                <span
+                  aria-hidden="true"
+                  style={{ color: getCandidateIconColor(item.iconTone) }}
+                  className="inline-flex shrink-0 items-center"
+                >
+                  {iconNode}
+                </span>
+              ) : null}
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ==============================
 // 导出六模板统一链接预览卡片组件
 // ==============================
@@ -932,6 +1114,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   iconHint,
   pluginId,
   inert = false,
+  candidateSwitcher,
   onOpenPlugin,
   onOpenInRightSide,
   className,
@@ -956,7 +1139,9 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   const refStatusIcon =
     renderBadgeIcon(refLeadBadge?.icon || resolvedIconHint, 'size-4 shrink-0') ??
     (refLeadBadge ? <CircleDot className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" /> : null);
-  const refStatusColor = refLeadBadge ? getToneAccentColor(refLeadBadge.tone) : 'var(--verdor-done)';
+  const refStatusColor = refLeadBadge
+    ? getToneAccentColor(refLeadBadge.tone, refLeadBadge.icon || resolvedIconHint)
+    : 'var(--verdor-done)';
 
   return (
     <div
@@ -975,6 +1160,9 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         className,
       )}
     >
+      {!inert && candidateSwitcher && candidateSwitcher.items.length > 1 ? (
+        <CandidateSwitcherBar switcher={candidateSwitcher} />
+      ) : null}
       {isCustomCanvas ? (
         <CustomCanvasCard
           card={card}
@@ -1023,7 +1211,14 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               </div>
             ) : null}
             <InlineFieldsRow fields={card.fields} />
-            <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
+            <CardFooter
+              card={card}
+              source={source}
+              pluginId={pluginId}
+              inert={inert}
+              onOpenPlugin={onOpenPlugin}
+              onOpenInRightSide={onOpenInRightSide}
+            />
           </div>
         </div>
       ) : effectiveTemplate === 'media-row' && card.mediaDataUrl ? (
@@ -1064,7 +1259,14 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             />
           </div>
           <InlineFieldsRow fields={card.fields} />
-          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
+          <CardFooter
+            card={card}
+            source={source}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenPlugin={onOpenPlugin}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : effectiveTemplate === 'reference' ? (
         <div className="p-4">
@@ -1105,7 +1307,14 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             badges={card.badges}
             fields={card.fields}
           />
-          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
+          <CardFooter
+            card={card}
+            source={source}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenPlugin={onOpenPlugin}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : effectiveTemplate === 'grid' ? (
         <div className="p-4">
@@ -1115,7 +1324,11 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             source={source}
             iconHint={resolvedIconHint}
             faviconDataUrl={card.footerIconDataUrl}
-            leadingStatusDot={card.badges[0] ? getToneAccentColor(card.badges[0].tone) : undefined}
+            leadingStatusDot={
+              card.badges[0]
+                ? getToneAccentColor(card.badges[0].tone, card.badges[0].icon)
+                : undefined
+            }
             leadingStatusText={card.badges[0]?.text}
           />
           {card.title ? (
@@ -1155,7 +1368,14 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               ))}
             </div>
           ) : null}
-          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
+          <CardFooter
+            card={card}
+            source={source}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenPlugin={onOpenPlugin}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : (
         /* 默认回退分支：`summary` 摘要模板 */
@@ -1188,7 +1408,14 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             </div>
           ) : null}
           <InlineFieldsRow fields={card.fields} />
-          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
+          <CardFooter
+            card={card}
+            source={source}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenPlugin={onOpenPlugin}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       )}
     </div>

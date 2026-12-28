@@ -19,13 +19,18 @@ import {
   useVelocity,
 } from 'motion/react';
 import {
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   FileCode2,
   FileDiff,
   FileText,
   Folder,
+  GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Globe,
   Hash,
   Image as ImageIcon,
@@ -35,7 +40,11 @@ import {
   Puzzle,
   Sparkles,
 } from 'lucide-react';
-import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import {
+  splitTrailingPluginRefSuffix,
+  type InlineLabelPresentation,
+  type InlineLabelTone,
+} from '@shared/types/index';
 import {
   FileTypeColorIcon,
   FolderTypeColorIcon,
@@ -100,11 +109,41 @@ function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
     case 'plugin':
       return <Puzzle className={cls} strokeWidth={1.8} />;
     case 'git-pull-request':
-      return <GitPullRequest className={cls} strokeWidth={1.8} />;
+    case 'gitpullrequest':
+    case 'pr':
+    case 'pr-open':
+      return <GitPullRequest className={cls} strokeWidth={1.9} />;
+    case 'git-pull-request-closed':
+    case 'gitpullrequestclosed':
+    case 'pr-closed':
+      return <GitPullRequestClosed className={cls} strokeWidth={1.9} />;
+    case 'git-pull-request-draft':
+    case 'gitpullrequestdraft':
+    case 'pr-draft':
+      return <GitPullRequestDraft className={cls} strokeWidth={1.9} />;
     case 'git-merge':
-      return <GitMerge className={cls} strokeWidth={1.8} />;
+    case 'gitmerge':
+    case 'pr-merged':
+      return <GitMerge className={cls} strokeWidth={1.9} />;
+    case 'git-commit-horizontal':
+    case 'gitcommithorizontal':
+    case 'git-commit':
+    case 'commit':
+      return <GitCommitHorizontal className={cls} strokeWidth={1.85} />;
     case 'circle-dot':
-      return <CircleDot className={cls} strokeWidth={1.8} />;
+    case 'circledot':
+    case 'issue':
+    case 'issue-open':
+      return <CircleDot className={cls} strokeWidth={1.9} />;
+    case 'circle-check':
+    case 'circlecheck':
+    case 'check-circle-2':
+    case 'issue-closed':
+      return <CircleCheck className={cls} strokeWidth={1.9} />;
+    case 'circle-slash':
+    case 'circleslash':
+    case 'issue-not-planned':
+      return <CircleSlash className={cls} strokeWidth={1.9} />;
     case 'layers':
     case 'artifact':
       return <Layers className={cls} strokeWidth={1.8} />;
@@ -283,23 +322,46 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
           source.compact && 'verdor-drag-label-card--compact',
         )}
       >
-        <span className="verdor-drag-label-card__leading" aria-hidden="true">
+        <span
+          className="verdor-drag-label-card__leading"
+          data-leading-icon={source.presentation.leadingIcon}
+          data-leading-icon-tone={source.presentation.leadingIconTone}
+          aria-hidden="true"
+        >
           {renderDragCardLeadingIcon(source.presentation)}
         </span>
         <span className="verdor-drag-label-card__text">
-          <span className="verdor-drag-label-card__name">
-            {source.presentation.displayName}
-          </span>
-          {source.presentation.lineRange?.trim() ? (
-            <span
-              data-slot="label-drag-line-range"
-              className="verdor-drag-label-card__line-range"
-            >
-              {source.presentation.lineRange.trim().startsWith(':')
-                ? source.presentation.lineRange.trim()
-                : `:${source.presentation.lineRange.trim()}`}
-            </span>
-          ) : null}
+          {(() => {
+            const hasLineRange = Boolean(source.presentation.lineRange?.trim());
+            const pluginRefSplit =
+              !hasLineRange && source.presentation.kind === 'plugin'
+                ? splitTrailingPluginRefSuffix(source.presentation.displayName)
+                : null;
+            return (
+              <>
+                <span className="verdor-drag-label-card__name">
+                  {pluginRefSplit ? pluginRefSplit.base : source.presentation.displayName}
+                </span>
+                {hasLineRange ? (
+                  <span
+                    data-slot="label-drag-line-range"
+                    className="verdor-drag-label-card__line-range"
+                  >
+                    {source.presentation.lineRange!.trim().startsWith(':')
+                      ? source.presentation.lineRange!.trim()
+                      : `:${source.presentation.lineRange!.trim()}`}
+                  </span>
+                ) : pluginRefSplit ? (
+                  <span
+                    data-slot="label-drag-ref-suffix"
+                    className="verdor-drag-label-card__ref-suffix"
+                  >
+                    {pluginRefSplit.suffix}
+                  </span>
+                ) : null}
+              </>
+            );
+          })()}
         </span>
       </m.div>
     </m.div>

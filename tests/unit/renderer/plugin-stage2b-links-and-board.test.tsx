@@ -192,7 +192,9 @@ describe('Stage 2B.5 & 2B.6 · 插件胶囊独立配色、左键直开 Sheet 与
         {url}
       </SmartThreadLink>,
     );
-    expect(html).toContain('VerdorAI/VerdorDaemon #251');
+    expect(html).toContain('VerdorAI/VerdorDaemon');
+    expect(html).toContain('data-slot="inline-label-ref-suffix"');
+    expect(html).toContain('#251');
     expect(html).toContain('verdor-inline-label--plugin');
     expect(html).toContain('data-label-tone="plugin"');
     expect(html).not.toContain('data-slot="inline-label-trailing-icon"');

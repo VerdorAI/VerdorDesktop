@@ -13,13 +13,15 @@
 
 import * as React from 'react';
 import {
-  CheckCircle2,
-  CircleDashed,
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Pin,
 } from 'lucide-react';
 import type { PluginSemanticTone, PluginViewNodeDto } from '@shared/types/index';
@@ -28,7 +30,10 @@ import {
   startPendingLabelDrag,
   type DraggablePluginEntityPayload,
 } from '@/components/label-drag';
-import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
+import {
+  createInlineLabelPresentation,
+  resolvePluginLeadingIconState,
+} from '@/features/link-preview/resolveLabelPresentation';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -141,20 +146,32 @@ function renderSemanticRowIcon(iconKind: string): React.ReactNode {
   switch (iconKind.trim().toLowerCase()) {
     case 'pr-open':
     case 'open':
-      return <GitPullRequest className={cn(cls, 'text-[var(--diff-add-fg)]')} strokeWidth={1.85} />;
+      return <GitPullRequest className={cn(cls, 'text-[var(--verdor-done)]')} strokeWidth={1.9} />;
     case 'pr-merged':
     case 'merged':
-      return <GitMerge className={cn(cls, 'text-[var(--label-plugin)]')} strokeWidth={1.85} />;
+      return (
+        <GitMerge
+          className={cn(cls, 'text-[var(--label-plugin-indigo,var(--verdor-plum))]')}
+          strokeWidth={1.9}
+        />
+      );
     case 'pr-closed':
-      return <GitPullRequest className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
+      return <GitPullRequestClosed className={cn(cls, 'text-destructive')} strokeWidth={1.9} />;
     case 'pr-draft':
     case 'draft':
-      return <CircleDashed className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
+      return <GitPullRequestDraft className={cn(cls, 'text-muted-foreground')} strokeWidth={1.9} />;
     case 'issue-open':
-      return <CircleDot className={cn(cls, 'text-diff-add-fg')} strokeWidth={1.85} />;
+      return <CircleDot className={cn(cls, 'text-[var(--verdor-done)]')} strokeWidth={1.9} />;
     case 'issue-closed':
     case 'closed':
-      return <CheckCircle2 className={cn(cls, 'text-[var(--label-plugin)]')} strokeWidth={1.85} />;
+      return (
+        <CircleCheck
+          className={cn(cls, 'text-[var(--label-plugin-indigo,var(--verdor-plum))]')}
+          strokeWidth={1.9}
+        />
+      );
+    case 'issue-not-planned':
+      return <CircleSlash className={cn(cls, 'text-muted-foreground')} strokeWidth={1.9} />;
     case 'commit':
       return (
         <GitCommitHorizontal className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />
@@ -330,20 +347,35 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
                 entity
                   ? (e) => {
                       const displayLabel = numberText ? `${numberText} ${title}` : title;
+                      const dragIconState = resolvePluginLeadingIconState({
+                        badge: badge
+                          ? { text: badge, tone: badgeTone, icon: iconKind || 'git-pull-request' }
+                          : undefined,
+                        fallbackIcon: iconKind || 'git-pull-request',
+                      });
                       startPendingLabelDrag(e, {
                         sourceId: `sdui-compact:${pluginId}:${itemId}`,
                         presentation: createInlineLabelPresentation({
                           kind: 'plugin',
                           displayName: displayLabel,
                           targetKey: entity.targetKey,
-                          leadingIcon: 'git-pull-request',
+                          leadingIcon: dragIconState.leadingIcon,
+                          ...(dragIconState.leadingIconTone
+                            ? { leadingIconTone: dragIconState.leadingIconTone }
+                            : {}),
                           tone: 'plugin',
                           trailing: null,
                         }),
                         chipPayload: {
                           targetKey: entity.targetKey,
                           displayName: displayLabel,
-                          pluginMeta: { tone: 'plugin', leadingIcon: 'git-pull-request' },
+                          pluginMeta: {
+                            tone: 'plugin',
+                            leadingIcon: dragIconState.leadingIcon,
+                            ...(dragIconState.leadingIconTone
+                              ? { leadingIconTone: dragIconState.leadingIconTone }
+                              : {}),
+                          },
                           pluginEntity: entity,
                         },
                         compact: true,

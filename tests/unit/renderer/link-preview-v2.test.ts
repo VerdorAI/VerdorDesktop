@@ -489,7 +489,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(webHtml).toContain('data-slot="inline-label-trailing"');
       expect(webHtml).toContain('ACP Session Config Options');
 
-      // 5. 跨会话：琥珀砂 + 跳转箭头；插件 PR 实体：绛梅紫棠（design/0078 §8.1）+ 状态徽标
+      // 5. 跨会话：琥珀砂 + 跳转箭头；插件 PR 实体：绛梅紫棠胶囊 + 前置状态彩色图标（禁止 Label 嵌套 Label）
       const sessionPres = resolveLabelPresentation({ route: sessionRoute });
       expect(sessionPres.kind).toBe('session');
       expect(sessionPres.tone).toBe('session');
@@ -497,17 +497,25 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
 
       const prPres = resolveLabelPresentation({
         route: prRoute,
-        card: makeCard({ badges: [{ text: 'Open', tone: 'primary' }] }),
+        card: makeCard({
+          badges: [{ text: 'Open', tone: 'primary', icon: 'git-pull-request' }],
+          openViewId: 'pr-VerdorAI/VerdorDesktop#142',
+          openSheet: true,
+        }),
       });
       expect(prPres.kind).toBe('plugin');
       expect(prPres.tone).toBe('plugin');
-      expect(prPres.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'primary' });
+      expect(prPres.leadingIcon).toBe('git-pull-request');
+      expect(prPres.leadingIconTone).toBe('success');
+      expect(prPres.trailing).toBeNull();
 
       const prHtml = renderToStaticMarkup(
         React.createElement(InlineLabel, { presentation: prPres }),
       );
-      expect(prHtml).toContain('data-slot="inline-label-trailing-badge"');
-      expect(prHtml).toContain('Open');
+      expect(prHtml).toContain('data-leading-icon="git-pull-request"');
+      expect(prHtml).toContain('data-leading-icon-tone="success"');
+      expect(prHtml).not.toContain('data-slot="inline-label-trailing-badge"');
+      expect(prHtml).not.toContain('>Open<');
 
       // 6. 校验 createInlineLabelPresentation 与 enforceInlineLabelTrailingPolicy
       expect(

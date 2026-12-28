@@ -1,7 +1,9 @@
 import * as React from 'react';
 import {
   ArrowUpRight,
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   ExternalLink,
   FileCode2,
   FileDiff,
@@ -11,6 +13,8 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Globe,
   Hash,
   Image as ImageIcon,
@@ -21,7 +25,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import {
+  splitTrailingPluginRefSuffix,
+  type InlineLabelPresentation,
+  type InlineLabelTone,
+} from '@shared/types/index';
 import {
   FileTypeColorIcon,
   FolderTypeColorIcon,
@@ -35,7 +43,6 @@ import {
 } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
-import { getLinkCardToneStyle } from './UniversalLinkCard';
 import './inline-label.css';
 
 // ==============================
@@ -112,18 +119,39 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
     case 'git-pull-request':
     case 'gitpullrequest':
     case 'pr':
-      return <GitPullRequest className={className} strokeWidth={1.8} />;
+    case 'pr-open':
+      return <GitPullRequest className={className} strokeWidth={1.9} />;
+    case 'git-pull-request-closed':
+    case 'gitpullrequestclosed':
+    case 'pr-closed':
+      return <GitPullRequestClosed className={className} strokeWidth={1.9} />;
+    case 'git-pull-request-draft':
+    case 'gitpullrequestdraft':
+    case 'pr-draft':
+      return <GitPullRequestDraft className={className} strokeWidth={1.9} />;
     case 'git-merge':
     case 'gitmerge':
-      return <GitMerge className={className} strokeWidth={1.8} />;
+    case 'pr-merged':
+      return <GitMerge className={className} strokeWidth={1.9} />;
     case 'git-commit-horizontal':
     case 'gitcommithorizontal':
     case 'git-commit':
-      return <GitCommitHorizontal className={className} strokeWidth={1.8} />;
+    case 'commit':
+      return <GitCommitHorizontal className={className} strokeWidth={1.85} />;
     case 'circle-dot':
     case 'circledot':
     case 'issue':
-      return <CircleDot className={className} strokeWidth={1.8} />;
+    case 'issue-open':
+      return <CircleDot className={className} strokeWidth={1.9} />;
+    case 'circle-check':
+    case 'circlecheck':
+    case 'check-circle-2':
+    case 'issue-closed':
+      return <CircleCheck className={className} strokeWidth={1.9} />;
+    case 'circle-slash':
+    case 'circleslash':
+    case 'issue-not-planned':
+      return <CircleSlash className={className} strokeWidth={1.9} />;
     case 'layers':
     case 'artifact':
       return <Layers className={className} strokeWidth={1.8} />;
@@ -256,6 +284,13 @@ export const InlineLabel = React.memo(function InlineLabel({
     typeof rawNameNode === 'string'
       ? splitTrailingFileLineSuffix(rawNameNode)
       : null;
+  const splitPluginRefSuffix =
+    !resolvedLineRange &&
+    !splitInlineSuffix &&
+    presentation.kind === 'plugin' &&
+    typeof rawNameNode === 'string'
+      ? splitTrailingPluginRefSuffix(rawNameNode)
+      : null;
   const formattedLineRangeSuffix = resolvedLineRange
     ? formatLineRangeSuffix(resolvedLineRange)
     : undefined;
@@ -281,13 +316,23 @@ export const InlineLabel = React.memo(function InlineLabel({
         className,
       )}
     >
-      <span data-slot="inline-label-leading" className="verdor-inline-label__leading" aria-hidden="true">
+      <span
+        data-slot="inline-label-leading"
+        data-leading-icon={presentation.leadingIcon}
+        data-leading-icon-tone={presentation.leadingIconTone}
+        className="verdor-inline-label__leading"
+        aria-hidden="true"
+      >
         {renderLeadingIcon(presentation)}
       </span>
 
       <span className="verdor-inline-label__text">
         <span data-slot="inline-label-name" className="verdor-inline-label__name">
-          {splitInlineSuffix ? splitInlineSuffix.base : rawNameNode}
+          {splitInlineSuffix
+            ? splitInlineSuffix.base
+            : splitPluginRefSuffix
+              ? splitPluginRefSuffix.base
+              : rawNameNode}
         </span>
 
         {formattedLineRangeSuffix ? (
@@ -298,6 +343,10 @@ export const InlineLabel = React.memo(function InlineLabel({
           <span className="verdor-inline-label__line-range">
             {splitInlineSuffix.suffix}
           </span>
+        ) : splitPluginRefSuffix ? (
+          <span data-slot="inline-label-ref-suffix" className="verdor-inline-label__ref-suffix">
+            {splitPluginRefSuffix.suffix}
+          </span>
         ) : null}
       </span>
 
@@ -307,17 +356,7 @@ export const InlineLabel = React.memo(function InlineLabel({
           data-trailing-kind={safeTrailing.kind}
           className="verdor-inline-label__trailing"
         >
-          {safeTrailing.kind === 'icon' ? (
-            renderIconByName(safeTrailing.icon, 'size-3 shrink-0')
-          ) : (
-            <span
-              data-slot="inline-label-trailing-badge"
-              style={safeTrailing.tone ? getLinkCardToneStyle(safeTrailing.tone) : undefined}
-              className="verdor-inline-label__badge"
-            >
-              {safeTrailing.text}
-            </span>
-          )}
+          {renderIconByName(safeTrailing.icon, 'size-3 shrink-0')}
         </span>
       ) : null}
 

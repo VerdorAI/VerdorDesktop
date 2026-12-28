@@ -308,17 +308,24 @@ describe('plan/0078 · Wave 3B 内置插件治理、凭据区、裸 URL 转义�
         label: 'momentstream/billing-service',
         end: '#251',
         title: 'Refactor billing pricing engine',
-        badges: [{ text: 'Open', tone: 'primary' }],
+        badges: [{ text: 'Open', tone: 'primary', icon: 'git-pull-request' }],
+        openViewId: 'pr-momentstream/billing-service#251',
+        openSheet: true,
       }),
     });
     expect(readyPr.displayName).toBe('momentstream/billing-service #251');
-    expect(readyPr.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'primary' });
+    expect(readyPr.leadingIcon).toBe('git-pull-request');
+    expect(readyPr.leadingIconTone).toBe('success');
+    expect(readyPr.trailing).toBeNull();
 
     const cache = new LinkPreviewCache(32);
     const bareHtml = renderToStaticMarkup(
       React.createElement(SmartThreadLink, { href: prUrl, pluginLinkRules: rules, cache }, prUrl),
     );
-    expect(bareHtml).toContain('momentstream/billing-service #251');
+    expect(bareHtml).toContain('data-slot="inline-label-name"');
+    expect(bareHtml).toContain('momentstream/billing-service');
+    expect(bareHtml).toContain('data-slot="inline-label-ref-suffix"');
+    expect(bareHtml).toContain('#251');
     expect(bareHtml).not.toContain(`>${prUrl}<`);
 
     const aliasHtml = renderToStaticMarkup(

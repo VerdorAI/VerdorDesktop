@@ -1295,6 +1295,14 @@
       "emptyFiltered": "没有匹配的条目",
       "loadFailed": "列表加载失败，请点击右上角刷新重试",
       "viewTechDetail": "查看技术详情"
+    },
+    "linkCard": {
+      "openPluginLabel": "查看详情",
+      "openPluginTitle": "在右侧面板查看详情",
+      "openRightSideLabel": "右侧打开",
+      "openRightSideTitle": "在右侧浏览器打开",
+      "candidateSwitchAria": "切换匹配的仓库条目",
+      "candidateCountHint": "匹配到 {{count}} 项"
     }
   }
 }

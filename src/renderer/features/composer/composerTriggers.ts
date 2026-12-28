@@ -3,12 +3,14 @@ import {
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,
   type HarnessKind,
+  type InlineLabelIconTone,
   type InlineLabelKind,
   type InlineLabelPresentation,
   type InlineLabelTone,
   type InlineLabelTrailing,
 } from '@shared/types/index';
 import type { HarnessIconKind } from '@/components/icons/index';
+import { resolvePluginLeadingIconState } from '@/features/link-preview/resolveLabelPresentation';
 import { useArtifactStore } from '@/stores/artifact.store';
 import {
   collectReviewCommentMentionPaths,
@@ -152,9 +154,11 @@ export interface PluginMentionItem {
   readonly note?: string;
   /** 芯片视觉配色（默认 `'plugin'`）。 */
   readonly tone?: InlineLabelTone;
-  /** 前导图标键名（`'pr' | 'layers' | 'puzzle' | 'globe'`）。 */
+  /** 前导图标键名（`'git-pull-request' | 'git-merge' | 'git-pull-request-closed' | 'git-pull-request-draft' | 'circle-dot' | 'layers' | 'puzzle' | 'globe'` 等）。 */
   readonly leadingIcon?: string;
-  /** 可选尾部状态徽标文本（如 `'Open'`、`'In Progress'`）；未提供时默认外跳图标。 */
+  /** 可选前导图标状态语义色（优先于 `badgeText` 推断）。 */
+  readonly leadingIconTone?: InlineLabelIconTone;
+  /** 可选候选浮层辅助状态文案（不再作为行内胶囊尾部嵌套 Badge 渲染，仅用于旧来源语义色推断）。 */
   readonly badgeText?: string;
   /** 可选关联外部 URL（用于点击跳转或 HoverCard 预览）。 */
   readonly url?: string;
@@ -479,7 +483,7 @@ export function parseMarkupSegments(markup: string): ParsedMarkupSegment[] {
 export function resolveInlineChipPresentation(
   targetKey: string,
   customLabel?: string,
-  pluginMeta?: Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>,
+  pluginMeta?: Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'leadingIconTone' | 'badgeText'>,
 ): InlineLabelPresentation {
   const key = targetKey.trim();
 
@@ -576,16 +580,22 @@ export function resolveInlineChipPresentation(
   if (key.startsWith('pr:') || key.startsWith('plugin:') || key.startsWith('linear:') || pluginMeta) {
     const tone: InlineLabelTone =
       pluginMeta?.tone ?? (key.includes('linear') ? 'plugin-indigo' : 'plugin');
-    const leadingIcon =
-      pluginMeta?.leadingIcon ?? (key.startsWith('pr:') ? 'pr' : key.includes('linear') ? 'layers' : 'puzzle');
-    const trailing: InlineLabelTrailing = pluginMeta?.badgeText
-      ? { kind: 'badge', text: pluginMeta.badgeText, tone: 'default' }
-      : { kind: 'icon', icon: 'external-link' };
+    const rawIcon =
+      pluginMeta?.leadingIcon ?? (key.startsWith('pr:') ? 'git-pull-request' : key.includes('linear') ? 'layers' : 'puzzle');
+    const derived = resolvePluginLeadingIconState({
+      badge: pluginMeta?.badgeText
+        ? { text: pluginMeta.badgeText, tone: 'default', icon: rawIcon }
+        : undefined,
+      fallbackIcon: rawIcon,
+    });
+    const leadingIconTone = pluginMeta?.leadingIconTone ?? derived.leadingIconTone;
+    // 禁止 Label 嵌套 Label：输入舱插件芯片统一以彩色状态图标表达，严禁追加嵌套文字 Badge
     return {
       kind: 'plugin',
-      leadingIcon,
+      leadingIcon: derived.leadingIcon,
+      ...(leadingIconTone ? { leadingIconTone } : {}),
       displayName: customLabel?.trim() || key.replace(/^(?:pr|plugin|linear):/, ''),
-      trailing,
+      trailing: null,
       tone,
       targetKey: key,
     };

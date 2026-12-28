@@ -30,20 +30,29 @@ export type InlineLabelTone =
   | 'plugin-indigo';
 
 /**
- * 行内标签第 3 段可选尾部呈现配置。
+ * 行内标签第 1 段前导图标的语义状态色调。
  *
  * @remarks
- * 本地工作区文件、文件夹、Diff 与图片芯片的 `trailing` 必须保持为 `null`，严禁附加外跳箭头。
+ * 用于以图标颜色与类型直接表达 PR / Issue 等实体的当前状态，杜绝在胶囊内部再嵌套文字状态徽标（禁止 Label 嵌套 Label）。
+ * - `'success'`：翠绿（`var(--verdor-done)`，如 Open PR / Open Issue）
+ * - `'danger'`：朱红（`var(--destructive)`，如 Closed PR / 失败态）
+ * - `'purple'`：绛紫（`var(--label-plugin-indigo, var(--verdor-plum))`，如 Merged PR / Completed Issue）
+ * - `'amber'`：琥珀（`var(--verdor-amber)`，如 Pending / 告警态）
+ * - `'muted'`：柔灰（`var(--muted-foreground)`，如 Draft PR / Not Planned Issue）
+ */
+export type InlineLabelIconTone = 'success' | 'danger' | 'purple' | 'amber' | 'muted';
+
+/**
+ * 行内标签第 3 段可选尾部图标配置。
+ *
+ * @remarks
+ * - 本地工作区文件、文件夹、Diff 与图片芯片的 `trailing` 必须保持为 `null`，严禁附加外跳箭头；
+ * - 严禁在行内胶囊内嵌套文字状态 Badge（`禁止 Label 嵌套 Label`），实体状态统一由前导图标类型与 `leadingIconTone` 表达。
  */
 export type InlineLabelTrailing =
   | {
       readonly kind: 'icon';
       readonly icon: 'external-link' | 'arrow-up-right' | string;
-    }
-  | {
-      readonly kind: 'badge';
-      readonly text: string;
-      readonly tone?: 'default' | 'primary' | 'muted' | 'destructive' | 'amber';
     }
   | null;
 
@@ -53,13 +62,15 @@ export type InlineLabelTrailing =
 export interface InlineLabelPresentation {
   /** 行内标签语义类别。 */
   readonly kind: InlineLabelKind;
-  /** 第 1 段：前导图标键名（Lucide 图标名称或插件声明图标）。 */
+  /** 第 1 段：前导图标键名（Lucide 图标名称或插件声明图标，如 `git-pull-request` / `git-merge` / `git-pull-request-closed` / `git-pull-request-draft`）。 */
   readonly leadingIcon: string;
+  /** 可选第 1 段前导图标状态语义色；设置后前导图标按语义色独立着色。 */
+  readonly leadingIconTone?: InlineLabelIconTone;
   /** 第 2 段：显示名称（Markdown 别名优先，缺失时回退短文件名或实体标题）。 */
   readonly displayName: string;
   /** 可选文件行号范围补充标记（如 `L42`、`L304–L315`），仅在目标带行号且显示名称未含行号时展示。 */
   readonly lineRange?: string;
-  /** 第 3 段：可选尾部图标或状态徽标；本地文件与图片必须为 `null`。 */
+  /** 第 3 段：可选尾部轻量跳转图标；本地资源与支持直开的插件目标恒为 `null`。 */
   readonly trailing: InlineLabelTrailing;
   /** 芯片视觉配色变体。 */
   readonly tone: InlineLabelTone;
@@ -75,6 +86,19 @@ export interface ParsedFileLineRange {
   readonly startLine: number;
   /** 可选结束行号（仅当大于等于 `startLine` 时存在）。 */
   readonly endLine?: number;
+}
+
+/**
+ * `[Shared]` 将插件实体显示名末尾的 `#编号` 或 `@短SHA`（如 `owner/repo #251`、`owner/repo @8a96102`）
+ * 拆分为主体名与等宽灰化尾号，供 {@link InlineLabel}、拖拽幽灵卡片与输入舱芯片共享统一排版，零内嵌套娃。
+ */
+export function splitTrailingPluginRefSuffix(
+  text: string | undefined | null,
+): { readonly base: string; readonly suffix: string } | null {
+  if (!text) return null;
+  const match = /^(.+\S)\s+(#[1-9]\d*|@[0-9a-f]{7,12})$/i.exec(text);
+  if (!match) return null;
+  return { base: match[1]!, suffix: match[2]! };
 }
 
 /**

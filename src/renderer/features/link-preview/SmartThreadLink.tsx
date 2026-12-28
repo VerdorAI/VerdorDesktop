@@ -202,8 +202,9 @@ function buildDraggableChipPayload(params: {
         ? {
             tone: presentation.tone,
             leadingIcon: presentation.leadingIcon,
-            badgeText:
-              presentation.trailing?.kind === 'badge' ? presentation.trailing.text : undefined,
+            ...(presentation.leadingIconTone
+              ? { leadingIconTone: presentation.leadingIconTone }
+              : {}),
           }
         : undefined,
     ...(effectivePluginId
