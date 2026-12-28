@@ -10,6 +10,10 @@ vi.mock('react', async () => {
     ...actual,
     useState: ((...a: Parameters<typeof actual.useState>) =>
       hookBridge.current ? hookBridge.current.useState(...a) : actual.useState(...a)) as typeof actual.useState,
+    useReducer: ((...a: Parameters<typeof actual.useReducer>) =>
+      hookBridge.current?.useReducer
+        ? hookBridge.current.useReducer(...a)
+        : actual.useReducer(...a)) as typeof actual.useReducer,
     useMemo: ((...a: Parameters<typeof actual.useMemo>) =>
       hookBridge.current ? hookBridge.current.useMemo(...a) : actual.useMemo(...a)) as typeof actual.useMemo,
     useCallback: ((...a: Parameters<typeof actual.useCallback>) =>
@@ -18,6 +22,8 @@ vi.mock('react', async () => {
       hookBridge.current ? hookBridge.current.useRef(...a) : actual.useRef(...a)) as typeof actual.useRef,
     useEffect: ((...a: Parameters<typeof actual.useEffect>) =>
       hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useEffect(...a)) as typeof actual.useEffect,
+    useLayoutEffect: ((...a: Parameters<typeof actual.useLayoutEffect>) =>
+      hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useLayoutEffect(...a)) as typeof actual.useLayoutEffect,
     useContext: ((...a: Parameters<typeof actual.useContext>) =>
       hookBridge.current ? hookBridge.current.useContext(...a) : actual.useContext(...a)) as typeof actual.useContext,
     useDeferredValue: ((v: unknown) =>
@@ -28,6 +34,29 @@ vi.mock('react', async () => {
         : actual.useSyncExternalStore(sub, snap, sSnap)) as typeof actual.useSyncExternalStore,
   };
   return { ...wrapped, default: wrapped };
+});
+
+vi.mock('@tanstack/react-virtual', async () => {
+  const actual = await vi.importActual<typeof import('@tanstack/react-virtual')>('@tanstack/react-virtual');
+  return {
+    ...actual,
+    useVirtualizer: (options: { count: number; estimateSize: () => number }) => {
+      const size = options.estimateSize();
+      return {
+        getTotalSize: () => options.count * size,
+        getVirtualItems: () =>
+          Array.from({ length: options.count }, (_, index) => ({
+            index,
+            start: index * size,
+            size,
+            key: index,
+          })),
+        measure: () => {},
+        measureElement: () => {},
+        scrollToIndex: () => {},
+      };
+    },
+  };
 });
 
 vi.mock('zustand', async () => {
