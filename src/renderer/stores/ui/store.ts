@@ -40,6 +40,7 @@ import {
 } from './geometry-helpers';
 import { createInitialRightPanes } from './pane-helpers';
 import {
+  clearPendingSessionReadPersistence,
   createPreferencesSidebarSlice,
   loadPersistedCustomKeybindings,
 } from './preferences-sidebar.slice';
@@ -164,6 +165,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   },
 
   reset: () => {
+    clearPendingSessionReadPersistence();
     resetRightDragDirtyFlags();
     const resolvedTheme = resolveTheme(INITIAL_THEME_MODE);
     const resolvedMotionMode = resolveMotionMode(INITIAL_MOTION_MODE);

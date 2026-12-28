@@ -12,7 +12,7 @@ import {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
-import { useSessionStore } from './session.store';
+import { evictCachedSessionView, useSessionStore } from './session.store';
 import { useUiStore } from './ui.store';
 
 export interface ArchiveNodeBucket {
@@ -395,6 +395,7 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
 
       try {
         const response = await getScopedArchiveClient(nodeId).archiveSession(req);
+        evictCachedSessionView(sessionId, nodeId);
         checkDevice(generation, nodeId);
         const results = await Promise.allSettled([
           useSessionStore.getState().refreshSessions('', '', nodeId),
@@ -427,6 +428,7 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
           sessionId,
           recoveryMode: mode,
         });
+        evictCachedSessionView(sessionId, nodeId);
         checkDevice(generation, nodeId);
         if (result.conflictFiles?.length) {
           useUiStore.getState().pushToast(`恢复后请处理文件冲突：${result.conflictFiles.join('、')}`, 'warning');

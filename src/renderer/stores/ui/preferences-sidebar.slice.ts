@@ -325,6 +325,96 @@ function inferExtensionsTabFromFocusRow(
 // 每次排队的是提交时的完整快照；失败后仍继续保存下一次有效选择。
 let timelineWrites = Promise.resolve();
 
+// BUG 0198: 将高频已读位点同步收敛为 1000ms 尾缘节流批量落盘（离开会话/回合结算/失焦支持立即 flush），
+// 并严格以 `${nodeId}::${sessionId}` 复合键分节点路由，杜绝流式输出期 50Hz 写盘与跨设备串写。
+const SESSION_READ_PERSIST_THROTTLE_MS = 1000;
+
+interface PendingSessionReadEntry {
+  readonly sessionId: string;
+  readonly nodeId: string | null;
+  readonly seq: number;
+}
+
+const pendingReadSeqBySession = new Map<string, PendingSessionReadEntry>();
+let pendingPreferencesReadSeqDirty = false;
+let pendingReadSeqTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 丢弃并取消尚未冲刷的已读位点节流定时器（仅供 `useUiStore.reset()` 与单元测试清理）。
+ */
+export function clearPendingSessionReadPersistence(): void {
+  if (pendingReadSeqTimer !== null) {
+    clearTimeout(pendingReadSeqTimer);
+    pendingReadSeqTimer = null;
+  }
+  pendingReadSeqBySession.clear();
+  pendingPreferencesReadSeqDirty = false;
+}
+
+function flushSessionReadPersistence(get: () => UiStoreState): void {
+  if (pendingReadSeqTimer !== null) {
+    clearTimeout(pendingReadSeqTimer);
+    pendingReadSeqTimer = null;
+  }
+  if (!pendingPreferencesReadSeqDirty && pendingReadSeqBySession.size === 0) {
+    return;
+  }
+  const client = getVerdorClient();
+  const shouldWritePreferences = pendingPreferencesReadSeqDirty;
+  const entries = Array.from(pendingReadSeqBySession.values());
+  pendingPreferencesReadSeqDirty = false;
+  pendingReadSeqBySession.clear();
+
+  if (shouldWritePreferences && typeof client.updatePreferences === 'function') {
+    const latestMap = get().sessionReadSeq;
+    void Promise.resolve(client.updatePreferences({ sessionReadSeq: latestMap })).catch(() => {});
+  }
+  for (const entry of entries) {
+    if (isSessionRecentlyDeleted(entry.sessionId)) continue;
+    const scopedClient = getScopedPreferenceClient(entry.nodeId);
+    if (typeof scopedClient.updateSessionMetadata === 'function') {
+      void Promise.resolve(
+        scopedClient.updateSessionMetadata({
+          sessionId: entry.sessionId,
+          lastReadSeq: entry.seq,
+        }),
+      ).catch(() => {});
+    }
+  }
+}
+
+function scheduleSessionReadFlush(get: () => UiStoreState): void {
+  if (pendingReadSeqTimer !== null) return;
+  pendingReadSeqTimer = setTimeout(() => {
+    pendingReadSeqTimer = null;
+    flushSessionReadPersistence(get);
+  }, SESSION_READ_PERSIST_THROTTLE_MS);
+}
+
+function queueSessionReadPersistence(
+  scopedKey: string,
+  bareSessionId: string,
+  effectiveNodeId: string | null,
+  seq: number,
+  get: () => UiStoreState,
+  immediate: boolean,
+): void {
+  const prevQueued = pendingReadSeqBySession.get(scopedKey);
+  if (!prevQueued || seq > prevQueued.seq) {
+    pendingReadSeqBySession.set(scopedKey, {
+      sessionId: bareSessionId,
+      nodeId: effectiveNodeId,
+      seq,
+    });
+  }
+  pendingPreferencesReadSeqDirty = true;
+  if (immediate) {
+    flushSessionReadPersistence(get);
+  } else {
+    scheduleSessionReadFlush(get);
+  }
+}
+
 function persistTimelinePreferences(state: UiStoreState): void {
   const { timelineDisplayMode, timelineRecentCount, pushToast } = state;
   timelineWrites = timelineWrites.then(async () => {
@@ -392,6 +482,8 @@ type PreferencesSidebarActions = Pick<
   | 'togglePinSession'
   | 'setLocalSessionAlias'
   | 'markSessionRead'
+  | 'flushPendingSessionReadSync'
+  | 'pruneSessionReadSeq'
   | 'markSessionsReadBatch'
   | 'mergeRemoteReadSeqs'
   | 'openEditSessionModal'
@@ -1098,7 +1190,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
-  markSessionRead: (sessionId, seq, nodeId) => {
+  markSessionRead: (sessionId, seq, nodeId, options) => {
     if (!sessionId || !Number.isFinite(seq)) return;
     const parsed = parseScopedSessionKey(sessionId);
     const bareSessionId = parsed.sessionId;
@@ -1107,25 +1199,60 @@ export const createPreferencesSidebarSlice: StateCreator<
 
     const normalized = Math.floor(seq);
     const prevSeq = getSessionReadSeq(get().sessionReadSeq, effectiveNodeId, bareSessionId);
-    if (normalized <= prevSeq && scopedKey in get().sessionReadSeq) return;
+    if (normalized <= prevSeq && scopedKey in get().sessionReadSeq) {
+      if (options?.immediate) {
+        flushSessionReadPersistence(get);
+      }
+      return;
+    }
+    const nextSeq = Math.max(normalized, prevSeq);
     const nextMap = {
       ...get().sessionReadSeq,
-      [scopedKey]: Math.max(normalized, prevSeq),
+      [scopedKey]: nextSeq,
     };
     set({ sessionReadSeq: nextMap });
-    const client = getVerdorClient();
-    if (typeof client.updatePreferences === 'function') {
-      void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
+    queueSessionReadPersistence(
+      scopedKey,
+      bareSessionId,
+      effectiveNodeId,
+      nextSeq,
+      get,
+      Boolean(options?.immediate),
+    );
+  },
+
+  flushPendingSessionReadSync: () => {
+    flushSessionReadPersistence(get);
+  },
+
+  pruneSessionReadSeq: (validSessionIds, nodeId) => {
+    if (validSessionIds.size === 0) return;
+    const current = get().sessionReadSeq;
+    const keys = Object.keys(current);
+    if (keys.length === 0) return;
+    const effectiveNodeId = resolveScopedPreferenceNodeId(nodeId);
+    let removed = false;
+    const nextMap: Record<string, number> = {};
+    for (const key of keys) {
+      const parsed = parseScopedSessionKey(key);
+      // 严格按节点隔离裁剪：仅裁剪归属当前节点的键，绝不触碰其他在线或离线设备的 sessionReadSeq 条目。
+      const belongsToTargetNode =
+        effectiveNodeId !== null ? parsed.nodeId === effectiveNodeId : parsed.nodeId === null;
+      if (
+        !belongsToTargetNode ||
+        validSessionIds.has(parsed.sessionId) ||
+        validSessionIds.has(key) ||
+        pendingReadSeqBySession.has(key)
+      ) {
+        nextMap[key] = current[key]!;
+      } else {
+        removed = true;
+      }
     }
-    const scopedClient = getScopedPreferenceClient(effectiveNodeId);
-    if (
-      typeof scopedClient.updateSessionMetadata === 'function' &&
-      !isSessionRecentlyDeleted(bareSessionId)
-    ) {
-      void Promise.resolve(
-        scopedClient.updateSessionMetadata({ sessionId: bareSessionId, lastReadSeq: normalized }),
-      ).catch(() => {});
-    }
+    if (!removed) return;
+    set({ sessionReadSeq: nextMap });
+    pendingPreferencesReadSeqDirty = true;
+    scheduleSessionReadFlush(get);
   },
 
   markSessionsReadBatch: (entries) => {
@@ -1346,6 +1473,9 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   setWindowVisible: (isWindowVisible) => {
     if (get().isWindowVisible === isWindowVisible) return;
+    if (!isWindowVisible) {
+      flushSessionReadPersistence(get);
+    }
     set({ isWindowVisible });
     syncDocumentThemeAndMotion({
       resolvedTheme: get().resolvedTheme,

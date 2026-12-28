@@ -601,8 +601,17 @@ export interface UiStoreState {
   togglePinSession: (sessionId: string, nodeId?: string | null) => void;
   /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化（支持多设备复合键）。 */
   setLocalSessionAlias: (sessionId: string, alias: string, nodeId?: string | null) => void;
-  /** 单调递增记录指定会话的已读序号并持久化，彻底消除重启回跳（支持多设备复合键）。 */
-  markSessionRead: (sessionId: string, seq: number, nodeId?: string | null) => void;
+  /** 单调递增记录指定会话的已读序号并节流持久化，彻底消除重启回跳与高频流式写盘风暴（支持多设备复合键，BUG 0198）。 */
+  markSessionRead: (
+    sessionId: string,
+    seq: number,
+    nodeId?: string | null,
+    options?: { readonly immediate?: boolean },
+  ) => void;
+  /** 立即冲刷待落盘的已读位点队列（用于切离会话、窗口隐藏或退出前保底）。 */
+  flushPendingSessionReadSync: () => void;
+  /** 按指定节点的最新有效会话 ID 集合严格按节点隔离裁剪本地 `sessionReadSeq`，绝不误删其他设备条目。 */
+  pruneSessionReadSeq: (validSessionIds: ReadonlySet<string>, nodeId?: string | null) => void;
   /** 批量标记多条会话为已读并持久化（供「已完成待查看 → 全部已读」调用）。 */
   markSessionsReadBatch: (
     entries: ReadonlyArray<{ sessionId: string; seq: number; nodeId?: string | null }>,
