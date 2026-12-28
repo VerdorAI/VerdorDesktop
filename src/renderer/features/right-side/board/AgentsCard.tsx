@@ -21,6 +21,7 @@ const statusLabelKey = {
   done: 'board.agents.statusDone',
   cancelled: 'board.agents.statusCancelled',
   failed: 'board.agents.statusFailed',
+  unknown: 'board.agents.statusUnknown',
 } as const;
 
 export interface AgentsCardProps {

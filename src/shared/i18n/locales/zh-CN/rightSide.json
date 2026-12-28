@@ -138,6 +138,7 @@
       "statusDone": "已完成",
       "statusCancelled": "已中止",
       "statusFailed": "失败",
+      "statusUnknown": "状态未知",
       "collabTask": "协作任务",
       "subagent": "子代理",
       "subsession": "子会话",

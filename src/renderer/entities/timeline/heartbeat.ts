@@ -450,6 +450,22 @@ export function deriveLiveActivitySnapshot(
     };
   }
 
+  // 1.5 权威非阻塞决策等待态（如活跃轮内 ask_question）：同样免疫 30s stalled 误判
+  if (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_DECISION') {
+    return {
+      phase: 'approval',
+      stageLabel: tChat('heartbeat.waitingApproval'),
+      detail: tChat('heartbeat.pendingOperation'),
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+    };
+  }
+
   const latestItem = activeTurn.items[activeTurn.items.length - 1];
   const isActivelyWriting =
     hasAssistantText && (!latestItem || latestItem.kind === 'assistant');

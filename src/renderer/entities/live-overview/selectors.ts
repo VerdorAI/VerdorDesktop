@@ -113,7 +113,7 @@ export interface LiveSubAgentItem {
   readonly kind?: 'subsession' | 'external_subagent' | 'tool_delegate';
   readonly role: string;
   readonly agentType?: string;
-  readonly status: 'running' | 'approval' | 'done' | 'cancelled' | 'failed';
+  readonly status: 'running' | 'approval' | 'done' | 'cancelled' | 'failed' | 'unknown';
   readonly hint: string;
   readonly spawnPurpose?: string;
   readonly isSubSession?: boolean;
@@ -769,6 +769,8 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       (rawState === 'idle' && parentTool?.isError)
     ) {
       status = 'failed';
+    } else if (rawState === 'unknown') {
+      status = 'unknown';
     } else {
       status = 'done';
     }

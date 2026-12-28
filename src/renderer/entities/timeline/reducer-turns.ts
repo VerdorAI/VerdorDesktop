@@ -188,6 +188,10 @@ export function dispatchSessionFrameEvent(
               ? {
                   activeTurnId: '',
                   turnStatus: authoritativeTurnStatus,
+                  foregroundPhase: (ev.runtimeState?.waitingForDecision ??
+                  prev.session.waitingForDecision)
+                    ? ('SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const)
+                    : ('SESSION_FOREGROUND_PHASE_IDLE' as const),
                 }
               : {}),
           }
@@ -226,7 +230,16 @@ export function dispatchSessionFrameEvent(
               revision: prev.runtimeState?.revision ?? '0',
             }
           : ev.runtimeState
-        : prev.runtimeState;
+        : shouldSettleStaleActiveTurnNow && prev.runtimeState
+          ? {
+              ...prev.runtimeState,
+              turnStatus: authoritativeTurnStatus ?? prev.runtimeState.turnStatus,
+              foregroundPhase: prev.runtimeState.waitingForDecision
+                ? ('SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const)
+                : ('SESSION_FOREGROUND_PHASE_IDLE' as const),
+              asyncWait: null,
+            }
+          : prev.runtimeState;
 
       let settledCommittedTurns = prev.committedTurns;
       let nextActiveTurn = prev.activeTurn;
@@ -480,19 +493,25 @@ export function dispatchSessionFrameEvent(
     case 'turnAborted': {
       const ev = frame.turnAborted;
       if (!ev) return prev;
-      const clearedSession =
-        prev.session && prev.session.waitingForDecision
-          ? { ...prev.session, waitingForDecision: false }
-          : prev.session;
-      const clearedRuntimeState =
-        prev.runtimeState &&
-        (prev.runtimeState.waitingForDecision || Boolean(prev.runtimeState.waitingDecisionTurnId))
-          ? {
-              ...prev.runtimeState,
-              waitingForDecision: false,
-              waitingDecisionTurnId: '',
-            }
-          : prev.runtimeState;
+      const clearedSession = prev.session
+        ? {
+            ...prev.session,
+            activeTurnId: '',
+            turnStatus: 'TURN_STATUS_ABORTED' as const,
+            waitingForDecision: false,
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_IDLE' as const,
+          }
+        : prev.session;
+      const clearedRuntimeState = prev.runtimeState
+        ? {
+            ...prev.runtimeState,
+            turnStatus: 'TURN_STATUS_ABORTED' as const,
+            waitingForDecision: false,
+            waitingDecisionTurnId: '',
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_IDLE' as const,
+            asyncWait: null,
+          }
+        : prev.runtimeState;
       // 空闲态且无 turnId 的孤立 turnAborted：仅推进序号与收敛状态，绝不伪造或污染既有独立回合（BUG 0182）。
       if (!turnId && !prev.activeTurn) {
         return {
@@ -755,15 +774,28 @@ export function dispatchSessionFrameEvent(
       }
       // 任何已完成结算的新回合必然位于当前新分支终态，绝不可能同时挂着旧分支未作废的 redoCount（BUG 0134）。
       const shouldClearRedo = Boolean(prev.activeTurn || prev.activeTurnId || frame.turnId);
+      const settledFgPhase =
+        prev.runtimeState?.waitingForDecision || prev.session?.waitingForDecision
+          ? ('SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const)
+          : ('SESSION_FOREGROUND_PHASE_IDLE' as const);
       const nextSession = prev.session
         ? {
             ...prev.session,
             turnStatus: ev.status,
             undoCount: ev.undoCount,
             activeTurnId: '',
+            foregroundPhase: settledFgPhase,
             ...(shouldClearRedo ? { redoCount: 0 } : {}),
           }
         : null;
+      const nextRuntimeState = prev.runtimeState
+        ? {
+            ...prev.runtimeState,
+            turnStatus: ev.status,
+            foregroundPhase: settledFgPhase,
+            asyncWait: null,
+          }
+        : prev.runtimeState;
 
       let committedTurns = prev.committedTurns;
       const mappedStatus = mapProtoTurnStatus(ev.status);
@@ -829,6 +861,7 @@ export function dispatchSessionFrameEvent(
       return withUpdatedActiveTurn(prev, committedTurns, null, {
         latestSeq: nextLatestSeq,
         session: nextSession,
+        ...(nextRuntimeState !== prev.runtimeState ? { runtimeState: nextRuntimeState } : {}),
         activeTurnId: '',
         turnStatus: ev.status,
         lastError: ev.errorMessage || (settledErrorReason ? settledErrorReason : null),

@@ -430,6 +430,9 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   onOpenContextMenuFromButton,
   t = defaultNavTranslate,
 }: SidebarSessionRowProps) {
+  const isWaitingAsync =
+    indicator === 'running' &&
+    session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC';
   const spineTone =
     indicator === 'approval_needed'
       ? 'amber'
@@ -479,14 +482,15 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
 
   const cardContent = (
     <>
-      {/* 左侧 2.5px 绝对定位语义书脊色：idle 历史行短路为 null，仅活跃/离场淡出态挂载（BUG 0191） */}
+      {/* 左侧 2.5px 绝对定位语义书脊色：idle 历史行短路为 null，仅活跃/离场淡出态挂载（BUG 0191）；WAITING_ASYNC 沉静态关闭高频脉冲（BUG 0195） */}
       {spineTone !== 'none' || exitingSpineTone ? (
         <StatusSpine
           data-slot="session-status-spine"
           data-indicator={indicator}
+          data-waiting-async={isWaitingAsync ? 'true' : undefined}
           tone={spineTone}
           exitingTone={exitingSpineTone}
-          pulse={indicator === 'running'}
+          pulse={indicator === 'running' && !isWaitingAsync}
         />
       ) : null}
 

@@ -391,25 +391,15 @@ function reconcileSubagentAliases(
       const updatedUnixMs = Math.max(merged.updatedUnixMs || 0, alias.updatedUnixMs || 0);
       const mergedNormState = (merged.state || '').trim().toLowerCase();
       const aliasNormState = (alias.state || '').trim().toLowerCase();
-      const isTerminal = (st: string) =>
-        st === 'idle' || st === 'failed' || st === 'error' || st === 'cancelled' || st === 'canceled';
-      const isActive = (st: string) =>
-        st === 'running' || st === 'requires_action' || st === 'in_progress' || st === 'pending' || st === 'active' || st === 'starting';
+      const aliasTs = alias.updatedUnixMs || 0;
+      const mergedTs = merged.updatedUnixMs || 0;
       let nextState = merged.state;
       if (!mergedNormState && aliasNormState) {
         nextState = alias.state;
-      } else if (
-        isTerminal(aliasNormState) &&
-        !isTerminal(mergedNormState) &&
-        (alias.updatedUnixMs || 0) >= (merged.updatedUnixMs || 0)
-      ) {
-        // 别名条目已记录较新的终态时不得被陈旧的运行态规范条目吞没（BUG 0195）。
+      } else if (mergedNormState === 'unknown' && aliasNormState && aliasNormState !== 'unknown') {
         nextState = alias.state;
-      } else if (
-        isActive(aliasNormState) &&
-        mergedNormState === 'unknown' &&
-        (alias.updatedUnixMs || 0) > (merged.updatedUnixMs || 0)
-      ) {
+      } else if (aliasNormState && aliasNormState !== 'unknown' && aliasTs > mergedTs) {
+        // 同毫秒交接（superseded）优先信任规范 L1 条目；仅严格更新时间戳的非 unknown 别名状态可推进主条目状态（含终态与复燃运行态，BUG 0195）。
         nextState = alias.state;
       }
       merged = {

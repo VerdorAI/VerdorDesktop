@@ -3939,12 +3939,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           (cur) =>
             cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
             cur.activeTurnId !== resolvedTurnId ||
-            cur.waitingForDecision
+            cur.waitingForDecision ||
+            cur.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_ACTIVE'
               ? {
                   ...cur,
                   activeTurnId: resolvedTurnId,
                   turnStatus: 'TURN_STATUS_RUNNING',
                   waitingForDecision: false,
+                  foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE',
                 }
               : null,
         );
@@ -4005,8 +4007,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 activeTurnId: upgradedTurnId,
                 turnStatus: 'TURN_STATUS_RUNNING' as const,
                 waitingForDecision: false,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
               }
             : clearedBaseView.session;
+          const nextRuntimeState = clearedBaseView.runtimeState
+            ? {
+                ...clearedBaseView.runtimeState,
+                turnStatus: 'TURN_STATUS_RUNNING' as const,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+                asyncWait: null,
+              }
+            : clearedBaseView.runtimeState;
           const nextView: SessionViewState = clearDecisionWaitingInView({
             ...clearedBaseView,
             activeTurn: upgradedTurn,
@@ -4016,7 +4027,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 : flattenTurns(clearedBaseView.committedTurns, upgradedTurn),
             activeTurnId: upgradedTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
+            lastMainActivityUnixMs: now,
+            lastMainActivityKind: 'other',
+            turnDispatchedAsyncWaiter: false,
             ...(nextSession !== clearedBaseView.session ? { session: nextSession } : {}),
+            ...(nextRuntimeState !== clearedBaseView.runtimeState
+              ? { runtimeState: nextRuntimeState }
+              : {}),
           });
           const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
             prev.sessions,
@@ -4026,12 +4043,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             (cur) =>
               cur.activeTurnId !== upgradedTurnId ||
               cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
-              cur.waitingForDecision
+              cur.waitingForDecision ||
+              cur.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_ACTIVE'
                 ? {
                     ...cur,
                     activeTurnId: upgradedTurnId,
                     turnStatus: 'TURN_STATUS_RUNNING',
                     waitingForDecision: false,
+                    foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE',
                   }
                 : null,
           );
@@ -4081,8 +4100,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
             waitingForDecision: false,
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
           }
         : prev.view.session;
+      const nextRuntimeState = prev.view.runtimeState
+        ? {
+            ...prev.view.runtimeState,
+            turnStatus: 'TURN_STATUS_RUNNING' as const,
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+            asyncWait: null,
+          }
+        : prev.view.runtimeState;
       const nextView: SessionViewState = clearDecisionWaitingInView({
         ...prev.view,
         committedTurns,
@@ -4091,12 +4119,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeTurnId: resolvedTurnId,
         turnStatus: 'TURN_STATUS_RUNNING' as const,
         lastFrameReceivedUnixMs: Math.max(prev.view.lastFrameReceivedUnixMs ?? 0, now),
+        lastMainActivityUnixMs: now,
+        lastMainActivityKind: 'other',
+        turnDispatchedAsyncWaiter: false,
         lastError: null,
         lastErrorReason: null,
         lastErrorMetadata: null,
         lastErrorSource: null,
         lastErrorTurnId: null,
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
+        ...(nextRuntimeState !== prev.view.runtimeState
+          ? { runtimeState: nextRuntimeState }
+          : {}),
       });
       const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
         prev.sessions,
@@ -4106,12 +4140,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         (cur) =>
           cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
           cur.activeTurnId !== resolvedTurnId ||
-          cur.waitingForDecision
+          cur.waitingForDecision ||
+          cur.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_ACTIVE'
             ? {
                 ...cur,
                 activeTurnId: resolvedTurnId,
                 turnStatus: 'TURN_STATUS_RUNNING',
                 waitingForDecision: false,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE',
               }
             : null,
       );
@@ -5307,30 +5343,53 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (changed?.action === 'runtime_phase_changed' && changed.sessionId) {
         // 仅同步前景静默阶段（ACTIVE ⇄ WAITING_ASYNC / WAITING_DECISION / IDLE）的轻量通知，
         // 原位刷新侧栏摘要与当前视图会话前景态，绝不触发全量 refreshSessions() 回声风暴（BUG 0195）。
+        // 乱序守卫：拒绝落后于本地 latestSeq 的迟到通知，并禁止把已结算会话误翻回 ACTIVE / WAITING_ASYNC。
         const targetSid = changed.sessionId.trim();
         const nextFgPhase = changed.foregroundPhase;
+        const noticeSeq = changed.latestSeq ? String(changed.latestSeq) : '';
+        const isRunningOnlyPhase =
+          nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+          nextFgPhase === 'SESSION_FOREGROUND_PHASE_ACTIVE';
+        const canApplyPhaseToSummary = (item: SessionSummary__Output): boolean => {
+          if (item.sessionId !== targetSid || item.foregroundPhase === nextFgPhase) {
+            return false;
+          }
+          if (noticeSeq && item.latestSeq && compareSeq(noticeSeq, item.latestSeq) < 0) {
+            return false;
+          }
+          if (isRunningOnlyPhase && item.turnStatus !== 'TURN_STATUS_RUNNING') {
+            return false;
+          }
+          return true;
+        };
         if (targetSid && nextFgPhase && nextFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED') {
           set((prev) => {
             let sessionsChanged = false;
             const nextSessions = prev.sessions.map((item) => {
-              if (item.sessionId !== targetSid || item.foregroundPhase === nextFgPhase) {
+              if (!canApplyPhaseToSummary(item)) {
                 return item;
               }
               sessionsChanged = true;
               return { ...item, foregroundPhase: nextFgPhase };
             });
             const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
-              item.sessionId === targetSid &&
-              item.foregroundPhase !== nextFgPhase &&
-              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId)
+              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId) &&
+              canApplyPhaseToSummary(item)
                 ? { ...item, foregroundPhase: nextFgPhase }
                 : item,
             );
-            const nextViewSession =
-              prev.view.session?.sessionId === targetSid &&
-              prev.view.session.foregroundPhase !== nextFgPhase
-                ? { ...prev.view.session, foregroundPhase: nextFgPhase }
-                : prev.view.session;
+            const canApplyToView =
+              prev.view.session != null &&
+              canApplyPhaseToSummary(prev.view.session) &&
+              (!noticeSeq ||
+                !prev.view.latestSeq ||
+                compareSeq(noticeSeq, prev.view.latestSeq) >= 0) &&
+              (!isRunningOnlyPhase ||
+                prev.view.turnStatus === 'TURN_STATUS_RUNNING' ||
+                prev.view.turnStatus === 'TURN_STATUS_UNSPECIFIED');
+            const nextViewSession = canApplyToView
+              ? { ...prev.view.session!, foregroundPhase: nextFgPhase }
+              : prev.view.session;
             if (
               !sessionsChanged &&
               nextSessionsByNode === prev.sessionsByNode &&

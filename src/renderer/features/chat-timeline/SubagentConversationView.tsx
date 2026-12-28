@@ -315,12 +315,12 @@ export function SubagentConversationView({
       rawState === 'pending' ||
       rawState === 'active' ||
       rawState === 'starting' ||
-      (!externalSubagent &&
+      ((!externalSubagent || rawState === '') &&
         (parentTool?.status === 'running' ||
-          (parentTool != null &&
-            !parentTool.isError &&
-            isParentTurnRunning &&
-            isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson)))));
+          (isParentTurnRunning &&
+            (parentTool == null ||
+              (!parentTool.isError &&
+                isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson)))))));
   const isCancelled = rawState === 'cancelled' || rawState === 'canceled';
   const isFailed = rawState === 'failed' || rawState === 'error' || Boolean(parentTool?.isError);
   const isUnknown = !isApproval && !isRunning && !isCancelled && !isFailed && rawState === 'unknown';

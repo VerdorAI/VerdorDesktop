@@ -138,6 +138,7 @@
       "statusDone": "Done",
       "statusCancelled": "Stopped",
       "statusFailed": "Failed",
+      "statusUnknown": "Status unknown",
       "collabTask": "Sub-task",
       "subagent": "Sub-agent",
       "subsession": "Sub-session",
