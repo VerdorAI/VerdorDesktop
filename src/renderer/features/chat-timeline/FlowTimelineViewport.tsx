@@ -17,6 +17,7 @@ import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/Corridor
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isBrowserAsyncRenderRuntime, useProgressiveTailStart } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import {
   computeFlowViewportBuffer,
   mountedRows,
@@ -348,9 +349,9 @@ export function FlowTimelineViewport<T>({
     // 容器隐藏/最小化时高度为 0，冻结高度写入并保留既有 Spacer（design/0052 §4）
     if (scrollEl.clientHeight <= 0 || hostEl.clientWidth <= 0) return;
 
-    // 走廊列宽弹簧动画期间冻结全量高度缓存清空与 React 重渲染，杜绝 60fps 强制同步布局抖动；
-    // 吸底态顺手轻贴底缘，待动画落稳后由订阅回调一次性触发权威重测。
-    if (corridorWidthAnim.isAnimating()) {
+    // 走廊列宽弹簧动画或右侧栏拖拽调宽期间冻结全量高度缓存清空与 React 重渲染，杜绝 60fps 强制同步布局抖动；
+    // 吸底态顺手轻贴底缘，待动画/拖拽落稳后由订阅回调一次性触发权威重测（BUG 0190）。
+    if (corridorWidthAnim.isAnimating() || useUiStore.getState().rightDragging) {
       if (Boolean(isAtBottomRef?.current) && scrollEl.dataset.timelinePositioning !== 'true') {
         scrollEl.scrollTop = scrollEl.scrollHeight;
       }
@@ -488,11 +489,18 @@ export function FlowTimelineViewport<T>({
         scheduleMeasure();
       }
     });
+    const unsubscribeRightDrag = useUiStore.subscribe((state, prev) => {
+      if (prev.rightDragging && !state.rightDragging) {
+        invalidatedRef.current = true;
+        scheduleMeasure();
+      }
+    });
 
     return () => {
       window.removeEventListener('resize', onWindowResize);
       document.fonts?.removeEventListener('loadingdone', scheduleMeasure);
       unsubscribeCorridorWidth();
+      unsubscribeRightDrag();
       observer.disconnect();
       observerRef.current = null;
       observedSetRef.current.clear();

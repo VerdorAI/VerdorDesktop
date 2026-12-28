@@ -1,6 +1,7 @@
 // Original file: proto/verdor/core/v1/session.proto
 
 import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as _verdor_core_v1_HarnessKind__Output } from '../../../verdor/core/v1/HarnessKind';
+import type { ToolInvocationMeta as _verdor_core_v1_ToolInvocationMeta, ToolInvocationMeta__Output as _verdor_core_v1_ToolInvocationMeta__Output } from '../../../verdor/core/v1/ToolInvocationMeta';
 import type { Long } from '@grpc/proto-loader';
 
 export interface PendingApproval {
@@ -28,6 +29,7 @@ export interface PendingApproval {
   'originModelId'?: (string);
   'originTitle'?: (string);
   'decisionContext'?: (string);
+  'toolMeta'?: (_verdor_core_v1_ToolInvocationMeta | null);
 }
 
 export interface PendingApproval__Output {
@@ -55,4 +57,5 @@ export interface PendingApproval__Output {
   'originModelId': (string);
   'originTitle': (string);
   'decisionContext': (string);
+  'toolMeta': (_verdor_core_v1_ToolInvocationMeta__Output | null);
 }

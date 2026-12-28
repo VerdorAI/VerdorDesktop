@@ -10,7 +10,7 @@
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
 import { applyPlanUpdatedToPlans } from './reducer-plans';
-import { applyToolEditProgressCallback } from './reducer-tools';
+import { applyNativeToolUpdated, applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
   isOptimisticTurnId,
@@ -201,6 +201,8 @@ export function applySessionFrame(
         ? { hasServerPlans: nextHasServerPlans }
         : {}),
     };
+  } else if (frame.event === 'nativeToolUpdated') {
+    next = applyNativeToolUpdated(prev, frame, nextLatestSeq, ts, turnId);
   } else {
     next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
     // 换段后首个用户回合若尚未携带段署名，从最新会话投影或匹配标记补齐，确保新段实时署名准确且不覆写历史旧轮。

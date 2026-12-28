@@ -36,6 +36,7 @@ import {
 } from '@/features/approval/index';
 import {
   partitionActivityTimelineNodes,
+  type ActivityTimelineBrowserGroupSegment,
   type ActivityTimelineNode,
   type ActivityTimelineToolGroupSegment,
 } from './ActivityTimeline';
@@ -164,6 +165,20 @@ export type TimelineRenderBlock =
       readonly neckToTone: SemanticRailTone;
     }
   | {
+      readonly kind: 'browser_group';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly segmentId: string;
+      readonly group: ActivityTimelineBrowserGroupSegment;
+      readonly expanded: boolean;
+      readonly isLiveTail: boolean;
+      readonly stepOffset: number;
+      readonly rail: SemanticRailMeta;
+      readonly neckToTone: SemanticRailTone;
+      readonly tailBridgeFromTone: SemanticRailTone;
+    }
+  | {
       readonly kind: 'activity_step';
       readonly key: string;
       readonly turnId: string;
@@ -220,6 +235,8 @@ export interface FlattenTurnOptions {
   readonly expandedSegments?: ReadonlySet<string>;
   /** 本轮已手动折叠的 `tool_group` ID 集合（`all` 模式下生效）。 */
   readonly collapsedGroups?: ReadonlySet<string>;
+  /** 本轮已手动正向展开的 `browser_group` ID 集合（`design/0093` §6.1）。 */
+  readonly expandedBrowserGroups?: ReadonlySet<string>;
   /** 本轮是否为实时运行中的活跃轮次。 */
   readonly isActiveTurn?: boolean;
   /** 本轮是否为对话最末一轮。 */
@@ -354,19 +371,43 @@ export function classifyActivityNodeRail(
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
 
-  // 运行时沿用成功态配色，待审批、中断和失败仍优先显示各自的状态色。
-  if (options?.pendingApprovalToolIds?.has(node.toolCallId)) {
+  // 运行时沿用成功态配色，待审批、人工协助、中断和失败仍优先显示各自的状态色。
+  const nativePhase = node.toolMeta?.phase;
+  if (
+    options?.pendingApprovalToolIds?.has(node.toolCallId) ||
+    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN'
+  ) {
     return { dotKind: 'amber-spin', tone: 'amber' };
   }
-  if (node.status === 'aborted') {
+  if (node.status === 'aborted' || nativePhase === 'NATIVE_TOOL_PHASE_CANCELLED') {
     return { dotKind: 'neutral-solid', tone: 'neutral' };
   }
-  if (node.isError) {
+  if (
+    node.isError ||
+    nativePhase === 'NATIVE_TOOL_PHASE_FAILED' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_DENIED'
+  ) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
-  const tone = isGitToolCall(node) || isAgentOrOptimizedToolCall(node) ? 'lapis' : 'bamboo';
+  const isSpecializedNative = Boolean(
+    node.toolMeta &&
+      (node.toolMeta.detail === 'browser' ||
+        node.toolMeta.detail === 'artifact' ||
+        node.toolMeta.detail === 'comment' ||
+        node.toolMeta.detail === 'computer' ||
+        node.toolMeta.origin === 'TOOL_ORIGIN_VERDOR_NATIVE'),
+  );
+  const tone =
+    isGitToolCall(node) || isAgentOrOptimizedToolCall(node) || isSpecializedNative
+      ? 'lapis'
+      : 'bamboo';
+  const isRunning =
+    node.status === 'running' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_PREPARING' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_RUNNING';
   return {
-    dotKind: node.status === 'running' ? 'running-spin' : `${tone}-solid`,
+    dotKind: isRunning ? 'running-spin' : `${tone}-solid`,
     tone,
   };
 }
@@ -424,6 +465,7 @@ function isChainableBlock(
   | { kind: 'activity_segment_toggle' }
   | { kind: 'tool_group_inline' }
   | { kind: 'tool_group_header' }
+  | { kind: 'browser_group' }
   | { kind: 'activity_step' }
   | { kind: 'system_notice'; rail: SemanticRailMeta }
 > {
@@ -436,6 +478,7 @@ function isChainableBlock(
     block.kind === 'activity_segment_toggle' ||
     block.kind === 'tool_group_inline' ||
     block.kind === 'tool_group_header' ||
+    block.kind === 'browser_group' ||
     block.kind === 'activity_step'
   );
 }
@@ -444,6 +487,9 @@ function isChainableBlock(
 function isExpandedMultiStepGroupBlock(block: TimelineRenderBlock): boolean {
   if (block.kind === 'tool_group_inline' || block.kind === 'tool_group_header') {
     return !block.collapsed && block.group.nodes.length >= 2;
+  }
+  if (block.kind === 'browser_group') {
+    return block.expanded && block.group.nodes.length >= 2;
   }
   if (block.kind === 'activity_segment_toggle') {
     return block.projection.expanded && Boolean(block.inlineHiddenNodes && block.inlineHiddenNodes.length >= 1);
@@ -454,6 +500,9 @@ function isExpandedMultiStepGroupBlock(block: TimelineRenderBlock): boolean {
 /** 返回某个链内块向下一个外部块交接时使用的真实尾部语义色（展开过程组取末子步色，其余取本块 `fromTone`）。 */
 function resolveBlockOutgoingTone(block: TimelineRenderBlock): SemanticRailTone {
   if (block.kind === 'tool_group_inline' && !block.collapsed) {
+    return block.tailBridgeFromTone;
+  }
+  if (block.kind === 'browser_group' && block.expanded) {
     return block.tailBridgeFromTone;
   }
   if (block.kind === 'activity_segment_toggle' && block.projection.expanded && block.tailBridgeFromTone) {
@@ -786,6 +835,7 @@ function buildFlattenCacheKey(options: FlattenTurnOptions): string {
     options.continuationMarker?.operationId ?? '',
     serializeSet(options.expandedSegments),
     serializeSet(options.collapsedGroups),
+    serializeSet(options.expandedBrowserGroups),
     serializeSet(options.pendingApprovalToolIds),
   ].join('|');
 }
@@ -836,6 +886,7 @@ export function flattenTurnToBlocks(
 
   const expandedSegments = options.expandedSegments ?? new Set<string>();
   const collapsedGroups = options.collapsedGroups ?? new Set<string>();
+  const expandedBrowserGroups = options.expandedBrowserGroups ?? new Set<string>();
   const pendingApprovalToolIds = options.pendingApprovalToolIds;
   const activity = projectActivities(segments, options.mode, options.recentCount, expandedSegments);
 
@@ -1122,6 +1173,53 @@ export function flattenTurnToBlocks(
       let runningStepCursor = projection.offset;
 
       for (const part of partitioned) {
+        if (part.kind === 'browser_group') {
+          const isLiveTail = Boolean(
+            isLastSegActive && part === partitioned[partitioned.length - 1],
+          );
+          const expanded = isLiveTail
+            ? !collapsedGroups.has(part.id)
+            : expandedBrowserGroups.has(part.id);
+          const groupPendingApproval = part.nodes.some((n) =>
+            Boolean(pendingApprovalToolIds?.has(n.toolCallId)),
+          );
+          const headRailInfo = classifyGroupHeadRail({
+            nodes: part.nodes,
+            hasPendingApproval: groupPendingApproval,
+            hasRunning: part.hasRunning,
+            hasError: part.hasError,
+          });
+          const resolvedHeadDot =
+            headRailInfo.dotKind === 'bamboo-solid' ? 'lapis-solid' : headRailInfo.dotKind;
+          const resolvedHeadTone =
+            headRailInfo.tone === 'bamboo' ? 'lapis' : headRailInfo.tone;
+          const firstChild = part.nodes[0]!;
+          const lastChild = part.nodes[part.nodes.length - 1]!;
+          const firstChildRail = classifyActivityNodeRail(firstChild, {
+            pendingApprovalToolIds,
+          });
+          const lastChildRail = classifyActivityNodeRail(lastChild, {
+            pendingApprovalToolIds,
+          });
+
+          rawBlocks.push({
+            kind: 'browser_group',
+            key: `browser-seq:${turn.turnId}:${seg.id}:${part.firstNodeId}`,
+            turnId: turn.turnId,
+            turn,
+            segmentId: seg.id,
+            group: part,
+            expanded,
+            isLiveTail,
+            stepOffset: runningStepCursor,
+            rail: defaultRailMeta(resolvedHeadDot, resolvedHeadTone, 12, 'text'),
+            neckToTone: firstChildRail.tone,
+            tailBridgeFromTone: lastChildRail.tone,
+          });
+          runningStepCursor += part.nodes.length;
+          continue;
+        }
+
         if (part.kind !== 'tool_group') {
           const node = part.node;
           const isThinkingActive = isLastSegActive && node === lastVisibleNode && node.kind === 'thinking';
@@ -1406,6 +1504,8 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
       return 34;
     case 'tool_group_inline':
       return block.collapsed ? 34 : 34 + block.group.nodes.length * 32;
+    case 'browser_group':
+      return block.expanded ? 34 + block.group.nodes.length * 32 : 34;
     case 'activity_step':
       return 32;
     case 'slash_output':

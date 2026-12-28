@@ -148,6 +148,7 @@ describe('Sidebar 空闲会话点击激活绝不闪现「进行中 / 正在工�
           durationMs: '10',
           subagentId: '',
           linkedSubagentId: '',
+          toolMeta: null,
         },
       }),
     ]);

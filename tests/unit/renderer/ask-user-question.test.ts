@@ -263,6 +263,7 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
     expect(parseAskUserQuestionApproval(approval)).not.toBeNull();
 

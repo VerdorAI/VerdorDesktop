@@ -42,11 +42,14 @@ export interface ProtoGrpcType {
         ArchiveWorktreePreview: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
         ArtifactChangedNotice: MessageTypeDefinition
+        ArtifactToolAction: EnumTypeDefinition
+        ArtifactToolDetail: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
         AutomationChangedNotice: MessageTypeDefinition
+        AutomationToolDetail: MessageTypeDefinition
         AvailableCommandsUpdatedEvent: MessageTypeDefinition
         BackgroundHeartbeatEvent: MessageTypeDefinition
         BackgroundServerFrame: MessageTypeDefinition
@@ -76,6 +79,8 @@ export interface ProtoGrpcType {
         BrowserImportCookiesResponse: MessageTypeDefinition
         BrowserService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BrowserServiceClient> & { service: _verdor_core_v1_BrowserServiceDefinition }
         BrowserTabBinding: MessageTypeDefinition
+        BrowserToolAction: EnumTypeDefinition
+        BrowserToolDetail: MessageTypeDefinition
         CancelBrowserCommand: MessageTypeDefinition
         CancelContinuationRequest: MessageTypeDefinition
         CancelContinuationResponse: MessageTypeDefinition
@@ -94,6 +99,8 @@ export interface ProtoGrpcType {
         ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         CommandOperationState: EnumTypeDefinition
+        CommentToolAction: EnumTypeDefinition
+        CommentToolDetail: MessageTypeDefinition
         CommitContinuationRequest: MessageTypeDefinition
         CommitContinuationResponse: MessageTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
@@ -119,6 +126,8 @@ export interface ProtoGrpcType {
         ComputerService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ComputerServiceClient> & { service: _verdor_core_v1_ComputerServiceDefinition }
         ComputerStartTurnRequest: MessageTypeDefinition
         ComputerStartTurnResponse: MessageTypeDefinition
+        ComputerToolAction: EnumTypeDefinition
+        ComputerToolDetail: MessageTypeDefinition
         ConfigChangedNotice: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
@@ -316,6 +325,9 @@ export interface ProtoGrpcType {
         MergeTagDefinitionsRequest: MessageTypeDefinition
         MergeTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
+        NativeToolDomain: EnumTypeDefinition
+        NativeToolPhase: EnumTypeDefinition
+        NativeToolUpdatedEvent: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
         NoticeGapEvent: MessageTypeDefinition
@@ -346,6 +358,7 @@ export interface ProtoGrpcType {
         PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
         PluginStateChangedNotice: MessageTypeDefinition
+        PluginToolDetail: MessageTypeDefinition
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
         PluginUiEffectNotice: MessageTypeDefinition
@@ -440,6 +453,7 @@ export interface ProtoGrpcType {
         SessionControlMode: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionMetaToolDetail: MessageTypeDefinition
         SessionPlanEntry: MessageTypeDefinition
         SessionPlanSnapshot: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
@@ -464,6 +478,7 @@ export interface ProtoGrpcType {
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         SetSessionConfigOptionCommand: MessageTypeDefinition
+        SkillToolDetail: MessageTypeDefinition
         SlashCommand: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SlashCommandOutputEvent: MessageTypeDefinition
@@ -479,6 +494,7 @@ export interface ProtoGrpcType {
         SubagentMessageEvent: MessageTypeDefinition
         SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
+        SubsessionToolDetail: MessageTypeDefinition
         SuggestPluginCommitMessageRequest: MessageTypeDefinition
         SuggestPluginCommitMessageResponse: MessageTypeDefinition
         SuggestRepoDescriptionRequest: MessageTypeDefinition
@@ -507,6 +523,8 @@ export interface ProtoGrpcType {
         ToolCallCompletedEvent: MessageTypeDefinition
         ToolCallDeltaEvent: MessageTypeDefinition
         ToolCallStartedEvent: MessageTypeDefinition
+        ToolInvocationMeta: MessageTypeDefinition
+        ToolOrigin: EnumTypeDefinition
         ToolResultContentBlock: MessageTypeDefinition
         ToolUseContentBlock: MessageTypeDefinition
         TrackPluginBoardStatusRequest: MessageTypeDefinition
@@ -560,6 +578,7 @@ export interface ProtoGrpcType {
         WatchNoticesRequest: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition
+        WorkspaceMountToolDetail: MessageTypeDefinition
         WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
         WritePtyInputAction: MessageTypeDefinition

@@ -34,6 +34,7 @@ import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
 import {
   extractApprovalPreview,
   isComputerUseApproval,
+  isStrictDisallowAlwaysApproval,
   parseProjectMountApproval,
   parseSessionArchiveApproval,
 } from './approvalPreview';
@@ -256,14 +257,17 @@ export function ApprovalItem({
   );
   const isLongCommand = commandLines.length > 3 || commandPreviewText.length > 160;
 
-  const computerUseApproval = isComputerUseApproval(approval.toolName);
+  const computerUseApproval = isComputerUseApproval(approval);
+  const disallowAlways = isStrictDisallowAlwaysApproval(approval);
   const fallbackActionTitle = computerUseApproval
     ? t('approval.item.actionComputerUse')
-    : /bash|exec|shell|command|terminal/i.test(approval.toolName || '')
-      ? t('approval.item.actionTerminal')
-      : /write|edit|patch|create|delete|rm/i.test(approval.toolName || '')
-        ? t('approval.item.actionFileEdit')
-        : t('approval.item.actionGeneric');
+    : approval.toolMeta?.nativeDomain === 'NATIVE_TOOL_DOMAIN_BROWSER'
+      ? t('nativeTools.browser.domainLabel')
+      : /bash|exec|shell|command|terminal/i.test(approval.toolName || '')
+        ? t('approval.item.actionTerminal')
+        : /write|edit|patch|create|delete|rm/i.test(approval.toolName || '')
+          ? t('approval.item.actionFileEdit')
+          : t('approval.item.actionGeneric');
   const headerTitle = expandsParentScope
     ? mountApproval
       ? t('approval.item.expandsMountTitle')
@@ -769,6 +773,14 @@ export function ApprovalItem({
                   <ShieldAlert className="size-3.5" strokeWidth={1.75} />
                 </span>
                 <span>{headerTitle}</span>
+                {preview.sourceLabel ? (
+                  <span
+                    data-slot="approval-source-badge"
+                    className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground"
+                  >
+                    {preview.sourceLabel}
+                  </span>
+                ) : null}
                 <StatusMicroBadge tone="amber">
                   {expandsParentScope
                     ? t('approval.item.scopeOverflowBadge')
@@ -976,7 +988,7 @@ export function ApprovalItem({
             {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
           </AsyncActionButton>
 
-          {!mountApproval && !isStructuredConfirm && !computerUseApproval ? (
+          {!mountApproval && !archiveApproval && !isStructuredConfirm && !disallowAlways ? (
             <AsyncActionButton
               size="sm"
               variant="ghost"
@@ -1103,6 +1115,14 @@ export function ApprovalItem({
               </span>
             ) : null}
             <span className="truncate font-medium text-foreground">{headerTitle}</span>
+            {preview.sourceLabel ? (
+              <span
+                data-slot="approval-source-badge"
+                className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] font-normal text-muted-foreground"
+              >
+                {preview.sourceLabel}
+              </span>
+            ) : null}
             {archiveApproval ? (
               <StatusMicroBadge tone="amber">{t('archive.mcp.manualApprovalBadge')}</StatusMicroBadge>
             ) : !isSubSessionApproval && !isExternalSubagentApproval && !mountApproval && !askQuestionMeta ? (

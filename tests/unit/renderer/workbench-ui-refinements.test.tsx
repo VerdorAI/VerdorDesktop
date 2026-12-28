@@ -1074,6 +1074,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
     const shortHtml = renderToStaticMarkup(
       <ApprovalDock approvals={[shortApproval]} variant="rim" enableShortcuts={false} />,

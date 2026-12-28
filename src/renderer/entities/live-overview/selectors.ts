@@ -350,6 +350,7 @@ interface ExtractedToolArtifactDeliverable {
   readonly typeName: string;
   readonly version: number;
   readonly relativePath: string;
+  readonly linkedMountId?: string;
   readonly timestampUnixMs: number;
 }
 
@@ -364,12 +365,56 @@ function isAbsoluteDeliverablePath(path: string): boolean {
 }
 
 /**
- * 仅从显式调用正式产物工具（`verdor_artifact_create` / `verdor_artifact_update` / `verdor_artifact_import`）
- * 的已完成无错误时间线条目中提取产物摘要；普通文件编辑工具（`write_file` / `edit_file` / `apply_patch`）绝不登记为产物。
+ * 仅从显式调用正式产物工具（优先强类型 `item.toolMeta.artifact`，仅 `toolMeta == null` 时回退历史字符串解析）
+ * 提取交付产物摘要；普通文件编辑工具（`write_file` / `edit_file` / `apply_patch`）绝不登记为产物。
  */
 function extractFormalArtifactFromToolCall(
   item: ToolCallTimelineItem,
 ): ExtractedToolArtifactDeliverable | null {
+  if (item.toolMeta != null) {
+    if (item.toolMeta.detail !== 'artifact' || !item.toolMeta.artifact) {
+      return null;
+    }
+    const detail = item.toolMeta.artifact;
+    if (
+      item.isError ||
+      detail.conflict ||
+      detail.deleted ||
+      item.toolMeta.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+      item.toolMeta.phase === 'NATIVE_TOOL_PHASE_DENIED' ||
+      item.toolMeta.phase === 'NATIVE_TOOL_PHASE_CANCELLED'
+    ) {
+      return null;
+    }
+    const isDeliverableAction =
+      detail.action === 'ARTIFACT_TOOL_ACTION_CREATE' ||
+      detail.action === 'ARTIFACT_TOOL_ACTION_UPDATE' ||
+      detail.action === 'ARTIFACT_TOOL_ACTION_IMPORT' ||
+      detail.action === 'ARTIFACT_TOOL_ACTION_RESTORE';
+    if (!isDeliverableAction) {
+      return null;
+    }
+    const artifactId = detail.artifactId.trim();
+    if (!artifactId) {
+      return null;
+    }
+    const normalizedRel = detail.linkedRelativePath
+      .trim()
+      .replaceAll('\\', '/')
+      .replace(/^\.\//, '');
+    const linkedMountId = detail.linkedMountId.trim();
+    const version = normalizeProtoUint64(detail.version, 0);
+    return {
+      artifactId,
+      title: detail.title.trim() || normalizedRel.split('/').pop() || '',
+      typeName: detail.typeName.trim(),
+      version,
+      relativePath: isAbsoluteDeliverablePath(normalizedRel) ? '' : normalizedRel,
+      ...(linkedMountId ? { linkedMountId } : {}),
+      timestampUnixMs: item.timestampUnixMs,
+    };
+  }
+
   if (item.status !== 'completed' || item.isError) return null;
   const match = ARTIFACT_DELIVERABLE_TOOL_RE.exec((item.toolName || '').trim());
   if (!match) return null;
@@ -598,8 +643,18 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   const watchers = new Map((input.watchers ?? []).map((watcher) => [watcher.id, watcher]));
   const deliverables = new Map<
     string,
-    { readonly item: LiveDeliverableItem; readonly updatedUnixMs: number }
+    {
+      readonly item: LiveDeliverableItem;
+      readonly updatedUnixMs: number;
+      readonly linkedMountId?: string;
+    }
   >();
+  const deliverableIdByLinkedPath = new Map<string, string>();
+  const makeLinkedPathKey = (mountId?: string, relativePath?: string): string => {
+    const cleanMount = (mountId || '').trim();
+    const cleanRel = (relativePath || '').trim().replaceAll('\\', '/').replace(/^\.\//, '');
+    return cleanMount && cleanRel ? `${cleanMount}::${cleanRel}` : '';
+  };
   const deletedArtifactIds = new Set<string>(input.deletedArtifactIds ?? []);
   const hydratedArtifactIds = new Set<string>();
   for (const artifact of input.sessionArtifacts ?? []) {
@@ -1021,6 +1076,17 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       !deletedArtifactIds.has(formalArtifact.artifactId) &&
       !isHistoricalErasedArtifact
     ) {
+      const linkedKey = makeLinkedPathKey(
+        formalArtifact.linkedMountId,
+        formalArtifact.relativePath,
+      );
+      if (linkedKey) {
+        const previousIdForPath = deliverableIdByLinkedPath.get(linkedKey);
+        if (previousIdForPath && previousIdForPath !== formalArtifact.artifactId) {
+          deliverables.delete(previousIdForPath);
+        }
+        deliverableIdByLinkedPath.set(linkedKey, formalArtifact.artifactId);
+      }
       const prev = deliverables.get(formalArtifact.artifactId);
       const nextTypeName = formalArtifact.typeName || prev?.item.typeName || '';
       const nextTitle = formalArtifact.title || prev?.item.title || formalArtifact.artifactId;
@@ -1029,6 +1095,11 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       const nextRelativePath = formalArtifact.relativePath || prev?.item.relativePath || '';
       deliverables.set(formalArtifact.artifactId, {
         updatedUnixMs: nextTimestamp,
+        ...(formalArtifact.linkedMountId
+          ? { linkedMountId: formalArtifact.linkedMountId }
+          : prev?.linkedMountId
+            ? { linkedMountId: prev.linkedMountId }
+            : {}),
         item: {
           id: formalArtifact.artifactId,
           artifactId: formalArtifact.artifactId,
@@ -1082,6 +1153,14 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       .trim()
       .replaceAll('\\', '/')
       .replace(/^\.\//, '');
+    const linkedKey = makeLinkedPathKey(artifact.linkedMountId, normalizedLinkedPath);
+    if (linkedKey) {
+      const previousIdForPath = deliverableIdByLinkedPath.get(linkedKey);
+      if (previousIdForPath && previousIdForPath !== artifact.artifactId) {
+        deliverables.delete(previousIdForPath);
+      }
+      deliverableIdByLinkedPath.set(linkedKey, artifact.artifactId);
+    }
     const typeName = (artifact.typeName || prev?.item.typeName || '').trim();
     const version = Math.max(artifact.headVersion || 0, prev?.item.version ?? 0);
     deliverables.set(artifact.artifactId, {

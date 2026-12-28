@@ -117,6 +117,7 @@ function makeBlockingAskApproval(
     originModelId: '',
     originTitle: '',
     decisionContext: '',
+    toolMeta: null,
     ...overrides,
   };
 }

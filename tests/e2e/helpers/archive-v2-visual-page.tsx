@@ -234,6 +234,7 @@ const MCP_APPROVAL: PendingApproval__Output = {
   originModelId: 'gpt-5',
   originTitle: '',
   decisionContext: '',
+  toolMeta: null,
 };
 
 const noop = () => {};

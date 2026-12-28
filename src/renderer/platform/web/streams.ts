@@ -33,6 +33,7 @@ import {
   normalizeStartHarnessAuthResponse,
   normalizeTaskScope,
   normalizeTaskStatus,
+  normalizeToolInvocationMeta,
   parseConnectJsonErrorDetails,
   serializeStructuredIpcError,
   type ArtifactEventFrameDto,
@@ -2568,6 +2569,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['runtimeStateChanged', 'runtime_state_changed'],
   ['planUpdated', 'plan_updated'],
   ['backgroundTaskUpdated', 'background_task_updated'],
+  ['nativeToolUpdated', 'native_tool_updated'],
 ];
 
 /**
@@ -2845,6 +2847,7 @@ export function normalizeSessionServerFrame(
           parentToolCallId: String(tc.parentToolCallId ?? tc.parent_tool_call_id ?? ''),
           linkedSubagentId: String(tc.linkedSubagentId ?? tc.linked_subagent_id ?? ''),
           recognitionTier: String(tc.recognitionTier ?? tc.recognition_tier ?? ''),
+          toolMeta: normalizeToolInvocationMeta(tc.toolMeta ?? tc.tool_meta) ?? null,
         };
       } else if (camelKey === 'toolCallDelta') {
         const tc = val as Record<string, unknown>;
@@ -2867,6 +2870,22 @@ export function normalizeSessionServerFrame(
           durationMs: String(tc.durationMs ?? tc.duration_ms ?? '0'),
           subagentId: String(tc.subagentId ?? tc.subagent_id ?? ''),
           linkedSubagentId: String(tc.linkedSubagentId ?? tc.linked_subagent_id ?? ''),
+          toolMeta: normalizeToolInvocationMeta(tc.toolMeta ?? tc.tool_meta) ?? null,
+        };
+      } else if (camelKey === 'nativeToolUpdated') {
+        const ntu = val as Record<string, unknown>;
+        const rawMeta = normalizeToolInvocationMeta(ntu.toolMeta ?? ntu.tool_meta) ?? null;
+        const synthetic = Boolean(ntu.synthetic ?? rawMeta?.synthetic);
+        const toolMeta =
+          rawMeta && synthetic && !rawMeta.synthetic ? { ...rawMeta, synthetic: true } : rawMeta;
+        normalized.nativeToolUpdated = {
+          toolCallId: String(ntu.toolCallId ?? ntu.tool_call_id ?? ''),
+          nativeExecutionId: String(
+            ntu.nativeExecutionId ?? ntu.native_execution_id ?? toolMeta?.nativeExecutionId ?? '',
+          ),
+          subagentId: String(ntu.subagentId ?? ntu.subagent_id ?? ''),
+          toolMeta,
+          synthetic,
         };
       } else {
         normalized[camelKey] = val;

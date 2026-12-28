@@ -186,6 +186,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
             parentToolCallId: 'call_hist_1',
             linkedSubagentId: '',
             recognitionTier: 'heuristic',
+            toolMeta: null,
           },
         }),
         makeFrame({
@@ -200,6 +201,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
             durationMs: '45',
             subagentId: subId,
             linkedSubagentId: '',
+            toolMeta: null,
           },
         }),
         makeFrame({
@@ -269,6 +271,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
                 toolCallId: 'call_swarm_9',
                 toolName: 'swarm',
                 inputJson: '{"action":"add","name":"auditor","n":2,"brief":"检查安全边界"}',
+                toolMeta: null,
               },
             },
             {
@@ -278,6 +281,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
                 toolName: 'swarm',
                 output: '{"status":"started"}',
                 isError: false,
+                toolMeta: null,
               },
             },
           ],
@@ -314,6 +318,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
             parentToolCallId: 'call_swarm_9',
             linkedSubagentId: '',
             recognitionTier: 'heuristic',
+            toolMeta: null,
           },
         }),
         makeFrame({
@@ -328,6 +333,7 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
             durationMs: '210',
             subagentId: subId,
             linkedSubagentId: '',
+            toolMeta: null,
           },
         }),
         makeFrame({

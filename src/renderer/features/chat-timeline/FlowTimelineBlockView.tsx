@@ -44,6 +44,7 @@ import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { TimelineErrorCard } from './TimelineErrorCard';
 import { GitTimelineItem } from './GitTimelineItem';
+import { BrowserSequenceGroup } from './native-tools';
 import {
   AskQuestionReplyReceipt,
   LiveCollapsedTicker,
@@ -216,6 +217,15 @@ export interface FlowTimelineBlockViewProps {
   readonly onToggleSegment?: (turnId: string, segmentId: string, buttonEl: HTMLElement) => void;
   /** 切换 `all` 模式下常规过程步骤组展开/收起。 */
   readonly onToggleToolGroup?: (turnId: string, groupId: string, buttonEl: HTMLElement) => void;
+  /** 切换浏览器操作轨（`browser_group`）展开/收起（正向 `expandedBrowserGroups` 集合）。 */
+  readonly onToggleBrowserGroup?: (
+    turnId: string,
+    groupId: string,
+    isLiveTail: boolean,
+    buttonEl: HTMLElement,
+  ) => void;
+  /** 会话级已动画步骤 ID 集合（用于 `browser_group` 首步锚点去重免二次模糊）。 */
+  readonly animatedStepIds?: ReadonlySet<string>;
   /** 任意 `VelvetCollapse` 过渡落定回调（供 `FlowTimelineViewport` 做一次权威测高回写）。 */
   readonly onBlockSettled?: () => void;
   /** 跨渠道接续标记跳回原轮次回调。 */
@@ -437,6 +447,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     expandedDetails,
     onToggleSegment,
     onToggleToolGroup,
+    onToggleBrowserGroup,
+    animatedStepIds,
     onBlockSettled,
     onJumpToMarkerSource,
     providerDisplayNames,
@@ -853,6 +865,31 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
               })}
           </SemanticCollapsibleGroup>
         </div>,
+      );
+    }
+
+    if (block.kind === 'browser_group') {
+      return wrapTurnAnchor(
+        <BrowserSequenceGroup
+          group={block.group}
+          expanded={block.expanded}
+          isLiveTail={block.isLiveTail}
+          skipEnterAnimation={Boolean(animatedStepIds?.has(block.group.firstNodeId))}
+          rail={block.rail}
+          neckToTone={block.neckToTone}
+          tailBridgeFromTone={block.tailBridgeFromTone}
+          pendingApprovalToolIds={pendingApprovalToolIds}
+          expandedDetails={expandedDetails}
+          onToggle={(event) => {
+            onToggleBrowserGroup?.(
+              block.turnId,
+              block.group.id,
+              block.isLiveTail,
+              event.currentTarget,
+            );
+          }}
+          onSettled={() => onBlockSettled?.()}
+        />,
       );
     }
 

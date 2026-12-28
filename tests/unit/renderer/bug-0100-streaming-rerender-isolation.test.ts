@@ -61,6 +61,7 @@ describe('BUG 0100: Streaming text/thinking deltas preserve view.items reference
         parentToolCallId: '',
         linkedSubagentId: '',
         recognitionTier: '',
+        toolMeta: null,
       },
     });
     expect(view.items).not.toBe(itemsAfterFirstDelta);

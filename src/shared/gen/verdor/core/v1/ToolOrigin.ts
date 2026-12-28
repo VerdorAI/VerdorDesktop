@@ -1,0 +1,23 @@
+// Original file: proto/verdor/core/v1/native_tool.proto
+
+export const ToolOrigin = {
+  TOOL_ORIGIN_UNSPECIFIED: 'TOOL_ORIGIN_UNSPECIFIED',
+  TOOL_ORIGIN_HARNESS_BUILTIN: 'TOOL_ORIGIN_HARNESS_BUILTIN',
+  TOOL_ORIGIN_VERDOR_NATIVE: 'TOOL_ORIGIN_VERDOR_NATIVE',
+  TOOL_ORIGIN_VERDOR_PLUGIN: 'TOOL_ORIGIN_VERDOR_PLUGIN',
+  TOOL_ORIGIN_EXTERNAL_MCP: 'TOOL_ORIGIN_EXTERNAL_MCP',
+} as const;
+
+export type ToolOrigin =
+  | 'TOOL_ORIGIN_UNSPECIFIED'
+  | 0
+  | 'TOOL_ORIGIN_HARNESS_BUILTIN'
+  | 1
+  | 'TOOL_ORIGIN_VERDOR_NATIVE'
+  | 2
+  | 'TOOL_ORIGIN_VERDOR_PLUGIN'
+  | 3
+  | 'TOOL_ORIGIN_EXTERNAL_MCP'
+  | 4
+
+export type ToolOrigin__Output = typeof ToolOrigin[keyof typeof ToolOrigin]

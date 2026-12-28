@@ -64,6 +64,7 @@ function createApprovalFixture(overrides: Partial<PendingApproval__Output> = {})
     originModelId: '',
     originTitle: '',
     decisionContext: '',
+    toolMeta: null,
     ...overrides,
   };
 }

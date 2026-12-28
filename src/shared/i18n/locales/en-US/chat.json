@@ -1222,5 +1222,147 @@
     "discardedDraftToast": "Removed \"{{label}}\" from draft",
     "discardedBoardToast": "Removed \"{{label}}\" from board status",
     "undoAction": "Undo"
+  },
+  "nativeTools": {
+    "phases": {
+      "preparing": "Preparing",
+      "running": "Running",
+      "waitingApproval": "Needs approval",
+      "waitingHuman": "Waiting for your help",
+      "succeeded": "Done",
+      "failed": "Failed",
+      "denied": "Declined",
+      "cancelled": "Cancelled"
+    },
+    "browser": {
+      "domainLabel": "Built-in Browser",
+      "openInRight": "Open Browser",
+      "previewOnlyBadge": "Preview only",
+      "sequenceTitle": "Browser actions · {{count}} steps",
+      "sequenceSummaryWithHost": "Browsed {{host}} · {{count}} steps",
+      "sequenceSummary": "Browser actions · {{count}} steps",
+      "sequenceExpand": "Show {{count}} browser steps",
+      "sequenceCollapse": "Hide browser steps",
+      "sequenceRunning": "Browsing page · {{count}} steps so far",
+      "temporaryReleaseTitle": "Your action is needed in the browser",
+      "temporaryReleaseDefault": "Control has been temporarily handed over to you. Click \"Done & Resume\" in the browser bar when ready.",
+      "temporaryReleaseAction": "Go to Browser",
+      "screenshotAction": "View Page",
+      "consoleIssues": "{{count}} console entries",
+      "networkIssues": "{{count}} network entries",
+      "tabCountBadge": "{{count}} tabs",
+      "subActions": {
+        "back": "Went back",
+        "forward": "Went forward",
+        "reload": "Reloaded page"
+      },
+      "actions": {
+        "listTabs": "Listed open tabs",
+        "open": "Opened page",
+        "navigate": "Navigated page",
+        "snapshot": "Read page content",
+        "click": "Clicked page element",
+        "hover": "Hovered page element",
+        "drag": "Dragged page element",
+        "fill": "Filled form input",
+        "select": "Selected option",
+        "uploadFile": "Uploaded file to page",
+        "press": "Pressed key",
+        "scroll": "Scrolled page",
+        "handleDialog": "Handled page dialog",
+        "temporaryRelease": "Requested manual assistance",
+        "wait": "Waited for page",
+        "screenshot": "Captured page view",
+        "console": "Checked page logs",
+        "network": "Checked network activity",
+        "closeTab": "Closed tab",
+        "evaluate": "Ran page script",
+        "cdpCommand": "Ran browser command",
+        "fallback": "Browser action"
+      }
+    },
+    "artifact": {
+      "read": "Read artifact",
+      "list": "Listed artifacts",
+      "versions": "Checked artifact versions",
+      "listTypes": "Listed artifact types",
+      "readType": "Read artifact type guide",
+      "fallback": "Artifact action",
+      "openArtifact": "View Artifact"
+    },
+    "comment": {
+      "read": "Read review comments",
+      "reply": "Replied to review comment",
+      "resolve": "Resolved review comment",
+      "lineBadge": "Line {{line}}",
+      "openTarget": "View location"
+    },
+    "computer": {
+      "domainLabel": "Desktop Control",
+      "privacyProtected": "Private content protected",
+      "actions": {
+        "status": "Checked desktop control status",
+        "listWindows": "Listed desktop windows",
+        "selectWindow": "Selected application window",
+        "openApp": "Opened desktop application",
+        "observe": "Observed application state",
+        "act": "Interacted with desktop app",
+        "release": "Released desktop control",
+        "fallback": "Desktop control action"
+      },
+      "actCategories": {
+        "press": "Clicked interface control",
+        "set_value": "Updated input field",
+        "click": "Clicked screen area",
+        "type": "Entered text",
+        "key": "Pressed keyboard shortcut",
+        "scroll": "Scrolled window"
+      }
+    },
+    "subsession": {
+      "spawn": "Started parallel sub-session",
+      "createSession": "Created new conversation",
+      "list": "Checked sub-session status",
+      "read": "Read sub-session progress",
+      "wait": "Waited for sub-sessions",
+      "message": "Messaged sub-session",
+      "cancel": "Stopped sub-session",
+      "listProviders": "Listed available agents",
+      "handoverBadge": "Handed over",
+      "worktreeBadge": "Isolated workspace"
+    },
+    "workspaceMount": {
+      "listRepos": "Listed registered projects",
+      "requestMount": "Requested project mount change",
+      "itemCount": "{{count}} projects"
+    },
+    "automation": {
+      "list": "Listed schedules",
+      "get": "Checked schedule details",
+      "create": "Created schedule",
+      "update": "Updated schedule",
+      "delete": "Deleted schedule",
+      "run": "Triggered schedule run",
+      "listRuns": "Checked schedule history"
+    },
+    "skill": {
+      "list": "Listed available skills",
+      "read": "Read skill guide"
+    },
+    "sessionMeta": {
+      "manageTags": "Updated session tags",
+      "tagAdd": "Added session tag",
+      "tagRemove": "Removed session tag",
+      "tagList": "Listed session tags",
+      "proposeRename": "Suggested project rename",
+      "requestArchive": "Requested conversation archive"
+    },
+    "plugin": {
+      "sourceBadge": "Extension · {{name}}",
+      "fallbackLabel": "Extension tool"
+    },
+    "externalMcp": {
+      "sourceBadge": "External tool · {{server}}"
+    }
   }
 }

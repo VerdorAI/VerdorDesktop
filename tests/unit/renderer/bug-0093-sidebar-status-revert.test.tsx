@@ -99,6 +99,7 @@ describe('BUG 0093 · Sidebar 会话状态切换隔离与单调同步回归', ()
             originModelId: '',
             originTitle: '',
             decisionContext: '',
+            toolMeta: null,
           },
         ],
       },

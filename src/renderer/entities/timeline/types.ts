@@ -19,6 +19,7 @@ import type {
   SessionPlanSnapshot__Output,
   SessionSummary__Output,
   SlashCommandInfo__Output,
+  ToolInvocationMeta__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
 
@@ -563,6 +564,8 @@ export interface ToolCallTimelineItem {
   readonly recognitionTier?: string;
   /** 运行中长耗时文件编辑的纯内存实时流式进度与预览片段（完成态自动清除）。 */
   readonly liveEditProgress?: LiveToolEditProgress;
+  /** Daemon 权威下发的强类型原生工具元数据（`design/0093`，存量旧历史会话为空）。 */
+  readonly toolMeta?: ToolInvocationMeta__Output | null;
 }
 
 /**

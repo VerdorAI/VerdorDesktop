@@ -701,6 +701,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
 
     const html = renderToStaticMarkup(
@@ -902,6 +903,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
     const subApproval: PendingApproval__Output = {
       approvalId: 'appr-sub-1',
@@ -932,6 +934,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
 
     // 1. Reducer: watchAttached 不应丢弃既有未决审批，且应幂等合并新审批
@@ -1289,6 +1292,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
 
     // 聚焦在子会话时间线，且父会话在 sessions 列表中

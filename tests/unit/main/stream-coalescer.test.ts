@@ -166,6 +166,7 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
           originModelId: '',
           originTitle: '',
           decisionContext: '',
+          toolMeta: null,
         },
       },
     };

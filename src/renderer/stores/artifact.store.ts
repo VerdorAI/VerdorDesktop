@@ -753,6 +753,11 @@ export interface ArtifactStoreState {
     includeDeleted?: boolean,
     nodeId?: string,
   ) => Promise<GetArtifactResultDto | null>;
+  /** 按需拉取并缓存指定节点下的产物详情与最新版本元数据（`design/0093` §6.2 卡片点击补拉入口）。 */
+  fetchArtifactDetail: (
+    artifactId: string,
+    nodeId?: string,
+  ) => Promise<GetArtifactResultDto | null>;
   loadArtifactVersions: (
     artifactId: string,
     nodeId?: string,
@@ -1262,6 +1267,8 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
         return null;
       }
     },
+
+    fetchArtifactDetail: (artifactId, nodeId) => get().refreshArtifact(artifactId, false, nodeId),
 
     loadArtifactVersions: async (artifactId, nodeId) => {
       const cleanId = artifactId.trim();

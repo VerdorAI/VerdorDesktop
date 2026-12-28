@@ -28,6 +28,7 @@ import { readRequestedModel, sessionModelPatch } from './requested-model';
 import { storedMessagesToTurns } from './stored-messages';
 import {
   applyBackgroundTaskUpdatedToTimeline,
+  applyNativeToolUpdated,
   applySessionTasksToTimeline,
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -574,6 +575,9 @@ export function dispatchSessionFrameEvent(
 
     case 'toolCallCompleted':
       return applyToolCallCompleted(prev, frame, nextLatestSeq, ts, turnId);
+
+    case 'nativeToolUpdated':
+      return applyNativeToolUpdated(prev, frame, nextLatestSeq, ts, turnId);
 
     case 'approvalRequested': {
       const rawApproval = frame.approvalRequested?.approval;

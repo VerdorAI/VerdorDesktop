@@ -266,6 +266,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
 
     const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);

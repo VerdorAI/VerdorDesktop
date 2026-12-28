@@ -9,9 +9,12 @@
  * 同时严禁任何外部子代理事件污染父会话主正文时间线。
  */
 
-import type {
-  ExternalSubagentSnapshot__Output,
-  SessionServerFrame__Output,
+import {
+  mergeToolInvocationMeta,
+  normalizeToolInvocationMeta,
+  type ExternalSubagentSnapshot__Output,
+  type SessionServerFrame__Output,
+  type ToolInvocationMeta__Output,
 } from '@shared/types/index';
 import { classifyActivityStep, isAsyncSubagentSpawnTool } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
@@ -237,6 +240,7 @@ function mergeUniqueTimelineItems(
     if (existingIdx !== undefined) {
       const cur = combined[existingIdx];
       if (cur.kind === 'tool_call' && entry.kind === 'tool_call') {
+        const mergedMeta = mergeToolInvocationMeta(cur.toolMeta, entry.toolMeta);
         combined[existingIdx] = {
           ...cur,
           ...entry,
@@ -246,6 +250,7 @@ function mergeUniqueTimelineItems(
             cur.status === 'completed' || entry.status === 'completed' ? 'completed' : 'running',
           durationMs: entry.durationMs ?? cur.durationMs,
           timestampUnixMs: Math.min(cur.timestampUnixMs, entry.timestampUnixMs),
+          ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
         };
       }
       continue;
@@ -770,6 +775,7 @@ export function applySubagentToolCall(
     readonly linkedSubagentId?: string;
     readonly parentToolCallId?: string;
     readonly recognitionTier?: string;
+    readonly toolMeta?: ToolInvocationMeta__Output | null;
   },
   nextLatestSeq: string,
   ts: number,
@@ -851,6 +857,9 @@ export function applySubagentToolCall(
       nextActivities.push(nextStep);
     }
 
+    const incomingMeta = normalizeToolInvocationMeta(payload.toolMeta) ?? null;
+    const mergedMeta = mergeToolInvocationMeta(existingTool?.toolMeta, incomingMeta);
+
     const nextToolItem: ToolCallTimelineItem = {
       id: `sub-tool-${subagentId}-${payload.toolCallId}`,
       kind: 'tool_call',
@@ -872,6 +881,7 @@ export function applySubagentToolCall(
       ...(linkedSubagentId ? { linkedSubagentId } : {}),
       ...(parentToolCallId ? { parentToolCallId } : {}),
       ...(recognitionTier ? { recognitionTier } : {}),
+      ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
     };
 
     if (existingToolIdx >= 0) {
@@ -903,6 +913,138 @@ export function applySubagentToolCall(
 }
 
 /**
+ * 旁路归约带有 `subagentId` 的 `nativeToolUpdated` 帧至对应子代理条目，绝不污染父主时间线（`design/0093`）。
+ *
+ * @internal
+ */
+export function applySubagentNativeToolUpdated(
+  prev: SessionViewState,
+  payload: {
+    readonly subagentId: string;
+    readonly toolCallId: string;
+    readonly nativeExecutionId: string;
+    readonly toolMeta: ToolInvocationMeta__Output | null;
+    readonly synthetic: boolean;
+  },
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  const subagentId = resolveCanonicalSubagentId(prev, payload.subagentId);
+  if (!subagentId || !payload.toolMeta) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+  const cleanTcId = payload.toolCallId.trim();
+  const cleanExecId = (payload.nativeExecutionId || payload.toolMeta.nativeExecutionId || '').trim();
+  const subTurnId = `subagent-turn-${subagentId}`;
+  const incomingMeta = payload.toolMeta;
+
+  const nextList = upsertSubagent(prev.externalSubagents, subagentId, ts, (cur) => {
+    const nextItems = [...cur.items];
+    let targetIdx = cleanTcId
+      ? nextItems.findIndex((entry) => entry.kind === 'tool_call' && entry.toolCallId === cleanTcId)
+      : -1;
+    if (targetIdx < 0 && cleanExecId) {
+      targetIdx = nextItems.findIndex(
+        (entry) =>
+          entry.kind === 'tool_call' && entry.toolMeta?.nativeExecutionId === cleanExecId,
+      );
+    }
+
+    if (targetIdx >= 0) {
+      const existing = nextItems[targetIdx] as ToolCallTimelineItem;
+      const mergedMeta = mergeToolInvocationMeta(existing.toolMeta, incomingMeta);
+      const nextStatus =
+        existing.status !== 'running'
+          ? existing.status
+          : mergedMeta?.phase === 'NATIVE_TOOL_PHASE_CANCELLED'
+            ? 'aborted'
+            : mergedMeta?.phase === 'NATIVE_TOOL_PHASE_SUCCEEDED' ||
+                mergedMeta?.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+                mergedMeta?.phase === 'NATIVE_TOOL_PHASE_DENIED'
+              ? 'completed'
+              : existing.status;
+      const nextIsError =
+        existing.status !== 'running'
+          ? existing.isError
+          : mergedMeta?.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+              mergedMeta?.phase === 'NATIVE_TOOL_PHASE_DENIED'
+            ? true
+            : existing.isError;
+      nextItems[targetIdx] = {
+        ...existing,
+        status: nextStatus,
+        isError: nextIsError,
+        ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
+      };
+      return {
+        ...cur,
+        updatedUnixMs: Math.max(cur.updatedUnixMs || 0, ts),
+        items: clampTimelineItems(nextItems),
+      };
+    }
+
+    if (!payload.synthetic) {
+      return cur;
+    }
+
+    const syntheticTcId = cleanTcId || cleanExecId || `synthetic-${ts}`;
+    const toolName = incomingMeta.canonicalName || incomingMeta.nativeAction || 'native_tool';
+    const activity = classifyActivityStep(toolName, '', '', prev.currentRepoContext);
+    const phase = incomingMeta.phase;
+    const status: ToolCallTimelineItem['status'] =
+      phase === 'NATIVE_TOOL_PHASE_CANCELLED'
+        ? 'aborted'
+        : phase === 'NATIVE_TOOL_PHASE_SUCCEEDED' ||
+            phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+            phase === 'NATIVE_TOOL_PHASE_DENIED'
+          ? 'completed'
+          : 'running';
+    const isError =
+      phase === 'NATIVE_TOOL_PHASE_FAILED' || phase === 'NATIVE_TOOL_PHASE_DENIED';
+    const syntheticItem: ToolCallTimelineItem = {
+      id: `sub-tool-${subagentId}-${syntheticTcId}`,
+      kind: 'tool_call',
+      turnId: subTurnId,
+      toolCallId: syntheticTcId,
+      toolName,
+      inputJson: '',
+      output: '',
+      isError,
+      status,
+      timestampUnixMs: ts,
+      activity,
+      toolMeta: incomingMeta,
+    };
+    nextItems.push(syntheticItem);
+    const nextActivities: ExternalSubagentActivityStep[] = [
+      ...cur.activities,
+      {
+        id: `tool-${syntheticTcId}`,
+        kind: 'tool_call',
+        toolCallId: syntheticTcId,
+        toolName,
+        label: toolName,
+        status: status === 'running' ? 'running' : 'completed',
+        isError,
+        timestampUnixMs: ts,
+      },
+    ];
+    return {
+      ...cur,
+      updatedUnixMs: Math.max(cur.updatedUnixMs || 0, ts),
+      activities: clampActivities(nextActivities),
+      items: clampTimelineItems(nextItems),
+    };
+  });
+
+  return {
+    ...prev,
+    latestSeq: nextLatestSeq,
+    externalSubagents: nextList,
+  };
+}
+
+/**
  * 辅助判断快照 `recentEvents` 中的事件帧是否归属外部子代理更新或子代理隔离流。
  *
  * @internal
@@ -916,6 +1058,7 @@ export function isExternalSubagentFrame(frame: SessionServerFrame__Output): bool
   if (frame.event === 'toolCallStarted' && Boolean(frame.toolCallStarted?.subagentId)) return true;
   if (frame.event === 'toolCallDelta' && Boolean(frame.toolCallDelta?.subagentId)) return true;
   if (frame.event === 'toolCallCompleted' && Boolean(frame.toolCallCompleted?.subagentId)) return true;
+  if (frame.event === 'nativeToolUpdated' && Boolean(frame.nativeToolUpdated?.subagentId)) return true;
   return false;
 }
 

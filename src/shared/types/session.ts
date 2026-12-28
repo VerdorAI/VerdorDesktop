@@ -7,6 +7,7 @@
  * 对应设计与故障复盘见 `spec/0002`、`design/0001`、`design/0020`、`design/0038` 与 `incidents/0011`。
  */
 
+import { normalizeToolInvocationMeta } from './native-tool';
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
 import type { ApprovalExecution, ApprovalExecution__Output } from '../gen/verdor/core/v1/ApprovalExecution';
 import type { ApprovalExecutionChangedEvent, ApprovalExecutionChangedEvent__Output } from '../gen/verdor/core/v1/ApprovalExecutionChangedEvent';
@@ -930,6 +931,7 @@ export function normalizePendingApproval(
     originModelId: String(rec.originModelId ?? rec.origin_model_id ?? ''),
     originTitle: String(rec.originTitle ?? rec.origin_title ?? ''),
     decisionContext: String(rec.decisionContext ?? rec.decision_context ?? ''),
+    toolMeta: normalizeToolInvocationMeta(rec.toolMeta ?? rec.tool_meta) ?? null,
   };
 }
 
@@ -1816,7 +1818,41 @@ export function normalizeStoredMessage(
     sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
     turnId: String(rec.turnId ?? rec.turn_id ?? ''),
     role: (rec.role ?? 'MESSAGE_ROLE_UNSPECIFIED') as MessageRole__Output,
-    blocks: Array.isArray(rec.blocks) ? (rec.blocks as StoredMessage__Output['blocks']) : [],
+    blocks: Array.isArray(rec.blocks)
+      ? (rec.blocks as Array<Record<string, unknown>>).map((blk) => {
+          if (!blk || typeof blk !== 'object') {
+            return blk as unknown as StoredMessage__Output['blocks'][number];
+          }
+          const tu = (blk.toolUse ?? blk.tool_use) as Record<string, unknown> | null | undefined;
+          const tr = (blk.toolResult ?? blk.tool_result) as Record<string, unknown> | null | undefined;
+          if (tu && typeof tu === 'object') {
+            return {
+              ...blk,
+              block: blk.block ?? 'toolUse',
+              toolUse: {
+                toolCallId: String(tu.toolCallId ?? tu.tool_call_id ?? ''),
+                toolName: String(tu.toolName ?? tu.tool_name ?? ''),
+                inputJson: String(tu.inputJson ?? tu.input_json ?? ''),
+                toolMeta: normalizeToolInvocationMeta(tu.toolMeta ?? tu.tool_meta) ?? null,
+              },
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          if (tr && typeof tr === 'object') {
+            return {
+              ...blk,
+              block: blk.block ?? 'toolResult',
+              toolResult: {
+                toolCallId: String(tr.toolCallId ?? tr.tool_call_id ?? ''),
+                toolName: String(tr.toolName ?? tr.tool_name ?? ''),
+                output: String(tr.output ?? tr.content ?? ''),
+                isError: Boolean(tr.isError ?? tr.is_error),
+                toolMeta: normalizeToolInvocationMeta(tr.toolMeta ?? tr.tool_meta) ?? null,
+              },
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          return blk as unknown as StoredMessage__Output['blocks'][number];
+        })
+      : [],
     seq: String(rec.seq ?? '0'),
     createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
     requestedModel: (rec.requestedModel ?? rec.requested_model ?? null) as StoredMessage__Output['requestedModel'],

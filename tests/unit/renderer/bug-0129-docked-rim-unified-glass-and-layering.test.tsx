@@ -47,6 +47,7 @@ const sampleApproval: PendingApproval__Output = {
   originModelId: '',
   originTitle: '',
   decisionContext: '',
+  toolMeta: null,
 };
 
 describe('BUG 0129 · 一体化唯一顶沿托盘（DockedRim）单壳体分段、自下而上动效与真毛玻璃', () => {

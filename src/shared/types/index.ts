@@ -42,6 +42,7 @@ export * from './usage';
 export * from './computer';
 export * from './automation';
 export * from './artifact';
+export * from './native-tool';
 export * from './notifications';
 export * from './proxy';
 export * from './error-info';

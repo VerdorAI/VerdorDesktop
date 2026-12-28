@@ -130,6 +130,36 @@ export interface OpenRightBrowserOptions {
 }
 
 /**
+ * 多机跨分栏精准聚焦或优雅回退打开浏览器标签的入参（`design/0093` §6.2）。
+ */
+export interface FocusOrOpenSessionTabInput {
+  /** 目标设备节点 ID（缺省时保持当前活跃节点）。 */
+  readonly nodeId?: string | null;
+  /** 目标会话 ID（缺省时保持当前活跃会话）。 */
+  readonly sessionId?: string | null;
+  /** 目标浏览器标签页 ID（同时检索 `'pane-0'` 与 `'pane-1'`）。 */
+  readonly tabId?: string | null;
+  /** 当目标标签已关闭或纯 Web SPA 端不存在时回退打开的合法 HTTP(S) URL。 */
+  readonly fallbackUrl?: string | null;
+  /** 回退打开新标签时的可选展示标题。 */
+  readonly title?: string | null;
+}
+
+/**
+ * {@link BrowserStoreState.focusOrOpenSessionTab} 的执行结果描述。
+ */
+export interface FocusOrOpenSessionTabResult {
+  /** 是否命中并切回了既有浏览器标签页。 */
+  readonly focused: boolean;
+  /** 是否因目标标签缺失而走 `fallbackUrl` 回退新开标签页。 */
+  readonly openedFallback: boolean;
+  /** 最终聚焦或新开标签页所在的右侧分栏键。 */
+  readonly paneKey: BrowserPaneKey;
+  /** 最终选中的标签页 ID（无可用标签时为 `null`）。 */
+  readonly tabId: string | null;
+}
+
+/**
  * 单节点内嵌浏览器状态隔离分桶。
  */
 export interface BrowserNodeBucket {
@@ -253,6 +283,11 @@ export interface BrowserStoreState {
     targetPane?: BrowserPaneKey,
     options?: OpenRightBrowserOptions,
   ) => void;
+  /**
+   * 多机跨分栏精准聚焦：对齐 `(nodeId, sessionId)` 后同时检索 `'pane-0'` 与 `'pane-1'` 已有标签切回前台；
+   * 若目标标签已关闭或纯 Web SPA 端找不到，则优雅回退 `openUrlInRightBrowser`（带 `fallbackUrl`/`title`）。
+   */
+  focusOrOpenSessionTab: (params: FocusOrOpenSessionTabInput) => FocusOrOpenSessionTabResult;
   /** 跨分栏迁移全部浏览器标签页与视口偏好（Tab 拖拽上下分栏或合并时调用）。 */
   transferPane: (fromPaneKey: BrowserPaneKey, toPaneKey: BrowserPaneKey) => void;
   /** 清空当前活跃会话指定分栏的全部标签页与导航静帧状态（关闭浏览器模块时调用）。 */
@@ -1699,6 +1734,82 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     if (options?.openSheet !== false) {
       ui.selectItemForSheet(paneIdx, activeTabId);
     }
+  },
+
+  focusOrOpenSessionTab: (params) => {
+    const cleanNodeId = params.nodeId?.trim();
+    if (cleanNodeId && cleanNodeId !== get().activeNodeId) {
+      get().projectNode(cleanNodeId);
+    }
+    const cleanSessionId = params.sessionId?.trim();
+    if (cleanSessionId && cleanSessionId !== get().activeSessionId) {
+      get().setActiveSession(cleanSessionId);
+    }
+
+    const state = get();
+    const bucket = getSessionBucket(state.bySession, state.activeSessionId);
+    const cleanTabId = params.tabId?.trim() || '';
+
+    if (cleanTabId) {
+      for (const paneKey of ['pane-0', 'pane-1'] as const) {
+        const matched = bucket.byPane[paneKey].tabs.find(
+          (tab) =>
+            tab.id === cleanTabId ||
+            parseBrowserSurfaceKey(tab.surfaceKey).tabId === cleanTabId,
+        );
+        if (matched) {
+          get().selectTab(paneKey, matched.id, { openSheet: true });
+          return { focused: true, openedFallback: false, paneKey, tabId: matched.id };
+        }
+      }
+    }
+
+    const safeFallback = params.fallbackUrl
+      ? normalizeAllowedBrowserUrl(params.fallbackUrl)
+      : null;
+    if (safeFallback) {
+      get().openUrlInRightBrowser(safeFallback, undefined, {
+        openSheet: true,
+        title: params.title?.trim() || undefined,
+      });
+      const after = get();
+      for (const paneKey of ['pane-0', 'pane-1'] as const) {
+        const activeId = after.byPane[paneKey].activeTabId;
+        const matched = after.byPane[paneKey].tabs.find(
+          (tab) => tab.id === activeId && tab.url === safeFallback,
+        );
+        if (matched) {
+          return { focused: false, openedFallback: true, paneKey, tabId: matched.id };
+        }
+      }
+      return { focused: false, openedFallback: true, paneKey: 'pane-0', tabId: null };
+    }
+
+    for (const paneKey of ['pane-0', 'pane-1'] as const) {
+      const pane = bucket.byPane[paneKey];
+      const preferred =
+        pane.tabs.find((t) => isLiveControlledTab(t)) ??
+        (pane.activeTabId ? pane.tabs.find((t) => t.id === pane.activeTabId) : pane.tabs[0]);
+      if (preferred) {
+        get().selectTab(paneKey, preferred.id, { openSheet: true });
+        return { focused: true, openedFallback: false, paneKey, tabId: preferred.id };
+      }
+    }
+
+    const ui = useUiStore.getState();
+    const targetPaneIdx: 0 | 1 =
+      ui.rightSplit &&
+      ui.panes[1].openTabs.includes('browser') &&
+      !ui.panes[0].openTabs.includes('browser')
+        ? 1
+        : 0;
+    ui.openModuleInPane(targetPaneIdx, 'browser');
+    return {
+      focused: false,
+      openedFallback: false,
+      paneKey: targetPaneIdx === 1 ? 'pane-1' : 'pane-0',
+      tabId: null,
+    };
   },
 
   transferPane: (fromPaneKey, toPaneKey) => {

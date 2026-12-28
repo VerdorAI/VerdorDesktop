@@ -130,6 +130,7 @@ export const MessageTurn = React.memo(function MessageTurn({
         recentCount: count,
         expandedSegments: state.expandedSegments,
         collapsedGroups: state.collapsedGroups,
+        expandedBrowserGroups: state.expandedBrowserGroups,
         isActiveTurn,
         isLatestTurn,
         hasSubsequentAskReply,
@@ -146,6 +147,7 @@ export const MessageTurn = React.memo(function MessageTurn({
       count,
       state.expandedSegments,
       state.collapsedGroups,
+      state.expandedBrowserGroups,
       version,
       groupVersion,
       isActiveTurn,
@@ -180,6 +182,28 @@ export const MessageTurn = React.memo(function MessageTurn({
     [position, state.collapsedGroups],
   );
 
+  const handleToggleBrowserGroup = React.useCallback(
+    (_turnId: string, groupId: string, isLiveTail: boolean, buttonEl: HTMLElement) => {
+      const opening = isLiveTail
+        ? state.collapsedGroups.has(groupId)
+        : !state.expandedBrowserGroups.has(groupId);
+      const scope = articleRef.current;
+      if (scope && buttonEl !== document.body) {
+        position(buttonEl, scope, opening);
+      }
+      if (isLiveTail) {
+        if (state.collapsedGroups.has(groupId)) state.collapsedGroups.delete(groupId);
+        else state.collapsedGroups.add(groupId);
+      } else if (state.expandedBrowserGroups.has(groupId)) {
+        state.expandedBrowserGroups.delete(groupId);
+      } else {
+        state.expandedBrowserGroups.add(groupId);
+      }
+      refreshGroup();
+    },
+    [position, state.collapsedGroups, state.expandedBrowserGroups],
+  );
+
   if (blocks.length === 0) {
     return null;
   }
@@ -205,6 +229,8 @@ export const MessageTurn = React.memo(function MessageTurn({
           expandedDetails={state.details}
           onToggleSegment={handleToggleSegment}
           onToggleToolGroup={handleToggleToolGroup}
+          onToggleBrowserGroup={handleToggleBrowserGroup}
+          animatedStepIds={effectiveAnimatedStepIds}
           onBlockSettled={expandAnchor.settle}
           providerDisplayNames={providerDisplayNames}
           capabilities={capabilities}
@@ -253,6 +279,7 @@ function isBlockHydratedFromSnapshot(
       );
     case 'tool_group_inline':
     case 'tool_group_header':
+    case 'browser_group':
       return (
         block.group.nodes.length > 0 &&
         block.group.nodes.every((node) => hydratedItemIds.has(node.id))

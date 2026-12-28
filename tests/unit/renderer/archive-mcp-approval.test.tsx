@@ -92,7 +92,7 @@ function makeArchiveApproval(overrides: Partial<PendingApproval__Output> = {}): 
     expandsParentScope: false, syncProjectIds: [], interactionKind: '', options: [],
     placeholder: '', prefill: '', subagentId: '', subagentTitle: '', elicitationId: '',
     elicitationUrl: '', originHarnessKind: 'HARNESS_KIND_UNSPECIFIED', originModelId: '',
-    originTitle: '', decisionContext: '',
+    originTitle: '', decisionContext: '', toolMeta: null,
     ...overrides,
   };
 }

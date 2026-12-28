@@ -35,6 +35,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         toolCallStarted: {
           toolCallId, toolName: 'edit', inputJson, subagentId: '',
           parentToolCallId: '', linkedSubagentId: '', recognitionTier: '',
+          toolMeta: null,
         },
       }));
     };
@@ -53,6 +54,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       toolCallCompleted: {
         toolCallId: 'edit-1', toolName: 'edit', output: 'ok', durationMs: '21',
         isError: false, subagentId: '', linkedSubagentId: '',
+        toolMeta: null,
       },
     }));
     update('edit-1', '{}');
@@ -134,6 +136,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
                 toolCallId: 'tc-1',
                 toolName: 'read_file',
                 inputJson: JSON.stringify({ file_path: 'src/renderer/timeline.ts' }),
+                toolMeta: null,
               },
             },
             {
@@ -143,6 +146,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
                 toolName: 'read_file',
                 output: 'file content',
                 isError: false,
+                toolMeta: null,
               },
             },
             { block: 'text', text: { text: '已经读取完成。' } },
@@ -387,6 +391,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       originModelId: '',
       originTitle: '',
       decisionContext: '',
+      toolMeta: null,
     };
 
     state = applySessionFrame(
@@ -828,6 +833,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             parentToolCallId: '',
             linkedSubagentId: '',
             recognitionTier: '',
+            toolMeta: null,
           },
         }),
         makeFrame({
@@ -842,6 +848,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             durationMs: '18',
             subagentId: '',
             linkedSubagentId: '',
+            toolMeta: null,
           },
         }),
         makeFrame({
@@ -856,6 +863,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             parentToolCallId: '',
             linkedSubagentId: '',
             recognitionTier: '',
+            toolMeta: null,
           },
         }),
         makeFrame({

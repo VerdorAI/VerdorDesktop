@@ -24,8 +24,10 @@ import {
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
+import { extractArtifactSessionCardData } from '@/features/right-side/artifacts/ArtifactSessionCard';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
+import { BrowserSequenceGroup, type BrowserSequenceSegment } from './native-tools';
 import { useTimelinePosition, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
 import { TimelineStep, isCompactToolCall } from './TimelineStep';
 
@@ -53,7 +55,10 @@ export interface ActivityTimelineToolGroupSegment {
   readonly hasRunning: boolean;
 }
 
-/** 单个不可归组或独立的活动时间轴段落（`milestone` 恒不可折叠，如 Git / 压缩 / 已裁决审批）。 */
+/** 连续 `>= 3` 步常规浏览器步骤聚合形成的操作轨段落（`design/0093` §6.1）。 */
+export type ActivityTimelineBrowserGroupSegment = BrowserSequenceSegment;
+
+/** 单个不可归组或独立的活动时间轴段落（`milestone` 恒不可折叠，如 Git / 压缩 / 交付产物 / 人工接力 / 已裁决审批）。 */
 export interface ActivityTimelineSingleSegment {
   readonly kind: 'node' | 'milestone';
   readonly id: string;
@@ -63,6 +68,7 @@ export interface ActivityTimelineSingleSegment {
 /** {@link partitionActivityTimelineNodes} 输出的分段联合类型。 */
 export type ActivityTimelineSegment =
   | ActivityTimelineToolGroupSegment
+  | ActivityTimelineBrowserGroupSegment
   | ActivityTimelineSingleSegment;
 
 /** 单批允许并发调度渐进模糊入场动画的最多步骤数上限。 */
@@ -71,12 +77,74 @@ export const MAX_ANIMATED_STEPS_PER_BATCH = 10;
 /** 同批连续入场节点之间的交错递增延迟步长（毫秒）。 */
 export const TIMELINE_STAGGER_STEP_MS = 55;
 
+/**
+ * 判断工具调用是否属于不可折叠的交付态或高信号里程碑（`design/0093` §6.1）：
+ * - 产物写/导入/恢复/删除交付卡（强类型或历史降级）；
+ * - 审阅批注回复/解决写卡；
+ * - 浏览器 `temporary_release`、`WAITING_HUMAN`、`WAITING_APPROVAL`、`FAILED`、`DENIED` 或错误步。
+ */
+export function isMilestoneNativeToolNode(node: ToolCallTimelineItem): boolean {
+  const meta = node.toolMeta;
+  if (meta) {
+    if (meta.detail === 'artifact' && meta.artifact) {
+      const a = meta.artifact.action;
+      if (
+        a === 'ARTIFACT_TOOL_ACTION_CREATE' ||
+        a === 'ARTIFACT_TOOL_ACTION_UPDATE' ||
+        a === 'ARTIFACT_TOOL_ACTION_IMPORT' ||
+        a === 'ARTIFACT_TOOL_ACTION_RESTORE' ||
+        a === 'ARTIFACT_TOOL_ACTION_DELETE'
+      ) {
+        return true;
+      }
+    }
+    if (meta.detail === 'comment' && meta.comment) {
+      const a = meta.comment.action;
+      if (a === 'COMMENT_TOOL_ACTION_REPLY' || a === 'COMMENT_TOOL_ACTION_RESOLVE') {
+        return true;
+      }
+    }
+    if (meta.detail === 'browser' || meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_BROWSER') {
+      if (
+        meta.browser?.action === 'BROWSER_TOOL_ACTION_TEMPORARY_RELEASE' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_DENIED' ||
+        node.isError
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return extractArtifactSessionCardData(node) !== null;
+}
+
+function isRoutineBrowserToolCall(node: ToolCallTimelineItem): boolean {
+  const meta = node.toolMeta;
+  if (!meta) return false;
+  if (meta.detail !== 'browser' && meta.nativeDomain !== 'NATIVE_TOOL_DOMAIN_BROWSER') {
+    return false;
+  }
+  return !isMilestoneNativeToolNode(node);
+}
+
+/**
+ * 判断时间轴节点是否属于可参与连续 `>= 3` 步操作轨聚合的常规浏览器步骤（排除里程碑步）。
+ */
+export function isRoutineBrowserNode(node: ActivityTimelineNode): node is ToolCallTimelineItem {
+  return node.kind === 'tool_call' && isRoutineBrowserToolCall(node);
+}
+
 function isRoutineFoldableNode(
   node: ActivityTimelineNode,
 ): node is ThinkingTimelineItem | ToolCallTimelineItem {
   if (node.kind === 'thinking') return true;
   if (node.kind === 'tool_call') {
     if (node.gitEvent || isCompactToolCall(node)) return false;
+    if (isMilestoneNativeToolNode(node) || isRoutineBrowserToolCall(node)) return false;
     const verb = node.activity.verb;
     if (
       verb === 'git_commit' ||
@@ -160,19 +228,22 @@ function buildToolGroupSummary(
 }
 
 /**
- * 将线性的 {@link ActivityTimelineNode} 序列切分为「可折叠常规工具调用组」与「不可折叠里程碑」段落。
+ * 将线性的 {@link ActivityTimelineNode} 序列切分为「可折叠常规工具调用组」、
+ * 「连续 `>= 3` 步浏览器操作轨（`browser_group`）」与「不可折叠里程碑」段落。
  *
  * @remarks
- * - 连续 `>= 2` 个常规节点（思考、读取、检索、编辑、普通命令/工具调用）合并为一个 `tool_group`；
- * - 单个孤立常规节点保留为独立 `node`，避免为单步强套折叠壳；
- * - Git 语义事件（`git_commit` / `git_push` / `git_switch_repo`）、上下文压缩（`isCompactToolCall`）、
- *   已裁决审批横幅（`approval_resolved`）及提问/审批类工具调用恒为不可折叠 `milestone`，且会自然截断前后常规组。
+ * - 连续 `>= 2` 个普通思考/读写/检索节点合并为 `tool_group`；
+ * - 连续常规浏览器步骤（无里程碑阻断）：`1–2` 步保持独立单行 `node`，`>= 3` 步聚合为 `browser_group`
+ *   （`id` 固定锚定首步 `browser-seq:${firstNode.id}`）；
+ * - 交付态产物/评论写卡、浏览器 `WAITING_HUMAN`/`WAITING_APPROVAL`/错误步、Git、上下文压缩与已裁决审批
+ *   恒为不可折叠 `milestone`，且自然截断前后常规组与浏览器组。
  */
 export function partitionActivityTimelineNodes(
   nodes: readonly ActivityTimelineNode[],
 ): ActivityTimelineSegment[] {
   const segments: ActivityTimelineSegment[] = [];
   let routineBuffer: (ThinkingTimelineItem | ToolCallTimelineItem)[] = [];
+  let browserBuffer: ToolCallTimelineItem[] = [];
 
   const flushRoutine = () => {
     if (routineBuffer.length === 0) return;
@@ -208,15 +279,58 @@ export function partitionActivityTimelineNodes(
     routineBuffer = [];
   };
 
+  const flushBrowser = () => {
+    if (browserBuffer.length === 0) return;
+    if (browserBuffer.length < 3) {
+      for (const step of browserBuffer) {
+        segments.push({ kind: 'node', id: step.id, node: step });
+      }
+    } else {
+      const firstNode = browserBuffer[0]!;
+      let displayHost = '';
+      let hasRunning = false;
+      let hasError = false;
+      for (const step of browserBuffer) {
+        const host = step.toolMeta?.browser?.displayHost?.trim();
+        if (host) displayHost = host;
+        if (step.isError) hasError = true;
+        const phase = step.toolMeta?.phase;
+        if (
+          step.status === 'running' ||
+          phase === 'NATIVE_TOOL_PHASE_PREPARING' ||
+          phase === 'NATIVE_TOOL_PHASE_RUNNING'
+        ) {
+          hasRunning = true;
+        }
+      }
+      segments.push({
+        kind: 'browser_group',
+        id: `browser-seq:${firstNode.id}`,
+        firstNodeId: firstNode.id,
+        nodes: browserBuffer,
+        displayHost,
+        hasRunning,
+        hasError,
+      });
+    }
+    browserBuffer = [];
+  };
+
   for (const node of nodes) {
-    if (isRoutineFoldableNode(node)) {
+    if (isRoutineBrowserNode(node)) {
+      flushRoutine();
+      browserBuffer.push(node);
+    } else if (isRoutineFoldableNode(node)) {
+      flushBrowser();
       routineBuffer.push(node);
     } else {
       flushRoutine();
+      flushBrowser();
       segments.push({ kind: 'milestone', id: node.id, node });
     }
   }
   flushRoutine();
+  flushBrowser();
 
   return segments;
 }
@@ -250,9 +364,10 @@ export interface ActivityTimelineProps {
   controlled?: boolean;
   /** 是否启用部分折叠「向上吸入」退场动效（`recent` / `collapsed` 模式）。 */
   suctionFold?: boolean;
-  /** 随轮次保存的工具详情和分组开关。 */
+  /** 随轮次保存的工具详情、普通分组折叠集与浏览器操作轨正向展开集。 */
   details?: Set<string>;
   collapsedGroups?: Set<string>;
+  expandedBrowserGroups?: Set<string>;
   /** 点击 Diff 计数或编辑步骤图标时触发的自定义跳转回调。 */
   onOpenDiff?: (filePath?: string) => void;
   /** 附加到时间轴根容器的样式类名。 */
@@ -279,6 +394,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   animatedStepIds,
   suctionFold = controlled,
   collapsedGroups,
+  expandedBrowserGroups,
   details,
   onOpenDiff,
   className,
@@ -289,6 +405,8 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const localGroups = React.useRef(new Set<string>());
   const groups = collapsedGroups ?? localGroups.current;
+  const localBrowserGroups = React.useRef(new Set<string>());
+  const browserGroups = expandedBrowserGroups ?? localBrowserGroups.current;
   const [revision, refresh] = React.useReducer(value => value + 1, 0);
   const position = useTimelinePosition();
 
@@ -342,12 +460,20 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
   // 独立长组保留组头，混合里程碑时把组头和子行按原顺序交给同一个窗口。
   const singleGroup = segments.length === 1 && segments[0].kind === 'tool_group' ? segments[0] : null;
+  const lastSegment = segments[segments.length - 1];
   const rows = React.useMemo(() => {
     if (!shouldGroupRoutine || singleGroup) return nodes;
-    const result: (ActivityTimelineNode | ActivityTimelineToolGroupSegment)[] = [];
+    const result: (
+      | ActivityTimelineNode
+      | ActivityTimelineToolGroupSegment
+      | ActivityTimelineBrowserGroupSegment
+    )[] = [];
     for (const segment of segments) {
-      if (segment.kind !== 'tool_group') result.push(segment.node);
-      else {
+      if (segment.kind === 'browser_group') {
+        result.push(segment);
+      } else if (segment.kind !== 'tool_group') {
+        result.push(segment.node);
+      } else {
         result.push(segment);
         if (!groups.has(segment.id)) {
           for (const child of segment.nodes) result.push(child);
@@ -418,8 +544,42 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     return null;
   };
 
-  const renderRow = (node: ActivityTimelineNode | ActivityTimelineToolGroupSegment, idx: number) => {
+  const renderRow = (
+    node:
+      | ActivityTimelineNode
+      | ActivityTimelineToolGroupSegment
+      | ActivityTimelineBrowserGroupSegment,
+    idx: number,
+  ) => {
     if (node.kind === 'tool_group') return renderGroup(node, idx < rows.length - 1);
+    if (node.kind === 'browser_group') {
+      const isLiveTail = Boolean(isTurnActive && node === lastSegment);
+      const isExpanded = isLiveTail ? !groups.has(node.id) : browserGroups.has(node.id);
+      const skipEnterAnimation =
+        seenIds.has(node.firstNodeId) || Boolean(animatedStepIds?.has(node.firstNodeId));
+      return (
+        <BrowserSequenceGroup
+          key={node.id}
+          group={node}
+          expanded={isExpanded}
+          isLiveTail={isLiveTail}
+          skipEnterAnimation={skipEnterAnimation}
+          showTrailingConnector={idx < rows.length - 1}
+          expandedDetails={details}
+          onToggle={() => {
+            if (isLiveTail) {
+              if (groups.has(node.id)) groups.delete(node.id);
+              else groups.add(node.id);
+            } else if (browserGroups.has(node.id)) {
+              browserGroups.delete(node.id);
+            } else {
+              browserGroups.add(node.id);
+            }
+            refresh();
+          }}
+        />
+      );
+    }
     const showConnector = idx < rows.length - 1;
     const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;

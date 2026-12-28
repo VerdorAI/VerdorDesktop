@@ -9,9 +9,12 @@
 
 import {
   isTaskStatusActive,
+  mergeToolInvocationMeta,
+  normalizeToolInvocationMeta,
   type BackgroundTaskSummary__Output,
   type SessionServerFrame__Output,
   type ToolEditProgressCallback__Output,
+  type ToolInvocationMeta__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { safeParseJson } from './diff-parser';
@@ -21,7 +24,11 @@ import {
   isAllowedApprovalDecision,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
-import { applySubagentToolCall, linkSubagentToParentTool } from './reducer-subagents';
+import {
+  applySubagentNativeToolUpdated,
+  applySubagentToolCall,
+  linkSubagentToParentTool,
+} from './reducer-subagents';
 import type { SessionViewState, TimelineTurn, ToolCallTimelineItem } from './types';
 
 // ==============================
@@ -142,6 +149,7 @@ export function applyToolCallStarted(
 ): SessionViewState {
   const ev = frame.toolCallStarted;
   if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  const incomingMeta = normalizeToolInvocationMeta(ev.toolMeta) ?? null;
   if (ev.subagentId) {
     return applySubagentToolCall(
       prev,
@@ -154,6 +162,7 @@ export function applyToolCallStarted(
         linkedSubagentId: ev.linkedSubagentId,
         parentToolCallId: ev.parentToolCallId,
         recognitionTier: ev.recognitionTier,
+        toolMeta: incomingMeta,
       },
       nextLatestSeq,
       ts,
@@ -181,12 +190,14 @@ export function applyToolCallStarted(
       const linkedSubagentId = ev.linkedSubagentId || existing.linkedSubagentId || '';
       const parentToolCallId = ev.parentToolCallId || existing.parentToolCallId || '';
       const recognitionTier = ev.recognitionTier || existing.recognitionTier || '';
+      const mergedMeta = mergeToolInvocationMeta(existing.toolMeta, incomingMeta);
       if (
         effectiveToolName === existing.toolName &&
         effectiveInputJson === existing.inputJson &&
         linkedSubagentId === (existing.linkedSubagentId || '') &&
         parentToolCallId === (existing.parentToolCallId || '') &&
-        recognitionTier === (existing.recognitionTier || '')
+        recognitionTier === (existing.recognitionTier || '') &&
+        mergedMeta === existing.toolMeta
       ) {
         return { ...prev, latestSeq: nextLatestSeq };
       }
@@ -215,6 +226,7 @@ export function applyToolCallStarted(
         ...(linkedSubagentId ? { linkedSubagentId } : {}),
         ...(parentToolCallId ? { parentToolCallId } : {}),
         ...(recognitionTier ? { recognitionTier } : {}),
+        ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
       };
       const nextTurnItems = [...turn.items];
       nextTurnItems[itemIdx] = updatedTool;
@@ -258,6 +270,7 @@ export function applyToolCallStarted(
       ...(recognitionTier ? { recognitionTier } : {}),
     },
   );
+  const mergedMeta = mergeToolInvocationMeta(existing?.toolMeta, incomingMeta);
   const nextTool: ToolCallTimelineItem = {
     id: `tool-${ev.toolCallId}`,
     kind: 'tool_call',
@@ -283,6 +296,7 @@ export function applyToolCallStarted(
     ...(linkedSubagentId ? { linkedSubagentId } : {}),
     ...(parentToolCallId ? { parentToolCallId } : {}),
     ...(recognitionTier ? { recognitionTier } : {}),
+    ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
   };
   if (existingIdx >= 0) {
     nextItems[existingIdx] = nextTool;
@@ -460,6 +474,7 @@ export function applyToolCallCompleted(
 ): SessionViewState {
   const ev = frame.toolCallCompleted;
   if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  const incomingMeta = normalizeToolInvocationMeta(ev.toolMeta) ?? null;
   if (ev.subagentId) {
     return applySubagentToolCall(
       prev,
@@ -471,6 +486,7 @@ export function applyToolCallCompleted(
         output: ev.output,
         isError: ev.isError,
         durationMs: ev.durationMs,
+        toolMeta: incomingMeta,
       },
       nextLatestSeq,
       ts,
@@ -482,6 +498,7 @@ export function applyToolCallCompleted(
     const nextToolName = resolveEnrichedToolName(cur.toolName, ev.toolName || '');
     const nextOutput = ev.output || cur.output;
     const linkedSubagentId = ev.linkedSubagentId || cur.linkedSubagentId || '';
+    const mergedMeta = mergeToolInvocationMeta(cur.toolMeta, incomingMeta);
     const activity = classifyActivityStep(
       nextToolName,
       cur.inputJson,
@@ -509,6 +526,7 @@ export function applyToolCallCompleted(
       ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
       ...(activity.git ? { gitEvent: activity.git } : {}),
       ...(linkedSubagentId ? { linkedSubagentId } : {}),
+      ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
     };
   };
 
@@ -610,6 +628,7 @@ export function applyToolCallCompleted(
     ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
     ...(activity.git ? { gitEvent: activity.git } : {}),
     ...(linkedSubagentId ? { linkedSubagentId } : {}),
+    ...(incomingMeta ? { toolMeta: incomingMeta } : {}),
   };
   nextItems.push(updatedTool);
   const nextExternalSubagents =
@@ -816,5 +835,198 @@ export function applyToolEditProgressCallback(
     { ...activeTurn, items: nextItems },
     {},
     { preserveItems: true },
+  );
+}
+
+/**
+ * 处理 `nativeToolUpdated` 离散跃迁帧：按 `toolCallId`（或 `nativeExecutionId`）原位合并
+ * 强类型 `toolMeta` 并施加终态单调锁；携带 `subagentId` 时旁路路由至对应子代理，绝不污染主时间线；
+ * 当 `synthetic === true` 且未找到已有卡片时，原位创建只读合成卡片（`design/0093`）。
+ *
+ * @internal
+ */
+export function applyNativeToolUpdated(
+  prev: SessionViewState,
+  frame: SessionServerFrame__Output,
+  nextLatestSeq: string,
+  ts: number,
+  turnId: string,
+): SessionViewState {
+  const ev = frame.nativeToolUpdated;
+  if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+
+  const rawMeta = normalizeToolInvocationMeta(ev.toolMeta) ?? null;
+  const synthetic = Boolean(
+    rawMeta?.synthetic || (ev as { readonly synthetic?: boolean }).synthetic,
+  );
+  const incomingMeta: ToolInvocationMeta__Output | null =
+    rawMeta && synthetic && !rawMeta.synthetic ? { ...rawMeta, synthetic: true } : rawMeta;
+  if (!incomingMeta) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+
+  const cleanTcId = (ev.toolCallId || '').trim();
+  const cleanExecId = (ev.nativeExecutionId || incomingMeta.nativeExecutionId || '').trim();
+
+  if (ev.subagentId?.trim()) {
+    return applySubagentNativeToolUpdated(
+      prev,
+      {
+        subagentId: ev.subagentId,
+        toolCallId: cleanTcId,
+        nativeExecutionId: cleanExecId,
+        toolMeta: incomingMeta,
+        synthetic,
+      },
+      nextLatestSeq,
+      ts,
+    );
+  }
+
+  const findToolIndex = (items: readonly TimelineTurn['items'][number][]): number => {
+    if (cleanTcId) {
+      const byCallId = items.findIndex(
+        (item) => item.kind === 'tool_call' && item.toolCallId === cleanTcId,
+      );
+      if (byCallId >= 0) return byCallId;
+    }
+    if (cleanExecId) {
+      const byExecId = items.findIndex(
+        (item) =>
+          item.kind === 'tool_call' && item.toolMeta?.nativeExecutionId === cleanExecId,
+      );
+      if (byExecId >= 0) return byExecId;
+    }
+    return -1;
+  };
+
+  const patchTool = (cur: ToolCallTimelineItem): ToolCallTimelineItem => {
+    const mergedMeta = mergeToolInvocationMeta(cur.toolMeta, incomingMeta);
+    if (!mergedMeta || mergedMeta === cur.toolMeta) {
+      return cur;
+    }
+    let nextStatus = cur.status;
+    let nextIsError = cur.isError;
+    if (cur.status === 'running') {
+      if (mergedMeta.phase === 'NATIVE_TOOL_PHASE_CANCELLED') {
+        nextStatus = 'aborted';
+        nextIsError = false;
+      } else if (
+        mergedMeta.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+        mergedMeta.phase === 'NATIVE_TOOL_PHASE_DENIED'
+      ) {
+        nextStatus = 'completed';
+        nextIsError = true;
+      } else if (mergedMeta.phase === 'NATIVE_TOOL_PHASE_SUCCEEDED') {
+        nextStatus = 'completed';
+        nextIsError = false;
+      }
+    }
+    return {
+      ...cur,
+      status: nextStatus,
+      isError: nextIsError,
+      toolMeta: mergedMeta,
+    };
+  };
+
+  // 1. 优先在活跃回合原位合并
+  if (prev.activeTurn) {
+    const activeIdx = findToolIndex(prev.activeTurn.items);
+    if (activeIdx >= 0) {
+      const cur = prev.activeTurn.items[activeIdx] as ToolCallTimelineItem;
+      const updated = patchTool(cur);
+      if (updated === cur) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+      const nextItems = [...prev.activeTurn.items];
+      nextItems[activeIdx] = updated;
+      return withUpdatedActiveTurn(
+        prev,
+        prev.committedTurns,
+        { ...prev.activeTurn, items: nextItems },
+        { latestSeq: nextLatestSeq },
+      );
+    }
+  }
+
+  // 2. 逆序查找已提交回合原位合并（严守终态单调锁，不将终态工具倒写回 running）
+  for (let tIdx = prev.committedTurns.length - 1; tIdx >= 0; tIdx -= 1) {
+    const turn = prev.committedTurns[tIdx];
+    if (!turn) continue;
+    const itemIdx = findToolIndex(turn.items);
+    if (itemIdx < 0) continue;
+    const cur = turn.items[itemIdx] as ToolCallTimelineItem;
+    const updated = patchTool(cur);
+    if (updated === cur) {
+      return { ...prev, latestSeq: nextLatestSeq };
+    }
+    const nextTurnItems = [...turn.items];
+    nextTurnItems[itemIdx] = updated;
+    const nextCommitted = [...prev.committedTurns];
+    nextCommitted[tIdx] = { ...turn, items: nextTurnItems };
+    return withUpdatedActiveTurn(prev, nextCommitted, prev.activeTurn, {
+      latestSeq: nextLatestSeq,
+    });
+  }
+
+  // 3. 未命中既有条目时：仅在 synthetic === true 下原位创建只读合成卡片
+  if (!synthetic) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+
+  const syntheticCallId = cleanTcId || cleanExecId || `synthetic-${frame.seq || ts}`;
+  const toolName = incomingMeta.canonicalName || incomingMeta.nativeAction || 'native_tool';
+  const phase = incomingMeta.phase;
+  const syntheticStatus: ToolCallTimelineItem['status'] =
+    phase === 'NATIVE_TOOL_PHASE_CANCELLED'
+      ? 'aborted'
+      : phase === 'NATIVE_TOOL_PHASE_SUCCEEDED' ||
+          phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+          phase === 'NATIVE_TOOL_PHASE_DENIED'
+        ? 'completed'
+        : 'running';
+  const syntheticIsError =
+    phase === 'NATIVE_TOOL_PHASE_FAILED' || phase === 'NATIVE_TOOL_PHASE_DENIED';
+
+  const makeSyntheticItem = (targetTurnId: string): ToolCallTimelineItem => ({
+    id: `tool-${syntheticCallId}`,
+    kind: 'tool_call',
+    turnId: targetTurnId,
+    toolCallId: syntheticCallId,
+    toolName,
+    inputJson: '',
+    output: '',
+    isError: syntheticIsError,
+    status: syntheticStatus,
+    timestampUnixMs: ts,
+    activity: classifyActivityStep(toolName, '', '', prev.currentRepoContext),
+    toolMeta: incomingMeta,
+  });
+
+  if (turnId && prev.activeTurn?.turnId !== turnId) {
+    for (let tIdx = prev.committedTurns.length - 1; tIdx >= 0; tIdx -= 1) {
+      const turn = prev.committedTurns[tIdx];
+      if (!turn || turn.turnId !== turnId) continue;
+      const nextCommitted = [...prev.committedTurns];
+      nextCommitted[tIdx] = {
+        ...turn,
+        items: [...turn.items, makeSyntheticItem(turn.turnId)],
+      };
+      return withUpdatedActiveTurn(prev, nextCommitted, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+      });
+    }
+  }
+
+  const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+  return withUpdatedActiveTurn(
+    prev,
+    committedTurns,
+    {
+      ...activeTurn,
+      items: [...activeTurn.items, makeSyntheticItem(activeTurn.turnId)],
+    },
+    { latestSeq: nextLatestSeq },
   );
 }

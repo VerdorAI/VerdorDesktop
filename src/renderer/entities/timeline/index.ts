@@ -156,6 +156,13 @@ export {
   prependOlderSessionMessages,
 } from './snapshot';
 export {
+  deriveLegacyNativeToolHint,
+  unwrapLegacyToolNameAndInput,
+  type LegacyNativeToolDomain,
+  type LegacyNativeToolHint,
+  type UnwrappedLegacyToolCall,
+} from './native-tool-fallback';
+export {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,
   formatElapsedClock,

@@ -1222,5 +1222,147 @@
     "discardedDraftToast": "已从草稿移除「{{label}}」",
     "discardedBoardToast": "已移出看板状态「{{label}}」",
     "undoAction": "撤回"
+  },
+  "nativeTools": {
+    "phases": {
+      "preparing": "准备中",
+      "running": "执行中",
+      "waitingApproval": "等待审批",
+      "waitingHuman": "等待你的协助",
+      "succeeded": "已完成",
+      "failed": "未完成",
+      "denied": "已拒绝",
+      "cancelled": "已取消"
+    },
+    "browser": {
+      "domainLabel": "协作浏览器",
+      "openInRight": "打开浏览器",
+      "previewOnlyBadge": "仅预览",
+      "sequenceTitle": "浏览器操作 · {{count}} 步",
+      "sequenceSummaryWithHost": "浏览 {{host}} · 共 {{count}} 步",
+      "sequenceSummary": "浏览器操作 · 共 {{count}} 步",
+      "sequenceExpand": "展开 {{count}} 步操作",
+      "sequenceCollapse": "收起操作轨",
+      "sequenceRunning": "正在浏览网页 · 已执行 {{count}} 步",
+      "temporaryReleaseTitle": "需要你在浏览器中完成操作",
+      "temporaryReleaseDefault": "页面已临时交由你操作，完成后点击浏览器顶栏「已完成，交回智能体」即可继续。",
+      "temporaryReleaseAction": "前往浏览器协助",
+      "screenshotAction": "查看页面",
+      "consoleIssues": "{{count}} 条页面日志",
+      "networkIssues": "{{count}} 条网络记录",
+      "tabCountBadge": "{{count}} 个标签",
+      "subActions": {
+        "back": "返回上一页",
+        "forward": "前进下一页",
+        "reload": "刷新页面"
+      },
+      "actions": {
+        "listTabs": "查看已打开标签页",
+        "open": "打开网页",
+        "navigate": "前往网页",
+        "snapshot": "读取页面内容",
+        "click": "点击页面元素",
+        "hover": "悬停页面元素",
+        "drag": "拖拽页面元素",
+        "fill": "填写表单内容",
+        "select": "选择下拉选项",
+        "uploadFile": "上传文件到页面",
+        "press": "发送按键操作",
+        "scroll": "滚动页面",
+        "handleDialog": "处理页面弹窗",
+        "temporaryRelease": "请求人工协助操作",
+        "wait": "等待页面响应",
+        "screenshot": "截取当前页面",
+        "console": "查看页面日志",
+        "network": "查看网络请求",
+        "closeTab": "关闭标签页",
+        "evaluate": "在页面运行脚本",
+        "cdpCommand": "执行浏览器高级指令",
+        "fallback": "操作浏览器"
+      }
+    },
+    "artifact": {
+      "read": "查看产物内容",
+      "list": "查看产物列表",
+      "versions": "查看产物版本历史",
+      "listTypes": "查看产物类型",
+      "readType": "读取产物类型说明",
+      "fallback": "产物操作",
+      "openArtifact": "查看产物"
+    },
+    "comment": {
+      "read": "查看审阅批注",
+      "reply": "回复审阅批注",
+      "resolve": "标记批注已解决",
+      "lineBadge": "第 {{line}} 行",
+      "openTarget": "查看位置"
+    },
+    "computer": {
+      "domainLabel": "桌面控制",
+      "privacyProtected": "隐私内容已保护",
+      "actions": {
+        "status": "检查桌面控制状态",
+        "listWindows": "查看桌面窗口列表",
+        "selectWindow": "选择目标应用窗口",
+        "openApp": "打开桌面应用",
+        "observe": "查看应用界面状态",
+        "act": "操作桌面应用",
+        "release": "结束桌面控制",
+        "fallback": "桌面控制操作"
+      },
+      "actCategories": {
+        "press": "点击界面按钮",
+        "set_value": "更新输入框内容",
+        "click": "点击界面位置",
+        "type": "输入文本内容",
+        "key": "发送快捷键",
+        "scroll": "滚动窗口内容"
+      }
+    },
+    "subsession": {
+      "spawn": "发起并行子会话",
+      "createSession": "创建独立新会话",
+      "list": "查看子会话状态",
+      "read": "读取子会话进展",
+      "wait": "等待子会话完成",
+      "message": "向子会话发消息",
+      "cancel": "中止子会话",
+      "listProviders": "查看可用智能体",
+      "handoverBadge": "移交给你",
+      "worktreeBadge": "独立工作目录"
+    },
+    "workspaceMount": {
+      "listRepos": "查看已登记项目",
+      "requestMount": "申请调整项目挂载",
+      "itemCount": "{{count}} 个项目"
+    },
+    "automation": {
+      "list": "查看自动化计划",
+      "get": "查看自动化详情",
+      "create": "创建自动化计划",
+      "update": "更新自动化计划",
+      "delete": "删除自动化计划",
+      "run": "立即试跑自动化",
+      "listRuns": "查看自动化运行记录"
+    },
+    "skill": {
+      "list": "查看可用技能",
+      "read": "读取技能指南"
+    },
+    "sessionMeta": {
+      "manageTags": "管理会话标签",
+      "tagAdd": "添加会话标签",
+      "tagRemove": "移除会话标签",
+      "tagList": "查看会话标签",
+      "proposeRename": "建议重命名项目",
+      "requestArchive": "申请归档当前对话"
+    },
+    "plugin": {
+      "sourceBadge": "扩展 · {{name}}",
+      "fallbackLabel": "扩展工具"
+    },
+    "externalMcp": {
+      "sourceBadge": "外部工具 · {{server}}"
+    }
   }
 }

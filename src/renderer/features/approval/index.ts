@@ -19,6 +19,10 @@ export {
   type ApprovalDockProps,
 } from './ApprovalDock';
 export {
+  isComputerUseApproval,
+  isStrictDisallowAlwaysApproval,
+} from './approvalPreview';
+export {
   AskUserQuestionCard,
   type AskUserQuestionCardProps,
 } from './AskUserQuestionCard';

@@ -28,6 +28,7 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
         parentToolCallId: '',
         linkedSubagentId: '',
         recognitionTier: '',
+        toolMeta: null,
       },
     });
 
@@ -67,6 +68,7 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
         durationMs: '3200',
         subagentId: '',
         linkedSubagentId: '',
+        toolMeta: null,
       },
     });
     const doneItem = completed.activeTurn?.items[0] as ToolCallTimelineItem;

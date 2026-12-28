@@ -160,6 +160,7 @@ function makeApproval(
     originModelId: '',
     originTitle: '',
     decisionContext: '',
+    toolMeta: null,
     ...overrides,
   };
 }

@@ -1262,6 +1262,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           expandedSegments: new Set(),
           details: new Set(),
           collapsedGroups: new Set(),
+          expandedBrowserGroups: new Set(),
         };
         timelineCache.set(turnId, entry);
       }
@@ -1301,6 +1302,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [ensureTurnDisplay, expandAnchor],
   );
 
+  const handleToggleBlockBrowserGroup = React.useCallback(
+    (turnId: string, groupId: string, isLiveTail: boolean, buttonEl?: HTMLElement) => {
+      expandAnchor.lock(buttonEl);
+      const entry = ensureTurnDisplay(turnId);
+      if (isLiveTail) {
+        if (entry.collapsedGroups.has(groupId)) {
+          entry.collapsedGroups.delete(groupId);
+        } else {
+          entry.collapsedGroups.add(groupId);
+        }
+      } else if (entry.expandedBrowserGroups.has(groupId)) {
+        entry.expandedBrowserGroups.delete(groupId);
+      } else {
+        entry.expandedBrowserGroups.add(groupId);
+      }
+      bumpDisplayRevision();
+    },
+    [ensureTurnDisplay, expandAnchor],
+  );
+
   const handleBlockSettled = React.useCallback(() => {
     expandAnchor.settle();
     viewportRef.current?.notifyBlockSettled();
@@ -1330,6 +1351,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         recentCount: timelineRecentCount,
         expandedSegments: entry?.expandedSegments,
         collapsedGroups: entry?.collapsedGroups,
+        expandedBrowserGroups: entry?.expandedBrowserGroups,
         isActiveTurn: false,
         isLatestTurn,
         hasSubsequentAskReply: followedByAsk,
@@ -1488,6 +1510,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           expandedDetails={entry.details}
           onToggleSegment={handleToggleBlockSegment}
           onToggleToolGroup={handleToggleBlockToolGroup}
+          onToggleBrowserGroup={handleToggleBlockBrowserGroup}
+          animatedStepIds={animatedStepIdsRef.current}
           onBlockSettled={handleBlockSettled}
           onJumpToMarkerSource={handleJumpToMarkerSourceResolved}
           providerDisplayNames={providerDisplayNames}

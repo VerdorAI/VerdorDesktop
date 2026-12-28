@@ -2,12 +2,24 @@ import type {
   PendingApproval__Output,
   ProjectMount__Output,
   RegisteredRepo__Output,
+  ToolInvocationMeta__Output,
+  ToolOrigin,
 } from '@shared/types/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 
 function tPreview(key: string, options?: Record<string, unknown>): string {
   return String(
     rendererI18n.t(`approval.preview.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+function tNative(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`nativeTools.${key}`, {
       ns: 'chat',
       lng: getActiveRendererLocale(),
       ...(options ?? {}),
@@ -23,10 +35,16 @@ function tPreview(key: string, options?: Record<string, unknown>): string {
  * 待审批工具调用的摘要与格式化参数载荷。
  */
 export interface ApprovalPreview {
-  /** 单行标题摘要，优先提取命令、文件路径或 URL，缺失时回退至工具名。 */
+  /** 单行标题摘要，优先提取强类型人类可读摘要、命令、文件路径或 URL，缺失时回退至工具名。 */
   readonly commandOrTarget: string;
-  /** 格式化后的参数预览文本（截断上限 600 字符）；当输入为空或短纯文本时为 `null`。 */
+  /** 格式化后的参数预览文本（截断上限 600 字符）；当输入为空、短纯文本或 C5 隐私保护域时为 `null`。 */
   readonly prettyInput: string | null;
+  /** 可选人类可读来源徽标（如扩展插件名或外部 MCP 服务名）。 */
+  readonly sourceLabel?: string;
+  /** 可选工具归属来源枚举（来自 `approval.toolMeta.origin`）。 */
+  readonly sourceOrigin?: ToolOrigin;
+  /** 是否禁止呈现「本会话始终允许」持久化授权选项（高危域强收口）。 */
+  readonly disallowAlways?: boolean;
 }
 
 /**
@@ -175,7 +193,11 @@ export function parseProjectMountApproval(
   registeredRepos: readonly RegisteredRepo__Output[] = [],
   mounts: readonly ProjectMount__Output[] = [],
 ): ProjectMountApprovalMeta | null {
-  if (approval.toolName !== 'request_project_mount') {
+  const isMountViaMeta =
+    approval.toolMeta?.nativeDomain === 'NATIVE_TOOL_DOMAIN_WORKSPACE_MOUNT' &&
+    (approval.toolMeta.nativeAction === 'request_mount' ||
+      approval.toolMeta.canonicalName === 'request_project_mount');
+  if (!isMountViaMeta && !isProjectMountApprovalTool(approval.toolName)) {
     return null;
   }
 
@@ -359,22 +381,311 @@ export function parseProjectMountApproval(
   };
 }
 
+const AUTOMATION_APPROVAL_TOOLS = new Set([
+  'list_automations',
+  'get_automation',
+  'create_automation',
+  'update_automation',
+  'delete_automation',
+  'run_automation',
+  'list_automation_runs',
+]);
+
+function stripApprovalToolNamespace(toolName?: string | null): string {
+  const normalized = (toolName || '').trim().toLowerCase();
+  if (!normalized) return '';
+  return normalized.split(/(?:__|[:./])/).filter(Boolean).at(-1) ?? normalized;
+}
+
+function isProjectMountApprovalTool(toolName?: string | null): boolean {
+  return stripApprovalToolNamespace(toolName) === 'request_project_mount';
+}
+
+function isAutomationApprovalTool(toolName?: string | null): boolean {
+  return AUTOMATION_APPROVAL_TOOLS.has(stripApprovalToolNamespace(toolName));
+}
+
+function resolveBrowserActionLabelForApproval(action: string | undefined, subAction?: string): string {
+  if (action === 'BROWSER_TOOL_ACTION_NAVIGATE') {
+    const sub = (subAction || '').trim().toLowerCase();
+    if (sub === 'back' || sub === 'forward' || sub === 'reload') {
+      return tNative(`browser.subActions.${sub}`);
+    }
+  }
+  const map: Record<string, string> = {
+    BROWSER_TOOL_ACTION_LIST_TABS: 'listTabs',
+    BROWSER_TOOL_ACTION_OPEN: 'open',
+    BROWSER_TOOL_ACTION_NAVIGATE: 'navigate',
+    BROWSER_TOOL_ACTION_SNAPSHOT: 'snapshot',
+    BROWSER_TOOL_ACTION_CLICK: 'click',
+    BROWSER_TOOL_ACTION_HOVER: 'hover',
+    BROWSER_TOOL_ACTION_DRAG: 'drag',
+    BROWSER_TOOL_ACTION_FILL: 'fill',
+    BROWSER_TOOL_ACTION_SELECT: 'select',
+    BROWSER_TOOL_ACTION_UPLOAD_FILE: 'uploadFile',
+    BROWSER_TOOL_ACTION_PRESS: 'press',
+    BROWSER_TOOL_ACTION_SCROLL: 'scroll',
+    BROWSER_TOOL_ACTION_HANDLE_DIALOG: 'handleDialog',
+    BROWSER_TOOL_ACTION_TEMPORARY_RELEASE: 'temporaryRelease',
+    BROWSER_TOOL_ACTION_WAIT: 'wait',
+    BROWSER_TOOL_ACTION_SCREENSHOT: 'screenshot',
+    BROWSER_TOOL_ACTION_CONSOLE: 'console',
+    BROWSER_TOOL_ACTION_NETWORK: 'network',
+    BROWSER_TOOL_ACTION_CLOSE_TAB: 'closeTab',
+    BROWSER_TOOL_ACTION_EVALUATE: 'evaluate',
+    BROWSER_TOOL_ACTION_CDP_COMMAND: 'cdpCommand',
+  };
+  const key = (action && map[action]) || 'fallback';
+  return tNative(`browser.actions.${key}`);
+}
+
+function resolveComputerActionLabelForApproval(
+  action: string | undefined,
+  actCategory?: string,
+): string {
+  const cat = (actCategory || '').trim().toLowerCase();
+  if (
+    action === 'COMPUTER_TOOL_ACTION_ACT' &&
+    (cat === 'press' ||
+      cat === 'set_value' ||
+      cat === 'click' ||
+      cat === 'type' ||
+      cat === 'key' ||
+      cat === 'scroll')
+  ) {
+    return tNative(`computer.actCategories.${cat}`);
+  }
+  const map: Record<string, string> = {
+    COMPUTER_TOOL_ACTION_STATUS: 'status',
+    COMPUTER_TOOL_ACTION_LIST_WINDOWS: 'listWindows',
+    COMPUTER_TOOL_ACTION_SELECT_WINDOW: 'selectWindow',
+    COMPUTER_TOOL_ACTION_OPEN_APP: 'openApp',
+    COMPUTER_TOOL_ACTION_OBSERVE: 'observe',
+    COMPUTER_TOOL_ACTION_ACT: 'act',
+    COMPUTER_TOOL_ACTION_RELEASE: 'release',
+  };
+  const key = (action && map[action]) || 'fallback';
+  return tNative(`computer.actions.${key}`);
+}
+
+function resolveApprovalSourceBadge(meta: ToolInvocationMeta__Output): string | undefined {
+  if (meta.detail === 'plugin' && meta.plugin) {
+    const name = meta.plugin.pluginDisplayName.trim() || meta.plugin.pluginId.trim() || meta.serverId.trim();
+    return name ? tNative('plugin.sourceBadge', { name }) : undefined;
+  }
+  if (meta.origin === 'TOOL_ORIGIN_VERDOR_PLUGIN') {
+    const name = meta.serverId.trim();
+    return name ? tNative('plugin.sourceBadge', { name }) : undefined;
+  }
+  if (meta.origin === 'TOOL_ORIGIN_EXTERNAL_MCP') {
+    const server = meta.serverId.trim();
+    return server ? tNative('externalMcp.sourceBadge', { server }) : undefined;
+  }
+  return undefined;
+}
+
+function buildTypedApprovalSummary(meta: ToolInvocationMeta__Output): string {
+  switch (meta.detail) {
+    case 'browser': {
+      const d = meta.browser;
+      if (!d) return '';
+      const label = resolveBrowserActionLabelForApproval(d.action, d.subAction);
+      const target = d.displayHost || d.urlSummary || d.targetLabel || d.subAction;
+      return target ? `${label} · ${target}` : label;
+    }
+    case 'computer': {
+      const d = meta.computer;
+      if (!d) return '';
+      const label = resolveComputerActionLabelForApproval(d.action, d.actCategory);
+      const app = d.appDisplayName.trim();
+      return app ? `${label} · ${app}` : label;
+    }
+    case 'workspaceMount': {
+      const d = meta.workspaceMount;
+      if (!d) return '';
+      const base =
+        d.action === 'list_repos'
+          ? tNative('workspaceMount.listRepos')
+          : tNative('workspaceMount.requestMount');
+      const target = d.workspaceName || d.repoDisplayNames.slice(0, 2).join('、');
+      return target ? `${base} · ${target}` : base;
+    }
+    case 'automation': {
+      const d = meta.automation;
+      if (!d) return '';
+      const keyMap: Record<string, string> = {
+        list: 'list',
+        get: 'get',
+        create: 'create',
+        update: 'update',
+        delete: 'delete',
+        run: 'run',
+        list_runs: 'listRuns',
+      };
+      const base = tNative(`automation.${keyMap[d.action] ?? 'run'}`);
+      return d.title ? `${base} · ${d.title}` : base;
+    }
+    case 'sessionMeta': {
+      const d = meta.sessionMeta;
+      if (!d) return '';
+      if (d.action === 'request_archive') return tNative('sessionMeta.requestArchive');
+      if (d.action === 'propose_rename') {
+        const base = tNative('sessionMeta.proposeRename');
+        return d.proposedName ? `${base} · ${d.proposedName}` : base;
+      }
+      return tNative('sessionMeta.manageTags');
+    }
+    case 'artifact': {
+      const d = meta.artifact;
+      if (!d) return '';
+      return d.title || tNative('artifact.fallback');
+    }
+    case 'comment': {
+      const d = meta.comment;
+      if (!d) return '';
+      const key =
+        d.action === 'COMMENT_TOOL_ACTION_REPLY'
+          ? 'reply'
+          : d.action === 'COMMENT_TOOL_ACTION_RESOLVE'
+            ? 'resolve'
+            : 'read';
+      const base = tNative(`comment.${key}`);
+      return d.filePath ? `${base} · ${d.filePath}` : base;
+    }
+    case 'subsession': {
+      const d = meta.subsession;
+      if (!d) return '';
+      const keyMap: Record<string, string> = {
+        spawn: 'spawn',
+        create_session: 'createSession',
+        list: 'list',
+        read: 'read',
+        wait: 'wait',
+        message: 'message',
+        cancel: 'cancel',
+        list_providers: 'listProviders',
+      };
+      const base = tNative(`subsession.${keyMap[d.action] ?? 'spawn'}`);
+      return d.title ? `${base} · ${d.title}` : base;
+    }
+    case 'skill': {
+      const d = meta.skill;
+      if (!d) return '';
+      const base = d.action === 'read' ? tNative('skill.read') : tNative('skill.list');
+      return d.skillName ? `${base} · ${d.skillName}` : base;
+    }
+    case 'plugin': {
+      const d = meta.plugin;
+      if (!d) return '';
+      const pluginName = d.pluginDisplayName || d.pluginId;
+      const toolLabel = d.toolName || meta.canonicalName || tNative('plugin.fallbackLabel');
+      return pluginName ? `${pluginName} · ${toolLabel}` : toolLabel;
+    }
+    default:
+      return '';
+  }
+}
+
 /**
- * 从待审批请求的原始 JSON 参数中提取单行命令/路径摘要及折叠预览文本。
+ * 判断待审批请求是否属于高危受限域（`COMPUTER` / `WORKSPACE_MOUNT` / `AUTOMATION` /
+ * `SESSION_META(request_archive)`），命中时前端与服务端双重强制禁止「始终允许」（`design/0093` §5.3）。
+ */
+export function isStrictDisallowAlwaysApproval(approval: PendingApproval__Output): boolean {
+  const meta = approval.toolMeta;
+  if (meta) {
+    if (
+      meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_COMPUTER' ||
+      meta.detail === 'computer' ||
+      meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_WORKSPACE_MOUNT' ||
+      meta.detail === 'workspaceMount' ||
+      meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_AUTOMATION' ||
+      meta.detail === 'automation'
+    ) {
+      return true;
+    }
+    if (
+      meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_SESSION_META' &&
+      (meta.nativeAction === 'request_archive' ||
+        meta.sessionMeta?.action === 'request_archive' ||
+        meta.canonicalName === 'request_session_archive')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return (
+    isComputerUseApproval(approval.toolName) ||
+    isProjectMountApprovalTool(approval.toolName) ||
+    isAutomationApprovalTool(approval.toolName) ||
+    isSessionArchiveApprovalTool(approval.toolName)
+  );
+}
+
+/**
+ * 从待审批请求中提取强类型人类可读摘要、来源标签（插件 / 外部 MCP）及折叠参数预览。
  *
  * @remarks
- * 解析 `approval.inputJson` 时按常见字段优先级（`command` / `cmd` / `CommandLine` /
- * `file_path` / `filePath` / `path` / `url`）提取可读摘要；若载荷非合法 JSON 对象，
- * 则降级为压缩空白后的单行原始文本，并将长于 96 字符的原始片段保留于 `prettyInput`。
- * 格式化结果与原始截断文本均限制在 600 字符以内，防止超大参数阻塞面板排版。
+ * - 优先消费 `approval.toolMeta`（按 `nativeDomain` / `nativeAction` / `detail` 强类型投影），
+ *   对 `COMPUTER` 域严格执行 C5 隐私脱敏（绝不返回原始 `prettyInput`）；
+ * - 缺失 `toolMeta` 时兼容回退至原有 JSON 字段优先级（`command`/`cmd`/`file_path`/`path`/`url`）提取。
  *
  * @param approval - 待审批请求条目快照
- * @returns 包含单行操作目标摘要与可选展开参数文本的预览对象
+ * @returns 包含单行操作目标摘要、来源徽标、高危门禁与可选参数预览的对象
  */
 export function extractApprovalPreview(approval: PendingApproval__Output): ApprovalPreview {
+  const meta = approval.toolMeta ?? null;
+  const disallowAlways = isStrictDisallowAlwaysApproval(approval);
+  const sourceLabel = meta ? resolveApprovalSourceBadge(meta) : undefined;
+  const sourceOrigin = meta && meta.origin !== 'TOOL_ORIGIN_UNSPECIFIED' ? meta.origin : undefined;
+
+  if (meta) {
+    const isComputer =
+      meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_COMPUTER' || meta.detail === 'computer';
+    const typedSummary = sanitizeProjectionPath(buildTypedApprovalSummary(meta)).trim();
+    if (isComputer) {
+      return {
+        commandOrTarget: typedSummary || tNative('computer.actions.fallback'),
+        prettyInput: null,
+        ...(sourceLabel ? { sourceLabel } : {}),
+        ...(sourceOrigin ? { sourceOrigin } : {}),
+        disallowAlways: true,
+      };
+    }
+    if (typedSummary) {
+      const raw = (approval.inputJson || '').trim();
+      let prettyInput: string | null = null;
+      if (raw) {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const pretty = sanitizeProjectionPath(JSON.stringify(parsed, null, 2));
+            prettyInput = pretty.length <= 600 ? pretty : `${pretty.slice(0, 600)}\n…`;
+          }
+        } catch {
+          prettyInput = raw.length > 96 ? sanitizeProjectionPath(raw.slice(0, 600)) : null;
+        }
+      }
+      return {
+        commandOrTarget: typedSummary,
+        prettyInput,
+        ...(sourceLabel ? { sourceLabel } : {}),
+        ...(sourceOrigin ? { sourceOrigin } : {}),
+        ...(disallowAlways ? { disallowAlways: true } : {}),
+      };
+    }
+  }
+
   const raw = (approval.inputJson || '').trim();
+  const fallbackName = meta?.canonicalName || approval.toolName || tPreview('sensitiveAction');
   if (!raw) {
-    return { commandOrTarget: approval.toolName || tPreview('sensitiveAction'), prettyInput: null };
+    return {
+      commandOrTarget: fallbackName,
+      prettyInput: null,
+      ...(sourceLabel ? { sourceLabel } : {}),
+      ...(sourceOrigin ? { sourceOrigin } : {}),
+      ...(disallowAlways ? { disallowAlways: true } : {}),
+    };
   }
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -391,11 +702,11 @@ export function extractApprovalPreview(approval: PendingApproval__Output): Appro
         '';
       const pretty = sanitizeProjectionPath(JSON.stringify(rec, null, 2));
       return {
-        commandOrTarget:
-          sanitizeProjectionPath(direct.trim()) ||
-          approval.toolName ||
-          tPreview('sensitiveAction'),
+        commandOrTarget: sanitizeProjectionPath(direct.trim()) || fallbackName,
         prettyInput: pretty.length <= 600 ? pretty : `${pretty.slice(0, 600)}\n…`,
+        ...(sourceLabel ? { sourceLabel } : {}),
+        ...(sourceOrigin ? { sourceOrigin } : {}),
+        ...(disallowAlways ? { disallowAlways: true } : {}),
       };
     }
   } catch {
@@ -405,15 +716,28 @@ export function extractApprovalPreview(approval: PendingApproval__Output): Appro
   return {
     commandOrTarget: singleLine.length > 96 ? `${singleLine.slice(0, 96)}…` : singleLine,
     prettyInput: raw.length > 96 ? sanitizeProjectionPath(raw.slice(0, 600)) : null,
+    ...(sourceLabel ? { sourceLabel } : {}),
+    ...(sourceOrigin ? { sourceOrigin } : {}),
+    ...(disallowAlways ? { disallowAlways: true } : {}),
   };
 }
 
 /**
- * 判断指定工具名是否属于本地电脑控制（`verdor_computer_*`）动作，
+ * 判断指定审批条目或工具名是否属于本地电脑控制（`verdor_computer_*` / `NATIVE_TOOL_DOMAIN_COMPUTER`），
  * 用于彻底屏蔽「本会话始终允许」持久化授权选项。
  */
-export function isComputerUseApproval(toolName?: string | null): boolean {
-  return typeof toolName === 'string' && toolName.trim().toLowerCase().startsWith('verdor_computer_');
+export function isComputerUseApproval(
+  toolNameOrApproval?: string | PendingApproval__Output | null,
+): boolean {
+  if (!toolNameOrApproval) return false;
+  if (typeof toolNameOrApproval === 'object') {
+    const meta = toolNameOrApproval.toolMeta;
+    if (meta) {
+      return meta.nativeDomain === 'NATIVE_TOOL_DOMAIN_COMPUTER' || meta.detail === 'computer';
+    }
+    return stripApprovalToolNamespace(toolNameOrApproval.toolName).startsWith('verdor_computer_');
+  }
+  return stripApprovalToolNamespace(toolNameOrApproval).startsWith('verdor_computer_');
 }
 
 // ==============================
@@ -558,7 +882,12 @@ export function isSessionArchiveApprovalTool(toolName?: string | null): boolean 
 export function parseSessionArchiveApproval(
   approval: PendingApproval__Output,
 ): SessionArchiveApprovalPreview | null {
-  if (!isSessionArchiveApprovalTool(approval.toolName)) {
+  const isArchiveViaMeta =
+    approval.toolMeta?.nativeDomain === 'NATIVE_TOOL_DOMAIN_SESSION_META' &&
+    (approval.toolMeta.nativeAction === 'request_archive' ||
+      approval.toolMeta.sessionMeta?.action === 'request_archive' ||
+      approval.toolMeta.canonicalName === 'request_session_archive');
+  if (!isArchiveViaMeta && !isSessionArchiveApprovalTool(approval.toolName)) {
     return null;
   }
 

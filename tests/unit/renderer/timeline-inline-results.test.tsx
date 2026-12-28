@@ -44,11 +44,11 @@ function snapshot(): GetSessionSnapshotResponse__Output {
       segmentId: '0', segmentProviderId: '', segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED', segmentAccountId: '',
       blocks: [
         { block: 'toolUse', toolUse: {
-          toolCallId: key, toolName: 'spawn_subsession', inputJson: '{"title":"同名"}',
+          toolCallId: key, toolName: 'spawn_subsession', inputJson: '{"title":"同名"}', toolMeta: null,
         } },
         { block: 'toolResult', toolResult: {
           toolCallId: key, toolName: 'spawn_subsession', isError: false,
-          output: JSON.stringify({ subsession_id: `sess_${key}` }),
+          output: JSON.stringify({ subsession_id: `sess_${key}` }), toolMeta: null,
         } },
       ],
     })),
@@ -112,6 +112,7 @@ describe('时间线原位结果', () => {
           parentToolCallId: '',
           linkedSubagentId: '',
           recognitionTier: '',
+          toolMeta: null,
         },
       }));
       view = applySessionFrame(view, makeFrame({

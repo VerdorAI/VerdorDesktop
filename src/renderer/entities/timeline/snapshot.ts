@@ -8,9 +8,12 @@
  */
 
 import {
+  mergeToolInvocationMeta,
   normalizePendingApproval,
+  normalizeToolInvocationMeta,
   type GetSessionSnapshotResponse__Output,
   type ListSessionMessagesResponse__Output,
+  type ToolInvocationMeta__Output,
 } from '@shared/types/index';
 import { applyDeliveryQueue } from './session-delivery';
 import { classifyActivityStep } from './classifier';
@@ -123,6 +126,7 @@ function isHistoricalTurnContentEvent(event: string | undefined): boolean {
     event === 'toolCallStarted' ||
     event === 'toolCallDelta' ||
     event === 'toolCallCompleted' ||
+    event === 'nativeToolUpdated' ||
     event === 'turnSettled' ||
     event === 'turnAborted' ||
     event === 'turnFailed' ||
@@ -167,6 +171,7 @@ function enrichCommittedTurnToolMetadata(
     readonly inputJson?: string;
     readonly linkedSubagentId?: string;
     readonly recognitionTier?: string;
+    readonly toolMeta?: ToolInvocationMeta__Output | null;
   },
   nextLatestSeq: string,
   ts: number,
@@ -176,7 +181,8 @@ function enrichCommittedTurnToolMetadata(
   const incomingName = (params.toolName ?? '').trim();
   const incomingInput = params.inputJson ?? '';
   const recognitionTier = (params.recognitionTier ?? '').trim();
-  if (!cleanTcId || (!cleanLinked && !incomingName && !incomingInput)) {
+  const incomingMeta = normalizeToolInvocationMeta(params.toolMeta) ?? null;
+  if (!cleanTcId || (!cleanLinked && !incomingName && !incomingInput && !incomingMeta)) {
     return compareSeq(nextLatestSeq, state.latestSeq) > 0
       ? { ...state, latestSeq: nextLatestSeq }
       : state;
@@ -196,11 +202,13 @@ function enrichCommittedTurnToolMetadata(
         : item.inputJson;
       const nextLinked = cleanLinked || item.linkedSubagentId || '';
       const nextTier = recognitionTier || item.recognitionTier || '';
+      const nextMeta = mergeToolInvocationMeta(item.toolMeta, incomingMeta);
       if (
         nextToolName === item.toolName &&
         nextInputJson === item.inputJson &&
         nextLinked === (item.linkedSubagentId || '') &&
-        nextTier === (item.recognitionTier || '')
+        nextTier === (item.recognitionTier || '') &&
+        nextMeta === item.toolMeta
       ) {
         return item;
       }
@@ -223,6 +231,7 @@ function enrichCommittedTurnToolMetadata(
         inputJson: nextInputJson,
         ...(nextLinked ? { linkedSubagentId: nextLinked } : {}),
         ...(nextTier ? { recognitionTier: nextTier } : {}),
+        ...(nextMeta ? { toolMeta: nextMeta } : {}),
         activity,
         ...(activity.diffStats
           ? { diffStats: activity.diffStats }
@@ -469,6 +478,7 @@ export function hydrateSessionSnapshot(
           ev.event === 'toolCallStarted' ||
           ev.event === 'toolCallDelta' ||
           ev.event === 'toolCallCompleted' ||
+          ev.event === 'nativeToolUpdated' ||
           ev.event === 'approvalRequested')
       ) {
         streamContentTurnIds.add(ev.turnId);
@@ -653,6 +663,7 @@ export function hydrateSessionSnapshot(
                 inputJson: frame.toolCallStarted.inputJson,
                 linkedSubagentId: frame.toolCallStarted.linkedSubagentId,
                 recognitionTier: frame.toolCallStarted.recognitionTier || '',
+                toolMeta: frame.toolCallStarted.toolMeta,
               },
               frameSeq,
               parseTimestamp(frame.timestampUnixMs),
@@ -670,6 +681,7 @@ export function hydrateSessionSnapshot(
                 toolCallId: frame.toolCallCompleted.toolCallId,
                 toolName: frame.toolCallCompleted.toolName,
                 linkedSubagentId: frame.toolCallCompleted.linkedSubagentId,
+                toolMeta: frame.toolCallCompleted.toolMeta,
               },
               frameSeq,
               parseTimestamp(frame.timestampUnixMs),
@@ -730,6 +742,7 @@ export function hydrateSessionSnapshot(
                 inputJson: frame.toolCallStarted.inputJson,
                 linkedSubagentId: frame.toolCallStarted.linkedSubagentId,
                 recognitionTier: frame.toolCallStarted.recognitionTier || '',
+                toolMeta: frame.toolCallStarted.toolMeta,
               },
               frameSeq,
               parseTimestamp(frame.timestampUnixMs),
@@ -745,6 +758,7 @@ export function hydrateSessionSnapshot(
                 toolCallId: frame.toolCallCompleted.toolCallId,
                 toolName: frame.toolCallCompleted.toolName,
                 linkedSubagentId: frame.toolCallCompleted.linkedSubagentId,
+                toolMeta: frame.toolCallCompleted.toolMeta,
               },
               frameSeq,
               parseTimestamp(frame.timestampUnixMs),
@@ -869,6 +883,7 @@ export function hydrateSessionSnapshot(
                 inputJson: frame.toolCallStarted.inputJson,
                 linkedSubagentId: frame.toolCallStarted.linkedSubagentId,
                 recognitionTier: frame.toolCallStarted.recognitionTier || '',
+                toolMeta: frame.toolCallStarted.toolMeta,
               },
               frameSeq,
               parseTimestamp(frame.timestampUnixMs),

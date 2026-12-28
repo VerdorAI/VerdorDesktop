@@ -480,6 +480,7 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
           originModelId: '',
           originTitle: '',
           decisionContext: '',
+          toolMeta: null,
         },
       },
     });

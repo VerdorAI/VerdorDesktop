@@ -6,7 +6,11 @@
  * 共享调用，消除重复转换逻辑并保证恢复轮次完整携带 `diffStats` 与 `gitEvent`。
  */
 
-import type { StoredMessage__Output } from '@shared/types/index';
+import {
+  mergeToolInvocationMeta,
+  normalizeToolInvocationMeta,
+  type StoredMessage__Output,
+} from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
 import { readRequestedModel } from './requested-model';
@@ -140,6 +144,7 @@ export function storedMessagesToTurns(
           timestampUnixMs: ts,
         });
       } else if (block.block === 'toolUse' && block.toolUse) {
+        const useMeta = normalizeToolInvocationMeta(block.toolUse.toolMeta) ?? null;
         const activity = classifyActivityStep(
           block.toolUse.toolName,
           block.toolUse.inputJson,
@@ -160,6 +165,7 @@ export function storedMessagesToTurns(
           activity,
           ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
           ...(activity.git ? { gitEvent: activity.git } : {}),
+          ...(useMeta ? { toolMeta: useMeta } : {}),
         };
         if (activity.git?.kind === 'git_switch_repo') {
           repoContext = {
@@ -171,9 +177,11 @@ export function storedMessagesToTurns(
         toolIndex.set(block.toolUse.toolCallId, flatItems.length);
         flatItems.push(toolItem);
       } else if (block.block === 'toolResult' && block.toolResult) {
+        const resultMeta = normalizeToolInvocationMeta(block.toolResult.toolMeta) ?? null;
         const existingIdx = toolIndex.get(block.toolResult.toolCallId);
         if (existingIdx !== undefined) {
           const prev = flatItems[existingIdx] as ToolCallTimelineItem;
+          const mergedMeta = mergeToolInvocationMeta(prev.toolMeta, resultMeta) ?? null;
           const activity = classifyActivityStep(
             prev.toolName,
             prev.inputJson,
@@ -189,6 +197,7 @@ export function storedMessagesToTurns(
             activity,
             ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
             ...(activity.git ? { gitEvent: activity.git } : {}),
+            ...(mergedMeta ? { toolMeta: mergedMeta } : {}),
           };
         } else {
           const activity = classifyActivityStep(
@@ -212,6 +221,7 @@ export function storedMessagesToTurns(
             activity,
             ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
             ...(activity.git ? { gitEvent: activity.git } : {}),
+            ...(resultMeta ? { toolMeta: resultMeta } : {}),
           });
         }
       }

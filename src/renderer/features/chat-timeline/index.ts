@@ -17,7 +17,10 @@ export {
   ActivityTimeline,
   MAX_ANIMATED_STEPS_PER_BATCH,
   TIMELINE_STAGGER_STEP_MS,
+  isMilestoneNativeToolNode,
+  isRoutineBrowserNode,
   partitionActivityTimelineNodes,
+  type ActivityTimelineBrowserGroupSegment,
   type ActivityTimelineNode,
   type ActivityTimelineProps,
   type ActivityTimelineSegment,
@@ -25,6 +28,21 @@ export {
   type ActivityTimelineToolGroupSegment,
   type ThinkingTimelineItem,
 } from './ActivityTimeline';
+export {
+  BrowserSequenceGroup,
+  BrowserToolCard,
+  ComputerToolCard,
+  GenericNativeToolCard,
+  NativeToolStepCard,
+  resolveBrowserActionI18nKey,
+  shouldRenderNativeToolCard,
+  type BrowserSequenceGroupProps,
+  type BrowserSequenceSegment,
+  type BrowserToolCardProps,
+  type ComputerToolCardProps,
+  type GenericNativeToolCardProps,
+  type NativeToolStepCardProps,
+} from './native-tools';
 export {
   AssistantProse,
   type AssistantProseProps,

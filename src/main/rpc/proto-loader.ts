@@ -13,6 +13,7 @@ import type { ProtoGrpcType as BrowserProtoGrpcType } from '../../shared/gen/bro
 import type { ProtoGrpcType as CallbackProtoGrpcType } from '../../shared/gen/callback';
 import type { ProtoGrpcType as ComputerProtoGrpcType } from '../../shared/gen/computer';
 import type { ProtoGrpcType as ConfigProtoGrpcType } from '../../shared/gen/config';
+import type { ProtoGrpcType as NativeToolProtoGrpcType } from '../../shared/gen/native_tool';
 import type { ProtoGrpcType as NodeProtoGrpcType } from '../../shared/gen/node';
 import type { ProtoGrpcType as NoticeProtoGrpcType } from '../../shared/gen/notice';
 import type { ProtoGrpcType as PluginProtoGrpcType } from '../../shared/gen/plugin';
@@ -51,7 +52,8 @@ export interface VerdorCoreGrpcPackage {
         BrowserProtoGrpcType['verdor']['core']['v1'] &
         ComputerProtoGrpcType['verdor']['core']['v1'] &
         AutomationProtoGrpcType['verdor']['core']['v1'] &
-        ArtifactProtoGrpcType['verdor']['core']['v1'];
+        ArtifactProtoGrpcType['verdor']['core']['v1'] &
+        NativeToolProtoGrpcType['verdor']['core']['v1'];
     };
   };
 }
@@ -84,6 +86,9 @@ const RUNTIME_PROTO_FILES: readonly string[] = [
   ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/artifact.proto')
     ? []
     : ['verdor/core/v1/artifact.proto']),
+  ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/native_tool.proto')
+    ? []
+    : ['verdor/core/v1/native_tool.proto']),
 ];
 
 // ==============================

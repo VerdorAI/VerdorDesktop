@@ -120,11 +120,12 @@ export function useDetailToggle(cache: Set<string> | undefined, nodeId: string, 
   return [open, toggle] as const;
 }
 
-/** 只在对话视图内留存；单层文档流视口回收块时保留段/组/详情展开态。 */
+/** 只在对话视图内留存；单层文档流视口回收块时保留段/组/浏览器操作轨/详情展开态。 */
 export interface TurnDisplay {
   expandedSegments: Set<string>;
   details: Set<string>;
   collapsedGroups: Set<string>;
+  expandedBrowserGroups: Set<string>;
 }
 
 export const TimelineDisplayContext = React.createContext<Map<string, TurnDisplay> | null>(null);
@@ -151,7 +152,10 @@ export function useTurnDisplay(turnId: string) {
   const mode = useUiStore(s => s.timelineDisplayMode);
   const count = useUiStore(s => s.timelineRecentCount);
   const state = React.useMemo<TurnDisplay>(() => cache?.get(turnId) ?? {
-    expandedSegments: new Set(), details: new Set(), collapsedGroups: new Set(),
+    expandedSegments: new Set(),
+    details: new Set(),
+    collapsedGroups: new Set(),
+    expandedBrowserGroups: new Set(),
   }, [turnId, mode, count, cache]);
   React.useLayoutEffect(() => { cache?.set(turnId, state); }, [cache, turnId, state]);
   const [version, refresh] = React.useReducer(value => value + 1, 0);

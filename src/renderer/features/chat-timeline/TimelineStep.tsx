@@ -66,6 +66,7 @@ import {
   ArtifactSessionCard,
   extractArtifactSessionCardData,
 } from '@/features/right-side/artifacts/ArtifactSessionCard';
+import { NativeToolStepCard, shouldRenderNativeToolCard } from './native-tools';
 import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
@@ -684,6 +685,27 @@ export const TimelineStep = React.memo(function TimelineStep({
           </div>
         </div>
       </StepRoot>
+    );
+  }
+
+  // 分支 2.2：服务端强类型原生工具元数据（design/0093，优先分发至 NativeToolStepCard；无 toolMeta 走原有兼容路径）
+  if (shouldRenderNativeToolCard(tool.toolMeta)) {
+    const card = (
+      <NativeToolStepCard
+        tool={tool}
+        meta={tool.toolMeta}
+        railMode={railMode}
+        showConnector={showConnector}
+        isWaitingApproval={isWaitingApproval}
+        expandedDetails={expandedDetails}
+        onDetailSettled={onDetailSettled}
+        className={className}
+      />
+    );
+    return enterDelayMs === null ? (
+      card
+    ) : (
+      <AnimatedStepRoot enterDelayMs={enterDelayMs}>{card}</AnimatedStepRoot>
     );
   }
 

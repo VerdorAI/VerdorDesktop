@@ -1,22 +1,34 @@
 /**
- * `[Renderer]` 对话时间线产物创建/更新/导入卡片组件与安全提取器（`design/0071` / `plan/0083` Stage 4A）。
+ * `[Renderer]` 对话时间线产物活态卡片组件与强类型安全提取器（`design/0071` / `design/0093` §6.2）。
  *
  * @remarks
- * 在 {@link TimelineStep} 中识别 `verdor_artifact_create`、`verdor_artifact_update` 与
- * `verdor_artifact_import`（兼容任意 MCP 命名空间前缀），从入参/出参 JSON 中安全提取产物元数据
- * 并渲染简洁克制的卡片（无机械框线、默认 `select-none`）；点击直达右侧栏 `'artifacts'` 标签并
- * 选中目标产物展开详情 Sheet。若元数据提取失败或工具报错，由调用方安全回退原工具行不崩。
+ * 优先消费服务端下发的强类型 `toolMeta.artifact`（`create` / `update` / `import` / `restore` / `delete`），
+ * 仅在 `toolMeta == null` 时对历史存量会话保留只读 JSON 降级提取：
+ * - `PREPARING` / `RUNNING` 且 `artifactId === ''` 时按钮置 `disabled` 呼吸态不报错；
+ * - 落定后点击显式透传所属会话 `nodeId`（多机混用精准路由），缓存缺失时按需触发 `fetchArtifactDetail`；
+ * - 支持 `restore`（展示 `restoredFromVersion`）、`delete`（回收站徽标禁点预览）与 `conflict`（展示 `latestVersion`）。
  */
 
 import * as React from 'react';
 import { m } from 'motion/react';
-import { ArrowUpRight, FileText, Globe, Layers, Puzzle } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  FileText,
+  Globe,
+  History,
+  Layers,
+  Puzzle,
+  Trash2,
+} from 'lucide-react';
 import { normalizeProtoUint64 } from '@shared/types/artifact';
+import type { NativeToolPhase } from '@shared/types/index';
 import type { ToolCallTimelineItem } from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useArtifactStore } from '@/stores/artifact.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import { resolveArtifactTypeDisplayName } from './ArtifactList';
@@ -25,8 +37,8 @@ import { resolveArtifactTypeDisplayName } from './ArtifactList';
 // 导出产物工具调用识别与安全提取纯函数
 // ==============================
 
-/** 时间线产物卡片对应的写操作类别。 */
-export type ArtifactSessionCardAction = 'create' | 'update' | 'import';
+/** 时间线产物卡片对应的写/恢复/删除操作类别。 */
+export type ArtifactSessionCardAction = 'create' | 'update' | 'import' | 'restore' | 'delete';
 
 /** 从时间线工具调用安全提取出的产物卡片渲染数据。 */
 export interface ArtifactSessionCardData {
@@ -35,10 +47,23 @@ export interface ArtifactSessionCardData {
   readonly title: string;
   readonly typeName: string;
   readonly version: number;
+  /** 强类型原生执行阶段（仅携带 `toolMeta` 时填充）。 */
+  readonly phase?: NativeToolPhase;
+  /** `restore` 操作的源版本号。 */
+  readonly restoredFromVersion?: number;
+  /** 是否已完成删除（回收站状态，禁点预览）。 */
+  readonly deleted?: boolean;
+  /** 是否触发乐观锁版本冲突。 */
+  readonly conflict?: boolean;
+  /** 发生版本冲突时服务端最新版本号。 */
+  readonly latestVersion?: number;
+  /** 关联的工作区相对路径（已脱敏）。 */
+  readonly linkedRelativePath?: string;
+  /** 是否执行出错。 */
+  readonly isError?: boolean;
 }
 
-const ARTIFACT_SESSION_TOOL_RE =
-  /(?:^|__|[:./-])verdor_artifact_(create|update|import)$/i;
+const ARTIFACT_SESSION_TOOL_RE = /(?:^|__|[:./-])verdor_artifact_(create|update|import)$/i;
 
 function parseJsonObjectSafe(raw: string | undefined): Record<string, unknown> | null {
   const trimmed = (raw ?? '').trim();
@@ -111,22 +136,75 @@ function readUintField(
   return 0;
 }
 
+function mapProtoArtifactAction(
+  action: string | undefined,
+): ArtifactSessionCardAction | null {
+  switch (action) {
+    case 'ARTIFACT_TOOL_ACTION_CREATE':
+      return 'create';
+    case 'ARTIFACT_TOOL_ACTION_UPDATE':
+      return 'update';
+    case 'ARTIFACT_TOOL_ACTION_IMPORT':
+      return 'import';
+    case 'ARTIFACT_TOOL_ACTION_RESTORE':
+      return 'restore';
+    case 'ARTIFACT_TOOL_ACTION_DELETE':
+      return 'delete';
+    default:
+      return null;
+  }
+}
+
 /**
- * 识别 `verdor_artifact_create` / `verdor_artifact_update` / `verdor_artifact_import`
- * （含可选 MCP 前缀）并从输入/输出 JSON 中安全提取产物标识、标题、类型与版本号。
- *
- * @remarks
- * 若工具名不匹配、执行报错，或无法提取到有效 `artifact_id`（例如流式创建尚无返回 ID），
- * 均安全返回 `null`，调用方回退渲染原有工具调用行而不崩溃。
+ * 提取产物会话卡片渲染数据：
+ * 1. 优先消费服务端强类型 `tool.toolMeta.artifact`（支持运行中 `artifactId === ''` 即刻出卡，
+ *    并覆盖 `create`/`update`/`import`/`restore`/`delete`/`conflict`）；
+ * 2. 仅在 `tool.toolMeta == null` 时回退历史只读正则与 JSON 解析。
  */
 export function extractArtifactSessionCardData(
-  tool: Pick<ToolCallTimelineItem, 'toolName' | 'inputJson' | 'output' | 'isError'>,
+  tool: Pick<ToolCallTimelineItem, 'toolName' | 'inputJson' | 'output' | 'isError' | 'toolMeta'>,
 ): ArtifactSessionCardData | null {
+  if (tool.toolMeta != null) {
+    if (tool.toolMeta.detail !== 'artifact' || !tool.toolMeta.artifact) {
+      return null;
+    }
+    const detail = tool.toolMeta.artifact;
+    const action = mapProtoArtifactAction(detail.action);
+    if (!action) {
+      return null;
+    }
+    const version = normalizeProtoUint64(detail.version, 0);
+    const restoredFromVersion = normalizeProtoUint64(detail.restoredFromVersion, 0);
+    const latestVersion = normalizeProtoUint64(detail.latestVersion, 0);
+    const linkedRelativePath = detail.linkedRelativePath.trim();
+    const isDeleted = detail.deleted || action === 'delete';
+
+    return {
+      action,
+      artifactId: detail.artifactId.trim(),
+      title: detail.title.trim(),
+      typeName: detail.typeName.trim(),
+      version,
+      phase: tool.toolMeta.phase,
+      ...(restoredFromVersion > 0 ? { restoredFromVersion } : {}),
+      ...(isDeleted ? { deleted: true } : {}),
+      ...(detail.conflict ? { conflict: true } : {}),
+      ...(latestVersion > 0 ? { latestVersion } : {}),
+      ...(linkedRelativePath ? { linkedRelativePath } : {}),
+      ...(tool.isError ||
+      tool.toolMeta.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+      tool.toolMeta.phase === 'NATIVE_TOOL_PHASE_DENIED'
+        ? { isError: true }
+        : {}),
+    };
+  }
+
+  // 历史存量会话降级路径（仅 toolMeta == null）
   if (tool.isError) return null;
   const match = ARTIFACT_SESSION_TOOL_RE.exec((tool.toolName || '').trim());
   if (!match) return null;
 
-  const action = match[1]!.toLowerCase() as ArtifactSessionCardAction;
+  const action = match[1]!.toLowerCase() as 'create' | 'update' | 'import';
   const outObj = parseJsonObjectSafe(tool.output);
   const inpObj = parseJsonObjectSafe(tool.inputJson);
 
@@ -185,13 +263,27 @@ export interface ArtifactSessionCardProps {
   readonly data: ArtifactSessionCardData;
   /** 对应工具调用是否仍处于运行中。 */
   readonly isRunning?: boolean;
+  /** 可选显式所属设备节点 ID（多机混用精准定位；缺省时回落当前会话 `nodeId`）。 */
+  readonly explicitNodeId?: string | null;
   /** 可选自定义打开回调（缺省时自动切换 Right Side `'artifacts'` 并展开对应产物 Sheet）。 */
   readonly onOpenArtifact?: (artifactId: string, version?: number) => void;
   /** 可选附加样式类名。 */
   readonly className?: string;
 }
 
-function renderCardTypeIcon(typeName: string): React.ReactNode {
+function renderCardTypeIcon(
+  typeName: string,
+  options: { readonly isDeleted: boolean; readonly isConflict: boolean; readonly isRestore: boolean },
+): React.ReactNode {
+  if (options.isDeleted) {
+    return <Trash2 className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (options.isConflict) {
+    return <AlertTriangle className="size-3.5 text-amber" strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (options.isRestore) {
+    return <History className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
+  }
   if (typeName === 'document') {
     return <FileText className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
@@ -205,18 +297,24 @@ function renderCardTypeIcon(typeName: string): React.ReactNode {
 }
 
 /**
- * `[Renderer]` 对话时间线内嵌产物创建/更新/导入精简交互卡片。
+ * `[Renderer]` 对话时间线内嵌产物活态/已落定/恢复/删除/冲突交互卡片。
  */
 export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
   data,
   isRunning = false,
+  explicitNodeId,
   onOpenArtifact,
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
-  const storedArtifact = useArtifactStore((s) => s.artifactsById[data.artifactId] ?? null);
+  const cleanArtifactId = data.artifactId.trim();
+  const storedArtifact = useArtifactStore((s) =>
+    cleanArtifactId ? (s.artifactsById[cleanArtifactId] ?? null) : null,
+  );
   const typesCatalog = useArtifactStore((s) => s.typesCatalog);
-  const writingLive = useArtifactStore((s) => Boolean(s.writingByArtifactId[data.artifactId]?.live));
+  const writingLive = useArtifactStore((s) =>
+    cleanArtifactId ? Boolean(s.writingByArtifactId[cleanArtifactId]?.live) : false,
+  );
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -225,39 +323,81 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
   const typeLabel = resolveArtifactTypeDisplayName(resolvedTypeName, typesCatalog, t);
   const resolvedTitle = data.title || storedArtifact?.title || typeLabel;
   const resolvedVersion = data.version || storedArtifact?.headVersion || 0;
-  const liveActive = isRunning || writingLive;
 
-  const actionLabel =
-    data.action === 'create'
-      ? t('artifacts.sessionCard.createdLabel')
-      : data.action === 'import'
-        ? t('artifacts.sessionCard.importedLabel')
-        : t('artifacts.sessionCard.updatedLabel');
+  const isPhaseActive =
+    data.phase === 'NATIVE_TOOL_PHASE_PREPARING' || data.phase === 'NATIVE_TOOL_PHASE_RUNNING';
+  const liveActive = isRunning || isPhaseActive || writingLive;
+  const isDeleted = Boolean(data.deleted || data.action === 'delete');
+  const isConflict = Boolean(data.conflict);
+  const isFailed = Boolean(
+    data.isError ||
+      data.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+      data.phase === 'NATIVE_TOOL_PHASE_DENIED',
+  );
+  const isPreparingWithoutId = !cleanArtifactId && liveActive && !isDeleted && !isFailed;
+  const isDisabled = !cleanArtifactId || isDeleted;
+
+  let actionLabel: string;
+  if (isDeleted) {
+    actionLabel = t('artifacts.sessionCard.deletedLabel');
+  } else if (isConflict) {
+    actionLabel = t('artifacts.sessionCard.conflictLabel');
+  } else if (isFailed) {
+    actionLabel = t('artifacts.sessionCard.failedLabel');
+  } else if (isPreparingWithoutId) {
+    actionLabel =
+      data.action === 'import'
+        ? t('artifacts.sessionCard.importingLabel')
+        : data.action === 'update'
+          ? t('artifacts.sessionCard.updatingLabel')
+          : t('artifacts.sessionCard.preparingLabel');
+  } else if (data.action === 'restore') {
+    actionLabel = t('artifacts.sessionCard.restoredLabel');
+  } else if (data.action === 'import') {
+    actionLabel = t('artifacts.sessionCard.importedLabel');
+  } else if (data.action === 'update') {
+    actionLabel = t('artifacts.sessionCard.updatedLabel');
+  } else {
+    actionLabel = t('artifacts.sessionCard.createdLabel');
+  }
 
   const handleOpen = React.useCallback(() => {
+    if (isDisabled) return;
     if (onOpenArtifact) {
-      onOpenArtifact(data.artifactId, resolvedVersion || undefined);
+      onOpenArtifact(cleanArtifactId, resolvedVersion || undefined);
       return;
     }
+    const sessionNodeId =
+      explicitNodeId?.trim() ||
+      useSessionStore.getState().activeSessionKey?.nodeId?.trim() ||
+      undefined;
     const artifactStore = useArtifactStore.getState();
-    const existing = artifactStore.artifactsById[data.artifactId];
+    const existing = artifactStore.artifactsById[cleanArtifactId];
     const targetNodeId = resolveArtifactTargetNodeId({
+      explicitNodeId: sessionNodeId,
       artifact: existing,
-      artifactId: data.artifactId,
+      artifactId: cleanArtifactId,
     });
     const targetVersion =
       resolvedVersion > 0 && existing && resolvedVersion < existing.headVersion
         ? resolvedVersion
         : null;
-    artifactStore.selectArtifact(data.artifactId, targetVersion, targetNodeId);
+    artifactStore.selectArtifact(cleanArtifactId, targetVersion, targetNodeId);
+    if (!existing) {
+      if (typeof artifactStore.fetchArtifactDetail === 'function') {
+        void artifactStore.fetchArtifactDetail(cleanArtifactId, targetNodeId);
+      } else {
+        void artifactStore.refreshArtifact(cleanArtifactId, false, targetNodeId);
+      }
+    }
     const seenTarget = Math.max(resolvedVersion, existing?.headVersion ?? 0);
     if (seenTarget > 0) {
-      void artifactStore.markArtifactSeen(data.artifactId, seenTarget, targetNodeId);
+      void artifactStore.markArtifactSeen(cleanArtifactId, seenTarget, targetNodeId);
     }
     const ui = useUiStore.getState();
     ui.openModuleInPane(0, 'artifacts');
-    ui.selectItemForSheet(0, data.artifactId);
-  }, [data.artifactId, onOpenArtifact, resolvedVersion]);
+    ui.selectItemForSheet(0, cleanArtifactId);
+  }, [cleanArtifactId, explicitNodeId, isDisabled, onOpenArtifact, resolvedVersion]);
 
   const microTransition =
     effectiveMotionMode === 'full'
@@ -267,32 +407,87 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
   return (
     <button
       type="button"
+      disabled={isDisabled}
       data-slot="artifact-session-card"
-      data-artifact-id={data.artifactId}
+      data-artifact-id={cleanArtifactId}
       data-artifact-action={data.action}
-      data-open-artifact={data.artifactId}
+      data-artifact-phase={data.phase ?? undefined}
+      data-artifact-preparing={isPreparingWithoutId ? 'true' : undefined}
+      data-artifact-deleted={isDeleted ? 'true' : undefined}
+      data-artifact-conflict={isConflict ? 'true' : undefined}
+      data-open-artifact={cleanArtifactId || undefined}
       aria-label={t('artifacts.sessionCard.openAria', { title: resolvedTitle })}
       onClick={handleOpen}
       className={cn(
-        'group/card flex w-full max-w-[440px] cursor-pointer items-center gap-2.5 rounded-lg bg-muted/45 px-3 py-2 text-left text-foreground tx-fast select-none hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+        'group/card flex w-full max-w-[440px] items-center gap-2.5 rounded-lg bg-muted/45 px-3 py-2 text-left text-foreground tx-fast select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+        isDisabled
+          ? 'cursor-default opacity-85'
+          : 'cursor-pointer hover:bg-accent/70',
+        isConflict && 'border border-amber/35 bg-amber/10',
         className,
       )}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-emphasis/10">
-        {renderCardTypeIcon(resolvedTypeName)}
+      <span
+        className={cn(
+          'flex size-7 shrink-0 items-center justify-center rounded-md',
+          isDeleted
+            ? 'bg-muted'
+            : isConflict
+              ? 'bg-amber/15'
+              : 'bg-emphasis/10',
+        )}
+      >
+        {renderCardTypeIcon(resolvedTypeName, {
+          isDeleted,
+          isConflict,
+          isRestore: data.action === 'restore',
+        })}
       </span>
 
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-medium text-foreground">
+          <span
+            className={cn(
+              'truncate text-[13px] font-medium',
+              isDeleted
+                ? 'text-muted-foreground line-through'
+                : isPreparingWithoutId
+                  ? 'verdor-step-text-shimmer text-foreground'
+                  : 'text-foreground',
+            )}
+          >
             {resolvedTitle}
           </span>
-          {resolvedVersion > 0 ? (
+          {resolvedVersion > 0 && !isDeleted ? (
             <span
               data-slot="artifact-session-card-version"
               className="shrink-0 rounded-sm bg-background/80 px-1.5 py-px font-mono text-[10.5px] text-muted-foreground tabular"
             >
               {t('artifacts.sessionCard.versionBadge', { version: resolvedVersion })}
+            </span>
+          ) : null}
+          {data.action === 'restore' && data.restoredFromVersion && data.restoredFromVersion > 0 ? (
+            <span
+              data-slot="artifact-session-card-restored-from"
+              className="shrink-0 rounded-sm bg-emphasis/10 px-1.5 py-px font-mono text-[10.5px] text-emphasis tabular"
+            >
+              {t('artifacts.sessionCard.restoredFromBadge', { version: data.restoredFromVersion })}
+            </span>
+          ) : null}
+          {isConflict && data.latestVersion && data.latestVersion > 0 ? (
+            <span
+              data-slot="artifact-session-card-conflict"
+              className="shrink-0 rounded-sm bg-amber/15 px-1.5 py-px font-mono text-[10.5px] font-medium text-amber tabular"
+            >
+              {t('artifacts.sessionCard.conflictLatestBadge', { version: data.latestVersion })}
+            </span>
+          ) : null}
+          {isDeleted ? (
+            <span
+              data-slot="artifact-session-card-deleted"
+              className="shrink-0 rounded-sm bg-muted px-1.5 py-px text-[10.5px] text-muted-foreground"
+            >
+              {t('artifacts.badges.deleted')}
             </span>
           ) : null}
           {liveActive ? (
@@ -301,27 +496,43 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
               initial={effectiveMotionMode === 'full' ? { opacity: 0.4 } : false}
               animate={{ opacity: 1 }}
               transition={microTransition}
-              className="inline-flex size-1.5 shrink-0 rounded-full bg-primary"
+              className="inline-flex size-1.5 shrink-0 rounded-full bg-primary dot-running"
               aria-hidden="true"
             />
           ) : null}
         </span>
 
-        <span className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <span>{actionLabel}</span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          <span className={cn(isFailed && 'text-destructive', isConflict && 'text-amber')}>
+            {actionLabel}
+          </span>
           <span>·</span>
           <span>{typeLabel}</span>
+          {data.linkedRelativePath ? (
+            <>
+              <span>·</span>
+              <span
+                data-slot="artifact-session-card-linked"
+                className="truncate font-mono text-[11px]"
+                title={data.linkedRelativePath}
+              >
+                {t('artifacts.sessionCard.linkedFileBadge', { path: data.linkedRelativePath })}
+              </span>
+            </>
+          ) : null}
         </span>
       </span>
 
-      <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-emphasis/90 tx-fast group-hover/card:text-emphasis">
-        <span>{t('artifacts.sessionCard.openArtifact')}</span>
-        <ArrowUpRight
-          className="size-3.5 transition-transform duration-150 ease-out group-hover/card:translate-x-0.5 group-hover/card:-translate-y-0.5"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </span>
+      {!isDisabled ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-emphasis/90 tx-fast group-hover/card:text-emphasis">
+          <span>{t('artifacts.sessionCard.openArtifact')}</span>
+          <ArrowUpRight
+            className="size-3.5 transition-transform duration-150 ease-out group-hover/card:translate-x-0.5 group-hover/card:-translate-y-0.5"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </span>
+      ) : null}
     </button>
   );
 };
