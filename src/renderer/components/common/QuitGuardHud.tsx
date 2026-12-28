@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 桌面端退出保护二次按键确认悬浮胶囊 HUD（订阅主进程 `QuitGuardState`）。
+ */
+
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Check, Power } from 'lucide-react';

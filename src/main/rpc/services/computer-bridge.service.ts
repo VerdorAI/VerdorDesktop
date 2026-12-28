@@ -37,12 +37,14 @@ const MAX_RECONNECT_DELAY_MS = 15_000;
 const PREPARE_TURN_TIMEOUT_MS = 10_000;
 const START_TURN_TIMEOUT_MS = 25_000;
 
+/** `[Main]` 本机向 Daemon 注册电脑控制桥接流时上报的客户端元数据与能力集合。 */
 export interface ComputerBridgeHelloMetadata {
   readonly capabilities: ComputerCapabilities;
   readonly desktopExecutablePath: string;
   readonly desktopVersion: string;
 }
 
+/** `[Main]` 电脑控制双向流 2 秒周期心跳中携带的当前租约与锁屏状态摘要。 */
 export interface ComputerBridgeHeartbeatState {
   readonly activeLeaseId: string;
   readonly controlEpoch: number;
@@ -51,6 +53,7 @@ export interface ComputerBridgeHeartbeatState {
   readonly screenLocked: boolean;
 }
 
+/** `[Main]` 接收 Daemon 下行电脑控制命令、取消与租约撤销事件的宿主处理器契约。 */
 export interface ComputerBridgeDaemonHandler {
   getHelloMetadata(): Promise<ComputerBridgeHelloMetadata>;
   getHeartbeatState(): ComputerBridgeHeartbeatState;
@@ -61,6 +64,7 @@ export interface ComputerBridgeDaemonHandler {
   handleBridgeAttached?(): void;
 }
 
+/** `[Main]` 同流两阶段提交中 `PrepareTurn` 阶段的请求载荷（携带内容摘要与超时预算）。 */
 export interface ComputerBridgePrepareTurnParams {
   readonly sessionId: string;
   readonly clientCmdId: string;
@@ -71,6 +75,7 @@ export interface ComputerBridgePrepareTurnParams {
   readonly hardTimeoutMs?: number;
 }
 
+/** `[Main]` 同流两阶段提交中 `StartTurn` 阶段的确认提交载荷。 */
 export interface ComputerBridgeStartTurnParams {
   readonly sessionId: string;
   readonly clientCmdId: string;
@@ -578,9 +583,10 @@ export class ComputerBridgeService implements ComputerBridgeClient {
 }
 
 // ==============================
-// 私有枚举映射工具
+// 导出 Proto 电脑控制状态枚举双向映射工具
 // ==============================
 
+/** `[Main]` 将前端/共享语义电脑控制状态转换为 `verdor.core.v1.ComputerControlState` Proto 枚举名。 */
 export function toProtoControlState(state: ComputerControlState): ProtoComputerControlState {
   switch (state) {
     case 'active':
@@ -598,6 +604,7 @@ export function toProtoControlState(state: ComputerControlState): ProtoComputerC
   }
 }
 
+/** `[Main]` 将 `verdor.core.v1.ComputerControlState` Proto 枚举（字符串或数字）归一化为 {@link ComputerControlState}。 */
 export function fromProtoControlState(
   state: ProtoComputerControlState | number | undefined,
 ): ComputerControlState {

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 侧边栏五级优先级分层、置顶排序、项目/标签过滤与时间格式化纯函数（`design/0007`、`design/0027`、`design/0082`、`incidents/0011`）。
+ */
+
 import {
   isSubSessionActive,
   isSubSessionSummary,

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 本机守护进程（常驻后台服务 / 随应用临时边车）探活与连接卡片（`design/0001`、`design/0036`、`spec/0002`）。
+ */
+
 import * as React from 'react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { connectionDiagnostic } from '@/lib/presentError';

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 分步向导式交互问答卡片（`AskUserQuestion` / `ask_question`）组件模块。
+ *
+ * @remarks
+ * 承接 `design/0019` 交互式提问卡片规范与 `spec/0008` 壳体交互约束，支持单选自动前进、多选与自定义回答、
+ * 单题/全部跳过快捷键、收起期间草稿无损缓存以及重入提交锁保护。
+ */
+
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {

@@ -2,7 +2,10 @@
  * `[Main]` 主窗口内嵌原生浏览器（`WebContentsView`）视图池、视口裁切与生命周期管理器。
  *
  * @remarks
- * 对应设计与规范见 `design/0013` 与 `spec/0004`。
+ * 对应设计与防回归基线见 `design/0013`、`design/0061`、`design/0063`、`design/0089`、`spec/0004` 与 `incidents/0018`：
+ * 隐藏普通标签页后恢复后台节流并按 60s 巡检 / 10 分钟空闲阈值回收，回收时同步派发
+ * `browserSurfaceDisposed` 并配合 `revealSurface` / `setOccluded(false)` 的 `{ surfaceMissing: true }`
+ * 双保险防止切回永久白屏。
  */
 
 import {

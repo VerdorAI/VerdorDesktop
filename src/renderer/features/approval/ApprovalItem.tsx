@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 单条工具权限审批交互卡片与原位收敛视图内部模块。
+ *
+ * @remarks
+ * 承接 `design/0019`（通用工具审批）、`design/0016` / `design/0020`（虚拟项目挂载与跨父作用域扩权警示）、
+ * `design/0038` / `design/0044`（子代理/子会话归属标注）、`design/0042`（AI 受控归档四阶段摘要）、
+ * `design/0062` / `design/0093`（电脑控制与高危受限域禁「始终允许」）及 `spec/0007`、`spec/0008`。
+ */
+
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {

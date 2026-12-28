@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 模态对话框原语（基于 `@base-ui/react/dialog`，协同 `ModalOcclusionTracker` 冻结原生浏览视图，对应 `spec/0008`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';

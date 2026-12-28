@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 基于系统 `ssh` 子进程的本地端口/UDS 加密转发传输拨号器（`design/0001`、`design/0094`）。
+ *
+ * @remarks
+ * 负责以安全参数数组拉起 `ssh -N -L` 转发进程、验证本地 UDS 路径长度 `< 100` UTF-8 字节，
+ * 并在运行期监听子进程意外退出事件供 {@link NodeLivenessController} 立即触发传输重拨号。
+ */
+
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

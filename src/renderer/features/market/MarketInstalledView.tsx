@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 市场「已安装」视图：按「Verdor 插件」「Claude / Codex 插件」「MCP 服务」「独立技能」清晰分管。
+ * `[Renderer]` 市场「已安装」视图：按「Verdor 插件」「Claude / Codex 插件」「MCP 服务」「独立技能」清晰分管（`design/0037`、`design/0087`、`design/0088`）。
  *
  * @remarks
  * - **完整插件归位**：Claude Code / Codex 插件独立成栏，按完整插件展示其内含能力摘要（如「7 个技能 · 1 个命令」），
@@ -69,6 +69,7 @@ import {
 // 导出属性契约与组件实现
 // ==============================
 
+/** {@link MarketInstalledView} 组件输入属性。 */
 export interface MarketInstalledViewProps {
   /** 当前激活的子页签。 */
   readonly activeTab: MarketInstalledTab;
@@ -84,6 +85,9 @@ export interface MarketInstalledViewProps {
   readonly workspaceRoot: string;
 }
 
+/**
+ * `[Renderer]` 已安装扩展总览列表，承接内置插件阶段微标、自动发现待审批条目、停用守卫与跨生态覆盖提示。
+ */
 export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   activeTab,
   onChangeTab,

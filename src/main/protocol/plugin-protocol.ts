@@ -1,5 +1,5 @@
 /**
- * `[Main]` `verdor-plugin://` 进程内特权插件静态资产协议、单源安全头与 64 MiB 分片缓存代理（`design/0082`、`design/0091`）。
+ * `[Main]` `verdor-plugin://` 进程内特权插件静态资产协议、单源安全头与 64 MiB 分片缓存代理（`design/0085`、`design/0091`）。
  *
  * @remarks
  * 安全纵深防线：
@@ -61,7 +61,7 @@ export const PLUGIN_PRIVILEGED_SCHEME = {
 } as const;
 
 /**
- * `[Main]` 多设备隔离下按 `originHash` 登记的插件静态资源路由绑定记录（`design/0082`、`design/0091`）。
+ * `[Main]` 多设备隔离下按 `originHash` 登记的插件静态资源路由绑定记录（`design/0085`、`design/0091`）。
  */
 export interface PluginOriginBinding {
   readonly originHash: string;
@@ -136,7 +136,7 @@ export function registerPluginProtocolScheme(): void {
 }
 
 /**
- * `[Main]` 为 `(daemonId, pluginId)` 注册独占 Origin 哈希绑定并构造安全的 `verdor-plugin://<originHash>/<entry>` URL（`design/0082`、`design/0091`）。
+ * `[Main]` 为 `(daemonId, pluginId)` 注册独占 Origin 哈希绑定并构造安全的 `verdor-plugin://<originHash>/<entry>` URL（`design/0085`、`design/0091`）。
  */
 export function registerPluginOriginBinding(
   input: BuildPluginAssetUrlInput & { readonly grantedPermissions?: readonly string[] },

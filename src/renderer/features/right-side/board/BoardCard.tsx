@@ -1,15 +1,35 @@
+/**
+ * `[Renderer]` 实况看板基础卡片外壳、二级已完成折叠区与共享样式常量。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`spec/0008` 与 `spec/0015`；
+ * 统一规范悬浮光学分卡与内嵌素笺分卡的顶栏结构、拖拽排序手柄及 `VelvetCollapse` 折叠动画。
+ */
+
 import { useState, type ReactNode } from 'react';
 import { CheckCircle2, ChevronDown, GripVertical, type LucideIcon } from 'lucide-react';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出共享看板样式原语
+// ==============================
+
+/** 看板内行级次要操作按钮的统一交互与语义样式类。 */
 export const boardActionClass =
   'inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-45';
 
+/** 看板卡片内紧凑单行列表项的标准布局样式类。 */
 export const boardRowClass = 'flex min-w-0 items-center gap-2 py-2 first:pt-1.5 last:pb-1.5';
+
+/** 看板条目内辅助状态/来源微标的统一样式类。 */
 export const boardBadgeClass =
   'shrink-0 rounded-sm bg-muted/85 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground';
+
+// ==============================
+// 私有组件属性定义
+// ==============================
 
 interface BoardCardProps {
   icon?: LucideIcon;
@@ -27,6 +47,10 @@ interface BoardCardProps {
   dataSlot?: string;
   children?: ReactNode;
 }
+
+// ==============================
+// 导出看板卡片与折叠区组件
+// ==============================
 
 /**
  * `[Renderer]` 实况看板独立模块化活动 Card 外壳（`design/0011 v2` · `spec/0015`）。

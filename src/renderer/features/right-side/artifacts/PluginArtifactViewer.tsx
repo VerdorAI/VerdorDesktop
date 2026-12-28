@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 开放插件扩展产物查看器（`artifact.type@v1` / `design/0071 §2.4` / `plan/0083` Stage 4A）。
+ * `[Renderer]` 开放插件扩展产物查看器（`artifact.type@v1`、`design/0071 §2.4`）。
  *
  * @remarks
  * 当产物类型由已启用且可用的开放插件提供（`viewerKind` 为 `'sdui'` 或 `'iframe'`）时，

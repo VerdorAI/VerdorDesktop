@@ -205,13 +205,19 @@ const VerdorImageNode = Node.create<{ workspaceRoot?: string; sourceFilePath?: s
 // ProseMirror 行内待发批注 Decoration 插件（零源码污染）
 // ==============================
 
+/** ProseMirror 行内审阅批注 Decoration 插件持有的只读映射状态。 */
 export interface InlineReviewDecorationState {
+  /** 按 1-based 顶级块序号分组的待发批注映射表。 */
   readonly byBlockIndex: ReadonlyMap<number, readonly PendingReviewComment[]>;
+  /** 当前外部请求定位高亮的 1-based 顶级块序号。 */
   readonly highlightedBlock: number | null;
+  /** 删除指定审阅批注的回调。 */
   readonly onRemoveComment: (id: string) => void;
+  /** 点击批注微标聚焦目标块的回调。 */
   readonly onFocusBlock?: (blockIndex: number) => void;
 }
 
+/** 用于通过事务 Meta 更新行内待发批注装饰的 ProseMirror `PluginKey`。 */
 export const INLINE_REVIEW_PLUGIN_KEY = new PluginKey<InlineReviewDecorationState>('verdorMarkdownInlineReviews');
 
 function buildInlineCommentWidget(
@@ -369,9 +375,13 @@ const InlineReviewDecorationsExtension = Extension.create<{
   },
 });
 
+/** {@link buildMarkdownEditorExtensions} 的工作区路径与批注回调配置。 */
 export interface BuildMarkdownExtensionsOptions {
+  /** 当前会话工作区物理根目录（供图片节点安全解析相对路径）。 */
   readonly workspaceRoot?: string;
+  /** 当前编辑文档相对路径。 */
   readonly sourceFilePath?: string;
+  /** 删除指定行内待发批注的回调。 */
   readonly onRemoveComment: (id: string) => void;
 }
 

@@ -36,6 +36,7 @@ import { useUiStore } from '@/stores/ui.store';
 // 导出 Props 类型与字体选择器组件
 // ==============================
 
+/** {@link FontFamilyCombobox} 组件输入属性。 */
 export interface FontFamilyComboboxProps {
   /** 所属字体语义域。 */
   readonly domain: FontDomain;
@@ -52,6 +53,9 @@ export interface FontFamilyComboboxProps {
 const VIRTUALIZE_THRESHOLD = 40;
 const SYSTEM_ROW_HEIGHT = 34;
 
+/**
+ * `[Renderer]` 三域字体可搜索单滚动下拉选择器，按需虚拟化大批量本机字体并兼容纯浏览器环境授权探测。
+ */
 export function FontFamilyCombobox({
   domain,
   value,

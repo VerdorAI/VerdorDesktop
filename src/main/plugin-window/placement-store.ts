@@ -25,17 +25,24 @@ import type { DesktopStore } from '../storage/desktop-store';
 // 导出常量、显示器几何类型与纯计算函数
 // ==============================
 
-/** `panel` 独立面板最小逻辑宽高（CSS px，`design/0091 §2.2`）。 */
+/** `panel` 独立面板最小逻辑宽度（CSS px，`design/0091 §2.2`）。 */
 export const PANEL_MIN_WIDTH_PX = 280;
+/** `panel` 独立面板最小逻辑高度（CSS px，`design/0091 §2.2`）。 */
 export const PANEL_MIN_HEIGHT_PX = 240;
+/** `panel` 独立面板默认逻辑宽度（CSS px，`design/0091 §2.2`）。 */
 export const PANEL_DEFAULT_WIDTH_PX = 520;
+/** `panel` 独立面板默认逻辑高度（CSS px，`design/0091 §2.2`）。 */
 export const PANEL_DEFAULT_HEIGHT_PX = 640;
+/** `panel` 独立面板占所属显示器工作区的最大宽高比例上限（`design/0091 §2.2`）。 */
 export const PANEL_MAX_WORKAREA_RATIO = 0.85;
 
-/** `overlay` 透明悬浮挂件尺寸硬限幅（CSS px，`design/0091 §2.2`）。 */
+/** `overlay` 透明悬浮挂件最小单边尺寸（CSS px，`design/0091 §2.2`）。 */
 export const OVERLAY_MIN_EDGE_PX = 48;
+/** `overlay` 透明悬浮挂件最大单边尺寸（CSS px，`design/0091 §2.2`）。 */
 export const OVERLAY_MAX_EDGE_PX = 420;
+/** `overlay` 透明悬浮挂件默认逻辑宽度（CSS px，`design/0091 §2.2`）。 */
 export const OVERLAY_DEFAULT_WIDTH_PX = 120;
+/** `overlay` 透明悬浮挂件默认逻辑高度（CSS px，`design/0091 §2.2`）。 */
 export const OVERLAY_DEFAULT_HEIGHT_PX = 130;
 
 /** 多设备同名 `overlay` 首次同屏级联偏移步长（CSS px，`design/0091 §4.1`）。 */

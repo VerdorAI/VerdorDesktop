@@ -1,9 +1,11 @@
 /**
- * `[Renderer]` 幽篁桌面端会话链接五路智能路由、三段式行内 Label、SSRF 预检、LRU 缓存与统一悬浮预览体系入口。
+ * `[Renderer]` 幽篁桌面端会话链接五路智能路由、三段式行内 Label、缺省编号跨仓胶囊、SSRF 预检、LRU 缓存与统一悬浮预览体系入口。
  *
  * @remarks
  * 本模块仅运行于渲染进程（`[Renderer]`），统一承载对话消息、时间轴与输入舱中的行内引用与超链接交互，
- * 遵循 `design/0015`、`design/0023`、`spec/0005` 与 `spec/0008` 架构约束及多层安全隔离边界。
+ * 遵循 `design/0015`、`design/0023`、`design/0059`、`design/0078`（v2.1 缺省 `#编号` 跨仓消歧与插件直开）、
+ * `design/0086`（Quick Look 大图/文件预览与 `blob:file:///` 安全白名单）、`spec/0005`、`spec/0008`
+ * 及 `incidents/0015`（精确单目录切片订阅）、`incidents/0017`（有界片段与链接缓存）约束。
  *
  * ## 核心能力分组
  *
@@ -12,15 +14,15 @@
  *   {@link matchPluginLinkRules}、{@link compilePluginPattern}、{@link matchBuiltinEntityHref}、
  *   {@link isPreviewablePublicWebUrl}、{@link isIncompleteStreamdownHref}、
  *   {@link extractDisplayHost}、{@link stripUrlFragment}；
- * - **可插拔三段式行内 Label**：{@link InlineLabel}、{@link resolveLabelPresentation}、
- *   {@link createInlineLabelPresentation}、{@link enforceInlineLabelTrailingPolicy}；
+ * - **可插拔三段式行内 Label 与缺省编号胶囊**：{@link InlineLabel}、{@link BareRepoRefChip}、
+ *   {@link resolveLabelPresentation}、{@link createInlineLabelPresentation}、{@link enforceInlineLabelTrailingPolicy}；
  * - **卡片预览缓存、环境探测与视口预取**：{@link LinkPreviewCache}、{@link linkPreviewCache}、
  *   {@link LINK_PREVIEW_CACHE_CAPACITY}、{@link MOBILE_HOVER_BREAKPOINT_PX}、
  *   {@link buildLinkPreviewCacheKey}、{@link stripUrlHash}、{@link isPrefetchableRouteKind}、
  *   {@link isCoarsePointerDevice}、{@link isMobileViewport}、{@link isHoverCardDisabledEnvironment}、
  *   {@link useHoverCardDisabled}、{@link useLinkPreviewEntry}、{@link useLinkPreviewPrefetch}；
- * - **本地文件/Diff 与图片原生预览**：{@link FileHoverCard}（复用主力 CodeMirror 6 / Lezer 高亮与 {@link DiffViewer}）、
- *   {@link ImageHoverCard}（单层无嵌套满幅预览）、{@link isLocalImageFilePath}、
+ * - **本地文件/Diff 与图片原生预览**：{@link FileHoverCard}（复用主力 CodeMirror 6 / Lezer 高亮与 `DiffViewer`）、
+ *   {@link ImageHoverCard}（单层无嵌套满幅预览与 Quick Look 大图模式）、{@link isLocalImageFilePath}、
  *   {@link FileSnippetCache}、{@link defaultFileSnippetCache}、{@link sliceFilePreviewWindow}；
  * - **六模板通用卡片与跨行虚拟锚点**：{@link SmartThreadLink}、{@link PluginLinkRulesContext}、
  *   {@link LinkHoverCard}、{@link LinkContextMenu}、{@link deriveLinkCitationText}、

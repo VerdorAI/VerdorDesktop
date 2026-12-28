@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 通用两列键值对元数据表格与一键复制值组件。
+ */
+
 import * as React from 'react';
 import { Check, Copy } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

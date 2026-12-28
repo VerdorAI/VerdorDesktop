@@ -1,9 +1,10 @@
 /**
- * `[Renderer]` 持久化消息转时间线回合共享转换器。
+ * `[Renderer]` 持久化消息转时间线回合共享转换器（`design/0093`、`incidents/0016`）。
  *
  * @remarks
  * 供 `snapshot.ts`（首屏快照水合与历史分页懒加载）与 `reducer-turns.ts`（`sessionRedone` 历史回合恢复）
- * 共享调用，消除重复转换逻辑并保证恢复轮次完整携带 `diffStats` 与 `gitEvent`。
+ * 共享调用；采用 `incidents/0016` 单遍预配对算法，保证每对 `toolUse` + `toolResult` 仅执行一次
+ * `classifyActivityStep` 并完整保留合并后的 `toolMeta`、`isError`、`diffStats` 与 `gitEvent`。
  */
 
 import {
@@ -61,6 +62,7 @@ function readMessageSegmentAttribution(msg: StoredMessage__Output): TurnSegmentA
   };
 }
 
+/** 将按时间序排列的持久化 `StoredMessage[]` 转换为时间线回合数组、扁平项列表、子会话完成映射与最终仓库上下文。 */
 export function storedMessagesToTurns(
   messages: readonly StoredMessage__Output[],
   initialRepoContext: RepoContext | null,

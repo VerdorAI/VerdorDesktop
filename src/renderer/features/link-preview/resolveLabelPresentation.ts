@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 三段式行内 Label 呈现推导、本地资源禁尾标硬规则与插件状态前导图标语义解析模块。
+ *
+ * @remarks
+ * 承接 `design/0015 §3`（尾标克制与禁止 Label 嵌套 Label）、`design/0078`（通用实体状态图标派生与两阶段裸 URL 语义转义）。
+ */
+
 import {
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,

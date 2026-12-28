@@ -29,7 +29,9 @@ export interface DomFindScanResult {
   readonly error: string | null;
 }
 
+/** CSS Custom Highlight API 注册的全部普通命中高亮名称（对应 `::highlight(verdor-find-match)`）。 */
 export const FIND_HIGHLIGHT_ALL_NAME = 'verdor-find-match';
+/** CSS Custom Highlight API 注册的当前聚焦命中高亮名称（对应 `::highlight(verdor-find-current)`）。 */
 export const FIND_HIGHLIGHT_CURRENT_NAME = 'verdor-find-current';
 
 interface TextSegment {

@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 悬浮预览与只读源码画布组件（CodeMirror 6 · 复用 `UnifiedCodeEditor` 同一高亮管线，BUG 0143）。
+ * `[Renderer]` 悬浮预览与只读源码画布组件（CodeMirror 6 · 复用 `UnifiedCodeEditor` 同一高亮管线，对应 `design/0059`）。
  *
  * @remarks
  * 与 `<UnifiedCodeEditor />` 严格共享：
@@ -24,6 +24,7 @@ import { extractFirstLine, resolveLanguageProfile } from './languages/registry';
 // 导出只读源码预览属性契约与组件
 // ==============================
 
+/** {@link CodeSourcePreview} 组件输入属性。 */
 export interface CodeSourcePreviewProps {
   /** 目标文件路径（用于统一语言识别与渲染器选择）。 */
   readonly filePath: string;
@@ -72,6 +73,9 @@ class CodeSourcePreviewErrorBoundary extends React.Component<
   }
 }
 
+/**
+ * `[Renderer]` 基于 CodeMirror 6 的只读源码预览组件（自带异常边界，异常时回退纯 `<pre>` 展示）。
+ */
 export function CodeSourcePreview(props: CodeSourcePreviewProps) {
   return (
     <CodeSourcePreviewErrorBoundary fallbackValue={props.value}>
@@ -293,4 +297,5 @@ function CodeSourcePreviewInner({
   );
 }
 
+/** 默认导出的只读源码预览组件（等价于 {@link CodeSourcePreview}）。 */
 export default CodeSourcePreview;

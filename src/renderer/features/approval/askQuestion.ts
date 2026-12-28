@@ -115,6 +115,9 @@ export interface ParsedAskQuestionReplyItem {
   readonly skipped?: boolean;
 }
 
+/**
+ * 从用户消息解析出的结构化问答确认回执整体载荷（对应 `design/0019`）。
+ */
 export interface ParsedAskQuestionReply {
   /** 结构化问答确认条目列表（至少包含 1 项）。 */
   readonly items: readonly ParsedAskQuestionReplyItem[];
@@ -955,7 +958,9 @@ export function isUndeliveredFailedTurn(turn: TimelineTurn | null | undefined): 
 
 /** {@link findPendingTurnAskQuestion} 与 {@link hasPendingAskQuestionDecision} 共享的判定选项。 */
 export interface PendingAskQuestionOptions {
+  /** 已进入阻塞审批通道、无需再渲染非阻塞问答卡的 `toolCallId` 集合。 */
   readonly blockedQuestionToolIds?: ReadonlySet<string>;
+  /** 本会话已提交作答的 `toolCallId` 列表。 */
   readonly submittedQuestionIds?: readonly string[];
   /** 在途乐观隐藏的阻塞式提问审批关联的 toolCallId 集合（无 toolCallId 时包含 `'__ask_question_dismissed__'`），防止降级复活为非阻塞问答卡或把侧栏反写回「需处理」。 */
   readonly dismissedQuestionToolIds?: ReadonlySet<string>;
@@ -991,6 +996,14 @@ function resolveDecisionCandidateTurn(
   return null;
 }
 
+/**
+ * 从最新候选回合中查找尚未得到答复的非阻塞 `AskUserQuestion` / `ask_question` 工具调用并解析题目结构。
+ *
+ * @param committedTurns - 已提交的历史回合列表
+ * @param activeTurn - 当前正在运行或待收敛的活跃回合（为空时扫描尾部非孤儿失败回合）
+ * @param options - 阻塞审批屏蔽、已提交/已关闭集合及服务端权威等待态选项
+ * @returns 待回答的问答元数据；无待回答提问时返回 `null`
+ */
 export function findPendingTurnAskQuestion(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
@@ -1051,14 +1064,6 @@ export function findPendingTurnAskQuestion(
   return null;
 }
 
-/**
- * 判断当前会话最新回合是否存在尚未作答的 `AskUserQuestion` / `ask_question` 待用户决策工具调用。
- *
- * @remarks
- * 专用于本机待发队列门控（`hasBlockingGate`）：比 {@link findPendingTurnAskQuestion} 更保守——
- * 只要最新一轮中出现尚未完成（或非阻塞式已完成但尚待用户答复）的问答工具调用（即便 `inputJson` 仍在流式拼接中），
- * 即刻返回 `true`，杜绝回合收敛瞬间待发队列抢先自动发出而冲掉用户决策。
- */
 const EMPTY_PENDING_QUESTION_IDS: readonly string[] = [];
 const pendingQuestionCandidatesCache = new WeakMap<TimelineTurn, readonly string[]>();
 
@@ -1119,6 +1124,14 @@ function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly str
   return result;
 }
 
+/**
+ * 判断当前会话最新回合是否存在尚未作答的 `AskUserQuestion` / `ask_question` 待用户决策工具调用。
+ *
+ * @remarks
+ * 专用于本机待发队列门控（`hasBlockingGate`）：比 {@link findPendingTurnAskQuestion} 更保守——
+ * 只要最新一轮中出现尚未完成（或非阻塞式已完成但尚待用户答复）的问答工具调用（即便 `inputJson` 仍在流式拼接中），
+ * 即刻返回 `true`，杜绝回合收敛瞬间待发队列抢先自动发出而冲掉用户决策。
+ */
 export function hasPendingAskQuestionDecision(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,

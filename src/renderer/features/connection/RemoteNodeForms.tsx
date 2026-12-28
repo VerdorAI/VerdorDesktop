@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 远端直连节点配置表单子视图（`RemoteNodeCard` 内部拆分，仅随内存会话持有瞬态凭据）。
+ */
+
 import { Globe, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common';
 import { Button } from '@/components/ui/button';

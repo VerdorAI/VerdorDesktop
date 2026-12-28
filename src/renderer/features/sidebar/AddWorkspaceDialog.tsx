@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 侧栏手动录入项目工作区路径的降级模态对话框（纯 Web 或系统选目录不可用时使用）。
+ */
+
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import {

@@ -4,7 +4,8 @@
  * @remarks
  * 本模块仅运行于渲染进程（`renderer`），整合 `@base-ui/react` 无头交互原语、`motion/react`（`m.*`）动效契约、
  * `cmdk`、`react-resizable-panels` 以及 Prompt-Kit 风格输入/推理/工具步进包装组件。
- * 对应规范与设计见 `spec/0008`、`spec/0011`、`spec/0015`、`spec/0018`、`design/0007` 与 `design/0025`。
+ * 对应规范与设计见 `spec/0008`、`spec/0011`、`spec/0015`、`spec/0018`、`spec/0020`、`design/0007`、
+ * `design/0045`、`design/0052`、`design/0057` 与 `design/0082`。
  *
  * ## 与业务层的隔离与升级边界
  *

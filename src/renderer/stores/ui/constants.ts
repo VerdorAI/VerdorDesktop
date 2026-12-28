@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本模块运行于 `[Renderer]` 渲染进程，对应设计见 `design/0007`、`design/0008`、
- * `design/0011`、`design/0012`、`design/0013`、`design/0024` 与 `design/0025`。
+ * `design/0011`、`design/0012`、`design/0013`、`design/0024`、`design/0045` 与 `design/0080`。
  */
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
@@ -219,7 +219,7 @@ export const MODULE_META_MAP: Record<RightSideModuleId, RightSideModuleMeta> = {
 export const INITIAL_THEME_MODE: ThemeMode = 'dark';
 
 /**
- * 渲染层首次启动及重置时采用的默认配色方案（「月下竹影」），仅供同目录 Store 初始化使用。
+ * 渲染层首次启动及重置时采用的默认配色方案（`DEFAULT_COLOR_PALETTE`，当前为「琴漆朱批」`'qinqi'`），仅供同目录 Store 初始化使用。
  *
  * @internal
  */

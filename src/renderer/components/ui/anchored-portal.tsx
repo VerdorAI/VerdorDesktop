@@ -14,8 +14,14 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
+// ==============================
+// 导出定位方位、Hook 选项与结果契约
+// ==============================
+
+/** 锚定 Portal 浮层支持的首选弹出方位。 */
 export type AnchoredPortalPlacement = 'bottom-start' | 'bottom-end' | 'top-start';
 
+/** {@link useAnchoredPortalPosition} Hook 的输入配置项。 */
 export interface UseAnchoredPortalPositionOptions {
   /** 浮层是否处于展开态。 */
   readonly open: boolean;
@@ -33,6 +39,7 @@ export interface UseAnchoredPortalPositionOptions {
   readonly viewportPadding?: number;
 }
 
+/** {@link useAnchoredPortalPosition} 返回的 Portal 挂载态与固定定位样式。 */
 export interface AnchoredPortalPositionResult {
   /** 当前是否通过 `document.body` Portal 渲染（无 DOM 环境时为 `false`）。 */
   readonly isPortaled: boolean;
@@ -40,21 +47,36 @@ export interface AnchoredPortalPositionResult {
   readonly portalStyle: React.CSSProperties | undefined;
 }
 
+// ==============================
+// 私有 DOM 环境探针
+// ==============================
+
 function hasDomBody(): boolean {
   return typeof window !== 'undefined' && typeof document !== 'undefined' && Boolean(document.body);
 }
 
+// ==============================
+// 导出纯坐标计算输入契约与函数
+// ==============================
+
+/** {@link computeAnchoredPortalStyle} 的锚点矩形、浮层尺寸与视口约束入参。 */
 export interface ComputeAnchoredPortalStyleInput {
+  /** 锚点触发器相对视口的边界矩形；未测得时为 `null`。 */
   readonly anchorRect: {
     readonly left: number;
     readonly right: number;
     readonly top: number;
     readonly bottom: number;
   } | null;
+  /** 待定位浮层的测量尺寸（宽、高）。 */
   readonly popupSize: { readonly width: number; readonly height: number };
+  /** 当前浏览器视口尺寸（宽、高）。 */
   readonly viewport: { readonly width: number; readonly height: number };
+  /** 首选弹出方位。 */
   readonly placement: AnchoredPortalPlacement;
+  /** 锚点与浮层之间的垂直间距（像素）。 */
   readonly offset: number;
+  /** 距离视口边缘的最小安全内边距（像素）。 */
   readonly viewportPadding: number;
 }
 

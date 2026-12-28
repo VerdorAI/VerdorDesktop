@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 主侧栏折叠后的左缘悬停预览抽屉容器（精确指针 `10px` 触发热区 + 浮层锁定保护，对应 `design/0007`）。
+ */
+
 import * as React from 'react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { cn } from '@/lib/utils';

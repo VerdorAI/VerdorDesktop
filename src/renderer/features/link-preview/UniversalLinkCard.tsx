@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 六模板统一链接预览卡片组件（5 内置模板 + `custom-canvas` 双轨安全画布）与多候选切换条模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（统一光学壳体与五内置卡片模板）、`design/0078`（v2.1 零 CSP 头像展示、跨仓候选切换器与
+ * `custom-canvas` 声明式 SDUI / `verdor-plugin://<originHash>/` 安全受控画布）与 `spec/0005`、`spec/0008`。
+ */
+
 import * as React from 'react';
 import {
   ArrowUpRight,

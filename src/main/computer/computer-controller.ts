@@ -98,6 +98,13 @@ const EMPTY_CAPABILITIES: ComputerCapabilitiesSnapshot = {
   missingRequirements: [],
 };
 
+/**
+ * `[Main]` {@link ComputerController} 构造依赖集合（`design/0062`）。
+ *
+ * @remarks
+ * 聚合外部窗口景深光幕、独立非激活控制浮窗、原生辅助进程传输客户端、Daemon 双向桥接器
+ * 以及可选的超时/轮询参数与状态/托盘联动回调。
+ */
 export interface ComputerControllerDeps {
   readonly overlayManager: ExternalWindowDofOverlayManager;
   readonly controlWindow: ComputerControlWindowManager;

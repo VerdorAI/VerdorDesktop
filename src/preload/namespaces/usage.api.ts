@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 智能体用量统计与订阅配额（`window.verdor.usage`）白名单预加载桥接模块（`design/0056`、`design/0085`）。
+ *
+ * @remarks
+ * 支持经 `createUsageApi(scopedInvoke)` 定向路由至多设备连接池中的指定设备，严禁暴露裸 `ipcRenderer`。
+ */
+
 import type { DesktopUsageBridge } from '../../shared/contracts/apis/usage';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';

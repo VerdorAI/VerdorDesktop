@@ -1,3 +1,13 @@
+/**
+ * `[Renderer]` Electron 原生 `WebContentsView` 浏览器表面生命周期协调器。
+ *
+ * @remarks
+ * 对应设计与故障复盘见 `design/0013`、`design/0061`、`design/0063`、`design/0090`、`incidents/0017` 与 `incidents/0018`：
+ * - 管理单分栏多标签的显式导航、会话切换与跨画布卸载时的无损隐藏保活（`preservedSurfacesByBridge`）；
+ * - 实施两阶段冻结静帧与原子揭示（`deferHide` → `commitOccludedHidden` / `revealSurface`）消除切页闪白；
+ * - 兜底响应主进程 10 分钟空闲回收与 16 槽容量驱逐（`surfaceMissing` 自动重导航恢复及 `onSurfaceDisposed` 失效态同步，见 `incidents/0018`）。
+ */
+
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type {
   BrowserNavigationState,
@@ -12,6 +22,10 @@ import {
   useBrowserStore,
 } from '@/stores/browser.store';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+
+// ==============================
+// 私有类型定义与跨挂载保活表面注册表
+// ==============================
 
 interface BrowserSurfaceOptions {
   paneKey: BrowserPaneKey;
@@ -66,7 +80,9 @@ export function getNativeBrowserBridge(): DesktopBrowserBridge | undefined {
  * - **双缓冲零闪交接（`bugs/0156`）**：
  *   - 进场冻结优先走 `setOccluded(key, true, { deferHide: true })` → 渲染层 JPEG `Blob` URL 解码落屏 →
  *     `commitOccludedHidden(key, freezeToken)` 再隐藏原生层；
- *   - 退场恢复优先走单跳原子 `revealSurface(key, bounds)` → 等待原生视图落屏帧 → 再清空静帧快照并 `revokeObjectURL`。
+ *   - 退场恢复优先走单跳原子 `revealSurface(key, bounds)` → 等待原生视图落屏帧 → 再清空静帧快照并 `revokeObjectURL`；
+ * - **主进程驱逐自愈（`incidents/0018`）**：当 `revealSurface` 返回 `surfaceMissing: true` 或收到
+ *   `onSurfaceDisposed` 通知时，立即清理失效保活缓存并按当前标签 URL 自动重导航，杜绝永久白屏。
  */
 export function connectBrowserSurface({
   paneKey, bridge, getBounds, initiallyOccluded,

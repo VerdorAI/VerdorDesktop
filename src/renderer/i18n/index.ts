@@ -1,10 +1,10 @@
 /**
- * `[Renderer]` 渲染进程 `i18next` + `react-i18next` 国际化运行时初始化与热切换入口。
+ * `[Renderer]` 渲染进程 `i18next` + `react-i18next` 国际化运行时初始化与热切换入口（`design/0080`）。
  *
  * @remarks
  * 本模块仅运行于 `[Renderer]` 渲染层（遵循 `spec/0011`：`react-i18next` 严禁进入 `shared`/`main`/`preload`）。
- * 按当前激活语种通过动态 `import()` 懒加载 11 个命名空间 JSON，切换语言时同步刷新
- * `document.documentElement.lang` 与 `document.title`。
+ * 依据 `design/0080` 统一语言模型（`system | zh-CN | en-US`），按当前激活语种通过动态 `import()` 懒加载
+ * 11 个命名空间 JSON，切换语言时同步刷新 `document.documentElement.lang` 与 `document.title`。
  *
  * @packageDocumentation
  */

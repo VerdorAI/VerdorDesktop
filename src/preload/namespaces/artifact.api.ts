@@ -64,4 +64,5 @@ export function createArtifactApi(
   };
 }
 
+/** `[Preload]` 挂载至 `window.verdor.artifact` 的默认产物白名单桥接实例（`design/0071`）。 */
 export const artifactApi: DesktopArtifactBridge = createArtifactApi();

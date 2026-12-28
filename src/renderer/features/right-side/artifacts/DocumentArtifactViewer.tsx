@@ -171,6 +171,17 @@ function normalizeArtifactRelativeImagePath(
 // 导出文档产物查看器组件
 // ==============================
 
+/**
+ * `[Renderer]` 内置文档产物（Markdown / 纯文本）阅读、源码编辑、版本保存与划词评论查看器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0071`、`design/0085`、`spec/0007` 与 `spec/0008`；
+ * 支持渲染态/编辑态切换、自动跟随当前会话写锁（`activeHold`）与归属节点（`artifactNodeId`）路由、
+ * 相对路径产物图片安全解析，以及与统一评论浮层联动的文档段锚点评论。
+ *
+ * @param props - 组件属性 {@link DocumentArtifactViewerProps}
+ * @returns 文档产物查看器视图元素
+ */
 export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
   artifact,
   artifactNodeId,

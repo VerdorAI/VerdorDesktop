@@ -197,6 +197,9 @@ function draftToModelDefinitionInput(draft: EditableModelDraft): ModelDefinition
 // 导出内联服务商编辑器组件
 // ==============================
 
+/**
+ * `[Renderer]` 模型服务商内联新建/编辑表单面板，严守 Write-Only 密钥内存隔离、在线拉模与单层 `Escape` 收起契约（`design/0030`、`design/0045`、`design/0069`）。
+ */
 export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   nodeKey,
   editingProvider,
@@ -302,7 +305,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     onCancel();
   }, [clearSecretState, onCancel]);
 
-  // 单层 Escape 优先收起编辑器，不误关设置大卡片（design/0025）
+  // 单层 Escape 优先收起编辑器，不误关设置中心（design/0045）
   useSettingsInnerEscape(true, handleCancel);
 
   // 切节点或卸载时立即清空内存密钥、作废所有在途异步回包并复位全部动作锁（incidents/0008, BUG 0111）

@@ -18,6 +18,9 @@ import { FontFamilyCombobox } from './FontFamilyCombobox';
 // 导出字体设置分组卡片组件
 // ==============================
 
+/**
+ * `[Renderer]` 三域字体（界面 / 对话正文 / 代码）与代码字号、连字设置卡片组件。
+ */
 export function FontSettingsSection() {
   const fontPreferences = useUiStore((s) => s.fontPreferences);
   const setFontPreference = useUiStore((s) => s.setFontPreference);

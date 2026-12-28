@@ -4,7 +4,7 @@
  * @remarks
  * 本模块仅运行于渲染进程（`renderer`），承载品牌徽标、文件类型徽标、Agent Harness 品牌图标与
  * 第三方 AI 品牌徽标。{@link IconBase} 保留显式多色填充、渐变与 CSS 主题令牌，不得覆写为单一
- * `currentColor`。对应设计与规范见 `spec/0008`、`design/0007` 与 `design/0026`。
+ * `currentColor`。对应设计与规范见 `spec/0004`、`spec/0008`、`design/0007`、`design/0026` 与 `design/0029`。
  *
  * ## 核心能力分组
  *

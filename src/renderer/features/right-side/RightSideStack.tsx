@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧悬浮双全高工作台容器栈（管理单/双栏布局、分割线拖拽、页签拖放分栏与原生浏览器遮挡广播）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0063`、`design/0084`、`spec/0008`、`spec/0020` 与 `incidents/0017`；
+ * 负责将全局浮层与分栏覆盖状态实时汇总为 {@link RIGHT_SIDE_OCCLUSION_EVENT} 广播至原生 `WebContentsView` 协调层。
+ */
+
 import * as React from 'react';
 import {
   AnimatePresence,

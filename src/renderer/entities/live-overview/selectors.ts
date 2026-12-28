@@ -42,6 +42,7 @@ import type {
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 
+/** `[Renderer]` 实况看板「交付物」分组单条展示项（`design/0011`、`design/0071`）。 */
 export interface LiveDeliverableItem {
   readonly id: string;
   /** 正式产物唯一标识（`design/0071`）；存在时在看板点击直达右侧「产物」工作台详情。 */
@@ -68,6 +69,7 @@ export type LiveTerminalOutcome =
   | 'failed'
   | 'unknown';
 
+/** `[Renderer]` 实况看板「终端」分组单条记录视图模型（覆盖用户终端、智能体终端、异步命令与定时调度，`design/0011`、`design/0081`）。 */
 export interface LiveTerminalItem {
   readonly taskId: string;
   readonly scope: 'agent' | 'user';
@@ -105,6 +107,7 @@ export interface LiveTerminalItem {
   readonly isMonitor?: boolean;
 }
 
+/** `[Renderer]` 实况看板「智能体」分组单条子会话或外部子代理展示项（`design/0011`、`design/0038`、`design/0044`）。 */
 export interface LiveSubAgentItem {
   readonly id: string;
   readonly sessionId?: string;
@@ -132,17 +135,20 @@ export interface LiveSubAgentItem {
   readonly elapsedLabel: string;
 }
 
+/** `[Renderer]` 实况看板展示的单条活跃后台监听/守望者摘要项。 */
 export interface WatchMonitorSummary {
   readonly id: string;
   readonly label: string;
   readonly active: boolean;
 }
 
+/** `[Renderer]` 实况看板「状态」分组单条插件登记状态项（`design/0011`、`design/0078`、`design/0084`）。 */
 export interface LiveBoardStatusItem extends PluginBoardStatusItemDto {
   readonly pluginLabel?: string;
   readonly actionUrl?: string;
 }
 
+/** `[Renderer]` 实况看板顶层聚合快照模型（项目/Git、智能体与监听、终端、交付物与插件状态）。 */
 export interface LiveOverviewSnapshot {
   readonly project: {
     readonly name: string;
@@ -180,6 +186,7 @@ export interface LiveOverviewSnapshot {
 
 type LinkedSession = SessionSummary__Output & { readonly parentSessionId?: string };
 
+/** `[Renderer]` 派生 {@link LiveOverviewSnapshot} 所需的只读输入上下文聚合。 */
 export interface LiveOverviewInput {
   readonly view: SessionViewState;
   readonly workspaceRoot?: string;
@@ -248,6 +255,7 @@ export function extractPreviewPortFromCommand(command: string): string | undefin
   return undefined;
 }
 
+/** 将毫秒时长格式化为看板紧凑耗时标签（如 `42s`、`3m 12s`；非法或负值返回空串）。 */
 export function durationLabel(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '';
   const seconds = Math.floor(ms / 1000);

@@ -91,15 +91,29 @@ import {
 import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { getFileBasename } from './rightPaneUtils';
 
+// ==============================
+// 导出 Props 接口
+// ==============================
+
+/**
+ * {@link RightFilesPane} 组件属性。
+ */
 export interface RightFilesPaneProps {
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx: 0 | 1;
+  /** 当前面板运行时状态快照（包含激活标签、选中路径、Sheet 开合状态）。 */
   pane: RightPaneState;
   /** 是否处于大屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
   /** 是否处于移动 Web 小屏模式（`< 768px`）。 */
   isMobileViewport?: boolean;
+  /** 可选附加容器类名。 */
   className?: string;
 }
+
+// ==============================
+// 私有常量与挂载节点编解码辅助
+// ==============================
 
 interface MountTreeItem {
   readonly mountId: string;
@@ -129,6 +143,10 @@ function decodeMountNodeId(nodeId: string): { mountId: string; relPath: string }
   };
 }
 
+// ==============================
+// 导出文件树错误归类类型与辅助函数
+// ==============================
+
 /** 局部子目录非 NOT_FOUND 错误条目（用于紧凑行内提示，避免顶出整栏错误块）。 */
 export interface ScopedTreeDirError {
   readonly key: string;
@@ -148,6 +166,10 @@ export interface FileTreeErrorResolution {
   readonly scopedDirErrors: readonly ScopedTreeDirError[];
 }
 
+// ==============================
+// 私有错误文案归纳辅助
+// ==============================
+
 function summarizeTreeErrorReason(message: string): string {
   const lng = getActiveRendererLocale();
   if (/permission[_ ]?denied|EACCES|EPERM|access denied|无权限|没有.*权限|权限不足|拒绝访问/i.test(message)) {
@@ -158,6 +180,10 @@ function summarizeTreeErrorReason(message: string): string {
   }
   return rendererI18n.t('rightSide:files.tree.unreadable', { lng });
 }
+
+// ==============================
+// 导出文件树错误分层与面板组件
+// ==============================
 
 /**
  * 将 `treeErrors` 按「整栏阻断根错误 / 多挂载单根局部错误 / 非空子目录局部错误」严格分层（`BUG 0131`）：
@@ -210,6 +236,18 @@ export function classifyFileTreeErrors(options: {
   };
 }
 
+/**
+ * `[Renderer]` 右侧协作面板工作区文件树、增量搜索与文件预览抽屉组合容器。
+ *
+ * @remarks
+ * 承接 `design/0008`、`design/0010`、`design/0016`、`design/0024` 与 `incidents/0017`：
+ * - 多挂载仓库下以统一顶层折叠节点组织目录树，选中文件时自动展开祖先路径并滚动定位；
+ * - 内置 12 秒静默兜底对账、标签拖曳引用插入与本地文件右键菜单，卸载时自动清理定时与订阅句柄；
+ * - 预览抽屉展开与最大化状态与 `ui.store` 联动，切回普通模式时恢复持久化的目录折叠偏好。
+ *
+ * @param props - 组件属性 {@link RightFilesPaneProps}
+ * @returns 工作区文件树与预览抽屉节点
+ */
 export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   paneIdx,
   pane,

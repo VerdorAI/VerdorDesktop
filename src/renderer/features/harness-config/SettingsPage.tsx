@@ -2,11 +2,14 @@
  * `[Renderer]` `/nodes/$nodeId/settings` 历史深链兼容无闪烁重定向壳组件。
  *
  * @remarks
- * 自 `design/0025` 起，全局设置收口为挂载在 {@link WorkbenchShell} 顶层的居中悬浮大卡片
- * （`SettingsModal`）。本组件仅负责接住外部或历史深链 `/nodes/$nodeId/settings?section=...`：
+ * 依据 `design/0045` 与 `design/0089`，全局设置收口为挂载在应用顶层的 `SettingsModal` 全页设置中心
+ * （宽屏复用活动栏 + 240px 分类栏，窄屏双步抽屉）。本组件仅负责接住外部或历史深链
+ * `/nodes/$nodeId/settings?section=...`：
  * 1. 解析路由 `location.search.section` 或 `initialSection`；
- * 2. 若为 `'diagnostics'` 则唤起 L3 按需诊断弹窗；若为 `'models'` 则映射至 `'harnesses'`；
- *    其余合法 {@link SettingsSectionId}（缺省为 `'appearance'`）直接打开对应设置分类；
+ * 2. 若为 `'extensions'` 则重定向至 `/nodes/$nodeId/market`（`design/0037`）；
+ *    若为 `'projects'` 则重定向至 `/nodes/$nodeId/projects`（`design/0076`）；
+ *    若为 `'diagnostics'` 则唤起 L3 按需诊断弹窗；其余合法 {@link SettingsSectionId}
+ *    （含 `'fonts' -> 'typography'`、`'harnesses' -> 'agents'` 别名，缺省 `'appearance'`）直接打开对应设置分类；
  * 3. 以 `replace: true` 静默回切至 `/nodes/$nodeId`（无活跃节点时跳 `/connect`），避免旧路由残留与视觉闪烁。
  */
 
@@ -25,7 +28,7 @@ import {
 // ==============================
 
 /**
- * 设置深链兼容支持的全量分区标识（涵盖 V2 10 大悬浮设置分组、历史别名与 `'diagnostics'`）。
+ * 设置深链兼容支持的全量分区标识（涵盖现行 15 大设置分类、历史别名与 `'diagnostics'`）。
  */
 export type SettingsTabKey = SettingsSectionInput | 'diagnostics';
 
@@ -145,7 +148,7 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'about',
 ]);
 
-// 将历史深链 section 参数映射为设置中心 V2 的合法一级分类（fonts -> typography、harnesses -> agents，未知值默认 appearance）。
+// 将历史深链 section 参数映射为现行设置中心的合法一级分类（fonts -> typography、harnesses -> agents、extensions -> instructions，未知值默认 appearance）。
 function resolveSettingsModalSection(raw: unknown): SettingsSectionId {
   if (raw === 'fonts') return 'typography';
   if (raw === 'harnesses') return 'agents';

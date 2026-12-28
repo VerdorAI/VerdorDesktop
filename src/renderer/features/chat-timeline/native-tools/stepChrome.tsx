@@ -140,6 +140,9 @@ export interface NativeStepFrameProps {
   readonly children: React.ReactNode;
 }
 
+/**
+ * `[Renderer]` 统一兼容 `semantic` 与 `legacy` 双轨道模式的原生工具步骤行外框组件（`@internal`）。
+ */
 export const NativeStepFrame: React.FC<NativeStepFrameProps> = ({
   railMode,
   showConnector,

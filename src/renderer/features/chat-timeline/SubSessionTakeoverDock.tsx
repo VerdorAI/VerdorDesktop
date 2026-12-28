@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 协作子会话临时介入态一键归还停靠条与主对话远端收回提醒条模块（对应 `design/0044`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { ArrowLeft, Hand, Undo2 } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
@@ -8,6 +12,7 @@ import { cn } from '@/lib/utils';
 // 导出临时介入态零阻力归还停靠条
 // ==============================
 
+/** {@link SubSessionTakeoverDock} 组件属性。 */
 export interface SubSessionTakeoverDockProps {
   /** 所属主对话 ID（存在时提供「交还并返回主对话」次级顺手动作）。 */
   readonly parentSessionId?: string;
@@ -20,6 +25,7 @@ export interface SubSessionTakeoverDockProps {
     interruptIfRunning: boolean;
     returnToMain: boolean;
   }) => Promise<void>;
+  /** 附加到停靠条容器的样式类名。 */
   readonly className?: string;
 }
 
@@ -154,14 +160,19 @@ SubSessionTakeoverDock.displayName = 'SubSessionTakeoverDock';
 // 导出主对话远端一键收回提醒条
 // ==============================
 
+/** 单条处于人工临时介入状态的协作子会话摘要。 */
 export interface ParentRemoteReleaseItem {
+  /** 协作子会话 ID。 */
   readonly sessionId: string;
+  /** 协作子会话展示标题。 */
   readonly title: string;
 }
 
+/** {@link ParentRemoteReleaseBar} 组件属性。 */
 export interface ParentRemoteReleaseBarProps {
   /** 当前主对话名下仍处于人工临时介入状态的协作任务列表。 */
   readonly takenOverTasks: readonly ParentRemoteReleaseItem[];
+  /** 舞台最大宽度内联样式。 */
   readonly maxWidthStyle?: React.CSSProperties;
   /** 远端一键恢复自动推进回调。 */
   readonly onRemoteRelease: (sessionId: string) => Promise<void>;

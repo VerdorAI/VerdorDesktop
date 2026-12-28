@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 全页设置：桌面活动栏、分类导航与详情；移动端双步抽屉。
+ * `[Renderer]` 全页设置：桌面活动栏、分类导航与 15 域详情；移动端双步抽屉（`design/0007`、`design/0045`、`design/0076`、`design/0087`、`design/0089`）。
  *
  * @remarks
  * - 基于 `@base-ui/react/dialog`，打开时自动挂载 {@link ModalLayerContext} 与

@@ -1,9 +1,9 @@
 /**
- * `[Renderer]` 会话级 Right Side 协作状态协调器（`design/0063`）。
+ * `[Renderer]` 会话级 Right Side 协作状态协调器（`design/0063`、`design/0085`、`incidents/0017`）。
  *
  * @remarks
- * 本模块是跨会话 `Right Side` 持久化、热缓存瞬切、跨分辨率无损宽度投影、400ms 防抖落盘、
- * 多端变更通知回声过滤以及多会话浏览器视图挂起/回收的统一协调中枢：
+ * 本模块是跨会话 `Right Side` 持久化、热缓存瞬切（`cacheBySession` 上限 24 槽 LRU，`incidents/0017`）、
+ * 跨分辨率无损宽度投影、按节点锁定防抖落盘（400ms）、多端变更通知回声过滤以及多会话浏览器视图挂起/回收的统一协调中枢：
  * - 聚合读取/投影 `useUiStore`、`useWorkspaceStore`、`useTerminalStore`、`useProjectStore` 与 `useBrowserStore`；
  * - 维护每个会话的 `storedRightBaseWidth` / `storedCustomSheetWidth` / `storedSplitRatio`，确保窗口临时缩小钳制绝不覆写大屏记忆值；
  * - 旧版 Daemon 返回 `UNIMPLEMENTED` 时自动按节点标记降级，静默维持内存会话分桶而不抛错、不弹窗。

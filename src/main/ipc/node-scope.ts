@@ -1,5 +1,5 @@
 /**
- * `[Main]` Electron IPC 节点定向路由作用域哨兵解析与桥接路由辅助（`design/0082`）。
+ * `[Main]` Electron IPC 节点定向路由作用域哨兵解析与桥接路由辅助（`design/0085`）。
  *
  * @remarks
  * Preload 的 `window.verdor.forNode(nodeId)` 在调用各领域 IPC 通道时，在参数末尾追加

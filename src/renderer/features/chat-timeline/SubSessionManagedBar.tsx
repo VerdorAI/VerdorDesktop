@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 协作子会话处于 AI 自动托管态时的底部只读观察舱与防误接管确认条模块（对应 `design/0044`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { ArrowLeft, MoreHorizontal, Sparkles } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
@@ -11,6 +15,7 @@ import { SubSessionApprovalRedirectRimContent } from './ComposerRimContents';
 // 导出协作任务只读托管观察舱组件
 // ==============================
 
+/** {@link SubSessionManagedBar} 组件属性。 */
 export interface SubSessionManagedBarProps {
   /** 所属主对话 ID（非空时展示高亮主按钮「返回主对话」）。 */
   readonly parentSessionId?: string;

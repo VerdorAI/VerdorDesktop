@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧 Git 变更列表单文件行与各空态提示组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0009`、`spec/0007` 与 `spec/0008`；
+ * 变更行使用独立直条伪元素标识冲突/激活状态，避免圆角容器内阴影产生弧形伪影。
+ */
+
 import * as React from "react";
 import { FileTypeColorIcon } from "@/components/icons";
 import { useAppTranslation } from "@/i18n/useAppTranslation";
@@ -10,6 +18,20 @@ import {
 import { gitStatusLetter, isGitConflict } from "./gitChanges";
 import { getFileBasename, type EnrichedGitFile } from "../rightPaneUtils";
 
+// ==============================
+// 导出 Git 变更行与空态组件
+// ==============================
+
+/**
+ * `[Renderer]` 右侧 Git 变更列表的单文件行项（已经 `React.memo` 包装）。
+ *
+ * @remarks
+ * 由父级透传统一 `rowHeight` 以避免大列表场景下每行重复订阅 `useUiStore`；
+ * 冲突文件左侧展示琥珀色直条导引，普通选中行展示主色直条导引（`spec/0008`）。
+ *
+ * @param props - 变更文件条目、选中态、行高、点击回调及可插槽附加操作子节点
+ * @returns 单条 Git 变更行元素
+ */
 export const GitChangeRow = React.memo(function GitChangeRow({
   file,
   active,
@@ -86,6 +108,12 @@ export const GitChangeRow = React.memo(function GitChangeRow({
   );
 });
 
+/**
+ * `[Renderer]` 右侧 Git 变更列表在无根目录、非仓库、加载中、筛选为空、拉取失败或工作区干净时的空态提示。
+ *
+ * @param props - 空态场景枚举 `status`
+ * @returns 面向用户的本地化提示段落元素
+ */
 export function GitChangesEmptyState({
   status,
 }: {

@@ -51,6 +51,7 @@ import {
 // 导出属性契约与私有辅助
 // ==============================
 
+/** {@link MarketDiscoverView} 组件输入属性。 */
 export interface MarketDiscoverViewProps {
   /** 当前展示的市场分区：`'verdor'`（Verdor 插件市场）或 `'agent'`（Claude / Codex 插件市场）。 */
   readonly marketMode: Exclude<ActiveMarketTab, 'installed'>;
@@ -110,6 +111,9 @@ function groupAgentListingsByMarketplace(
 // 导出 Codex 风格发现画廊组件
 // ==============================
 
+/**
+ * `[Renderer]` 市场发现画廊视图，按 Verdor 插件与 Claude / Codex 外部市场双轨展示检索结果与一键安装入口（`design/0037`）。
+ */
 export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
   marketMode,
   selection,

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 分栏拖拽调宽容器与手柄原语（封装 `react-resizable-panels`，对应 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { GripVertical } from 'lucide-react';
 import {

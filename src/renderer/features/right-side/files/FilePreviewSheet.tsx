@@ -1,3 +1,14 @@
+/**
+ * `[Renderer]` 右侧协作面板工作区文件与仓库外只读文件详情预览/编辑抽屉组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0010`、`design/0055`、`design/0059`、`design/0071`、`spec/0007`、`spec/0008`
+ * 及 `incidents/0017`：
+ * - 统一承载源码（CodeMirror 6）、Markdown 渲染/双态编辑、SVG/图片预览与内联 Diff 视图；
+ * - 遵循 `incidents/0017` 草稿边界：只读预览阶段不写入 `fileDrafts` 脏草稿，卸载时清理无变更草稿避免残留；
+ * - 支持全文件页内查找、禅模式预览最大化（`BUG 0178`）、写盘冲突对比弹窗与段落/行级审阅批注联动。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { AnimatePresence, m } from 'motion/react';

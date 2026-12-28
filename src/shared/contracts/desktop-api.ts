@@ -228,7 +228,7 @@ export interface VerdorDesktopApi
   readonly notifications?: DesktopNotificationsBridge;
   /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位双栖桥接（`design/0077`）。 */
   readonly diagnostics?: DesktopDiagnosticsBridge;
-  /** 多设备并行连接池、智能选路策略与直连凭据管理双栖桥接（`design/0082`）。 */
+  /** 多设备并行连接池、智能选路策略与直连凭据管理双栖桥接（`design/0085`）。 */
   readonly devices?: DesktopDevicesBridge;
   /** Electron 桌面端本机网络代理离线/在线一体化桥接（纯 Web 运行时缺省，`design/0089`）。 */
   readonly proxy?: DesktopProxyBridge;
@@ -237,7 +237,7 @@ export interface VerdorDesktopApi
 }
 
 /**
- * 绑定至特定设备槽位 `nodeId` 的零拷贝客户端视图契约（`design/0082`）。
+ * 绑定至特定设备槽位 `nodeId` 的零拷贝客户端视图契约（`design/0085`）。
  */
 export type VerdorNodeScopedClient = VerdorClient;
 
@@ -260,7 +260,7 @@ export type VerdorClient =
     AutomationAPI & {
       /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */
       readonly hub: HubApi;
-      /** 多设备并行连接池、路由策略与直连凭据管理双栖接口（`design/0082`）。 */
+      /** 多设备并行连接池、路由策略与直连凭据管理双栖接口（`design/0085`）。 */
       readonly devices: DesktopDevicesBridge;
       /** 返回绑定至目标设备 `nodeId` 的零拷贝定向客户端视图，确保异步闭包不会因切换焦点而错打其他节点。 */
       forNode(nodeId: string): VerdorNodeScopedClient;

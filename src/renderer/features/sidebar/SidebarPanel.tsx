@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 悬浮双全高工作台左侧主导航边栏（支持桌面嵌入、独立悬浮与窄屏抽屉形态，对应 `design/0007`）。
+ */
+
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
@@ -90,21 +94,9 @@ export interface SidebarPanelProps {
 }
 
 // ==============================
-// 导出组件实现
+// 私有导航路由识别辅助
 // ==============================
 
-/**
- * `[Renderer]` 悬浮双全高工作台左侧主导航边栏。
- *
- * @remarks
- * 依赖 TanStack Router（`useNavigate`）及 `uiStore` / `connectionStore` / `sessionStore`：
- * - **四段式固定布局**：顶栏（含「Verdor」字标与右侧「新对话」图标按钮）、搜索栏、中部唯一滚动的 {@link ProjectTree}（`overflow-y-auto no-scrollbar`）与底部收口区（其余区段均 `shrink-0` 静止）；
- * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
- * - **右缘 6px 调宽手柄**：桌面嵌入模式及固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
- *
- * @param props - 组件属性 {@link SidebarPanelProps}
- * @returns 左侧边栏 `<aside>` 元素
- */
 type SidebarNavRouteKind = 'market' | 'usage' | 'artifacts' | 'automations' | '';
 
 function useSafeSidebarNavRoute(enabled: boolean): SidebarNavRouteKind {
@@ -125,6 +117,22 @@ function useSafeSidebarNavRoute(enabled: boolean): SidebarNavRouteKind {
   }
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 悬浮双全高工作台左侧主导航边栏。
+ *
+ * @remarks
+ * 依赖 TanStack Router（`useNavigate`）及 `uiStore` / `connectionStore` / `sessionStore`：
+ * - **四段式固定布局**：顶栏（含「Verdor」字标与右侧「新对话」图标按钮）、搜索栏、中部唯一滚动的 {@link ProjectTree}（`overflow-y-auto no-scrollbar`）与底部收口区（其余区段均 `shrink-0` 静止）；
+ * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
+ * - **右缘 6px 调宽手柄**：桌面嵌入模式及固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
+ *
+ * @param props - 组件属性 {@link SidebarPanelProps}
+ * @returns 左侧边栏 `<aside>` 元素
+ */
 export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function SidebarPanel({
   onCollapse,
   onNavigateDone,

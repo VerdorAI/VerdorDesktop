@@ -3,7 +3,7 @@
  * 隔离桶与 `lastEmittedSeq` 幂等去重守卫）。
  *
  * @remarks
- * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0001`、`design/0082` 与 `incidents/0008`。
+ * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0001`、`design/0085` 与 `incidents/0008`。
  */
 
 import type { SessionServerFrame__Output } from '../../shared/proto-types';

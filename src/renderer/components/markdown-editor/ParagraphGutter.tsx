@@ -14,24 +14,41 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { TopLevelBlockMeta } from './serializer';
 
+/** 单个顶级内容块在段落号轨道中的垂直测量位置。 */
 export interface GutterRowPosition {
+  /** 1-based 顶级内容块序号。 */
   readonly blockIndex: number;
+  /** 块相对正文容器顶部的偏移量（像素）。 */
   readonly top: number;
+  /** 块渲染高度（像素）。 */
   readonly height: number;
 }
 
+/** {@link ParagraphGutter} 组件输入属性。 */
 export interface ParagraphGutterProps {
+  /** 文档全部顶级内容块元信息列表。 */
   readonly blocks: readonly TopLevelBlockMeta[];
+  /** 已测量的顶级块垂直坐标快照列表。 */
   readonly positions: readonly GutterRowPosition[];
+  /** 各顶级块序号对应的待发批注数量映射。 */
   readonly commentCountByBlock: ReadonlyMap<number, number>;
+  /** 当前鼠标悬停的顶级块序号。 */
   readonly hoveredBlock: number | null;
+  /** 当前通过 `Shift + 点击` 选中的连续段落范围。 */
   readonly selectedRange?: { readonly startBlock: number; readonly endBlock: number } | null;
+  /** 悬停进入或离开指定段落编号时的回调。 */
   readonly onHoverBlock: (blockIndex: number | null) => void;
+  /** 点击添加批注按钮时的回调（携带 `shiftKey` 以支持连续多段批注）。 */
   readonly onRequestComment: (blockIndex: number, shiftKey: boolean) => void;
+  /** 点击已有批注计数微标定位对应批注卡片的回调。 */
   readonly onFocusComment: (blockIndex: number) => void;
+  /** 附加到轨道容器的样式类名。 */
   readonly className?: string;
 }
 
+/**
+ * `[Renderer]` Markdown 编辑器左侧顶级块段落编号与批注触发轨道组件（`design/0055`）。
+ */
 export function ParagraphGutter({
   blocks,
   positions,

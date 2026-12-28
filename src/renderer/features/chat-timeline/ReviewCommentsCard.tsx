@@ -41,9 +41,11 @@ import {
 /** 默认首屏直接展示的审阅批注条目上限；超出部分折叠进 {@link VelvetCollapse}。 */
 export const DEFAULT_VISIBLE_REVIEW_ITEMS = 3;
 
+/** {@link ReviewCommentsCard} 组件属性。 */
 export interface ReviewCommentsCardProps {
   /** 由 {@link parseReviewCommentsMessage} 解析出的结构化审阅消息载荷。 */
   readonly parsed: ParsedReviewCommentsMessage;
+  /** 附加到审阅卡片容器的样式类名。 */
   readonly className?: string;
 }
 

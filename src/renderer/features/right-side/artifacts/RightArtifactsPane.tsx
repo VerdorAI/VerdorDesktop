@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 右侧栏「产物」工作台容器组件（`design/0071` / `plan/0083` Stage 4A）。
+ * `[Renderer]` 右侧栏「产物」工作台容器组件（`design/0071`）。
  *
  * @remarks
  * 以 `sheet-on-select` 双栏工作台形态与 {@link RightSideCard} 协同：

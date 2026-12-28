@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 扩展哈希钉扎首次信任审批与升级敏感权限分层复核卡片模块（`spec/0005`、`design/0088` 与 `spec/0007`）。
+ */
+
 import * as React from 'react';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import {

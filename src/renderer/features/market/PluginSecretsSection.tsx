@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 通用插件隔离凭据（`secret:<key>`）状态展示与单向写入配置区块（`design/0078`）。
+ * `[Renderer]` 通用插件隔离凭据（`secret:<key>`）状态展示与单向写入配置区块（`design/0037`、`design/0078`、`design/0087`）。
  *
  * @remarks
  * - 自动从 `plugin.permissions` 提取全部 `secret:<key>` 键并拉取 `GetPluginSecretStatus`；
@@ -74,6 +74,7 @@ function formatSecretAuthMethodLabel(
 // 导出属性契约与组件实现
 // ==============================
 
+/** {@link PluginSecretsSection} 组件输入属性。 */
 export interface PluginSecretsSectionProps {
   /** 当前正在查看详情的已安装或内置插件。 */
   readonly plugin: PluginInfoDto;

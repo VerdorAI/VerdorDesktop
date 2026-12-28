@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 标准化 `ui.right_side@v1` 右侧插件槽位容器与语境导航轨壳层。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0078`（v2.1）、`design/0091`、`spec/0005` 与 `spec/0008`；
+ * 负责 `locked-compact` / `sheet-on-select` 策略分流、`edge` 全出血两栏语境导航、0ms 乐观展开与独立窗口弹离。
+ */
+
 import * as React from 'react';
 import { m } from 'motion/react';
 import { ArrowLeft, ChevronsRight, ExternalLink, RefreshCw } from 'lucide-react';

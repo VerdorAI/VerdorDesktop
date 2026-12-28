@@ -769,6 +769,7 @@ export async function listSessionsViaConnect(
   return (await listSessionsPageViaConnect(endpoint, workspaceRootOrInput, projectId)).sessions;
 }
 
+/** 经 Connect-Web 分页查询远端会话列表并返回总数与归档能力标志。 @internal */
 export async function listSessionsPageViaConnect(
   endpoint: ConnectEndpointConfig,
   workspaceRootOrInput: string | ListSessionsInput,
@@ -840,6 +841,7 @@ export async function previewArchiveSessionViaConnect(
   return normalizePreviewArchiveSessionResponse(res);
 }
 
+/** 经 Connect-Web 归档指定会话并按需生成工作树 30 天快照（`design/0042`）。 @internal */
 export async function archiveSessionViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['archive'],
 ): Promise<ArchiveResponse['archive']> {
@@ -855,6 +857,7 @@ export async function archiveSessionViaConnect(
   };
 }
 
+/** 经 Connect-Web 从归档箱恢复会话并按模式重建工作树（`design/0042`）。 @internal */
 export async function unarchiveSessionViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['unarchive'],
 ): Promise<ArchiveResponse['unarchive']> {
@@ -870,6 +873,7 @@ export async function unarchiveSessionViaConnect(
   };
 }
 
+/** 经 Connect-Web 读取已归档会话的 Git 快照元数据与补丁内容（`design/0042`）。 @internal */
 export async function getSessionArchiveSnapshotViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['snapshot'],
 ): Promise<ArchiveResponse['snapshot']> {
@@ -885,6 +889,7 @@ export async function getSessionArchiveSnapshotViaConnect(
   };
 }
 
+/** 经 Connect-Web 主动回收已归档会话仍保留的受管工作树（`design/0042`）。 @internal */
 export async function reclaimArchivedWorktreeViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['reclaim'],
 ): Promise<ArchiveResponse['reclaim']> {
@@ -3586,6 +3591,7 @@ export async function getProjectViaConnect(
   return normalizeConnectProjectSummary(res.project);
 }
 
+/** 经 Connect-Web 从归档态恢复指定虚拟项目。 @internal */
 export async function unarchiveProjectViaConnect(
   endpoint: ConnectEndpointConfig,
   projectId: string,
@@ -3920,7 +3926,7 @@ export async function rotateAutomationWebhookSecretViaConnect(
 }
 
 // ==============================
-// NodeService 直连客户端凭据与离线配对链接 RPC（design/0082）
+// NodeService 直连客户端凭据与离线配对链接 RPC（design/0085）
 // ==============================
 
 function parseSafeUnixMs(raw: unknown): number {

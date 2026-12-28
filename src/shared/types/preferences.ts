@@ -160,7 +160,7 @@ export interface MarketplaceSettingsPatchInput {
 }
 
 /**
- * 全局脱敏配置摘要输出契约（对 `design/0082` 新增的直连控制字段与 `design/0087` 市场总控保留可选，兼容旧版 Daemon 与既有单测桩）。
+ * 全局脱敏配置摘要输出契约（对 `design/0085` 新增的直连控制字段与 `design/0087` 市场总控保留可选，兼容旧版 Daemon 与既有单测桩）。
  */
 export type GetConfigSummaryResponse__Output = Omit<
   ProtoGetConfigSummaryResponse__Output,
@@ -1352,17 +1352,22 @@ export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
 /** 每轮回复的过程步骤展示方式，不影响正文。 */
 export type TimelineDisplayMode = 'all' | 'recent' | 'collapsed';
 
+/** 时间线 `'recent'` 展示模式允许保留的最近步骤最小条数（`design/0052`）。 */
 export const TIMELINE_RECENT_COUNT_MIN = 5;
+/** 时间线 `'recent'` 展示模式允许保留的最近步骤最大条数（`design/0052`）。 */
 export const TIMELINE_RECENT_COUNT_MAX = 50;
+/** 时间线步骤展示模式与最近条数的默认持久化偏好（`design/0052`）。 */
 export const DEFAULT_TIMELINE_PREFERENCES = {
   timelineDisplayMode: 'all',
   timelineRecentCount: 10,
 } as const;
 
+/** 类型守卫：判断未知输入是否为合法的 {@link TimelineDisplayMode}。 */
 export function isTimelineDisplayMode(value: unknown): value is TimelineDisplayMode {
   return value === 'all' || value === 'recent' || value === 'collapsed';
 }
 
+/** 类型守卫：判断未知输入是否为处于 `[TIMELINE_RECENT_COUNT_MIN, TIMELINE_RECENT_COUNT_MAX]` 的合法整数。 */
 export function isTimelineRecentCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) &&
     value >= TIMELINE_RECENT_COUNT_MIN && value <= TIMELINE_RECENT_COUNT_MAX;
@@ -1580,11 +1585,11 @@ export interface DesktopPreferences {
   notifications?: NotificationPreferences;
   /** 网页产物是否启用纯离线模式（开启后立即切断默认 7 个外部只读静态资源域名，默认 `false`，`design/0071`）。 */
   artifactWebOfflineOnly?: boolean;
-  /** 全局多设备连接路由策略（内网优先、远程偏好顺序与自动升迁开关，`design/0082`）。 */
+  /** 全局多设备连接路由策略（内网优先、远程偏好顺序与自动升迁开关，`design/0085`）。 */
   routing?: RoutingPolicy;
-  /** 全局工作台视角：`'all'` 表示全部已连接设备混排，其余值为聚焦的单台 `deviceId`（`design/0082`）。 */
+  /** 全局工作台视角：`'all'` 表示全部已连接设备混排，其余值为聚焦的单台 `deviceId`（`design/0085`）。 */
   viewScope?: 'all' | string;
-  /** 在「全部设备」视角下新建对话时默认预选的上次目标设备 ID（`design/0082`）。 */
+  /** 在「全部设备」视角下新建对话时默认预选的上次目标设备 ID（`design/0085`）。 */
   lastNewSessionDeviceId?: string;
   /** 本机客户端非密网络代理偏好设置（绝不含明文密码，`design/0089`）。 */
   networkProxy?: DesktopNetworkProxyPreferences;

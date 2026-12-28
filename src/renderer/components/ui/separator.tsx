@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 语义分隔线原语（封装 `@base-ui/react/separator`，对应 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Separator as SeparatorPrimitive } from '@base-ui/react/separator';
 import { cn } from '@/lib/utils';

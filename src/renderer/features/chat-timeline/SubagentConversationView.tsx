@@ -47,6 +47,7 @@ import {
 // 导出属性契约与只读对话观察视图
 // ==============================
 
+/** {@link SubagentConversationView} 组件属性。 */
 export interface SubagentConversationViewProps {
   /** 待查看的外部子代理标识（L1 `childSessionId`、L2 `meta:<tcID>` 或 L3 派生 ID）。 */
   readonly subagentId: string;

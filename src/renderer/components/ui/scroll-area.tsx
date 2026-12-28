@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 自定义样式滚动区域原语（封装 `@base-ui/react/scroll-area`，对应 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { ScrollArea as ScrollAreaPrimitive } from '@base-ui/react/scroll-area';
 import { cn } from '@/lib/utils';

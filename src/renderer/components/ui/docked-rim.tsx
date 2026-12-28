@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 悬浮卡片顶沿融合停靠托盘原语（`spec/0015`、`spec/0018`、`design/0038`）。
+ */
+
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';

@@ -29,6 +29,7 @@ import type {
 // 导出系统通知通道配置与管理器
 // ==============================
 
+/** `[Main]` {@link SystemNotificationChannel} 初始化依赖与交互事件回调配置。 */
 export interface SystemNotificationChannelOptions {
   readonly getMainWindow: () => BrowserWindow | null;
   readonly onInteraction: (event: NotificationInteractionEvent) => void;

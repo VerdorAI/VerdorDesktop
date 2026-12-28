@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 会话链接右键上下文菜单与惰性预览头组件模块（对应 `design/0015 §3`、`spec/0008` 与 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import {
@@ -61,9 +65,9 @@ export interface LinkContextMenuProps {
   readonly workspaceRoot?: string;
   /** 可选文档基准目录（用于解析相对文件/文件夹真实本机路径，BUG 0172）。 */
   readonly baseDir?: string;
-  /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
   /** 可选自定义右键菜单触发包装类名（默认 `'inline'`；Flex 收缩截断场景可传 `'block min-w-0 max-w-full overflow-hidden'`）。 */
   readonly triggerClassName?: string;
+  /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
   readonly children: React.ReactNode;
 }
 

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 输入舱 `#` 触发的插件开放实体补全浮层组件模块（`context.mention@v1`，对应 `design/0019`、`design/0078`、`spec/0005`）。
+ */
+
 import * as React from 'react';
 import {
   CircleCheck,

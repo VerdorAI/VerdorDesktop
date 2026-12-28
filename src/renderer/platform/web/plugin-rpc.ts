@@ -590,6 +590,7 @@ export async function untrackPluginBoardStatusViaConnect(
   }
 }
 
+/** 经 Connect-Web 扫描远端节点本机已发现的外部生态插件候选列表（`design/0028`）。 @internal */
 export async function scanLocalExternalPluginsViaConnect(
   endpoint: ConnectEndpointConfig,
   req?: ScanLocalExternalPluginsInput,
@@ -611,6 +612,7 @@ export async function scanLocalExternalPluginsViaConnect(
   }
 }
 
+/** 经 Connect-Web 预检外部插件来源兼容性与环境变量需求（`design/0028`）。 @internal */
 export async function inspectExternalPluginViaConnect(
   endpoint: ConnectEndpointConfig,
   req: InspectExternalPluginInput,
@@ -626,6 +628,7 @@ export async function inspectExternalPluginViaConnect(
   return normalizeExternalPluginInspection(raw.inspection);
 }
 
+/** 经 Connect-Web 导入并安装外部生态插件（`design/0028`）。 @internal */
 export async function installExternalPluginViaConnect(
   endpoint: ConnectEndpointConfig,
   req: InstallExternalPluginInput,
@@ -648,6 +651,7 @@ export async function installExternalPluginViaConnect(
   };
 }
 
+/** 经 Connect-Web 检查或更新已导入的外部生态插件（`design/0028`）。 @internal */
 export async function updateImportedPluginViaConnect(
   endpoint: ConnectEndpointConfig,
   req: UpdateImportedPluginInput,
@@ -669,6 +673,7 @@ export async function updateImportedPluginViaConnect(
   };
 }
 
+/** 经 Connect-Web 卸载远端节点上的已安装插件。 @internal */
 export async function uninstallPluginViaConnect(
   endpoint: ConnectEndpointConfig,
   req: UninstallPluginInput,
@@ -686,6 +691,7 @@ export async function uninstallPluginViaConnect(
   };
 }
 
+/** 经 Connect-Web 将脱敏后的预览 Cookie 同步至远端守护进程。 @internal */
 export async function browserImportCookiesViaConnect(
   endpoint: ConnectEndpointConfig,
   cookies: readonly DaemonBrowserCookieEntry[],

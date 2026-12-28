@@ -69,8 +69,9 @@ export interface NormalizedNotificationPayload {
 /** 同会话或同键通知防抖合并时间窗口（毫秒）。 */
 export const NOTIFICATION_COALESCE_WINDOW_MS = 3_000;
 
-/** 全局非审批通知批量折叠统计窗口（毫秒）与触发上限。 */
+/** 全局非审批通知批量折叠统计窗口（毫秒）。 */
 export const NOTIFICATION_BURST_WINDOW_MS = 10_000;
+/** 统计窗口内触发非审批通知批量折叠的条数上限。 */
 export const NOTIFICATION_BURST_LIMIT = 5;
 
 /** 后台终端任务超过该耗时后正常退出才触发提醒（毫秒）；失败退出不受此限。 */
@@ -358,6 +359,7 @@ function renderPolicyText(
   );
 }
 
+/** `[Shared]` 将 `NoticeFrame` 转换为用户通知载荷所需的策略上下文参数（`design/0073`、`design/0080`）。 */
 export interface BuildNoticeContext {
   readonly nodeId?: string;
   readonly prefs: NotificationPreferences;
@@ -734,6 +736,7 @@ export function shouldSuppressByFocus(
   return !prefs.notifyWhenInOtherSession;
 }
 
+/** `[Shared]` {@link NotificationFloodGuard.evaluate} 的防洪裁决判别联合类型。 */
 export type FloodDecision =
   | { readonly action: 'deliver'; readonly payload: NormalizedNotificationPayload }
   | { readonly action: 'coalesce_update'; readonly payload: NormalizedNotificationPayload }

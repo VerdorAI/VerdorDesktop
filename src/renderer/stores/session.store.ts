@@ -2,10 +2,12 @@
  * `[Renderer]` 会话列表、流式帧批处理合流、历史快照水合与审批裁决状态库。
  *
  * @remarks
- * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0020`、`design/0038` 与 `incidents/0011`。
- * 本模块通过 20ms 窗口的 `createRendererStreamBatcher` 合并高频流式事件，
- * 并将 `committedTurns`（已冻结历史回合）与 `activeTurn`（正在流式生成的当前回合）分离暴露，
- * 使上层时间线列表得以借助 `React.memo` 避免在每次增量字符到达时重渲染历史回合。
+ * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0020`、`design/0038`、`design/0082`、
+ * `design/0085`、`design/0094`、`incidents/0011`、`incidents/0015`、`incidents/0016` 与 `incidents/0017`：
+ * - 通过 20ms 窗口的 `createRendererStreamBatcher` 合并高频流式事件，并在审批集合未变时执行
+ *   copy-on-write 短路避免 50Hz 引用重建风暴（`incidents/0015`）；
+ * - 维护仅缓存空闲稳态的复合键切会话 LRU（上限 6 条 / 单条 2 MiB / 总量 8 MiB，命中前校验 6 项字段，`incidents/0016`）；
+ * - 限制 `resolvedApprovalNoticeIds` 有界容量（`<= 512`，`incidents/0017`），并分离暴露 `committedTurns` 与 `activeTurn`。
  */
 
 import { startTransition } from 'react';

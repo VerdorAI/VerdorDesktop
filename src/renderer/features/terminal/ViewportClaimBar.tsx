@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 终端视口归属认领栏、只读观测横幅与任务状态/来源自然语言格式化模块。
+ *
+ * @remarks
+ * 承接 `design/0012`（交互式终端视口所有权与 Agent 介入锁）、`design/0081`（`TaskCapabilities` 三层只读硬门禁）
+ * 及 `spec/0007`（面向用户的自然状态与引擎名称映射，禁止透出底层协议缩写）。
+ */
+
 import { useState } from 'react';
 import { Hand, Lock } from 'lucide-react';
 import {
@@ -286,17 +294,29 @@ export function isSessionWritableForTaskControl(
 // 导出视口归属与只读横幅组件
 // ==============================
 
+/** {@link ViewportClaimBar} 组件属性。 */
 export interface ViewportClaimBarProps {
+  /** 目标后台任务 ID。 */
   taskId: string;
+  /** 当前客户端是否持有该 PTY 任务的视口控制权。 */
   ownsViewport: boolean;
+  /** 任务是否属于智能体创建的会话级 PTY（需要用户显式解锁才允许键盘写入）。 */
   agent: boolean;
+  /** 智能体 PTY 当前是否已被用户手动解锁输入。 */
   unlocked: boolean;
+  /** 读取当前终端可见行列尺寸的回调，用于认领视口时同步给后端。 */
   dimensions: () => { cols: number; rows: number };
+  /** 任务操作能力位图；缺失写入与改尺寸能力时强制切换为纯只读说明栏。 */
   capabilities?: TaskCapabilities__Output;
+  /** 可选目标设备节点 ID，用于跨设备认领视口。 */
   nodeId?: string;
+  /** 面向用户的来源智能体或任务渠道显示名。 */
   sourceLabel?: string;
+  /** 任务是否已进入终态历史只读模式。 @defaultValue false */
   isHistorical?: boolean;
+  /** 后端附带的状态原因码（如 `log_evicted` 时提示日志已回收）。 */
   statusReason?: string;
+  /** 持久化日志是否已触发滚动截断。 */
   logTruncated?: boolean;
 }
 

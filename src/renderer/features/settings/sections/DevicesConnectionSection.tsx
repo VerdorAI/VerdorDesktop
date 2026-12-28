@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置页面「设备与连接」分区面板（`design/0082` · `design/0045`）。
+ * `[Renderer]` 设置页面「设备与连接」分区面板（`design/0085` · `design/0045`）。
  *
  * @remarks
  * 三段清晰布局（遵守 `spec/0007` L0–L2 自然语言与 `spec/0008` 100% 语义 Token 纪律）：

@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 只读 Markdown 渲染回退态的审阅批注包装组件（`design/0055` / `plan/0056 W1C.2`）。
+ * `[Renderer]` 只读 Markdown 渲染回退态的审阅批注包装组件（`design/0055`）。
  *
  * @remarks
  * 当文件处于外部只读（`isExternal`）、超大截断（`truncated`）或连接旧版 Daemon（`UNIMPLEMENTED`）时，
@@ -25,20 +25,39 @@ import type { PendingReviewComment } from '@/stores/workspace.store';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
 import { parseMarkdownToEditorDoc } from './serializer';
 
+// ==============================
+// 导出属性契约与只读审阅包装组件
+// ==============================
+
+/** {@link ReadonlyParagraphGutter} 组件输入属性。 */
 export interface ReadonlyParagraphGutterProps {
+  /** 只读 Markdown 原文内容。 */
   readonly content: string;
+  /** 目标文件相对工作区路径。 */
   readonly filePath: string;
+  /** 可选工作区物理根目录（用于安全加载本地图片）。 */
   readonly workspaceRoot?: string;
+  /** 阅读字号尺度。 */
   readonly scale: MarkdownReadingScale;
+  /** 当前文件关联的待发审阅批注列表。 */
   readonly comments: readonly PendingReviewComment[];
+  /** 提交划选或段落审阅批注的回调。 */
   readonly onAddComment: (target: ParagraphReviewDraftTarget, comment: string) => void;
+  /** 原位更新既有审阅批注正文的回调。 */
   readonly onUpdateComment?: (id: string, comment: string) => void;
+  /** 移除指定审阅批注的回调。 */
   readonly onRemoveComment: (id: string) => void;
+  /** 同步文档大纲与 Frontmatter 元数据的回调。 */
   readonly onMetaChange?: (meta: MarkdownDocumentMeta) => void;
+  /** 可选需要定位高亮的 1-based 段落序号。 */
   readonly highlightBlock?: number | null;
   /** 可选待定位段落的原文摘录（已发送批注无底部卡片时用于在只读正文中精准回退定位，BUG 0176）。 */
   readonly highlightQuoteText?: string | null;
 }
+
+// ==============================
+// 私有划选浮标状态类型
+// ==============================
 
 interface ReadonlySelectionBadge {
   readonly top: number;
@@ -48,6 +67,13 @@ interface ReadonlySelectionBadge {
   readonly selectedText: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 外部只读、大文件截断或旧版 Daemon 降级态下的全宽 Markdown 渲染与划选批注容器（`design/0055`）。
+ */
 export function ReadonlyParagraphGutter({
   content,
   filePath,

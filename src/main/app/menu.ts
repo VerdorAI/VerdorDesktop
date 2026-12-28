@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 原生操作系统应用菜单与全局编辑/窗口快捷键安装模块（`design/0080`）。
+ *
+ * @remarks
+ * 根据当前运行平台构建 macOS 或 Windows/Linux 原生菜单栏，所有可见菜单文案经主进程 i18n
+ * 热切换字典渲染，支持语言变更时重建菜单。
+ */
+
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
 import { tMain } from '../i18n';
 import type { WindowManager } from './window-manager';

@@ -21,6 +21,7 @@ import { resolvePluginWindowStrings } from './strings';
 // 导出无头弹出卡壳属性与组件
 // ==============================
 
+/** `[Renderer]` {@link PopoverWindowShell} 独立无头弹出卡壳组件属性（`design/0091 §4.3`）。 */
 export interface PopoverWindowShellProps {
   readonly payload: PluginWindowPopoverBootstrapPayload | null;
   readonly api: PluginWindowPreloadApi;
@@ -45,6 +46,12 @@ function parseStateJson(raw: string | undefined): Record<string, unknown> {
   }
 }
 
+/**
+ * `[Renderer]` 悬浮挂件附属独立无头弹出卡（`popoverWin`）宿主壳组件（`design/0057`、`design/0091 §4.3`）。
+ *
+ * @remarks
+ * 渲染轻量声明式 SDUI 弹出卡内容，支持 `Escape` 关闭并硬阻断任意审批类动作越权触发。
+ */
 export const PopoverWindowShell: React.FC<PopoverWindowShellProps> = ({ payload, api }) => {
   const [activeDoc, setActiveDoc] = React.useState(payload?.document ?? null);
   const [state, setState] = React.useState<Record<string, unknown>>({});

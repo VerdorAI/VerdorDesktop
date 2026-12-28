@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 终端视口尺寸安全适配、单槽位 WebGL 上下文互斥回收与终端超链接路由辅助模块。
+ *
+ * @remarks
+ * 承接 `design/0012` 与 `research/0007`（防止多保活终端耗尽 Chromium WebGL 上下文配额并支持代码字体热切换时清理图集）。
+ */
+
 import type { WebglAddon } from '@xterm/addon-webgl';
 import type { Terminal } from '@xterm/xterm';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -11,11 +18,19 @@ export function safeFit(element: Pick<HTMLElement, 'getBoundingClientRect'>, fit
   return true;
 }
 
+// ==============================
+// 私有单槽位 WebGL 协调状态
+// ==============================
+
 type WebglSlotAddon = Pick<WebglAddon, 'dispose' | 'onContextLoss'> & {
   clearTextureAtlas?: () => void;
 };
 
 let webglSlot: { taskId: string; release: () => void; clearAtlas: () => void } | undefined;
+
+// ==============================
+// 导出视口适配、WebGL 调度与链接动作
+// ==============================
 
 /** 清理当前活跃终端槽位的 WebGL 纹理图集，避免代码字体/字号热切换后残留旧字形缓存。 */
 export function clearActiveTerminalWebglAtlas(taskId: string): boolean {
@@ -96,6 +111,14 @@ export function classifyTerminalLink(url: string): 'local' | 'external' | 'unsup
   }
 }
 
+/**
+ * 按 {@link classifyTerminalLink} 的路由分类打开终端内点击的链接。
+ *
+ * @remarks
+ * - `local`（`localhost` / `127.0.0.1` / `[::1]`）：登记到当前任务的本地端口记录并在右侧内置浏览器打开；
+ * - `external`：通过 `noopener,noreferrer` 在新窗口安全打开；
+ * - `unsupported`（非 HTTP(S) 或含凭据的 URL）：静默忽略。
+ */
 export function openTerminalLink(taskId: string, url: string): void {
   const route = classifyTerminalLink(url);
   if (route === 'local') {

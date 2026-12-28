@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 跨端 `First-Decision-Wins` 已裁决审批单行收敛横幅与审计文案格式化模块。
+ *
+ * @remarks
+ * 遵循 `design/0019`、`design/0052`（语义左轨中性图标约束）及 `spec/0007`（屏蔽 `tc_mcp_*` / UUID 等内部 ID 泄露）。
+ */
+
 import * as React from 'react';
 import { Check, ShieldCheck, X } from 'lucide-react';
 import { TimelineRailItem } from '@/components/ui/timeline-rail';
@@ -70,13 +77,6 @@ export function isApprovalAlwaysAllowed(decision: string | number | undefined): 
   return decision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS' || decision === 2;
 }
 
-/**
- * 将仲裁客户端标识规范化为面向界面的友好端名，并区分本端与远端客户端。
- *
- * @param clientId - 实际提交审批裁决的客户端 ID（空字符串视为本端默认回退）
- * @param localClientId - 当前登录桌面端实例持有的客户端 ID，用于精准比对是否为本端
- * @returns 包含可读标签文本与 `isLocal` 标识的对象
- */
 function tResolved(key: string, options?: Record<string, unknown>): string {
   return String(
     rendererI18n.t(`approval.resolved.${key}`, {
@@ -87,6 +87,13 @@ function tResolved(key: string, options?: Record<string, unknown>): string {
   );
 }
 
+/**
+ * 将仲裁客户端标识规范化为面向界面的友好端名，并区分本端与远端客户端。
+ *
+ * @param clientId - 实际提交审批裁决的客户端 ID（空字符串视为本端默认回退）
+ * @param localClientId - 当前登录桌面端实例持有的客户端 ID，用于精准比对是否为本端
+ * @returns 包含可读标签文本与 `isLocal` 标识的对象
+ */
 export function formatClientLabel(clientId: string, localClientId?: string): {
   label: string;
   isLocal: boolean;
@@ -155,17 +162,9 @@ export function buildApprovalVerdictLabel(
 }
 
 // ==============================
-// 导出已裁决收敛视图组件
+// 导出已裁决收敛视图与审计文案辅助
 // ==============================
 
-/**
- * `[Renderer]` 展示跨端 First-Decision-Wins 审批已裁决结果的单行收敛节点。
- *
- * @remarks
- * 从 `useConnectionStore` 读取当前客户端 `clientId` 以区分本端裁决与 CLI / 移动端 / Web 端的
- * 远端仲裁。`'timeline'` 变体使用 `role="listitem"` 融入时间轴序列，`'banner'` 变体则使用
- * `role="status"` 作为独立横幅展示。
- */
 const INTERNAL_APPROVAL_ID_PATTERN =
   /^(?:tc_(?:mcp|plg|pm|spawn|ext)_[0-9a-f-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|call_[A-Za-z0-9_-]{8,})$/i;
 
@@ -238,6 +237,14 @@ export function resolveApprovalAuditDetailText(
   return remoteClientTag ? tResolved('arbitratorPrefix', { client: remoteClientTag }) : '';
 }
 
+/**
+ * `[Renderer]` 展示跨端 `First-Decision-Wins` 审批已裁决结果的单行收敛节点（`design/0019`、`design/0052`）。
+ *
+ * @remarks
+ * 从 `useConnectionStore` 读取当前客户端 `clientId` 以区分本端裁决与 CLI / 移动端 / Web 端的
+ * 远端仲裁。`'timeline'` 变体使用 `role="listitem"` 融入时间轴序列，`'banner'` 变体则使用
+ * `role="status"` 作为独立横幅展示。
+ */
 export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner({
   item,
   targetLabel,

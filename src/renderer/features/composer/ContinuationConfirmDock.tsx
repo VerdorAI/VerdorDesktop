@@ -35,8 +35,10 @@ import { cn } from '@/lib/utils';
 // 导出属性契约与领域类型
 // ==============================
 
+/** 用户在接续托盘上选择的交接方式：`full` 全文接续、`summary` 摘要接续、`null` 尚未选定。 */
 export type ContinuationDockModeChoice = 'full' | 'summary' | null;
 
+/** 触发跨渠道/跨模型/上下文重置接续的原因枚举。 */
 export type ContinuationDockReason =
   | 'cross_provider'
   | 'recipient_changed'
@@ -46,6 +48,7 @@ export type ContinuationDockReason =
   | 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED'
   | string;
 
+/** 接续托盘全生命周期阶段枚举（按 `design/0050` 状态机流转）。 */
 export type ContinuationDockPhase =
   | 'waiting_idle'
   | 'preparing_preview'
@@ -58,66 +61,113 @@ export type ContinuationDockPhase =
   | 'reconcile_required'
   | 'error';
 
+/** 目标或摘要服务接收方的脱敏披露信息。 */
 export interface ContinuationDockRecipient {
+  /** 面向用户展示的脱敏接收方名称。 */
   readonly displayLabel: string;
+  /** 可选服务商/渠道名称。 */
   readonly providerLabel?: string;
+  /** 可选托管账号别名。 */
   readonly accountAlias?: string;
+  /** 可选接收方稳定脱敏指纹。 */
   readonly recipientFingerprint?: string;
 }
 
+/** 目标模型上下文窗口容量与本轮接续预算评估快照。 */
 export interface ContinuationDockBudget {
+  /** 目标模型的上下文窗口长度是否已知。 */
   readonly known: boolean;
+  /** 目标模型总上下文窗口词元上限。 */
   readonly contextWindowTokens?: number;
+  /** 扣除保留输出与系统提示后可用的输入词元预算。 */
   readonly availableInputTokens?: number;
+  /** 预计完整携带全部历史所需的总词元数。 */
   readonly estimatedFullTokens: number;
+  /** 预计当前输入框草稿占用的词元数。 */
   readonly estimatedDraftTokens?: number;
+  /** 全文接续是否满足目标上下文预算。 */
   readonly fitsFullTranscript: boolean;
+  /** 超出可用输入预算的溢出词元数。 */
   readonly overflowTokens?: number;
 }
 
+/** 接续净化管线自动剥离/脱敏的历史条目统计摘要。 */
 export interface ContinuationDockExclusionSummary {
+  /** 已剔除的隐藏思考链条数。 */
   readonly hiddenThinkingCount?: number;
+  /** 已剔除的已回退消息条数。 */
   readonly rolledBackMessageCount?: number;
+  /** 默认未携带的历史附件数量。 */
   readonly omittedAttachmentCount?: number;
+  /** 自动脱敏的敏感凭据片段数量。 */
   readonly redactedSecretCount?: number;
+  /** 剥离的旧渠道私有系统提示数量。 */
   readonly strippedSystemCount?: number;
 }
 
+/** 历史附件候选清单中的单条记录。 */
 export interface ContinuationDockAttachmentCandidate {
+  /** 附件稳定唯一键。 */
   readonly attachmentKey: string;
+  /** 所属历史消息 ID。 */
   readonly messageId?: string;
+  /** 所属历史轮次序号。 */
   readonly turnNumber?: number;
+  /** 附件原始文件名。 */
   readonly name: string;
+  /** 附件 MIME 类型。 */
   readonly mimeType?: string;
+  /** 附件文件大小（字节）。 */
   readonly sizeBytes?: number;
+  /** 附件原件是否仍在本地磁盘可读。 */
   readonly availableLocally: boolean;
+  /** 目标模型是否支持接收该类附件。 */
   readonly supportedByTarget: boolean;
+  /** 不可勾选时的自然语言说明。 */
   readonly unavailableReason?: string;
 }
 
+/** 可折叠全文分页预览中的单条净化后对话记录。 */
 export interface ContinuationDockPreviewRecord {
+  /** 所属轮次序号。 */
   readonly turnNumber: number;
+  /** 消息唯一标识。 */
   readonly messageId: string;
+  /** 消息角色（`'user'` / `'assistant'` / `'system'`）。 */
   readonly role: 'user' | 'assistant' | 'system' | string;
+  /** 面向界面的发言方显示标签。 */
   readonly authorLabel: string;
+  /** 经净化脱敏后的正文预览文本。 */
   readonly purifiedText: string;
+  /** 该条消息所属轮次是否曾被中断。 */
   readonly interrupted?: boolean;
+  /** 轮次内压缩保留的工具动作摘要列表。 */
   readonly toolSummaries?: readonly string[];
+  /** 未随全文携带的附件文件名列表。 */
   readonly omittedAttachments?: readonly string[];
 }
 
+/** 流式摘要生成阶段的实时分片进度描述。 */
 export interface ContinuationDockSummaryProgress {
+  /** 已完成归并的分片数量。 */
   readonly completedChunks: number;
+  /** 预计总分片数量。 */
   readonly totalChunks: number;
+  /** 可选当前阶段自然语言文案。 */
   readonly stageLabel?: string;
 }
 
+/** L3 折叠区可选展示的脱敏技术排障信息。 */
 export interface ContinuationDockTechnicalDetail {
+  /** 标准化错误码（如 `CONTINUATION_ERROR_CODE_*`）。 */
   readonly code?: string;
+  /** 接续操作 ID 短前缀（8 位）。 */
   readonly operationPrefix?: string;
+  /** 发生异常所处的阶段标识。 */
   readonly stage?: string;
 }
 
+/** 通过 `ref` 暴露给 {@link ComposerBar} 的命令式接续托盘句柄。 */
 export interface ContinuationConfirmDockHandle {
   /** 将焦点引导至接续托盘当前首要交互控件。 */
   readonly focusPrimaryControl: () => void;
@@ -130,6 +180,7 @@ export interface ContinuationConfirmDockHandle {
   readonly submitFromComposer: () => boolean;
 }
 
+/** {@link ContinuationConfirmDock} 组件属性。 */
 export interface ContinuationConfirmDockProps {
   /** 实例键（目标变更时重置开关为默认直发与局部展开状态）。 */
   readonly instanceKey?: string;
@@ -299,6 +350,12 @@ function buildExclusionParts(
 // 导出单开关顶沿托盘接续组件
 // ==============================
 
+/**
+ * `[Renderer]` 贴合于输入舱顶沿的跨渠道/跨模型单开关对话接续确认托盘（`design/0050`）。
+ *
+ * @remarks
+ * 通过 `ref` 暴露 {@link ContinuationConfirmDockHandle} 供 `ComposerBar` 在回车发送时直接协同触发全文或摘要接续。
+ */
 export const ContinuationConfirmDock = React.forwardRef<
   ContinuationConfirmDockHandle,
   ContinuationConfirmDockProps

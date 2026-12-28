@@ -162,18 +162,28 @@ function GitStageDropSection({
 }
 
 // ==============================
-// 导出 Props 与右侧 Git 面板组件
+// 导出 Props 接口
 // ==============================
 
+/**
+ * {@link RightGitPane} 组件属性。
+ */
 export interface RightGitPaneProps {
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx: 0 | 1;
+  /** 当前面板运行时状态快照。 */
   pane: RightPaneState;
   /** 是否处于大屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
   /** 是否处于移动窄屏断点（禁用自动宽屏展开，保持单列紧凑视图）。 */
   isMobileViewport?: boolean;
+  /** 可选附加容器类名。 */
   className?: string;
 }
+
+// ==============================
+// 私有常量与细粒度 Diff 统计子组件
+// ==============================
 
 const HISTORY_SPLIT_SENTINEL = 'commit:history';
 const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
@@ -252,6 +262,23 @@ const GitAggregateDiffBadge = React.memo(function GitAggregateDiffBadge({
   );
 });
 
+// ==============================
+// 导出右侧 Git 面板组件
+// ==============================
+
+/**
+ * `[Renderer]` 右侧协作面板 Git 变更管理、提交树历史与检查点组合视图。
+ *
+ * @remarks
+ * 承接 `design/0008`、`design/0009`、`design/0067` 与 `design/0070`：
+ * - 支持多挂载仓库分组展示与大列表虚拟化，提供暂存/取消暂存拖放区、AI 提交信息辅助与待审评论回跳；
+ * - 集成变更（`changes`）、拓扑提交历史（`history`）与工作区检查点（`checkpoints`）三子视图，
+ *   并在选中条目时展开 `GitDiffSheet` 宽屏预览；
+ * - Diff 统计 badge 采用细粒度订阅，避免 `fileDiffCache` 增量回填导致整表重渲染。
+ *
+ * @param props - 组件属性 {@link RightGitPaneProps}
+ * @returns 右侧 Git 面板视图元素
+ */
 export const RightGitPane: React.FC<RightGitPaneProps> = ({
   paneIdx,
   pane,

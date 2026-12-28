@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 项目管理画板（`/nodes/$nodeId/projects`）多设备聚合状态库（`design/0082`）。
+ * `[Renderer]` 项目管理画板（`/nodes/$nodeId/projects`）多设备聚合状态库（`design/0072`、`design/0085`）。
  *
  * @remarks
  * 本模块维护按 `nodeId` 隔离分桶的多仓库 Git 状态快照、Worktree 目录列表、工作区×项目聚焦目录选择，

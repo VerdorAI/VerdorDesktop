@@ -1,10 +1,11 @@
 /**
- * `[Main]` 原生 Electron 穿透式四层向内光学景深光幕、虚拟 AI 指针与截图海浪扫屏控制器（`design/0061`）。
+ * `[Main]` 原生 Electron 穿透式四层向内光学景深光幕、虚拟 AI 指针与截图海浪扫屏控制器（`design/0061`、`incidents/0018`）。
  *
  * @remarks
  * Electron 原生 `WebContentsView` 位于 React 渲染层之上，且网页内部 `position: fixed; inset: 0` 会被
  * Chromium 经典滚动条槽位截断（导致右侧拖拽条落在光幕之外）。
  * 本模块在主进程维护透明、不可聚焦、完全鼠标穿透（`setIgnoreMouseEvents(true)`）的独立覆盖窗口，
+ * 隐藏前先暂停动画与定时器并在 15s 宽限期后销毁释放辅助渲染进程（遵循 `incidents/0018`），
  * 通过 `BaseDofOverlayManager` 与 `DofOverlayHostAdapter` 复用同一套 `OVERLAY_SHELL_HTML` 与 `PALETTES`，
  * 同时驱动两套彼此完全隔离的覆盖层管理器：
  * - `NativeDofOverlayManager`：Linux 在页面内合成，其他平台绑定父 `BrowserWindow`；

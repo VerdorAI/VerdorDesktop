@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 主对话滚动时间轴画布组件模块（单层文档流虚拟化、流式尾部隔离、检查点回退与自动吸底）。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0040` / `design/0043`（对话与工作区检查点回退）、`design/0050`（跨渠道接续分隔行）、
+ * `design/0052`（单层文档流语义左轨与虚拟化）、`design/0067`（会话回顾框）及 `incidents/0015`、`incidents/0016`
+ * （切会话期间 `!loadingSnapshot` + 180ms 防抖拉取检查点，防止快速切会话齐射 RPC）。
+ */
+
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';

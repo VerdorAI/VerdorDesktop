@@ -31,7 +31,7 @@ export const IPC_INVOKE = {
   /** 连接与发现：断开当前守护进程连接并清理本地流/边车资源。 */
   connectionDisconnect: 'verdor:connection:disconnect',
 
-  /** 多设备并行池与智能选路（design/0082）。 */
+  /** 多设备并行池与智能选路（`design/0085`）。 */
   devicesList: 'verdor:devices:list',
   devicesGetState: 'verdor:devices:get-state',
   devicesConnect: 'verdor:devices:connect',
@@ -388,7 +388,7 @@ export const IPC_INVOKE = {
   /** PluginService：按插件声明目录安全读取静态 UI 资源并支持 ETag 协商。 */
   pluginReadAsset: 'verdor:plugin:read-asset',
   pluginReadBundleFile: 'verdor:plugin:read-bundle-file',
-  /** PluginService：为插件界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径（design/0082）。 */
+  /** PluginService：为插件界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径（`design/0085`）。 */
   pluginBuildAssetUrl: 'verdor:plugin:build-asset-url',
   /** PluginService：拉取插件声明式 SDUI 视图文档或增量补丁。 */
   pluginGetView: 'verdor:plugin:get-view',
@@ -557,7 +557,7 @@ export const IPC_INVOKE = {
   deepLinkTakePending: 'verdor:deeplink:take-pending',
   /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 直接完成 `verdor://hub/pair` 兑牌。 */
   deepLinkConfirmHubPair: 'verdor:deeplink:confirm-hub-pair',
-  /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 消费 `verdor://direct/pair` 换发长期直连凭据（design/0082）。 */
+  /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 消费 `verdor://direct/pair` 换发长期直连凭据（`design/0085`）。 */
   deepLinkConfirmDirectPair: 'verdor:deeplink:confirm-direct-pair',
   /** DeepLinkController：用户取消或关闭确认弹窗后立即释放并清零对应暂存槽。 */
   deepLinkDismiss: 'verdor:deeplink:dismiss',
@@ -686,7 +686,7 @@ export const IPC_INVOKE = {
 export const IPC_EVENTS = {
   /** 守护进程连接状态变更推送事件。 */
   connectionState: 'verdor:event:connection-state',
-  /** 多设备并行池与路由策略状态变更推送事件（design/0082）。 */
+  /** 多设备并行池与路由策略状态变更推送事件（`design/0085`）。 */
   devicesStateChanged: 'verdor:event:devices-state-changed',
   /** 守护进程级轻量通知帧（心跳、会话/审批/插件状态与 UI 副作用通知）。 */
   noticeFrame: 'verdor:event:notice-frame',

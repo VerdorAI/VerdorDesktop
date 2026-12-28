@@ -822,7 +822,7 @@ export type NoticeEvent =
   | { kind: 'noticeFrame'; payload: NoticeFrame__Output };
 
 /**
- * 跨进程与多设备下行事件统一传输信封泛型（`design/0082`）。
+ * 跨进程与多设备下行事件统一传输信封泛型（`design/0085`）。
  *
  * @remarks
  * Stage 3A 起强制要求全部事件订阅回调载荷携带必填 `readonly nodeId: string`，
@@ -845,7 +845,7 @@ export interface StreamErrorEvent {
 }
 
 // ==============================
-// 多设备身份、语义色标与智能选路策略契约（design/0082）
+// 多设备身份、语义色标与智能选路策略契约（design/0085）
 // ==============================
 
 /** 幽篁 8 档设备语义色标识（全 4 套主题 100% 语义 Token 映射）。 */

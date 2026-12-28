@@ -1,6 +1,6 @@
 /**
  * `[Main]` 协调桌面端多设备并行连接池、零配置智能选路、单路代次围栏切流、本地探测与
- * RPC 流事件透传的核心门面（`design/0001`、`design/0004`、`design/0033`、`design/0034`、`design/0082`）。
+ * RPC 流事件透传的核心门面（`design/0001`、`design/0004`、`design/0033`、`design/0034`、`design/0085`、`design/0089`、`design/0094`）。
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程，编排 `daemon/`、`storage/`、`routing/`、`transport/` 与 `rpc/`

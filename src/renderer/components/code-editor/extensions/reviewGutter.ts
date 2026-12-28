@@ -42,13 +42,20 @@ function tCommon(key: string, options?: Record<string, unknown>): string {
 // 导出审阅批注状态效应、完整行选区高光与扩展工厂
 // ==============================
 
+/** 同步更新当前编辑器审阅批注集合的 CodeMirror StateEffect。 */
 export const setReviewCommentsEffect = StateEffect.define<readonly PendingReviewComment[]>();
+/** 设置或清除目标定位高亮行号（1-based）的 CodeMirror StateEffect。 */
 export const setRevealLineEffect = StateEffect.define<number | null>();
+/** 设置或清除行号槽位拖拽选中的起止行区间的 CodeMirror StateEffect。 */
 export const setSelectedLineRangeEffect = StateEffect.define<SourceLineRange | null>();
 
+/** 审阅行号槽位与内嵌批注卡片向宿主回传事件的回调集合。 */
 export interface ReviewGutterCallbacks {
+  /** 是否允许新增待发布审阅批注。 */
   readonly canAddPendingReview: boolean;
+  /** 点击既有批注卡片进入编辑态的回调。 */
   readonly onEditComment?: (comment: PendingReviewComment) => void;
+  /** 删除指定审阅批注的回调。 */
   readonly onRemoveComment: (id: string) => void;
   /** 行号列开始点击/拖拽整行选择时触发（用于临时收起旧浮层，避免拖拽中途抖动）。 */
   readonly onGutterLineDragStart?: () => void;

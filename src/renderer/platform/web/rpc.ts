@@ -80,7 +80,7 @@ export interface ConnectEndpointConfig {
   readonly clientId?: string | null;
   /** 可选自定义 `fetch` 实现，供单元测试或自定义凭据注入使用。 */
   readonly fetchImpl?: typeof globalThis.fetch;
-  /** 可选多设备槽位所属 `nodeId`（用于隔离虚拟中继主机缓存与事件帧标注，`design/0082`）。 */
+  /** 可选多设备槽位所属 `nodeId`（用于隔离虚拟中继主机缓存与事件帧标注，`design/0085`）。 */
   readonly nodeId?: string;
 }
 

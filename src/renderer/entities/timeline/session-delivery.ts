@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 运行中消息插队/排队投递队列本地草稿保真与快照归并辅助模块（`design/0054`）。
+ */
+
 import type { QueueUpdatedEvent__Output, TurnAttachmentInput } from '@shared/types/index';
 import type { SessionViewState } from './types';
 
@@ -28,6 +32,7 @@ function preserveLocalPayload(
   };
 }
 
+/** 将服务端 `QueueUpdatedEvent` 应用到视图状态，并在未终结前保留本窗口已附加的芯片与图片草稿。 */
 export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent__Output): DeliveryView {
   const { deliveryId, deliveryState, reason, followUpIds = [] } = queue;
   const prevDrafts = prev.deliveryDrafts;

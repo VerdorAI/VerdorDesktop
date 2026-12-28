@@ -8,23 +8,39 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+/** {@link AutomationSelect} 单个可选项定义。 */
 export interface AutomationSelectOption {
+  /** 选项唯一值。 */
   readonly value: string;
+  /** 选项主展示文案。 */
   readonly label: string;
+  /** 可选副说明文案。 */
   readonly description?: string;
+  /** 可选前置状态色点 CSS 颜色值（如设备语义色）。 */
   readonly dotColor?: string;
+  /** 是否禁用该选项。 */
   readonly disabled?: boolean;
 }
 
+/** {@link AutomationSelect} 组件输入属性。 */
 export interface AutomationSelectProps {
+  /** 当前选中的选项值。 */
   readonly value: string;
+  /** 选中项变更时触发的回调。 */
   readonly onValueChange: (nextValue: string) => void;
+  /** 候选选项列表。 */
   readonly options: readonly AutomationSelectOption[];
+  /** 未命中任何选项时显示的占位文案。 */
   readonly placeholder?: string;
+  /** 辅助技术可读名称（同时应用于触发器与 `listbox`）。 */
   readonly ariaLabel: string;
+  /** 是否禁用下拉选择器。 */
   readonly disabled?: boolean;
+  /** 可选 `data-slot` 标识。 */
   readonly dataSlot?: string;
+  /** 附加到触发器按钮的样式类名。 */
   readonly className?: string;
+  /** 附加到浮层内容容器的样式类名。 */
   readonly contentClassName?: string;
 }
 

@@ -1,3 +1,7 @@
+/**
+ * `[Main]` 传输层统一目标描述符、拨号结果与 gRPC HTTP/2 Keepalive 通道基线配置（`design/0001`、`design/0089`、`design/0094`）。
+ */
+
 import type * as grpc from '@grpc/grpc-js';
 import type {
   DirectTcpRemoteConfig,

@@ -1,4 +1,9 @@
-/** 当前设备的归档箱。能力与内容只采信服务端响应，不持久化本地归档标记。 */
+/**
+ * `[Renderer]` 当前设备及多设备分桶会话归档箱状态库（`design/0042`、`design/0085`）。
+ *
+ * @remarks
+ * 能力与归档清单仅采信服务端响应，不持久化本地归档标记。
+ */
 import { create } from 'zustand';
 import {
   ArchiveRecoveryMode,
@@ -15,6 +20,7 @@ import { useConnectionStore } from './connection.store';
 import { evictCachedSessionView, useSessionStore } from './session.store';
 import { useUiStore } from './ui.store';
 
+/** `[Renderer]` 单台设备节点隔离的会话归档箱状态分桶（`design/0042`、`design/0085`）。 */
 export interface ArchiveNodeBucket {
   readonly supported: boolean;
   readonly previewSupported: boolean;
@@ -25,6 +31,7 @@ export interface ArchiveNodeBucket {
   readonly archivingSessionIds: Record<string, true>;
 }
 
+/** `[Renderer]` 会话归档箱 Zustand Store 完整状态与动作契约。 */
 export interface ArchiveState {
   activeNodeId: string;
   byNode: Record<string, ArchiveNodeBucket>;
@@ -171,6 +178,7 @@ async function mutate(nodeId: string, action: () => Promise<void>) {
   }
 }
 
+/** `[Renderer]` 管理会话归档箱、四阶段预检、归档恢复与工作树回收的 Zustand Store（`design/0042`、`design/0085`）。 */
 export const useArchiveStore = create<ArchiveState>((set, get) => {
   const commitNodePatch = (
     nodeId: string,

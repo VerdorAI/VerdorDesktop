@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `ProjectService` 项目库管理、虚拟项目挂载、Worktree 切换、工作区预设与统一标签 gRPC 包装服务（`design/0016`、`design/0051`、`design/0076`、`design/0082`、`design/0085`）。
+ */
+
 import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
 import type { AttachProjectMountRequest } from '../../../shared/gen/verdor/core/v1/AttachProjectMountRequest';
 import type { AttachProjectMountResponse__Output } from '../../../shared/gen/verdor/core/v1/AttachProjectMountResponse';

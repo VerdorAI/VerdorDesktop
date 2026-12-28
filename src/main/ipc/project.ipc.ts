@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 虚拟项目挂载、项目库管理、批量打标与虚拟工作区预设（`ProjectService`）主进程 IPC 注册模块（`design/0016`、`design/0051`、`design/0076`、`design/0082`、`design/0085`）。
+ *
+ * @remarks
+ * 通过 `node-scope` 哨兵将渲染层项目域调用安全分发至对应在线设备槽位。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

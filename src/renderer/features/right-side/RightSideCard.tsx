@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板单张悬浮卡片容器（承载标签头、Sheet 展开、Keep-Alive 离屏槽位与瞬态局部模糊动效）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0063`、`design/0078`、`design/0084`、`spec/0008` 与 `incidents/0017`；
+ * 管理单张右侧卡片的 3/4 屏自适应 Sheet 宽度计算、左缘双模式调宽手柄、外部点击自动收起以及插件 Keep-Alive LRU 上限。
+ */
+
 import * as React from 'react';
 import { AnimatePresence, animate, m } from 'motion/react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';

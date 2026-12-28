@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 多态实时工作态矢量微动效组件模块（对应 `design/0019`、`design/0052`、`design/0094` 与 `spec/0008`）。
+ */
+
 import * as React from 'react';
 import type { LiveActivityPhase } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';

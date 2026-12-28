@@ -17,6 +17,7 @@ import { useSettingsInnerEscape } from '../SettingsModal';
 // 常量与导出属性契约
 // ==============================
 
+/** 上下文长度行内编辑器的常用预设档位列表（32K / 64K / 128K / 200K / 1M Token，对应 `design/0069`）。 */
 export const CONTEXT_WINDOW_PRESETS = [
   { label: '32K', value: 32_768 },
   { label: '64K', value: 65_536 },

@@ -57,6 +57,7 @@ import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
 // 导出入参与返回契约
 // ==============================
 
+/** {@link useSessionContinuation} 自定义 Hook 的配置入参。 */
 export interface UseSessionContinuationOptions {
   /** 当前活跃会话 ID。 */
   readonly sessionId: string | null | undefined;
@@ -103,6 +104,7 @@ export interface UseSessionContinuationOptions {
   readonly continuationEnabledOverride?: boolean;
 }
 
+/** {@link useSessionContinuation} 返回的跨渠道接续状态与控制句柄。 */
 export interface UseSessionContinuationResult {
   /** 当前会话是否允许在模型选择器中点选其他渠道发起跨渠道对话接续。 */
   readonly continuationEnabled: boolean;
@@ -254,6 +256,12 @@ function mapOperationPhaseToDockPhase(phase: string): ContinuationDockPhase | nu
   }
 }
 
+/**
+ * 从错误对象或错误消息文本中提取标准化的 `CONTINUATION_ERROR_CODE_*` 业务错误码。
+ *
+ * @param rawError - 原始 RPC 错误对象或字符串
+ * @returns 识别到的非 `UNSPECIFIED` 接续错误码；未命中时返回 `undefined`
+ */
 export function extractContinuationErrorCode(
   rawError: unknown,
 ): ContinuationErrorCode__Output | undefined {
@@ -405,6 +413,16 @@ function presentContinuationError(
 // 导出跨渠道对话接续编排 Hook
 // ==============================
 
+/**
+ * `[Renderer]` 编排单会话跨渠道/跨模型/跨账号对话接续全流程（预检、预览、摘要流式生成、提交与核对兜底）。
+ *
+ * @remarks
+ * 承接 `design/0050` 与 `design/0068`，内置单调请求代次守卫（`incidents/0008`）、
+ * 幂等 `operationId` 与组件卸载清理（中止在途摘要流与超时定时器）。
+ *
+ * @param options - 接续编排配置项，详见 {@link UseSessionContinuationOptions}
+ * @returns 接续能力开关、待切换目标、停靠确认面板 Props 及取消/核对操作句柄
+ */
 export function useSessionContinuation({
   sessionId,
   sessionSummary,

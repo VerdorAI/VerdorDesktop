@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `NodeService` 协议握手、智能体目录安装/授权流、直连配对签发与守护进程更新 gRPC 包装服务（`design/0001`、`design/0036`、`design/0046`、`design/0085`、`design/0094`）。
+ */
+
 import * as grpc from '@grpc/grpc-js';
 import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
 import {

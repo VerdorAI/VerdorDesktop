@@ -19,6 +19,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 // 导出 120 秒交还提醒横幅属性与组件
 // ==============================
 
+/** {@link ComputerHandbackBanner} 组件属性（对应 `design/0062`）。 */
 export interface ComputerHandbackBannerProps {
   /** 当前活跃的人工接管交还提醒元数据。 */
   readonly hint: ComputerHandbackHint;

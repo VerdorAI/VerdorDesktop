@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` Prompt-Kit 风格思考过程（Reasoning）折叠面板原语（`design/0019`、`design/0052`）。
+ */
+
 import * as React from 'react';
 import { ChevronDown, Lightbulb, Loader2 } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

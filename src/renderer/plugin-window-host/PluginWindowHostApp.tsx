@@ -68,6 +68,7 @@ function syncDocumentAppearance(params: {
 // 导出独立窗口根宿主组件
 // ==============================
 
+/** `[Renderer]` {@link PluginWindowHostApp} 根宿主组件属性（`design/0091`）。 */
 export interface PluginWindowHostAppProps {
   /** 可选注入 Preload API（供单元测试直接传入替身）。 */
   readonly apiOverride?: PluginWindowPreloadApi;

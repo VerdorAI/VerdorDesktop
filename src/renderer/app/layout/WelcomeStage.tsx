@@ -188,10 +188,10 @@ function sanitizeAuthGuideReason(rawText: string | undefined): string {
   );
 }
 
-// ==============================
 const welcomeActionClass =
   'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45';
 
+// ==============================
 // 导出欢迎舞台组件
 // ==============================
 

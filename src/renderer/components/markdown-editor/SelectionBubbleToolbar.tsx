@@ -12,19 +12,31 @@ import { Bold, Code, Heading2, Italic, Link2, MessageSquarePlus } from 'lucide-r
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+/** 选区悬浮格式化工具栏的相对锚点坐标与选中文本快照。 */
 export interface SelectionToolbarCoords {
+  /** 相对编辑器容器顶部的定位坐标（像素）。 */
   readonly top: number;
+  /** 相对编辑器容器左侧的定位坐标（像素）。 */
   readonly left: number;
+  /** 当前选中的纯文本内容。 */
   readonly selectedText: string;
 }
 
+/** {@link SelectionBubbleToolbar} 组件输入属性。 */
 export interface SelectionBubbleToolbarProps {
+  /** 当前激活的 TipTap 编辑器实例。 */
   readonly editor: Editor;
+  /** 当前选区定位坐标；为 `null` 时隐藏工具栏。 */
   readonly coords: SelectionToolbarCoords | null;
+  /** 点击「评论」按钮对选中文本发起批注的回调。 */
   readonly onComment: (selectedText: string) => void;
+  /** 按下 `Escape` 或完成操作后收起工具栏的回调。 */
   readonly onDismiss: () => void;
 }
 
+/**
+ * `[Renderer]` Markdown 编辑器正文选区上方浮现的轻量格式化与评论胶囊工具栏（`design/0055 §2.2`）。
+ */
 export function SelectionBubbleToolbar({
   editor,
   coords,

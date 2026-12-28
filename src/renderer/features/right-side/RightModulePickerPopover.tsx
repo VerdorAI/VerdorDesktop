@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧卡片顶栏 `+` 协作模块与插件扩展选择弹出菜单组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0078`、`spec/0007` 与 `spec/0008`；
+ * 菜单开合通过 `popoverOpenCount` 同步驱动主进程原生 `WebContentsView` 遮挡信号。
+ */
+
 import * as React from 'react';
 import { Check, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';

@@ -114,15 +114,7 @@ export function allocateSidecarEndpoint(
   };
 }
 
-/**
- * `[Main]` 管理隔离运行的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车子进程。
- *
- * @remarks
- * 该模式不触碰 `daemon.lock` 与 `endpoint.json`，不会与已运行的常驻守护进程产生锁竞争。
- * 子进程启动时以 `stdio: ['pipe', 'ignore', 'pipe']` 保持 `stdin` 管道打开：当桌面端调用
- * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，VerdorDaemon 内部的
- * `watchEphemeralParent()` 会感知 EOF 并自动优雅退出。
- */
+/** `[Main]` 受管临时边车子进程意外退出时的诊断摘要载荷。 */
 export interface EphemeralSidecarExitInfo {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
@@ -130,6 +122,15 @@ export interface EphemeralSidecarExitInfo {
   readonly stderrTail: string;
 }
 
+/**
+ * `[Main]` 管理隔离运行的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车子进程（`design/0001`、`design/0094`）。
+ *
+ * @remarks
+ * 该模式不触碰 `daemon.lock` 与 `endpoint.json`，不会与已运行的常驻守护进程产生锁竞争。
+ * 子进程启动时以 `stdio: ['pipe', 'ignore', 'pipe']` 保持 `stdin` 管道打开：当桌面端调用
+ * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，VerdorDaemon 内部的
+ * `watchEphemeralParent()` 会感知 EOF 并自动优雅退出。
+ */
 export class EphemeralSidecar {
   private proc: ChildProcess | null = null;
   private tmpDir: string | null = null;

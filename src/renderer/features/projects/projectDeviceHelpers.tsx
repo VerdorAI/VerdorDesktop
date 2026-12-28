@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 「项目」板块多设备视图辅助、设备微标、目标设备选择器与跨设备标签归一化聚合（`design/0082`）。
+ * `[Renderer]` 「项目」板块多设备视图辅助、设备微标、目标设备选择器与跨设备标签归一化聚合（`design/0082`、`design/0085`）。
  *
  * @remarks
  * - 零硬编码色值：全部设备语义色经 `@/components/ui/device-color-registry` 的 {@link resolveDeviceColorTone} 绑定 CSS 变量；
@@ -429,6 +429,7 @@ export interface ProjectDeviceBadgeProps {
   readonly className?: string;
 }
 
+/** `[Renderer]` 多设备混排视图下的轻量设备语义色点与别名徽标组件（`design/0085`）。 */
 export const ProjectDeviceBadge: React.FC<ProjectDeviceBadgeProps> = ({
   device,
   dataSlot = 'project-device-badge',
@@ -475,6 +476,7 @@ export interface ProjectTargetDeviceSelectorProps {
   readonly dataSlot?: string;
 }
 
+/** `[Renderer]` 项目与工作区表单顶部的单选「所属设备」胶囊选择器（零原生 `<select>`，对应 `design/0085`）。 */
 export const ProjectTargetDeviceSelector: React.FC<ProjectTargetDeviceSelectorProps> = ({
   devices,
   value,

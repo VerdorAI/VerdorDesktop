@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 节点隔离的链接预览卡片有界 LRU 缓存（250 条）、视口懒预取 Hook 与移动端/粗指针禁显探测模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（250 条 LRU、视口预取与 `< 768px`/粗指针禁显）及 `incidents/0017`（有界缓存与监听卸载清理）。
+ */
+
 import * as React from 'react';
 import type { PreviewLinkInput, PreviewLinkResult } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';

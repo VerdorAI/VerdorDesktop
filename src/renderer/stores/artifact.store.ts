@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 产物（Artifact）多设备隔离分桶版本库、本地缓存降级态、实时落笔/占用锁与统一评论状态库（`design/0071`、`design/0082`）。
+ * `[Renderer]` 产物（Artifact）多设备隔离分桶版本库、本地缓存降级态、实时落笔/占用锁与统一评论状态库（`design/0071`、`design/0085`、`design/0093`）。
  *
  * @remarks
  * 本 Store 按 `nodeId` 维护独立分桶（`byNode`），并向顶层聚合投影兼容视图：
@@ -665,6 +665,7 @@ function seedBucketFromLegacyTopLevel(
 // 导出 Store 状态与动作契约
 // ==============================
 
+/** `[Renderer]` 产物（Artifact）版本库、实时落笔/占用锁与统一评论线程 Zustand Store 状态契约。 */
 export interface ArtifactStoreState {
   /** 按 `nodeId` 严格隔离的产物、类型、评论与监听分桶表。 */
   byNode: Record<string, PerNodeArtifactBucket>;
@@ -883,6 +884,7 @@ export interface ArtifactStoreState {
 // 导出 Zustand Store 实例
 // ==============================
 
+/** `[Renderer]` 管理多设备隔离产物库、版本预览与统一评论线程的 Zustand Store（`design/0071`、`design/0085`）。 */
 export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
   const commitNodeBucket = (
     nodeId: string,

@@ -157,15 +157,19 @@ export const SPRING_LABEL_DRAG_RETURN: Transition = SPRING_VELVET_PANEL;
 /** 物理标签落入对话区时的吸入收敛弹簧（复用 {@link SPRING_VELVET_DISMISS}）。 */
 export const SPRING_LABEL_DRAG_ABSORB: Transition = SPRING_VELVET_DISMISS;
 
-/** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 5–6 两段式一镜到底编排）。 */
+/** 启卷冷启动满轨礼仪停顿时长（`ms`，`full` 档，对齐 `spec/0020` 条款 5–6）。 */
 export const CHOREO_SPLASH_SETTLE_HOLD_MS = 160;
+/** 启卷冷启动满轨礼仪停顿时长（`ms`，`reduced` 减弱动效档）。 */
 export const CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS = 80;
 /** 启卷冷启动满轨礼仪停顿结束后，文案、光环与进度轨柔和上隐淡出时长（`ms`），确保仅留品牌印记一镜到底交接至工作台。 */
 export const CHOREO_SPLASH_EXIT_FADE_MS = 150;
+/** 欢迎舞台抬头文字相对展卷起点的入场延迟（秒）。 */
 export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.14;
+/** 欢迎舞台底部输入舱相对展卷起点的入场延迟（秒）。 */
 export const CHOREO_DELAY_COMPOSER_SEC = 0.19;
 /** 两段式展卷编排：先在全屏正中完成垂直落印与展卷，T+560ms 再推入左侧导航并带动整个舞台刚体同步右移。 */
 export const CHOREO_DELAY_SIDEBAR_SEC = 0.56;
+/** `'reduced'` 减弱动效档下左侧导航推入延迟（`ms`）。 */
 export const CHOREO_DELAY_SIDEBAR_REDUCED_MS = 90;
 /**
  * Act III 看板随初始化折叠同步滑入后的完全展开等待窗口（单位：`ms`，`full` 档）。
@@ -177,10 +181,15 @@ export const CHOREO_BOARD_FULL_EXPAND_WAIT_MS = 460;
 export const CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS = 120;
 /** 向后兼容保留：看板与初始化折叠同步展开后不再额外叠延迟（`0s`）。 */
 export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0;
+/** 向后兼容保留：`'reduced'` 档看板同步展开附加延迟（`0ms`）。 */
 export const CHOREO_DELAY_BOARD_AUTO_REVEAL_REDUCED_MS = 0;
+/** 欢迎舞台快捷起步胶囊子项间错拍步长（秒）。 */
 export const CHOREO_STAGGER_WELCOME_PILL_SEC = 0.024;
+/** 通用列表子项入场错拍步长（秒）。 */
 export const CHOREO_STAGGER_ITEM_SEC = 0.036;
+/** 实况看板光学分卡入场错拍步长（秒）。 */
 export const CHOREO_STAGGER_BOARD_CARD_SEC = 0.045;
+/** 任意组内错拍动画累计最大总跨度上限（秒，防止长列表拖尾过长）。 */
 export const CHOREO_STAGGER_MAX_SPAN_SEC = 0.22;
 
 /** 数字翻页专用过渡参数（时长 `<= 240ms`，使用强减速 `EASE_OUT_EXPO`）。 */

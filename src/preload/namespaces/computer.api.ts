@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 本机电脑控制（`window.verdor.computer`）白名单预加载桥接模块（`design/0062`）。
+ *
+ * @remarks
+ * 仅允许暴露受控的本机窗口选择、授权起跑、接管归还与状态事件订阅，绝不泄露裸 `ipcRenderer`。
+ */
+
 import { ipcRenderer } from 'electron';
 import type { DesktopComputerBridge } from '../../shared/contracts/apis/computer';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';

@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁「市场」（Market）独立工作台画布（`Market LSide + Market RSide`，双市场 × Codex 清爽样式）。
+ * `[Renderer]` 幽篁「市场」（Market）独立工作台画布（`Market LSide + Market RSide`，对应 `design/0037`、`design/0087`、`design/0088`）。
  *
  * @remarks
  * - 顶栏收敛为平级 3 段导航：**`Verdor 插件`**（Verdor 插件市场）、**`Claude / Codex`**（Agent 插件市场）
@@ -49,11 +49,16 @@ import { isExternalNeedsApproval, isUntrustedPlugin } from './marketHelpers';
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
 
+/** 市场画布顶栏三段一级页签标识。 */
 export type ActiveMarketTab = 'verdor' | 'agent' | 'installed';
 
+/** 打开右侧「添加 / 导入扩展」向导时的预定位选项。 */
 export interface OpenAddWizardOptions {
+  /** 预设导入轨道（Verdor 插件或 Agent MCP/技能）。 */
   readonly track?: MarketAddTrack;
+  /** 轨道 B（Agent 扩展）默认激活的子页签。 */
   readonly agentSubTab?: 'mcp' | 'skill';
+  /** 轨道 A（Verdor 插件）默认激活的子页签。 */
   readonly pluginSubTab?: 'scan' | 'git' | 'local';
 }
 

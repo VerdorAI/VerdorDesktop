@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 跨平台通知上下文同步与点击定位导航协调器（`design/0073`）。
+ * `[Renderer]` 跨平台通知上下文同步与点击定位导航协调器（`design/0073`、`design/0085`）。
  *
  * @remarks
  * 挂载于根应用树并与集中式路由器同行，承担两项职责：
@@ -27,6 +27,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 
+/** `[Renderer]` {@link NotificationsCoordinator} 组件属性。 */
 export interface NotificationsCoordinatorProps {
   readonly router: AnyRouter;
 }
@@ -227,6 +228,13 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
   };
 }
 
+/**
+ * `[Renderer]` 无 UI 渲染的通知上下文同步与点击跳转协调组件（`design/0073`、`design/0085`）。
+ *
+ * @remarks
+ * 挂载于根路由子树内，负责监听 `client.notifications.onNavigate` 并在多设备并行池下
+ * 按需接入目标设备与定位会话，同时防抖上报当前聚焦上下文、运行态条目与主题色板给宿主通知层。
+ */
 export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> = ({ router }) => {
   React.useEffect(() => {
     const client = getVerdorClient();

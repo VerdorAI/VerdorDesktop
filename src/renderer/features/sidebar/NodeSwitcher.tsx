@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 侧栏底部多设备与视角切换器（支持全部设备混排、单设备视角、Hub 中继与 TOFU 公钥校验，对应 `design/0007`、`design/0057`、`design/0085`）。
+ */
+
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
@@ -136,7 +140,7 @@ function useSafePathname(): string {
 // ==============================
 
 /**
- * `[Renderer]` 锚定在侧边栏底部的「设备视角切换器」与多设备并行连/断弹出面板（`design/0082` · `design/0057`）。
+ * `[Renderer]` 锚定在侧边栏底部的「设备视角切换器」与多设备并行连/断弹出面板（`design/0085` · `design/0057`）。
  *
  * @remarks
  * - **单本机极简态**：仅存在并连接单台本机设备时保持极简呈现，不展示冗余多设备装饰；

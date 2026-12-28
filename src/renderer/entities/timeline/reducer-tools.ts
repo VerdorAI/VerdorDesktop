@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 会话时间线工具调用（ToolCall）生命周期帧归约辅助模块。
+ * `[Renderer]` 会话时间线工具调用（ToolCall）生命周期帧归约辅助模块（`design/0093`、`incidents/0015`、`incidents/0017`）。
  *
  * @remarks
  * 本模块作为时间线归约器的内部拆分单元（`@internal`），专门处理 `toolCallStarted`、
- * `toolCallDelta` 与 `toolCallCompleted` 三类事件帧的匹配创建、流式出力累加、
- * 活动步骤重新分类与仓库上下文迁移。
+ * `toolCallDelta`、`toolCallCompleted` 与 `nativeToolUpdated` 事件帧的匹配创建、
+ * 双语 512KB 有界头尾截断出力累加（`incidents/0017`）、跳过大输出 O(N²) 重分类（`incidents/0015`）
+ * 与强类型内置工具元数据合并（`design/0093`）。
  */
 
 import {

@@ -1,9 +1,10 @@
 /**
- * `[Renderer]` 融合签名组件：活态微缩幽篁书案实时预览窗（`design/0025`）。
+ * `[Renderer]` 融合签名组件：活态微缩幽篁书案实时预览窗（`design/0045`、`design/0024`）。
  *
  * @remarks
- * 在「字体与排版」分区顶部挂载，一屏联动验证界面主题、软件界面字号、阅读字号、代码字号、
- * 公网链接自动预览、三域字体（`ui / prose / code`）、代码连字与右侧 Git 文件列表的真实视觉效果。
+ * 隶属现行 `design/0045` 设置中心效果可视化体系，在「字体与排版」分区顶部挂载，
+ * 一屏联动验证界面主题、软件界面字号、阅读字号、代码字号、公网链接自动预览、
+ * 三域字体（`ui / prose / code`）、代码连字与右侧 Git 文件列表的真实视觉效果。
  */
 
 import * as React from 'react';
@@ -49,7 +50,7 @@ const SAMPLE_GIT_FILES: ReadonlyArray<{
 ]);
 
 /**
- * `[Renderer]` 活态微缩幽篁书案实时预览组件（`appearance` 与 `fonts` 分区共享）。
+ * `[Renderer]` 活态微缩幽篁书案实时预览组件（支持反向点击定位下方设置行，对应 `design/0045`）。
  */
 export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   host,

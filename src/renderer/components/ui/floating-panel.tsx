@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 同心悬浮工作台壳体与浮层表面样式原语（`design/0007`、`spec/0008`、`spec/0015`）。
+ */
+
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';

@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `BackgroundService` 交互终端 PTY、异步后台任务与只读历史日志 gRPC 包装服务（`design/0012`、`design/0081`、`design/0085`）。
+ */
+
 import {
   normalizeBackgroundTaskSummary,
   normalizeTaskTimelineEvent,

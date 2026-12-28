@@ -374,6 +374,7 @@ async function* iterateConnectJsonStreamFrames(
 // 导出 Connect-Web 产物 RPC 封装（@internal）
 // ==============================
 
+/** 经 Connect-Web 分页查询产物列表（`design/0071`）。 @internal */
 export async function listArtifactsViaConnect(
   endpoint: ConnectEndpointConfig,
   req?: ListArtifactsInputDto,
@@ -396,6 +397,7 @@ export async function listArtifactsViaConnect(
   return normalizeListArtifactsResult(res);
 }
 
+/** 经 Connect-Web 获取单个产物详情及头版本文件列表。 @internal */
 export async function getArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: GetArtifactInputDto,
@@ -412,6 +414,7 @@ export async function getArtifactViaConnect(
   return normalizeGetArtifactResult(res);
 }
 
+/** 经 Connect-Web 分页查询产物历史版本列表。 @internal */
 export async function listArtifactVersionsViaConnect(
   endpoint: ConnectEndpointConfig,
   req: ListArtifactVersionsInputDto,
@@ -429,6 +432,7 @@ export async function listArtifactVersionsViaConnect(
   return normalizeListArtifactVersionsResult(res);
 }
 
+/** 经 Connect-Web 获取指定产物历史版本元数据与文件索引。 @internal */
 export async function getArtifactVersionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: GetArtifactVersionInputDto,
@@ -445,6 +449,7 @@ export async function getArtifactVersionViaConnect(
   return normalizeGetArtifactVersionResult(res);
 }
 
+/** 经 Connect-Web 获取产物两个版本间的差异条目。 @internal */
 export async function getArtifactDiffViaConnect(
   endpoint: ConnectEndpointConfig,
   req: GetArtifactDiffInputDto,
@@ -556,6 +561,7 @@ export async function uploadArtifactBlobViaConnect(
   }
 }
 
+/** 经 Connect-Web 中止未完成的产物 Blob 分片上传会话。 @internal */
 export async function abortArtifactBlobUploadViaConnect(
   endpoint: ConnectEndpointConfig,
   req: AbortArtifactBlobUploadInputDto,
@@ -670,6 +676,7 @@ export async function pullArtifactBlobViaConnect(
   }
 }
 
+/** 经 Connect-Web 创建新产物及其首个版本。 @internal */
 export async function createArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateArtifactInputDto,
@@ -692,6 +699,7 @@ export async function createArtifactViaConnect(
   return normalizeCreateArtifactResult(res);
 }
 
+/** 经 Connect-Web 乐观锁更新产物内容与文件集合。 @internal */
 export async function updateArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: UpdateArtifactInputDto,
@@ -721,6 +729,7 @@ export async function updateArtifactViaConnect(
   return normalizeUpdateArtifactResult(res);
 }
 
+/** 经 Connect-Web 将产物恢复到指定历史版本。 @internal */
 export async function restoreArtifactVersionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: RestoreArtifactVersionInputDto,
@@ -740,6 +749,7 @@ export async function restoreArtifactVersionViaConnect(
   return normalizeRestoreArtifactVersionResult(res);
 }
 
+/** 经 Connect-Web 重命名产物标题。 @internal */
 export async function renameArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: RenameArtifactInputDto,
@@ -753,6 +763,7 @@ export async function renameArtifactViaConnect(
   return res?.artifact ? normalizeArtifactSummary(res.artifact) : null;
 }
 
+/** 经 Connect-Web 软删除产物（移入回收站）。 @internal */
 export async function deleteArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: DeleteArtifactInputDto,
@@ -766,6 +777,7 @@ export async function deleteArtifactViaConnect(
   return res?.artifact ? normalizeArtifactSummary(res.artifact) : null;
 }
 
+/** 经 Connect-Web 从回收站恢复已软删除产物。 @internal */
 export async function restoreDeletedArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: RestoreDeletedArtifactInputDto,
@@ -779,6 +791,7 @@ export async function restoreDeletedArtifactViaConnect(
   return res?.artifact ? normalizeArtifactSummary(res.artifact) : null;
 }
 
+/** 经 Connect-Web 永久物理抹除产物及其无引用 Blob。 @internal */
 export async function eraseArtifactViaConnect(
   endpoint: ConnectEndpointConfig,
   req: EraseArtifactInputDto,
@@ -792,6 +805,7 @@ export async function eraseArtifactViaConnect(
   return normalizeEraseArtifactResult(res);
 }
 
+/** 经 Connect-Web 批量清理超过保留期的软删产物。 @internal */
 export async function purgeExpiredArtifactsViaConnect(
   endpoint: ConnectEndpointConfig,
   req?: PurgeExpiredArtifactsInputDto,
@@ -805,6 +819,7 @@ export async function purgeExpiredArtifactsViaConnect(
   return normalizePurgeExpiredArtifactsResult(res);
 }
 
+/** 经 Connect-Web 推进产物已读版本号水位。 @internal */
 export async function markArtifactSeenViaConnect(
   endpoint: ConnectEndpointConfig,
   req: MarkArtifactSeenInputDto,
@@ -821,6 +836,7 @@ export async function markArtifactSeenViaConnect(
   return normalizeMarkArtifactSeenResult(res);
 }
 
+/** 经 Connect-Web 查询产物或工作区文件的统一评论线程列表。 @internal */
 export async function listCommentThreadsViaConnect(
   endpoint: ConnectEndpointConfig,
   req?: ListCommentThreadsInputDto,
@@ -840,6 +856,7 @@ export async function listCommentThreadsViaConnect(
   return normalizeListCommentThreadsResult(res);
 }
 
+/** 经 Connect-Web 创建带定位锚点的统一评论线程。 @internal */
 export async function createCommentThreadViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateCommentThreadInputDto,
@@ -859,6 +876,7 @@ export async function createCommentThreadViaConnect(
   return res?.thread ? normalizeCommentThread(res.thread) : null;
 }
 
+/** 经 Connect-Web 向指定评论线程追加回复条目。 @internal */
 export async function replyCommentThreadViaConnect(
   endpoint: ConnectEndpointConfig,
   req: ReplyCommentThreadInputDto,
@@ -877,6 +895,7 @@ export async function replyCommentThreadViaConnect(
   return normalizeReplyCommentThreadResult(res);
 }
 
+/** 经 Connect-Web 切换评论线程的已解决/未解决状态。 @internal */
 export async function setCommentThreadResolvedViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SetCommentThreadResolvedInputDto,
@@ -893,6 +912,7 @@ export async function setCommentThreadResolvedViaConnect(
   return res?.thread ? normalizeCommentThread(res.thread) : null;
 }
 
+/** 经 Connect-Web 删除整条评论线程。 @internal */
 export async function deleteCommentThreadViaConnect(
   endpoint: ConnectEndpointConfig,
   req: DeleteCommentThreadInputDto,
@@ -906,6 +926,7 @@ export async function deleteCommentThreadViaConnect(
   return { deleted: Boolean(res?.deleted) };
 }
 
+/** 经 Connect-Web 删除单条尚未发送的评论草稿条目。 @internal */
 export async function deleteUnsentCommentViaConnect(
   endpoint: ConnectEndpointConfig,
   req: DeleteUnsentCommentInputDto,
@@ -919,6 +940,7 @@ export async function deleteUnsentCommentViaConnect(
   return normalizeDeleteUnsentCommentResult(res);
 }
 
+/** 经 Connect-Web 批量标记评论线程已提交至会话。 @internal */
 export async function markCommentsSentViaConnect(
   endpoint: ConnectEndpointConfig,
   req: MarkCommentsSentInputDto,
@@ -935,6 +957,7 @@ export async function markCommentsSentViaConnect(
   return normalizeMarkCommentsSentResult(res);
 }
 
+/** 经 Connect-Web 查询节点支持的产物类型描述符列表。 @internal */
 export async function listArtifactTypesViaConnect(
   endpoint: ConnectEndpointConfig,
   req?: ListArtifactTypesInputDto,
@@ -948,6 +971,7 @@ export async function listArtifactTypesViaConnect(
   return normalizeListArtifactTypesResult(res);
 }
 
+/** 经 Connect-Web 读取指定产物类型的创作指南与参考文档。 @internal */
 export async function getArtifactTypeGuidanceViaConnect(
   endpoint: ConnectEndpointConfig,
   req: GetArtifactTypeGuidanceInputDto,

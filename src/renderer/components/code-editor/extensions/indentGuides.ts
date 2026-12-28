@@ -11,6 +11,10 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 
+// ==============================
+// 私有行数保护上限与装饰标记常量
+// ==============================
+
 const MAX_LINES = 20_000;
 const MAX_LINE_CHARS = 10_000;
 
@@ -21,6 +25,10 @@ const BRACKET_MARKS = [
   Decoration.mark({ class: 'tok-bracket-3' }),
   Decoration.mark({ class: 'tok-bracket-4' }),
 ];
+
+// ==============================
+// 导出缩进引导与彩虹括号扩展工厂
+// ==============================
 
 /** 构造视口级缩进引导线与 4 级彩虹括号扩展。 */
 export function createIndentGuidesAndBracketsExtension(tabSize = 2): Extension {

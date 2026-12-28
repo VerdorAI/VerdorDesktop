@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 纯 GUI `AUTH_REQUIRED` 授权引导停靠卡与系统浏览器安全外跳工具模块（对应 `design/0019 §5.1`、`spec/0007`）。
+ */
+
 import * as React from 'react';
 import { ExternalLink, KeyRound, Lock, RefreshCw } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

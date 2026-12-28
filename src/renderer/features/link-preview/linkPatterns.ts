@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 声明式插件 URL 模板有界正则编译、流式未闭合链接拦截与直开插件视图目标解析模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（纯数据规则匹配零进程唤醒）、`design/0078`（插件链接直开右侧 Sheet `openViewIdTemplate`）与 `spec/0005`。
+ */
+
 import {
   LINK_CARD_LIMITS,
   type LinkCardData,

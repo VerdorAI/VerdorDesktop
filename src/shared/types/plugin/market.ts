@@ -175,15 +175,18 @@ export interface MarketUpdateEntryDto {
 // 导出请求与响应载荷类型
 // ==============================
 
+/** 查询已配置插件与 Agent 市场源列表的请求入参（`design/0037`）。 */
 export interface ListMarketSourcesInput {
   readonly refresh?: boolean;
 }
 
+/** 查询已配置市场源列表的响应载荷。 */
 export interface ListMarketSourcesResult {
   readonly sources: readonly MarketSourceInfoDto[];
   readonly unimplemented?: boolean;
 }
 
+/** 新增或更新单个市场源配置的请求入参（含可选 Write-Only 认证令牌与公钥钉扎）。 */
 export interface UpsertMarketSourceInput {
   readonly id: string;
   readonly name: string;
@@ -196,15 +199,18 @@ export interface UpsertMarketSourceInput {
   readonly scope?: MarketSourceScope;
 }
 
+/** 移除自定义市场源的请求入参。 */
 export interface RemoveMarketSourceInput {
   readonly id: string;
 }
 
+/** 移除市场源后的确认回执载荷。 */
 export interface RemoveMarketSourceResult {
   readonly removed: boolean;
   readonly id: string;
 }
 
+/** 检索并分页浏览市场条目的过滤与排序入参（`design/0037`）。 */
 export interface SearchMarketInput {
   readonly sourceId?: string;
   readonly section?: string;
@@ -218,6 +224,7 @@ export interface SearchMarketInput {
   readonly limit?: number;
 }
 
+/** 市场条目分页检索响应载荷。 */
 export interface SearchMarketResult {
   readonly items: readonly MarketListingSummaryDto[];
   readonly nextCursor: string;
@@ -226,17 +233,20 @@ export interface SearchMarketResult {
   readonly unimplemented?: boolean;
 }
 
+/** 获取单个市场条目完整详情页的请求入参。 */
 export interface GetMarketItemInput {
   readonly sourceId: string;
   readonly listingId: string;
 }
 
+/** 安装前预检市场条目目标产物、权限与兼容告警的请求入参。 */
 export interface InspectMarketItemInput {
   readonly sourceId: string;
   readonly listingId: string;
   readonly version?: string;
 }
 
+/** 校验 `expectedSha256` 并从市场源安装插件/扩展包的请求入参（`design/0037`）。 */
 export interface InstallMarketItemInput {
   readonly sourceId: string;
   readonly listingId: string;
@@ -249,15 +259,18 @@ export interface InstallMarketItemInput {
   readonly overwriteExisting?: boolean;
 }
 
+/** 从市场安装成功后的插件信息与预检快照响应载荷。 */
 export interface InstallMarketItemResult {
   readonly plugin: PluginInfoDto;
   readonly inspection: MarketInspectionDto;
 }
 
+/** 批量检查已安装市场来源插件可用版本更新的请求入参。 */
 export interface CheckMarketUpdatesInput {
   readonly pluginIds?: readonly string[];
 }
 
+/** 检查已安装市场来源插件更新结果的响应载荷。 */
 export interface CheckMarketUpdatesResult {
   readonly updates: readonly MarketUpdateEntryDto[];
   readonly warnings: readonly string[];
@@ -312,6 +325,7 @@ function normalizeEnvReqs(raw: unknown): ImportEnvRequirementDto[] {
   });
 }
 
+/** 归一化已安装插件对应的市场来源溯源元数据 {@link MarketPluginOriginDto}。 */
 export function normalizeMarketPluginOrigin(raw: unknown): MarketPluginOriginDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -327,12 +341,7 @@ export function normalizeMarketPluginOrigin(raw: unknown): MarketPluginOriginDto
   };
 }
 
-/**
- * 将原始市场源 `scope` 字段归一化为合法 {@link MarketSourceScope}。
- *
- * @remarks
- * 兼容旧版守护进程缺省或空串字段，一律温和回退为 `'hybrid'`。
- */
+// 归一化市场条目内嵌的 Bundle 组件清单（兼容 camelCase 与 snake_case）。
 function normalizeBundleComponentsWire(raw: unknown): PluginBundleComponentDto[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
@@ -347,6 +356,12 @@ function normalizeBundleComponentsWire(raw: unknown): PluginBundleComponentDto[]
   });
 }
 
+/**
+ * 将原始市场源 `scope` 字段归一化为合法 {@link MarketSourceScope}。
+ *
+ * @remarks
+ * 兼容旧版守护进程缺省或空串字段，一律温和回退为 `'hybrid'`。
+ */
 export function normalizeMarketSourceScope(raw?: string): MarketSourceScope {
   const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (
@@ -360,6 +375,7 @@ export function normalizeMarketSourceScope(raw?: string): MarketSourceScope {
   return 'hybrid';
 }
 
+/** 将原始市场源类型字段归一化为合法 {@link MarketSourceKind}（默认回退 `'http_api'`）。 */
 export function normalizeMarketSourceKind(raw?: unknown): MarketSourceKind {
   switch (asStr(raw).trim().toLowerCase()) {
     case 'static_index':
@@ -375,6 +391,7 @@ export function normalizeMarketSourceKind(raw?: unknown): MarketSourceKind {
   }
 }
 
+/** 归一化单条市场源配置与最近同步状态信息 {@link MarketSourceInfoDto}。 */
 export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const kind = normalizeMarketSourceKind(r.kind);
@@ -396,6 +413,7 @@ export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
   };
 }
 
+/** 归一化单条市场列表摘要卡片数据 {@link MarketListingSummaryDto}。 */
 export function normalizeMarketListingSummary(raw: unknown): MarketListingSummaryDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -432,6 +450,7 @@ export function normalizeMarketListingSummary(raw: unknown): MarketListingSummar
   };
 }
 
+/** 归一化单条市场版本下载产物规格 {@link MarketArtifactSpecDto}。 */
 export function normalizeMarketArtifactSpec(raw: unknown): MarketArtifactSpecDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -444,6 +463,7 @@ export function normalizeMarketArtifactSpec(raw: unknown): MarketArtifactSpecDto
   };
 }
 
+/** 归一化市场条目的单个发版版本规格 {@link MarketVersionSpecDto}。 */
 export function normalizeMarketVersionSpec(raw: unknown): MarketVersionSpecDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -457,6 +477,7 @@ export function normalizeMarketVersionSpec(raw: unknown): MarketVersionSpecDto {
   };
 }
 
+/** 归一化市场条目详情页完整信息 {@link MarketListingDetailDto}。 */
 export function normalizeMarketListingDetail(raw: unknown): MarketListingDetailDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -479,6 +500,7 @@ export function normalizeMarketListingDetail(raw: unknown): MarketListingDetailD
   };
 }
 
+/** 归一化安装前安全预检报告 {@link MarketInspectionDto}。 */
 export function normalizeMarketInspection(raw: unknown): MarketInspectionDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -507,6 +529,7 @@ export function normalizeMarketInspection(raw: unknown): MarketInspectionDto {
   };
 }
 
+/** 归一化单条已安装市场插件的可用更新与安全公告记录 {@link MarketUpdateEntryDto}。 */
 export function normalizeMarketUpdateEntry(raw: unknown): MarketUpdateEntryDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {

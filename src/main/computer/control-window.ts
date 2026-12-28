@@ -1,12 +1,13 @@
 /**
- * `[Main]` 独立非激活电脑控制浮窗管理器与辅助窗口标记注册表。
+ * `[Main]` 独立非激活电脑控制浮窗管理器与辅助窗口标记注册表（`design/0062`、`design/0080`、`incidents/0018`）。
  *
  * @remarks
  * 本模块提供两个核心能力：
  * 1. `markAuxiliaryComputerWindow` / `isAuxiliaryComputerWindow`：标记所有电脑控制覆盖层与浮窗，
  *    使主窗口枚举、Dock 唤醒与 IPC 广播自动跳过这些辅助窗口；
  * 2. `ComputerControlWindowManager`：维护独立、无父窗口、默认不可聚焦（`focusable: false`）的
- *    常驻顶层控制浮窗，在人工确认卡片出现时临时恢复聚焦并在结束后立即归还无干扰浮窗态。
+ *    常驻顶层控制浮窗，在人工确认卡片出现时临时恢复聚焦并在结束后立即归还无干扰浮窗态；
+ *    进入隐藏态 30s 后自动 `destroyWindowOnly()` 释放独立渲染进程并按需重建（遵循 `incidents/0018`）。
  */
 
 import path from 'node:path';

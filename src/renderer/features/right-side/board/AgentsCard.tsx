@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 实况看板「智能体与监视器」分组卡片组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`spec/0007`、`spec/0008` 与 `spec/0015`；
+ * 统一展示当前会话下的协作子会话、外部子代理与后台监视器，支持运行态实时计时、点击聚焦/检视详情及请求取消。
+ */
+
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Bot, Radar, Square } from 'lucide-react';
@@ -15,6 +23,10 @@ import { BoardCard, BoardCompleted, boardActionClass, boardBadgeClass } from './
 import { BoardActivity } from './BoardRecord';
 import { useLiveBoardClock } from './useLiveBoardClock';
 
+// ==============================
+// 私有状态文案映射
+// ==============================
+
 const statusLabelKey = {
   running: 'board.agents.statusRunning',
   approval: 'board.agents.statusApproval',
@@ -24,17 +36,37 @@ const statusLabelKey = {
   unknown: 'board.agents.statusUnknown',
 } as const;
 
+// ==============================
+// 导出 Props 接口
+// ==============================
+
+/**
+ * {@link AgentsCard} 组件属性。
+ */
 export interface AgentsCardProps {
+  /** 实况总览快照中的子代理与后台监视器集合。 */
   agents: LiveOverviewSnapshot['agentsAndWatchers'];
+  /** 当前正在对话流中检视的外部子代理标识。 */
   activeSubagentId?: string | null;
+  /** 点击协作子会话时切换聚焦会话的回调（缺省回退至 `session.store`）。 */
   onFocusSession?: (sessionId: string) => void;
+  /** 点击外部子代理时检视其详情流的回调（缺省回退至 `session.store`）。 */
   onInspectSubagent?: (subagentId: string) => void;
+  /** 请求取消运行中协作子会话的回调。 */
   onCancelSubSession?: (sessionId: string) => Promise<unknown> | void;
+  /** 请求取消运行中外部子代理的回调。 */
   onCancelExternalSubagent?: (subagentId: string) => Promise<unknown> | void;
+  /** 看板当前是否可见（不可见时暂停实时时钟节拍）。 */
   boardVisible?: boolean;
+  /** 是否以右侧栏内嵌分卡样式渲染。 */
   embedded?: boolean;
+  /** 是否以窄屏覆盖悬浮分卡样式渲染。 */
   overlay?: boolean;
 }
+
+// ==============================
+// 私有行渲染辅助
+// ==============================
 
 function isOnline(agent: LiveSubAgentItem) {
   return agent.status === 'running' || agent.status === 'approval';
@@ -168,6 +200,20 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
   );
 }
 
+// ==============================
+// 导出智能体与监视器卡片组件
+// ==============================
+
+/**
+ * `[Renderer]` 实况看板「智能体与监视器」独立分卡。
+ *
+ * @remarks
+ * 将在线子代理与活跃后台监视器置顶实时计时展示，已结束条目收拢至 {@link BoardCompleted} 二级折叠区；
+ * 存在审批挂起子代理时高亮琥珀色实时脉冲点，当子代理与监视器总数为 0 时返回 `null`。
+ *
+ * @param props - 组件属性 {@link AgentsCardProps}
+ * @returns 智能体分卡元素，或无条目时返回 `null`
+ */
 export function AgentsCard({
   agents,
   boardVisible = true,

@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `PluginService` 插件清单、授权信任、市场源、声明式视图、分片资产与独立窗口控制 gRPC 包装服务（`design/0014`、`design/0037`、`design/0078`、`design/0088`、`design/0091`）。
+ */
+
 import * as grpc from '@grpc/grpc-js';
 import type { ExternalPluginSourceKind } from '../../../shared/gen/verdor/core/v1/ExternalPluginSourceKind';
 import {

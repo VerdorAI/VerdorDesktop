@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 基础按钮原语（基于 `@base-ui/react/use-render` 与 `cva`，兼容 `asChild`，对应 `spec/0008`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { mergeProps } from '@base-ui/react/merge-props';
 import { useRender } from '@base-ui/react/use-render';

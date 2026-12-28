@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 内置浏览器原生 `WebContentsView` 与 Web 预览共享的单一同步遮挡与几何测量 Hook。
+ *
+ * @remarks
+ * 对应设计与调研见 `design/0013`、`design/0061`、`design/0063`、`design/0090` 与 `research/0007`；
+ * 直接订阅 `useUiStore` 计算同步遮挡态，协调原生视图矩形广播、透明子窗口 Portal 预热及智能体待物化标签回执，
+ * 卸载时完整释放 `ResizeObserver`、全局监听与保活表面句柄。
+ */
+
 import * as React from 'react';
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type { BrowserViewportBounds } from '@shared/types/browser';
@@ -19,6 +28,10 @@ import { computeBrowserPresetRect } from './browserHelpers';
 import { connectBrowserSurface } from './browserSurface';
 import { setActiveNativeBrowserRect } from './browserViewportRegistry';
 
+// ==============================
+// 私有遮挡状态判定辅助
+// ==============================
+
 function isPaneOccluded(
   state: UiStoreState,
   paneIdx: 0 | 1,
@@ -37,6 +50,10 @@ function isPaneOccluded(
     || !browserSurfaceVisible
     || selectPaneOccludedForBrowser({ ...state, rightSplit }, paneIdx);
 }
+
+// ==============================
+// 导出遮挡与几何同步 Hook
+// ==============================
 
 /**
  * 将右侧分栏、Sheet 展开动画过渡态与重遮挡信号合并为单一同步遮挡真源，为原生及 Web 预览测量同一个宿主槽位。
@@ -238,6 +255,10 @@ export function useBrowserOcclusion(
 
   return { hostRef, isOccluded, viewport };
 }
+
+// ==============================
+// 私有像素对齐坐标换算辅助
+// ==============================
 
 function toNativeBounds(rect: BrowserViewportBounds): BrowserViewportBounds | null {
   const x = Math.round(rect.x);

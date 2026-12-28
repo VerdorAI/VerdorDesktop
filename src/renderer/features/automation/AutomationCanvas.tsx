@@ -71,6 +71,10 @@ import {
 import { AutomationRunHistoryList } from './AutomationRunHistoryList';
 import { WebhookSecretModal } from './WebhookSecretModal';
 
+// ==============================
+// 私有布局常量与辅助函数
+// ==============================
+
 type DetailTab = 'config' | 'runs';
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;

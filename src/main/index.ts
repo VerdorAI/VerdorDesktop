@@ -4,12 +4,14 @@
  * @remarks
  * 本模块运行于 Electron `main` 主进程（构建产物 `dist/main/index.cjs`），负责编排从协议注册、
  * 单实例锁定到窗口与后端连接建立的完整初始化链路，严禁在 `preload` 或 `renderer` 进程引入。
- * 架构与安全基线见 `design/0001`、`design/0007`、`design/0013`、`design/0034`、`design/0036` 与 `spec/0004`。
+ * 架构与安全基线见 `design/0001`、`design/0007`、`design/0013`、`design/0034`、`design/0036`、
+ * `design/0071`、`design/0085`、`design/0089`、`design/0091`、`design/0094`、`spec/0004` 与 `incidents/0018`。
  *
  * ## 启动与初始化顺序
  *
- * 1. 在 `app.whenReady()` 之前同步调用 {@link registerPluginProtocolScheme}，将 `verdor-plugin://`
- *    注册为标准安全特权协议；
+ * 1. 在 `app.whenReady()` 之前同步调用 `registerVerdorPrivilegedSchemes`，单次合并注册
+ *    `verdor-plugin://` 与 `verdor-artifact://` 标准安全特权协议（不追加进程级全局禁节流开关，
+ *    改按各 `WebContents` 粒度精准控制，遵循 `incidents/0018`）；
  * 2. 注册进程级 `uncaughtException` 与 `unhandledRejection` 兜底日志监听；
  * 3. 调用 {@link acquireSingleInstanceLock} 抢占系统级单实例锁（失败时立即退出）；
  * 4. 在 `app.whenReady()` 回调内依次装配：

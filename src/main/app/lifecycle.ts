@@ -1,3 +1,11 @@
+/**
+ * `[Main]` Electron 应用单实例锁、跨平台窗口关闭行为与优雅异步退出回收链路（`design/0091`、`incidents/0015`）。
+ *
+ * @remarks
+ * 负责管理 `app` 级退出状态标记、更新自替换退出放行钩子、`second-instance` 深链转发、
+ * 辅助透明窗口随最后主窗自动回收以及 `before-quit` 阶段按序释放插件窗口、IPC、通知与连接池。
+ */
+
 import { app, BrowserWindow } from 'electron';
 import {
   isAuxiliaryWindow,
@@ -120,20 +128,7 @@ export function acquireSingleInstanceLock(
   return true;
 }
 
-/**
- * `[Main]` 绑定 Electron 主进程核心生命周期事件与优雅异步退出回收链路。
- *
- * @remarks
- * 跨平台与资源清理契约：
- * - **`activate`（主要针对 macOS Dock 点击）**：若当前无存活窗口则新建主窗口，否则聚焦现有主窗口；
- * - **`window-all-closed`**：在非 `darwin`（Windows/Linux）平台上关闭全部窗口即触发 `app.quit()`；
- *   而在 macOS 上遵循系统交互惯例保持应用进程常驻 Dock，等待重新激活或显式退出；
- * - **`before-quit`**：首次拦截默认同步退出（防止重入），依次清理 IPC/协议处理器与系统托盘，
- *   再异步等待 `connectionManager.shutdown()` 彻底关闭 gRPC 通道、临时边车及 SSH 隧道后
- *   重新调用 `app.quit()` 完成退出。
- *
- * @param deps - 包含连接管理器、窗口管理器及可选托盘与 IPC 卸载钩子的依赖对象
- */
+// 销毁所有电脑控制辅助透明窗口（用于主窗全关或退出清理）。
 function destroyAuxiliaryComputerWindows(): void {
   if (typeof BrowserWindow?.getAllWindows !== 'function') {
     return;
@@ -149,6 +144,7 @@ function destroyAuxiliaryComputerWindows(): void {
   }
 }
 
+// 销毁全部标记为辅助类型的非主窗口。
 function destroyAllAuxiliaryWindows(): void {
   if (typeof BrowserWindow?.getAllWindows !== 'function') {
     return;
@@ -164,6 +160,7 @@ function destroyAllAuxiliaryWindows(): void {
   }
 }
 
+// 判断当前进程中是否仍有未销毁的主工作台窗口。
 function hasSurvivingMainAppWindows(): boolean {
   if (typeof BrowserWindow?.getAllWindows !== 'function') {
     return false;
@@ -173,6 +170,21 @@ function hasSurvivingMainAppWindows(): boolean {
   );
 }
 
+/**
+ * `[Main]` 绑定 Electron 主进程核心生命周期事件与优雅异步退出回收链路。
+ *
+ * @remarks
+ * 跨平台与资源清理契约：
+ * - **`activate`（主要针对 macOS Dock 点击）**：若当前无存活窗口则新建主窗口，否则聚焦现有主窗口；
+ * - **`window-all-closed`**：在非 `darwin`（Windows/Linux）平台上关闭全部窗口即触发 `app.quit()`；
+ *   而在 macOS 上遵循系统交互惯例保持应用进程常驻 Dock，等待重新激活或显式退出；
+ * - **`before-quit`**：首次拦截默认同步退出（防止重入），依次清理插件独立窗口（确保退出前落盘几何位置，
+ *   配合 `incidents/0015` 避免异步写盘竞态）、IPC/协议处理器、通知/电脑控制协调器与系统托盘，
+ *   再异步等待 `connectionManager.shutdown()` 彻底关闭 gRPC 通道、临时边车及 SSH 隧道后
+ *   重新调用 `app.quit()` 完成退出。
+ *
+ * @param deps - 包含连接管理器、窗口管理器及可选托盘与 IPC 卸载钩子的依赖对象
+ */
 export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   let isShuttingDown = false;
 

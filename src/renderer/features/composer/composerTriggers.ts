@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 输入舱三路触发器（`@`/`#`/`/`）词法检测、行内标记 `{{ref:...}}` 编解码与插件 Mention 扩展注册表模块。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0054`（运行中发送意图 `steer` / `follow_up`）与 `spec/0005`。
+ */
+
 import {
   extractFileLineRangeFromPath,
   formatFileLineRangeLabel,

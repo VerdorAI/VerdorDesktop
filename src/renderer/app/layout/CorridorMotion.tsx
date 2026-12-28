@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 主对话走廊宽度平滑过渡与右侧栏同源单弹簧协同动效上下文模块（`spec/0020`、`design/0007`、`design/0008`）。
+ *
+ * @remarks
+ * 统一协调左侧导航栏、主对话走廊宽度、顶栏右侧操作区与右侧栏（`RightSideStack`）的
+ * 合成层 `transform` 同步位移动画，并在宽度动画期间向虚拟时间轴提供零重渲染生命周期通知。
+ */
+
 import * as React from 'react';
 import { animate, m, motionValue, useMotionValue, type MotionValue, type Transition } from 'motion/react';
 import { SPRING_VELVET_DISMISS, SPRING_VELVET_PANEL } from '@/lib/motion';
@@ -57,6 +65,7 @@ function readParentContentMetrics(
   };
 }
 
+/** `[Renderer]` 对话走廊宽度过渡动画的零重渲染生命周期只读句柄。 */
 export interface CorridorWidthAnimationLifecycle {
   /** 查询当前走廊内是否有 `CorridorColumn` 正在执行宽度弹簧过渡（零 React 状态读取）。 */
   readonly isAnimating: () => boolean;
@@ -88,6 +97,7 @@ export function useCorridorWidthAnimation(): CorridorWidthAnimationLifecycle {
   }, [motionCtx]);
 }
 
+/** `[Renderer]` {@link useTitleBarRightMotion} Hook 入参选项。 */
 export interface TitleBarRightMotionOptions {
   /** 顶栏外层当前右侧占位宽度（`rightInset`，px）。 */
   readonly rightInset: number;

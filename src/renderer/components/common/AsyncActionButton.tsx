@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 自带防重入锁与加载微调图标的异步操作按钮组件。
+ */
+
 import * as React from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button, type ButtonProps } from '@/components/ui/button';

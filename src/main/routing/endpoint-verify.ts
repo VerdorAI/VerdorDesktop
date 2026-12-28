@@ -1,6 +1,6 @@
 /**
  * `[Main]` 直连端点前置 SSRF 硬过滤、ECDSA P-256 `direct_meta_sig` 验签与离线
- * `verdor://direct/pair` 魔术配对链接解析模块（`design/0082`）。
+ * `verdor://direct/pair` 魔术配对链接解析模块（`design/0085`）。
  *
  * @remarks
  * 本模块仅使用 Node 标准库（`node:crypto`、`node:net`），严格遵循 `spec/0009` 零新增依赖约束，
@@ -220,7 +220,7 @@ export function isSafeDirectEndpointAddr(rawAddr: string): boolean {
 }
 
 /**
- * `[Main]` 对候选直连端点执行拨号前置 SSRF 硬过滤、去重并截断至最多 8 条（`design/0082`）。
+ * `[Main]` 对候选直连端点执行拨号前置 SSRF 硬过滤、去重并截断至最多 8 条（`design/0085`）。
  *
  * @remarks
  * 拒绝以下全部危险或无效目标：

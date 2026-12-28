@@ -148,6 +148,7 @@ export function normalizePluginRuntimeKind(raw: unknown): PluginRuntimeKindDto {
   return 'unspecified';
 }
 
+/** 归一化外部插件生态枚举（Claude Code / Codex / Manifestless，`design/0028`）。 */
 export function normalizeExternalEcosystem(raw: unknown): ExternalPluginEcosystemDto {
   const s = asStr(raw).toUpperCase();
   if (s === 'EXTERNAL_PLUGIN_ECOSYSTEM_CLAUDE_CODE' || s === 'CLAUDE_CODE' || raw === 1) {
@@ -160,6 +161,7 @@ export function normalizeExternalEcosystem(raw: unknown): ExternalPluginEcosyste
   return 'unspecified';
 }
 
+/** 归一化外部插件导入来源类型枚举（本地路径 / Git / 市场 URL / 本机缓存，`design/0028`）。 */
 export function normalizeExternalSourceKind(raw: unknown): ExternalPluginSourceKindDto {
   const s = asStr(raw).toUpperCase();
   if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_LOCAL_PATH' || s === 'LOCAL_PATH' || raw === 1) {
@@ -180,6 +182,7 @@ export function normalizeExternalSourceKind(raw: unknown): ExternalPluginSourceK
   return 'unspecified';
 }
 
+/** 归一化外部插件兼容评估状态枚举（支持 / 降级 / 保留 / 跳过，`design/0028`）。 */
 export function normalizeImportCompatibilityStatus(raw: unknown): ImportCompatibilityStatusDto {
   const s = asStr(raw).toUpperCase();
   if (s === 'IMPORT_COMPATIBILITY_STATUS_SUPPORTED' || s === 'SUPPORTED' || raw === 1) {
@@ -441,6 +444,7 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
   };
 }
 
+/** 归一化插件扩展包内嵌组件清单并过滤空名项。 */
 export function normalizePluginBundleComponents(raw: unknown): PluginBundleComponentDto[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -457,6 +461,7 @@ export function normalizePluginBundleComponents(raw: unknown): PluginBundleCompo
     .filter((c) => Boolean(c.name));
 }
 
+/** 归一化已导入外部生态插件的来源溯源元数据 {@link ImportedPluginOriginDto}。 */
 export function normalizeImportedPluginOrigin(raw: unknown): ImportedPluginOriginDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -471,6 +476,7 @@ export function normalizeImportedPluginOrigin(raw: unknown): ImportedPluginOrigi
   };
 }
 
+/** 归一化本机扫描发现的单条外部生态插件候选记录 {@link ExternalPluginCandidateDto}。 */
 export function normalizeExternalPluginCandidate(raw: unknown): ExternalPluginCandidateDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -490,6 +496,7 @@ export function normalizeExternalPluginCandidate(raw: unknown): ExternalPluginCa
   };
 }
 
+/** 归一化外部生态插件导入前兼容性、环境变量与子组件预检报告 {@link ExternalPluginInspectionDto}。 */
 export function normalizeExternalPluginInspection(raw: unknown): ExternalPluginInspectionDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const compatibility: ImportCompatibilityItemDto[] = Array.isArray(r.compatibility)
@@ -667,7 +674,7 @@ export function normalizePluginViewPatch(raw: unknown): PluginViewPatchDto {
 }
 
 // ==============================
-// 导出权限分级与宿主审批/扩展点归一化函数（plan/0063）
+// 导出权限分级与宿主审批/扩展点归一化函数（spec/0005、design/0014）
 // ==============================
 
 // 严格与 VerdorDaemon internal/plugin/manifest.go 的 IsHighRiskPermission / IsSensitivePermission 对齐。
@@ -885,6 +892,7 @@ export function describePluginPermission(
   };
 }
 
+/** 归一化插件宿主动作审批状态枚举 {@link PluginActionApprovalStateDto}（`spec/0005`、`design/0014`）。 */
 export function normalizePluginActionApprovalState(raw: unknown): PluginActionApprovalStateDto {
   const s = asStr(raw).toUpperCase();
   if (s === 'PLUGIN_ACTION_APPROVAL_STATE_PENDING' || s === 'PENDING' || raw === 1) return 'pending';
@@ -895,6 +903,7 @@ export function normalizePluginActionApprovalState(raw: unknown): PluginActionAp
   return 'unspecified';
 }
 
+/** 归一化单条插件高风险宿主写操作审批请求 {@link PluginActionApprovalDto}（`spec/0005`、`design/0014`）。 */
 export function normalizePluginActionApproval(raw: unknown): PluginActionApprovalDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
@@ -917,6 +926,7 @@ export function normalizePluginActionApproval(raw: unknown): PluginActionApprova
   };
 }
 
+/** 归一化单条插件协议级斜杠命令描述符 {@link PluginSlashCommandDescriptorDto}（`spec/0005`、`design/0014`）。 */
 export function normalizePluginSlashCommandDescriptor(
   raw: unknown,
 ): PluginSlashCommandDescriptorDto {
@@ -932,6 +942,7 @@ export function normalizePluginSlashCommandDescriptor(
   };
 }
 
+/** 归一化单条插件 `@` 上下文引用候选项 {@link PluginMentionCandidateDto}（`spec/0005`、`design/0014`）。 */
 export function normalizePluginMentionCandidate(raw: unknown): PluginMentionCandidateDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {

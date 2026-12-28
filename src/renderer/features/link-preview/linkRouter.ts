@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 会话链接五路分类路由器（流式拦截 / 本地文件与目录 / 插件规则 / 内置实体 / 公网 OG 与降级提示）。
+ *
+ * @remarks
+ * 承接 `design/0015` 路由优先级与前端 SSRF 预检，以及 `design/0078 §5.3` 将第三方平台实体从 `builtin` 移交插件规则的解耦约定。
+ */
+
 import type { PluginLinkPatternRule } from '@shared/types/index';
 import {
   compilePluginPattern,

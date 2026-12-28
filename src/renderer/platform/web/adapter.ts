@@ -474,10 +474,10 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯 Web SPA 诊断日志脱敏导出与浏览器原生 `.zip` 下载桥接（`design/0077`）。 */
   readonly diagnostics: DesktopDiagnosticsBridge;
 
-  /** 纯 Web 多设备并行连接池与路由策略桥接（`design/0082`，自动跳过自签直连）。 */
+  /** 纯 Web 多设备并行连接池与路由策略桥接（`design/0085`，自动跳过自签直连）。 */
   readonly devices: DesktopDevicesBridge;
 
-  /** 返回绑定目标设备 `nodeId` 的零拷贝轻量定向视图（`design/0082`）。 */
+  /** 返回绑定目标设备 `nodeId` 的零拷贝轻量定向视图（`design/0085`）。 */
   forNode(nodeId: string): VerdorNodeScopedClient {
     return this.root.getOrCreateScopedClient(nodeId);
   }

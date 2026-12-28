@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置「设备与连接」单台统一去重设备卡片（`design/0082`）。
+ * `[Renderer]` 设置「设备与连接」单台统一去重设备卡片（`design/0085`）。
  *
  * @remarks
  * - 遵守 `spec/0007` 规则 A：L0–L2 全部展示自然语言（`common:deviceScope.*`、`common:deviceColors.*`、

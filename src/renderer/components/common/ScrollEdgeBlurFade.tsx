@@ -13,22 +13,36 @@ import * as React from 'react';
 // 导出常量、类型契约与纯度量函数
 // ==============================
 
+/** 默认判定滚动边缘存在溢出的最小卷出阈值（像素）。 */
 export const DEFAULT_SCROLL_EDGE_THRESHOLD_PX = 4;
+/** 默认上下沿羽化渐隐带最大高度（像素）。 */
 export const DEFAULT_SCROLL_EDGE_HEIGHT_PX = 44;
+/** 默认右侧预留滚动条避让内缩宽度（像素）。 */
 export const DEFAULT_SCROLL_EDGE_RIGHT_INSET_PX = 16;
 
+/** 滚动容器上下两端的溢出布尔状态快照。 */
 export interface ScrollEdgeOverflowState {
+  /** 顶部是否已卷出超过阈值的内容。 */
   readonly top: boolean;
+  /** 底部是否仍有超出阈值的未见内容。 */
   readonly bottom: boolean;
 }
 
+/** {@link ScrollEdgeBlurFade} 组件输入属性。 */
 export interface ScrollEdgeBlurFadeProps {
+  /** 受控目标滚动容器 Ref（与 `getScrollElement` 二选一）。 */
   readonly scrollRef?: React.RefObject<HTMLElement | null>;
+  /** 动态解析滚动容器元素的 getter 回调。 */
   readonly getScrollElement?: () => HTMLElement | null;
+  /** 外部内容变化签名键，变化时重新测量并同步边缘羽化高度。 */
   readonly observeKey?: string | number | boolean | null;
+  /** 上沿羽化最大高度（像素，默认 {@link DEFAULT_SCROLL_EDGE_HEIGHT_PX}）。 */
   readonly topHeightPx?: number;
+  /** 下沿羽化最大高度（像素，默认 {@link DEFAULT_SCROLL_EDGE_HEIGHT_PX}）。 */
   readonly bottomHeightPx?: number;
+  /** 右侧预留内缩像素（兼容历史配置项）。 */
   readonly rightInsetPx?: number;
+  /** 触发羽化的最小卷出阈值（像素，默认 {@link DEFAULT_SCROLL_EDGE_THRESHOLD_PX}）。 */
   readonly thresholdPx?: number;
 }
 
@@ -48,6 +62,7 @@ export function computeScrollEdgeHeights(
   return { top: height(offset, topHeightPx), bottom: height(max - offset, bottomHeightPx) };
 }
 
+/** 判定滚动容器顶部与底部是否分别存在超过阈值的可滚动溢出。 */
 export function computeScrollEdgeOverflow(
   el: ScrollMetrics,
   thresholdPx = DEFAULT_SCROLL_EDGE_THRESHOLD_PX,

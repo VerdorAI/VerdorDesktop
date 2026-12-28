@@ -57,6 +57,11 @@ import { FrontmatterEditorCard } from './nodes/FrontmatterEditorCard';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
 import { matchCommentsToBlocks, type ParsedEditorFrontmatter } from './serializer';
 
+// ==============================
+// 导出属性契约与主编辑器组件
+// ==============================
+
+/** {@link MarkdownWysiwygEditor} 组件输入属性。 */
 export interface MarkdownWysiwygEditorProps {
   /** 当前文档的 Markdown 草稿文本。 */
   readonly value: string;
@@ -87,6 +92,10 @@ export interface MarkdownWysiwygEditorProps {
   /** 附加外层容器类名。 */
   readonly className?: string;
 }
+
+// ==============================
+// 私有选区浮标与交互命中辅助
+// ==============================
 
 interface SelectionCommentBadge {
   readonly top: number;
@@ -146,6 +155,13 @@ function resolveClickedTopListItemIndex(
   return idx >= 0 ? idx : null;
 }
 
+// ==============================
+// 导出混合块级所见即所得编辑器组件
+// ==============================
+
+/**
+ * `[Renderer]` 混合块级 Markdown 所见即所得编辑器组件，支持按块原位编辑、段落审阅批注与 Frontmatter 折叠编辑（`design/0055`）。
+ */
 export function MarkdownWysiwygEditor({
   value,
   filePath,
@@ -1261,4 +1277,5 @@ export function MarkdownWysiwygEditor({
   );
 }
 
+/** 默认导出的 Markdown 所见即所得编辑器组件（等价于 {@link MarkdownWysiwygEditor}）。 */
 export default MarkdownWysiwygEditor;

@@ -2,7 +2,7 @@
  * `[Renderer]` 侧边栏单条 54px 恒高会话卡片（`React.memo` 独立隔离单元）。
  *
  * @remarks
- * 严格遵循 `design/0007`、`design/0026`、`design/0027`、`spec/0007`、`spec/0008`、`BUG 0167` 与 `BUG 0191`：
+ * 严格遵循 `design/0007`、`design/0026`、`design/0027`、`spec/0007`、`spec/0008`、`incidents/0014` 与 `incidents/0015`：
  * - **全标量 Props 浅比较隔离**：将 `mountBadgeLabel`、状态指示器、相对时间、编辑/归档/活跃标记与品牌 ID 全部展平为标量，
  *   配合引用稳定的回调句柄，使切换活跃会话或单一会话状态变更时，其余兄弟行 100% 跳过 React diff；
  * - **虚拟滚动极轻挂载热路径（`BUG 0191`）**：

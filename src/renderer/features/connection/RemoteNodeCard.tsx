@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 远端直连节点（Connect HTTPS / Direct TLS 指纹钉扎 / SSH 隧道）连接与档案管理卡片（`design/0001`、`spec/0002`）。
+ */
+
 import * as React from 'react';
 import { Globe, Plus } from 'lucide-react';
 import type { RemoteNodeProfile } from '@shared/types/index';

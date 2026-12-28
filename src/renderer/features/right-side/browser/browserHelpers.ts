@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 内置浏览器视口预设几何计算与地址栏 URL 协议校验纯辅助模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0013`、`design/0061` 与 `spec/0007`；
+ * 确保 Electron 原生 `WebContentsView` 与 Web `iframe` 双运行时在移动端预设尺寸（`390×844`）与地址校验规则上完全一致。
+ */
+
 import type { BrowserViewportBounds, BrowserViewportPreset } from '@shared/types/browser';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { normalizeAllowedBrowserUrl } from '@/stores/browser.store';

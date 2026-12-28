@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 跨输入舱、Quick Look 与大屏查看器共享的插件实体（GitHub Issue / PR 等）状态图标与右侧面板直开辅助（`design/0078`、`design/0086`）。
+ */
+
 import * as React from 'react';
 import {
   CircleCheck,

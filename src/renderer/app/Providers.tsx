@@ -99,7 +99,7 @@ export function notifyBrowserInternalCookiesChanged(enabled: boolean): void {
 }
 
 /**
- * 内置浏览器 Cookie 同步双门控（`design/0082 §3.6` 安全硬红线）：
+ * 内置浏览器 Cookie 同步双门控（`design/0085` 多机安全隔离硬红线）：
  * - 远端开关 `remoteAllowCookies` 为 `false` 或目标设备缺失时，一律拒绝导出；
  * - 本机安全传输（`device.isLocalTransport === true`）在开关开启时放行；
  * - 远端设备（`device.isLocalTransport === false`）仅当本机显式勾选 `device.allowBrowserCookieSync === true`（默认 `false`）时才放行。
@@ -114,7 +114,7 @@ export function shouldSyncBrowserCookiesToNode(
 }
 
 /**
- * 结构化单节点断连清理辅助（`plan/0086 Stage 3A.3`）：
+ * 结构化单节点断连清理辅助（`design/0085`）：
  * 优先调用各 Store 的 `resetNode(nodeId)` 精准释放单节点状态；若尚无 `resetNode` 则仅在已无其余在线节点时回退全量 `reset()`。
  */
 export function resetStoreForNode(

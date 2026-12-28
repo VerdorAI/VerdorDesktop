@@ -65,6 +65,7 @@ export { ArchiveRiskLevel, ArchiveWorktreeAction, ArchiveWorktreeState };
 // 导出归档通道聚合请求与响应契约
 // ==============================
 
+/** `[Shared]` 会话归档各阶段请求载荷聚合映射表（`design/0042`）。 */
 export interface ArchiveRequest {
   preview: PreviewArchiveSessionRequest & { sessionIds: string[] };
   archive: ArchiveSessionRequest & { sessionId: string };
@@ -73,6 +74,7 @@ export interface ArchiveRequest {
   reclaim: ReclaimArchivedWorktreeRequest & { sessionId: string };
 }
 
+/** `[Shared]` 会话归档各阶段响应载荷聚合映射表（`design/0042`）。 */
 export interface ArchiveResponse {
   list: ListSessionsResponse__Output;
   preview: PreviewArchiveSessionResponse__Output;

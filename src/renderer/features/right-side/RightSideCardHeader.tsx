@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧浮动卡片顶部标签栏、页签拖曳交互与 Sheet 分层副标题栏组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0063`、`design/0084`、`spec/0007` 与 `spec/0008`；
+ * 统一承载桌面/移动双态顶栏、未保存文件关闭二次确认对话框挂载及跨分栏页签拖放。
+ */
+
 import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { ArrowLeft, ChevronsRight, ExternalLink, PanelRightClose, X } from 'lucide-react';

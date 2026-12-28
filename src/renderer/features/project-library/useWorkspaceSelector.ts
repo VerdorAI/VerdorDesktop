@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 草稿态与已建会话共用的虚拟工作区预设加载与批量挂载 Hook（`design/0051`、`design/0076`）。
+ */
+
 import * as React from 'react';
 import type { SessionSummary__Output, WorkspacePreset__Output } from '@shared/types/index';
 import { useOpenProjectsHub } from '@/features/projects';

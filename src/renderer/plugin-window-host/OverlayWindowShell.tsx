@@ -40,6 +40,7 @@ import {
 // 导出悬浮扩展宿主壳属性与组件
 // ==============================
 
+/** `[Renderer]` {@link OverlayWindowShell} 悬浮挂件窗口宿主壳组件属性（`design/0091`）。 */
 export interface OverlayWindowShellProps {
   readonly bootstrap: PluginWindowBootstrapPayload;
   readonly api: PluginWindowPreloadApi;
@@ -62,6 +63,13 @@ function parseStateJson(raw: string | undefined): Record<string, unknown> {
   }
 }
 
+/**
+ * `[Renderer]` 无边框透明插件悬浮挂件（`overlay`）宿主壳组件（`design/0091`）。
+ *
+ * @remarks
+ * 承载 `ui.sdui@v1` 或 `verdor-plugin://` 隔离 iframe 内容，实现动态 `HitBitmap` / 交互区域
+ * 穿透切换、防 DPI 漂移屏幕拖拽、右键菜单触发与指针极角透传。
+ */
 export const OverlayWindowShell: React.FC<OverlayWindowShellProps> = ({
   bootstrap,
   api,

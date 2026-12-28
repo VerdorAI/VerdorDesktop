@@ -2,7 +2,7 @@
  * `[Main]` `VerdorDesktop` 随包内嵌基线 `VerdorDaemon`（`resources/bin/verdor.gz`）两阶段五态协同同步器。
  *
  * @remarks
- * 对应权威设计 [design/0060] §二.2 与实施计划 `plan/0062` Wave 3：
+ * 对应权威设计 `design/0060 §二.2`：
  * 1. **打包态专属门禁**：仅在 `isPackaged === true` 时启用，非打包开发/测试运行态直接跳过，零触碰宿主机 `~/.verdor/bin/`；
  * 2. **路径完全注入**：所有目录与文件路径均经 {@link ResolvedVerdorPaths} 注入，无缝衔接 `design/0058` 隔离根；
  * 3. **只读压缩种子**：随包携带 `resources/bin/verdor.gz` 与 `resources/bin/bundled-daemon.json`（免疫 macOS `codesign` 改写字节与 Apple 公证嵌套 Go 二进制问题）；

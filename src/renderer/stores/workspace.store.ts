@@ -1,9 +1,11 @@
 /**
- * `[Renderer]` 工作区 Git 变更、Worktree、Skills/Slash 补全缓存与跨侧栏文件引用状态模块。
+ * `[Renderer]` 工作区 Git 变更、Worktree、Skills/Slash 补全缓存与跨侧栏文件引用状态模块（`design/0009`、`design/0010`、`design/0085`、`incidents/0017`）。
  *
  * @remarks
- * 本模块维护当前活跃工作区的版本控制与上下文元信息，并通过 {@link useUiStore} 协调
- * 从左侧聊天时间线/文件预览一键打开右侧栏 Git Diff 或文件浏览器 Sheet。
+ * 本模块按 `byNode[nodeId]` 独立分桶维护工作区版本控制与文件预览元信息，并对所有内存缓存施加有界 LRU
+ * （`filePreviewCache` 40 / `directoryCache` 256 / `mentionsCache` 48 / `gitStatusByRoot` 16 / 干净 `fileDrafts` 12，
+ * 淘汰时保护当前可见预览与脏草稿并释放 Blob ObjectURL，`incidents/0017`），同时通过 {@link useUiStore}
+ * 协调从左侧聊天时间线/文件预览一键打开右侧栏 Git Diff 或文件浏览器 Sheet。
  */
 
 import { create } from 'zustand';
@@ -339,8 +341,9 @@ export interface RevealSourceLineRequest {
   readonly nonce: number;
 }
 
-/** 关闭未保存的手动保存文件标签时的确认弹窗回调契约。 */
+/** 关闭未保存的手动保存文件标签时的确认弹窗选项枚举。 */
 export type UnsavedFileClosePromptChoice = 'save' | 'discard' | 'cancel';
+/** 关闭未保存的手动保存文件标签时由 UI 层注入的异步确认弹窗处理器函数签名。 */
 export type UnsavedFileClosePromptHandler = (
   root: string,
   path: string,
@@ -1577,6 +1580,7 @@ export interface WorkspaceStoreState {
   reset: () => void;
 }
 
+/** `[Renderer]` `readWorkspaceFile` 分页/强制读取与图片预览控制选项。 */
 export interface ReadFileOptions {
   allowImage?: boolean;
   offsetBytes?: number;

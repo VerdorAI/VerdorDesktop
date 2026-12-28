@@ -2,6 +2,7 @@
  * `[Renderer]` 全局产物库画布专属 240px 左侧产物导航栏组件（对应 `/nodes/$nodeId/artifacts`）。
  *
  * @remarks
+ * 遵循 `design/0071`（全局产物双栏画布与未读水位）与 `design/0085`（多设备聚合视角 `viewScope`）。
  * 与 {@link @/features/sidebar#SidebarPanel}、{@link @/features/projects#WorkspaceSidebarPanel}
  * 及 {@link @/features/automation#AutomationSidebarPanel} 共享同一套 `WorkbenchShell` 240px 左侧槽位、
  * macOS 红绿灯留白、`ResizeHandle` 拖拽调宽与底部 `NodeSwitcher` 收口。
@@ -74,7 +75,7 @@ import {
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
-// 导出组件属性契约与私有辅助
+// 导出组件属性契约
 // ==============================
 
 /** `[Renderer]` {@link ArtifactsSidebarPanel} 组件属性。 */
@@ -85,12 +86,21 @@ export interface ArtifactsSidebarPanelProps {
   readonly inDrawer?: boolean;
   /** 是否以折叠悬停浮窗（Hover Peek）形态呈现。 */
   readonly isPeek?: boolean;
+  /** 点击收起侧栏时的回调。 */
   readonly onCollapse?: () => void;
+  /** 完成导航切换（选中产物、进回收站或跳来源对话）后的回调，用于关闭窄屏抽屉或浮窗。 */
   readonly onNavigateDone?: () => void;
+  /** 在悬停浮窗态请求将侧栏固定为常驻态的回调。 */
   readonly onPinSidebar?: () => void;
+  /** 内部弹出菜单或节点切换器显隐变化时的锁定通知，用于阻止外层悬停浮窗提前收起。 */
   readonly onOverlayLockChange?: (locked: boolean) => void;
+  /** 附加到最外层容器的样式类名。 */
   readonly className?: string;
 }
+
+// ==============================
+// 私有类型图标辅助
+// ==============================
 
 function renderTypeIcon(typeName: string, className = 'size-3.5 shrink-0'): React.ReactNode {
   if (typeName === 'document') {

@@ -106,6 +106,9 @@ export interface ContinuationMarkerRowProps {
 // 导出时间线永久切换标记行组件
 // ==============================
 
+/**
+ * `[Renderer]` 渲染对话时间线中的永久渠道/模型/账号切换分隔行与可展开接续详情卡（`design/0050`、`design/0068`）。
+ */
 export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
   marker,
   providerDisplayNames,

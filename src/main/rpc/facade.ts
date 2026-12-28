@@ -1,3 +1,11 @@
+/**
+ * `[Main]` VerdorDesktop 主进程统一 gRPC RPC 门面，整合连接池、流编排器与全部领域服务包装器（`design/0001`、`design/0085`、`design/0094`）。
+ *
+ * @remarks
+ * 向 `ConnectionManager` 与 IPC 注册层暴露统一的节点级方法与 `forNode(nodeId)` 定向视图，
+ * 屏蔽底层多设备通道池、单路代次切流与双向流事件桥接细节。
+ */
+
 import { EventEmitter } from 'node:events';
 import type {
   ArtifactEventFrameDto,

@@ -125,7 +125,7 @@ function stripForbiddenSecretFields(prefs: DesktopPreferences): DesktopPreferenc
 }
 
 /**
- * 按严格白名单清洗单条非密设备个性化元数据，绝不写入任何令牌或凭据字段（`design/0082`）。
+ * 按严格白名单清洗单条非密设备个性化元数据，绝不写入任何令牌或凭据字段（`design/0085`）。
  *
  * @internal
  */

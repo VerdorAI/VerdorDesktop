@@ -9,7 +9,7 @@
 import type { SessionServerFrame__Output } from '@shared/types/index';
 
 /**
- * 支持携带多设备来源 `nodeId` 标签的会话事件帧类型（`design/0082`）。
+ * 支持携带多设备来源 `nodeId` 标签的会话事件帧类型（`design/0085`）。
  */
 export type BatchableSessionFrame = SessionServerFrame__Output & {
   readonly nodeId?: string;
@@ -83,7 +83,7 @@ function estimateFrameDeltaBytes(frame: SessionServerFrame__Output): number {
  *
  * @remarks
  * 严格按 `(nodeId, sessionId, turnId, event, itemId, subagentId)` 隔离，
- * 防止多设备并行池中相同 `sessionId` 的文本增量帧发生跨机错拼（`design/0082`）。
+ * 防止多设备并行池中相同 `sessionId` 的文本增量帧发生跨机错拼（`design/0085`）。
  */
 export function canMergeAdjacentFrames(
   prev: BatchableSessionFrame,

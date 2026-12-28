@@ -90,26 +90,45 @@ export function supportsEngineThirdPartyModels(providerId: string): boolean {
 // 私有草稿模型与映射工具
 // ==============================
 
+/** 外部引擎（Codex / Claude Code）原生配置中的第三方服务商编辑草稿结构（`design/0069`）。 */
 export interface ThirdPartyProviderDraft {
+  /** 表单列表稳定渲染键。 */
   readonly key: string;
+  /** 服务商标识 ID。 */
   readonly id: string;
+  /** 服务商展示名称。 */
   readonly displayName: string;
+  /** 自定义 API 接入地址。 */
   readonly baseUrl: string;
+  /** 凭据读取环境变量名。 */
   readonly envKey: string;
+  /** 底层协议线格式标识（如 `responses` / `chat`）。 */
   readonly wireApi: string;
+  /** 是否依赖 OpenAI 原生认证链路。 */
   readonly requiresOpenaiAuth: boolean;
+  /** 服务端是否已配置内联访问令牌。 */
   readonly hasInlineToken: boolean;
+  /** 已配置内联令牌的脱敏尾号提示。 */
   readonly inlineTokenHint: string;
+  /** 本次表单待单向写入的新明文令牌（仅存内存）。 */
   readonly inlineToken: string;
+  /** 是否请求清除既有内联令牌。 */
   readonly clearInlineToken: boolean;
 }
 
+/** 外部引擎原生配置中的单条自定义模型及上下文映射草稿结构（`design/0069`）。 */
 export interface ThirdPartyModelDraft {
+  /** 表单列表稳定渲染键。 */
   readonly key: string;
+  /** 模型唯一标识符。 */
   readonly modelId: string;
+  /** 模型可读展示名。 */
   readonly displayName: string;
+  /** 关联的服务商标识。 */
   readonly providerId: string;
+  /** Codex 对应的 Profile 名称。 */
   readonly profileName: string;
+  /** 默认推理强度档位。 */
   readonly reasoningEffort: string;
   /** 原生配置中声明的上下文长度（Codex 对应 `model_context_window`，保存时原位透传）。 */
   readonly contextWindow: number;
@@ -136,12 +155,19 @@ export interface ObservedEngineModelItem {
   readonly sourceLabels: readonly string[];
 }
 
+/** Claude Code 原生多槽位（Sonnet / Opus / Haiku / SmallFast）与自定义默认模型草稿结构。 */
 export interface ThirdPartyClaudeSlotsDraft {
+  /** Sonnet 槽位覆盖模型 ID。 */
   readonly sonnetModel: string;
+  /** Opus 槽位覆盖模型 ID。 */
   readonly opusModel: string;
+  /** Haiku 槽位覆盖模型 ID。 */
   readonly haikuModel: string;
+  /** 轻量快速槽位覆盖模型 ID。 */
   readonly smallFastModel: string;
+  /** 自定义模型选项 ID。 */
   readonly customModelOption: string;
+  /** 自定义模型选项展示名。 */
   readonly customModelOptionName: string;
 }
 
@@ -1732,7 +1758,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           </div>
         ) : null}
 
-        {/* ==================== Codex 配置表单 ==================== */}
+        {/* Codex 配置表单 */}
         {isCodex ? (
           <div className="space-y-4">
             {/* 1. 第三方服务商列表 */}
@@ -2078,7 +2104,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           </div>
         ) : null}
 
-        {/* ==================== Claude Code 配置表单 ==================== */}
+        {/* Claude Code 配置表单 */}
         {isClaude ? (
           <div className="space-y-4">
             {/* 1. 第三方接口与凭据 */}

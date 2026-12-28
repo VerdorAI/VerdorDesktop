@@ -6,7 +6,8 @@
  * `@/stores/ui.store`、`@/stores/session.store`、`@/stores/connection.store`、`@/stores/workspace.store`。
  * 外部模块请统一通过本入口导入，避免直接穿透内部文件（如 `projectTreeHelpers`、`AddWorkspaceDialog`）。
  * 对应设计与规范见 `design/0007`（§3.4 侧栏状态分组差异见对账说明）、`design/0016`、`design/0017`、
- * `spec/0007`、`spec/0008` 与 `incidents/0011`。
+ * `design/0027`、`design/0082`、`design/0085`、`spec/0007`、`spec/0008`、`incidents/0011`、
+ * `incidents/0014`、`incidents/0015` 与 `incidents/0016`。
  *
  * ## 核心布局与侧栏分组排序规则
  *

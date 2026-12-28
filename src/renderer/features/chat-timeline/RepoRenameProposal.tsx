@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 服务端发起的项目更名提案确认条组件模块（对应 `design/0053`、`design/0085` 与 `spec/0007`）。
+ */
+
 import type { NoticeFrame__Output } from '@shared/types/index';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -7,6 +11,10 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+
+// ==============================
+// 私有类型与多机客户端辅助
+// ==============================
 
 type Proposal = NonNullable<NoticeFrame__Output['repoRenameProposal']>;
 
@@ -18,6 +26,10 @@ function getScopedRenameClient(nodeId?: string | null) {
   }
   return client;
 }
+
+// ==============================
+// 导出项目更名提案确认组件
+// ==============================
 
 /** 只响应当前节点和会话的服务端提案；普通文本、工具输出与自动批准都不能触发写入。 */
 export function RepoRenameProposal({
@@ -66,6 +78,10 @@ export function RepoRenameProposal({
     />
   );
 }
+
+// ==============================
+// 私有更名确认内联表单子组件
+// ==============================
 
 function RenameConfirmation({
   proposal,

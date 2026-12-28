@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 幽篁（Verdor）官方超椭圆品牌徽标图标组件（`spec/0004`、`design/0007`）。
+ */
+
 import * as React from 'react';
 import verdorLogoUrl from '@/assets/icons/verdor-logo.png';
 import { IconBase, type IconBaseProps } from './IconBase';

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 本地文件片段滑动窗口裁剪、有界 LRU 内存缓存（64 条 / 1 MiB / 15s TTL）与多设备隔离数据源模块。
+ *
+ * @remarks
+ * 承接 `design/0015 §3`（999 行首窗预算与前置 120 行上下文）、`design/0085`（按 `nodeId` 隔离多设备路径缓存）
+ * 与 `incidents/0017`（全缓存有界 LRU 防泄漏）。
+ */
+
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   extractFirstLine,
@@ -98,7 +106,7 @@ export interface FileSnippetReadParams {
 
 /**
  * 构造按节点隔离的文件片段缓存复合键 `${nodeId || 'default'}::${workspaceRoot}\n${filePath}`，
- * 防止两台设备上相同 `(workspaceRoot, filePath)` 路径在共享 LRU 缓存中发生碰撞（`design/0082`）。
+ * 防止两台设备上相同 `(workspaceRoot, filePath)` 路径在共享 LRU 缓存中发生碰撞（`design/0085`）。
  */
 export function buildFileSnippetCacheKey(
   nodeId: string | null | undefined,

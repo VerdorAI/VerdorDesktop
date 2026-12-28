@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` `ui.sdui@v1` 声明式界面公共动作契约、节点共享属性与语义样式令牌映射表（对应 `spec/0005`、`spec/0008`）。
+ */
+
 import type {
   PluginSemanticSurface,
   PluginSemanticTone,

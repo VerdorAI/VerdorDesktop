@@ -47,6 +47,7 @@ import {
 // 导出独立面板宿主壳属性与组件
 // ==============================
 
+/** `[Renderer]` {@link PanelWindowShell} 独立插件面板窗口宿主壳组件属性（`design/0091`）。 */
 export interface PanelWindowShellProps {
   readonly bootstrap: PluginWindowBootstrapPayload;
   readonly api: PluginWindowPreloadApi;
@@ -70,6 +71,13 @@ function parseInitialStateJson(raw: string | undefined): Record<string, unknown>
   }
 }
 
+/**
+ * `[Renderer]` 可拖拽缩放的独立插件面板（`panel`）宿主壳组件（`design/0091`）。
+ *
+ * @remarks
+ * 渲染不可伪造身份顶栏（插件名、多设备色标、收归右侧栏与自动弹窗抑制提示）、
+ * 无框边缘缩放热区与受控 `iframe` / SDUI 视图宿主。
+ */
 export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   bootstrap,
   api,

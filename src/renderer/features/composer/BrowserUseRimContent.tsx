@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 输入舱顶沿 `DockedRim` 内的内置浏览器受控状态条（`design/0061`）。
+ * `[Renderer]` 输入舱顶沿 `DockedRim` 内的内置浏览器受控状态条（`design/0061`、`design/0090`）。
  *
  * @remarks
  * 当智能体正在占用内置浏览器标签页（或已由用户接管 / 开发者工具暂停）时，
@@ -51,6 +51,7 @@ export interface BrowserRimActiveTarget {
   readonly controlledCount: number;
 }
 
+/** {@link BrowserUseRimContent} 组件属性。 */
 export interface BrowserUseRimContentProps {
   /** 当前会话正在占用或暂停受控的内置浏览器目标。 */
   readonly target: BrowserRimActiveTarget;

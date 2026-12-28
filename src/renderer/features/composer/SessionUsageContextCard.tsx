@@ -301,6 +301,9 @@ const QuotaLiquidCard: React.FC<QuotaLiquidCardProps> = ({
 // 导出统一合并浮卡主体组件
 // ==============================
 
+/**
+ * `[Renderer]` 对话输入舱底栏弹出的上下文窗口占用、模型映射与剩余订阅额度统一浮卡组件（`design/0056`、`design/0066`、`design/0069`）。
+ */
 export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = ({
   showContext,
   showQuota,

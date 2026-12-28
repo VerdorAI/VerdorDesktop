@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` L3 按需系统诊断与排障详情弹窗（`spec/0007`、`design/0077`）。
+ */
+
 import * as React from 'react';
 import {
   Dialog,

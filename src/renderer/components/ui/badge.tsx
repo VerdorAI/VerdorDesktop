@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 语义徽章原子原语（基于 `class-variance-authority` 与设计令牌，对应 `spec/0008`、`spec/0015`）。
+ */
+
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';

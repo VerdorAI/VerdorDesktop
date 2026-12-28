@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 幽篁全局「产物」双栏工作台画布组件（`/nodes/$nodeId/artifacts`，对应 `design/0071`）。
+ * `[Renderer]` 幽篁全局「产物」双栏工作台画布组件（`/nodes/$nodeId/artifacts`，对应 `design/0071` 与 `design/0085`）。
  *
  * @remarks
  * - 与左侧 240px 专属 {@link ArtifactsSidebarPanel} 协同：左侧提供全设备产物浏览、筛选与快捷操作，
  *   右侧主画布以宽敞全幅空间承接文档直编、交互网页沙箱、开放插件查看器、版本历史、服务端真实 Diff、
  *   原始文件视图与 30 天回收站；
+ * - 兼容 `design/0085` 多设备 `viewScope` 混排与新建目标设备选择；
  * - 支持 URL 深链 `?artifact=<id>&version=<v>&view=viewer|history|diff|raw|trash&type=<typeName>`，
  *   并提供「前往来源对话」直达链路连接回原对话上下文；
  * - 连接未宣告 `artifacts.v1` 能力位的旧版后台服务时，呈现柔和只读升级提示而不触发异常或报错。

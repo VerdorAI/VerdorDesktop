@@ -41,6 +41,7 @@ export interface NotificationInteractionEvent {
 // 导出 macOS 灵动岛 Helper 通信协议类型
 // ==============================
 
+/** `[Main]` macOS 刘海辅助进程握手返回的硬件刘海几何与版本信息。 */
 export interface NotchHelperHandshakeResult {
   readonly ok: boolean;
   readonly helperVersion: string;
@@ -52,6 +53,7 @@ export interface NotchHelperHandshakeResult {
   readonly displayMode: NotchDisplayMode;
 }
 
+/** `[Main]` 下发给 macOS 刘海辅助进程的外观、动效与防打扰运行偏好载荷。 */
 export interface NotchHelperPreferencesPayload {
   readonly themePolarity: 'light' | 'dark';
   readonly colorPalette: ColorPalette;
@@ -65,6 +67,7 @@ export interface NotchHelperPreferencesPayload {
   readonly soundEnabled: boolean;
 }
 
+/** `[Main]` 通过刘海灵动岛呈现单条 Toast 提醒的 RPC 请求参数。 */
 export interface NotchHelperPresentToastParams {
   readonly toastId: string;
   readonly notificationKey: string;
@@ -79,6 +82,7 @@ export interface NotchHelperPresentToastParams {
   readonly actions: readonly NotificationActionButton[];
 }
 
+/** `[Main]` 刘海辅助进程在屏幕切屏或分辨率变更时上报的几何事件载荷。 */
 export interface NotchScreenGeometryEvent {
   readonly hasPhysicalNotch: boolean;
   readonly displayMode: NotchDisplayMode;
@@ -88,11 +92,13 @@ export interface NotchScreenGeometryEvent {
   readonly reservedBottomPt: number;
 }
 
+/** `[Main]` 刘海辅助进程在指针悬停展开或收起时上报的状态变化事件。 */
 export interface NotchHoverStateEvent {
   readonly expanded: boolean;
   readonly reservedBottomPt: number;
 }
 
+/** `[Main]` 用户在刘海灵动岛点击动作按钮时由辅助进程回传的交互事件。 */
 export interface NotchHelperActionEvent {
   readonly toastId?: string;
   readonly notificationKey?: string;

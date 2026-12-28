@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 右侧协作面板 Git 变更连续流 Diff 预览、行选审阅批注与大列表虚拟化抽屉组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0009`、`design/0059`、`spec/0007`、`spec/0008` 与 `BUG 0190`；
+ * 结合步进式渲染窗口（`gitDiffWindow.ts`）与 `@tanstack/react-virtual` 控制同时挂载的 Diff 语法高亮节点数，
+ * 支持自动/双栏/单栏 Diff 模式切换、页内查找、暂存操作以及行选待发审阅批注。
+ */
+
 import * as React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote, Search } from 'lucide-react';
@@ -47,6 +56,10 @@ import {
   isIndexInDiffWindow,
   type DiffRenderWindow,
 } from './gitDiffWindow';
+
+// ==============================
+// 私有常量、内部接口与 DOM 辅助函数
+// ==============================
 
 /** 超过该变更文件数时在真实浏览器 DOM 下启用 `@tanstack/react-virtual` 连续流切片虚拟化（BUG 0190）。 */
 const DIFF_SHEET_VIRTUAL_THRESHOLD = 16;
@@ -167,6 +180,21 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
   );
 }
 
+// ==============================
+// 导出 Git Diff 连续流抽屉组件
+// ==============================
+
+/**
+ * `[Renderer]` 右侧 Git 变更连续流 Diff 预览与行选审阅抽屉组件。
+ *
+ * @remarks
+ * - 首帧通过 `useDeferredMount` 与极小初始锚点窗口让出主线程渲染轻量骨架，随后异步扩窗加载临近文件；
+ * - 超过 {@link DIFF_SHEET_VIRTUAL_THRESHOLD} 个变更文件时在真实浏览器 DOM 下自动启用连续流虚拟化；
+ * - 支持待发审阅评论定位跳回、行内二次编辑、文件级暂存/取消暂存及页内关键字查找。
+ *
+ * @param props - 仓库根路径、变更文件列表、激活条目、评论集合与导航/暂存回调
+ * @returns Git Diff 连续流预览抽屉元素
+ */
 export function GitDiffSheet(props: GitDiffSheetProps) {
   const { t } = useAppTranslation('rightSide');
   const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;

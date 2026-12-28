@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 左侧边栏五级优先级虚拟滚动会话列表与交互编排容器（`design/0007`、`design/0027`、`design/0082`、`incidents/0014`、`incidents/0015`、`incidents/0016`）。
+ *
+ * @remarks
+ * 结合 `@tanstack/react-virtual` 与列表级共享停稳悬浮检测（{@link bindSessionHoverIntent}），
+ * 严守 `incidents/0014`（快速扫动零逐行挂载预览）、`incidents/0015`（50Hz 流式期审批引用恒等零击穿兄弟行）
+ * 与 `incidents/0016`（切会话平滑水合）防线。
+ */
+
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
@@ -103,12 +112,9 @@ export {
 };
 
 // ==============================
-// 导出组件 Props 接口
+// 导出虚拟滚动栅格常量与私有缓冲空集合
 // ==============================
 
-/**
- * {@link ProjectTree} 组件属性（保留历史组件名以兼容所有调用方，内部渲染方向 A 三级分层恒高书脊列表）。
- */
 const EMPTY_PENDING_APPROVALS: readonly never[] = [];
 const EMPTY_PENDING_DECISIONS: Readonly<Record<string, number>> = {};
 /** 常态无淡出书脊/改名动画时复用的冻结空 Map，避免新建实例击穿 `SidebarVirtualViewport` 的 `React.memo`（BUG 0191 P1-1）。 */
@@ -117,12 +123,17 @@ const EMPTY_TITLE_SWAP_MAP: ReadonlyMap<string, string> = new Map();
 /** 超过该可见会话条数时标记 `data-large-list`（兼容既有测试与样式钩子，BUG 0167 / BUG 0189）。 */
 const LARGE_SESSION_LIST_THRESHOLD = 60;
 
-/** 侧边栏虚拟列表精确像素栅格常量（严格 1:1 还原 `space-y-3` / `h-[22px]` / `space-y-1` / `h-[54px]` / `space-y-0.5` / `pb-2`）。 */
+/** 侧边栏虚拟列表分组标题行高度（像素，对应 `h-[22px]`）。 */
 export const SIDEBAR_GROUP_HEADER_HEIGHT_PX = 22;
+/** 侧边栏虚拟列表分组标题与首条会话行间距（像素，对应 `space-y-1`）。 */
 export const SIDEBAR_GROUP_HEADER_GAP_PX = 4;
+/** 侧边栏虚拟列表相邻状态分组之间的垂直间距（像素，对应 `space-y-3`）。 */
 export const SIDEBAR_SECTION_GAP_PX = 12;
+/** 侧边栏单条恒高会话卡片高度（像素，对应 `h-[54px]`）。 */
 export const SIDEBAR_SESSION_ROW_HEIGHT_PX = 54;
+/** 侧边栏相邻会话卡片行间距（像素，对应 `space-y-0.5`）。 */
 export const SIDEBAR_SESSION_ROW_GAP_PX = 2;
+/** 侧边栏虚拟列表底部安全留白（像素，对应 `pb-2`）。 */
 export const SIDEBAR_LIST_PADDING_BOTTOM_PX = 8;
 
 const VIRTUAL_FALLBACK_RECT = { width: 240, height: 900 } as const;
@@ -418,6 +429,13 @@ function resolveNodeIdFromRowEvent(event: React.MouseEvent): string | undefined 
   return row?.dataset.nodeId || target.dataset.nodeId || undefined;
 }
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link ProjectTree} 组件属性（保留历史组件名以兼容所有调用方，内部渲染五级优先级恒高书脊列表）。
+ */
 export interface ProjectTreeProps {
   /** 选中某个历史对话或上下文菜单完成导航跳转后的回调（常用于收起移动端抽屉或 Hover Peek）。 */
   onSelectSession?: (sessionId: string) => void;

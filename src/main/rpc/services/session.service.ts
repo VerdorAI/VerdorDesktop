@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `SessionService` 会话生命周期、快照、回合回退/归档、跨渠道接续与统一标签 gRPC 包装服务（`design/0019`、`design/0040`、`design/0042`、`design/0050`、`design/0082`、`design/0085`）。
+ */
+
 import crypto from 'node:crypto';
 import * as grpc from '@grpc/grpc-js';
 import type { SessionRightSideState__Output } from '../../../shared/gen/verdor/core/v1/SessionRightSideState';

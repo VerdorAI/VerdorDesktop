@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 堆叠与扇形/网格共用的迷你略缩卡片视觉原语（对齐 macOS Dock 略缩质感与幽篁语义 Token）。
+ * `[Renderer]` 堆叠与扇形/网格共用的迷你略缩卡片视觉原语（`design/0086`、macOS Dock 略缩质感与幽篁语义 Token）。
  *
  * @remarks
  * 按条目类型提供差异化辨识卡面：
@@ -38,6 +38,7 @@ function extractEntityBadgeText(label: string): string {
   return clean.length > 8 ? `${clean.slice(0, 7)}…` : clean;
 }
 
+/** {@link MediaStackThumbCard} 组件输入属性。 */
 export interface MediaStackThumbCardProps {
   /** 对应的统一媒体或引用条目。 */
   readonly item: MediaLightboxItem;
@@ -45,6 +46,7 @@ export interface MediaStackThumbCardProps {
   readonly size?: 'sm' | 'md' | 'lg';
   /** 当前模型不支持图片时的琥珀色提示边框。 */
   readonly warningTone?: boolean;
+  /** 附加到略缩卡容器的样式类名。 */
   readonly className?: string;
 }
 

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 脱敏配置摘要、Write-Only 凭据、多账号模型目录与网络代理诊断（`ConfigService`）主进程 IPC 注册模块（`design/0030`、`design/0068`、`design/0069`、`design/0089`、`design/0092`）。
+ *
+ * @remarks
+ * 严格遵循 Write-Only 安全边界与多设备作用域路由，绝不向渲染进程回传任何明文 API 密钥。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

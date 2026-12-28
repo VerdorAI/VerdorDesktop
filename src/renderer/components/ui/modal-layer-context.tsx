@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 模态层嵌套上下文与原生 `WebContentsView` 遮挡计数追踪原语（`spec/0008`、`design/0013`）。
+ */
+
 import * as React from 'react';
 import { useUiStore } from '@/stores/ui.store';
 

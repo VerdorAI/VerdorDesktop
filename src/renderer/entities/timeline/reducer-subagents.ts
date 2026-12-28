@@ -1,11 +1,11 @@
 /**
- * `[Renderer]` 外部 ACP 只读子代理状态与隔离活动流归约辅助模块（`design/0038`）。
+ * `[Renderer]` 外部 ACP 只读子代理状态与隔离活动流归约辅助模块（`design/0038`、`design/0093`、`incidents/0017`）。
  *
  * @remarks
  * 本模块仅作为时间线归约器的内部拆分单元（`@internal`），负责合并快照/握手中的
- * `ExternalSubagentSnapshot`、处理 `subagentUpdated` / `subagentMessage` 实时帧，
- * 并将带 `subagentId` 的子流式文本、思考与工具调用安全旁路归入对应子代理的标准
- * `TimelineItem[]` 与摘要缓冲，使只读子代理对话视图可 100% 复用 `MessageTurn` 渲染，
+ * `ExternalSubagentSnapshot`、处理 `subagentUpdated` / `subagentMessage` / 子代理 `nativeToolUpdated` 实时帧，
+ * 并将带 `subagentId` 的子流式文本、思考与工具调用（含共享 512KB 双语头尾截断，`incidents/0017`）
+ * 安全旁路归入对应子代理的标准 `TimelineItem[]` 与摘要缓冲，使只读子代理对话视图可 100% 复用 `MessageTurn` 渲染，
  * 同时严禁任何外部子代理事件污染父会话主正文时间线。
  */
 

@@ -8,14 +8,19 @@ import type { EditorView } from '@codemirror/view';
 // 导出选区浮层快照类型与计算函数
 // ==============================
 
+/** 代码正文选区快捷浮层的行区间、摘录内容与相对锚点坐标快照。 */
 export interface SelectionBubbleSnapshot {
+  /** 选中覆盖的起始行号（1-based）。 */
   readonly startLine: number;
+  /** 选中覆盖的结束行号（1-based）。 */
   readonly endLine: number;
   /** 覆盖起止完整代码行的片段（用于引用到对话与批注上下文）。 */
   readonly snippet: string;
   /** 用户真实划选的精确文本（用于一键复制）。 */
   readonly selectedText: string;
+  /** 相对宿主容器顶部的定位偏移（像素）。 */
   readonly top: number;
+  /** 相对宿主容器左侧的定位偏移（像素）。 */
   readonly left: number;
 }
 

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 工作区独立检查器「检查点」标签页（双向回退、文件差异审阅与能力降级提示，对应 `design/0040`、`design/0043`）。
+ */
+
 import * as React from 'react';
 import {
   AlertCircle,

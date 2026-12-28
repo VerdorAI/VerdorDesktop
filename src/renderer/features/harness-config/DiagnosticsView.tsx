@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 节点运行状态、健康巡检项与只读脱敏诊断信息视图（`spec/0007`、`design/0077`）。
+ */
+
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { Check, CheckCircle2, Copy, Download, RefreshCw, XCircle } from 'lucide-react';

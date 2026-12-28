@@ -278,6 +278,7 @@ export function createRecapResource(
   };
 }
 
+/** 单会话自动回顾（Recap）外部可订阅资源实例类型（`design/0053`、`design/0067`）。 */
 export type Resource = ReturnType<typeof createRecapResource>;
 
 // ==============================

@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `ConfigService` 脱敏配置摘要、Write-Only 凭据更新、网络代理探测与诊断日志导出 gRPC 包装服务（`design/0030`、`design/0068`、`design/0069`、`design/0077`、`design/0089`、`design/0092`）。
+ */
+
 import * as grpc from '@grpc/grpc-js';
 import type { FetchProviderModelsRequest } from '../../../shared/gen/verdor/core/v1/FetchProviderModelsRequest';
 import type { GetHubRelayStatusResponse__Output } from '../../../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';

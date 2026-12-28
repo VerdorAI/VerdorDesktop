@@ -91,26 +91,43 @@ export interface CodeEditorFindHandle {
   readonly focus: () => void;
 }
 
+/** {@link UnifiedCodeEditor} 组件输入属性。 */
 export interface UnifiedCodeEditorProps {
+  /** 目标文件路径（用于语言检测、审阅绑定与拖入路径计算）。 */
   readonly filePath: string;
   /** 可选所属工作区物理根目录（用于拖入文件时计算相对/绝对路径）。 */
   readonly workspaceRoot?: string;
   /** 当前编辑文件是否为工作区外外部文件。 */
   readonly isExternal?: boolean;
+  /** 当前编辑器受控源码正文。 */
   readonly value: string;
+  /** 是否处于只读展示态。 */
   readonly readOnly: boolean;
+  /** 是否启用自动换行。 */
   readonly wrapLines: boolean;
+  /** 缩进宽度与制表符空格数（默认 `2`）。 */
   readonly tabSize?: number;
+  /** 文件是否正在落盘保存中。 */
   readonly saving?: boolean;
+  /** 是否允许在行号槽位新增审阅批注。 */
   readonly canAddPendingReview?: boolean;
+  /** 当前文件关联的待发布审阅批注列表。 */
   readonly comments: readonly PendingReviewComment[];
+  /** 编辑内容变更时触发的受控回调。 */
   readonly onChange?: (nextValue: string) => void;
+  /** 触发 `Mod+S` 保存快捷键时的回调。 */
   readonly onSave?: () => void;
+  /** 在指定代码行范围新增审阅批注的回调。 */
   readonly onAddComment?: (range: SourceLineRange, comment: string) => void;
+  /** 原位更新既有审阅批注内容的回调。 */
   readonly onUpdateComment?: (id: string, comment: string) => void;
+  /** 将选中代码行摘录引用到对话输入舱的回调。 */
   readonly onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
+  /** 删除指定审阅批注的回调。 */
   readonly onRemoveComment?: (id: string) => void;
+  /** 外部请求滚动并高亮指定 1-based 行号的指令对象。 */
   readonly revealLineRequest?: { readonly line: number; readonly nonce: number } | null;
+  /** 外部递增触发在当前选区打开批注表单的序号。 */
   readonly openCommentRequest?: number;
   /** 供外层 `FilePreviewSheet` 统一悬浮查找条绑定的编辑器句柄 ref。 */
   readonly findHandleRef?: React.MutableRefObject<CodeEditorFindHandle | null>;
@@ -141,6 +158,9 @@ class CodeEditorErrorBoundary extends React.Component<
   }
 }
 
+/**
+ * `[Renderer]` 统一一体化代码编辑器组件（CodeMirror 6 + 审阅批注 + 查找替换句柄 + 异常边界降级，对应 `design/0059`）。
+ */
 export function UnifiedCodeEditor(props: UnifiedCodeEditorProps) {
   return (
     <CodeEditorErrorBoundary fallbackValue={props.value}>
@@ -997,4 +1017,5 @@ function UnifiedCodeEditorInner({
   );
 }
 
+/** 默认导出的一体化代码编辑器组件（等价于 {@link UnifiedCodeEditor}）。 */
 export default UnifiedCodeEditor;

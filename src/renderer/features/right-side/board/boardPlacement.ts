@@ -1,6 +1,22 @@
+/**
+ * `[Renderer]` 实况看板布局形态判定（内嵌 / 独立占列 / 窄屏覆层）与列宽钳制纯计算模块。
+ *
+ * @remarks
+ * 对应设计见 `design/0011` 与 `design/0008`；统一管理桌面媒体查询订阅、悬浮看板宽度范围（`300–520px`）
+ * 以及对话主区右侧所需让出的独立占列宽度。
+ */
+
 import { useSyncExternalStore } from 'react';
 
+// ==============================
+// 私有桌面断点查询
+// ==============================
+
 const desktopQuery = '(min-width: 768px)';
+
+// ==============================
+// 导出布局常量
+// ==============================
 
 /** 主画布滚动条与右侧悬浮面板（`RSide`）或窗口右缘之间的呼吸间距（像素）。 */
 export const FLOATING_SCROLLBAR_EDGE_INSET_PX = 8;
@@ -8,12 +24,25 @@ export const FLOATING_SCROLLBAR_EDGE_INSET_PX = 8;
 /** 悬浮实况看板卡片右缘距 `Left Side` 右边界的总留白（8px 外隙 + 6px 滚动条 + 10px 内隙 = 24px）。 */
 export const FLOATING_BOARD_RIGHT_GUTTER_PX = 24;
 
+// ==============================
+// 私有媒体查询订阅器
+// ==============================
+
 function subscribeDesktop(onChange: () => void) {
   const query = window.matchMedia(desktopQuery);
   query.addEventListener('change', onChange);
   return () => query.removeEventListener('change', onChange);
 }
 
+// ==============================
+// 导出断点 Hook 与布局度量计算
+// ==============================
+
+/**
+ * `[Renderer]` 订阅视口宽度是否达到桌面端悬浮看板最低门槛（`min-width: 768px`）。
+ *
+ * @returns 达到桌面断点时返回 `true`，窄屏或 SSR 服务端快照返回 `false`
+ */
 export function useDesktopBoardLayout(): boolean {
   return useSyncExternalStore(subscribeDesktop, () => window.matchMedia(desktopQuery).matches, () => false);
 }
@@ -33,9 +62,13 @@ export function resolveBoardLayout(
   return chatAvailWidth >= 960 ? 'column' : 'overlay';
 }
 
+/** 悬浮实况看板当前生效的布局形态、列宽与主画布右侧占列保留宽度。 */
 export interface FloatingBoardMetrics {
+  /** 解析出的布局形态：`'embedded'` 内嵌右栏、`'column'` 宽屏独立占列、`'overlay'` 窄屏覆盖悬浮。 */
   readonly layout: 'embedded' | 'column' | 'overlay';
+  /** 经范围钳制后的有效悬浮看板宽度（像素）。 */
   readonly activeWidthPx: number;
+  /** 对话主画布在右侧需要让出的独立占列总像素宽（仅 `'column'` 态非零）。 */
   readonly columnReservePx: number;
 }
 

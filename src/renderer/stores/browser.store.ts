@@ -1,9 +1,10 @@
 /**
- * `[Renderer]` 右侧内嵌浏览器面板状态库（`design/0013` · `design/0063` 按会话分桶与懒加载状态机）。
+ * `[Renderer]` 右侧内嵌浏览器面板状态库（`design/0013`、`design/0063`、`design/0085`、`design/0093`、`incidents/0017`、`incidents/0018`）。
  *
  * @remarks
- * 按 `sessionId` 严格隔离每个对话的上下双分栏（`pane-0` / `pane-1`）多标签页列表、视口预设、
- * 遮挡期 `capturePage()` 静帧快照、主进程导航状态与本地开发地址，并将当前活跃会话（`activeSessionId`）
+ * 按 `${nodeId}::${sessionId}` 严格隔离每个对话的上下双分栏（`pane-0` / `pane-1`）多标签页列表、视口预设、
+ * 遮挡期 `capturePage()` 静帧快照（离场主动释放且 `bySession` 上限 16 槽跳过活跃/存活手动标签，`incidents/0017`）、
+ * 主进程视图空闲销毁联动清理（`incidents/0018`）、导航状态与本地开发地址，并将当前活跃会话
  * 桶实时镜像至顶层 `byPane` 与 `detectedLocalUrls`，保证既有组件与存量单测 100% 向后兼容。
  */
 

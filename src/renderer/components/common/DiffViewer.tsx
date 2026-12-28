@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 统一代码差异与合并冲突对比器（按需懒加载 `@pierre/diffs` + 降级双模表，对应 `design/0009`、`design/0059`）。
+ */
+
 import * as React from 'react';
 import { Columns2, Rows2 } from 'lucide-react';
 import { resolveLanguageMetadataForSource } from '@/components/code-editor/languages/detect';

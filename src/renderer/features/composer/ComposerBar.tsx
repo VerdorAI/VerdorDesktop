@@ -323,24 +323,11 @@ export interface ComposerBarProps {
 }
 
 const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
-
-/**
- * `[Renderer]` 幽篁桌面端高保真输入舱组件（`design/0019` Wave 1C）。
- *
- * @remarks
- * - **独立浮起零 `hr` 输入卡片**：单一纯净圆角纸片（`var(--shadow-float-composer)`），内部严禁任何
- *   `<hr>` 或横向 `border-t`/`border-b` 分割线；
- * - **光标处行内混排富文本**：内部由 {@link InlineRichEditor} 驱动，支持 `@`（Daemon 内置文件/图片/历史对话）、
- *   `#`（插件开放扩展）、`/`（内建指令与 Skill 兼容）三路触发与无内部 `×` 的原子芯片键盘跟随删除；
- * - **认知顺序工具栏**：左侧单一 `+` 聚合菜单，右侧严格遵循 **`Provider` 在前 → `模型/Effort/速度` 在后 → 发送**；
- * - **卡片下方会话上下文底座带**：由 {@link SessionContextStrip} 呈现左侧极简套餐剩余额度胶囊与无头浮卡，
- *   以及右侧对话态上下文占比（百分比居左、圆环居右）与一键 `/compact` 压缩。
- */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 const EMPTY_PROTO_AVAILABLE_COMMANDS: readonly SlashCommandInfo__Output[] = [];
 
 /**
- * 解析新建会话默认选中的目标运行设备 ID（`design/0082` · Stage 3B.2）。
+ * 解析新建会话默认选中的目标运行设备 ID（`design/0085`）。
  *
  * @remarks
  * 优先级严格遵循：`viewScope !== 'all' ? viewScope : (lastNewSessionDeviceId || localDeviceId || firstConnected)`，
@@ -386,6 +373,18 @@ export function resolveDefaultNewSessionTargetNodeId(state: {
   return state.focusedNodeId || state.activeNodeId || null;
 }
 
+/**
+ * `[Renderer]` 幽篁桌面端高保真输入舱组件（`design/0019`、`design/0084`、`design/0085`、`design/0086`）。
+ *
+ * @remarks
+ * - **独立浮起零 `hr` 输入卡片**：单一纯净圆角纸片（`var(--shadow-float-composer)`），内部严禁任何
+ *   `<hr>` 或横向 `border-t`/`border-b` 分割线；
+ * - **光标处行内混排富文本与右侧媒体堆叠**：内部由 {@link InlineRichEditor} 驱动三路触发器（`@`/`#`/`/`）
+ *   与无内部 `×` 的原子芯片键盘/拖拽移除，外部附件与结构化引用收口于正文右侧 {@link ComposerAttachments} 堆叠坞；
+ * - **认知顺序工具栏**：左侧单一 `+` 聚合菜单，右侧严格遵循 **`Provider` 在前 → `模型/Effort/速度` 在后 → 发送**；
+ * - **卡片下方会话上下文底座带**：由 {@link SessionContextStrip} 呈现左侧极简套餐剩余额度胶囊与无头浮卡，
+ *   以及右侧对话态上下文占比（百分比居左、圆环居右）与一键 `/compact` 压缩。
+ */
 export const ComposerBar = React.memo(function ComposerBar(props: ComposerBarProps) {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);

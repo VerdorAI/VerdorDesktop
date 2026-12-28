@@ -16,12 +16,19 @@ import {
 } from '@/components/ui/dialog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 
+/** {@link WebhookSecretModal} 组件输入属性。 */
 export interface WebhookSecretModalProps {
+  /** 弹窗是否处于打开状态。 */
   readonly open: boolean;
+  /** 对应自动化计划标题。 */
   readonly scheduleTitle: string;
+  /** 服务端一次性返回的外部回调明文密钥（弹窗关闭后由调用方清零）。 */
   readonly webhookSecret: string;
+  /** 外部回调触发接口路径。 */
   readonly endpointPath: string;
+  /** 是否来自轮换密钥操作（为 `false` 时表示新建计划首次生成）。 */
   readonly isRotation?: boolean;
+  /** 确认并关闭弹窗回调。 */
   readonly onClose: () => void;
 }
 

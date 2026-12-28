@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 实况看板工作区首卡内的 Git 项目仓库与分支直达清单组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0009`、`spec/0007` 与 `spec/0008`；
+ * 支持多挂载仓库状态聚合、活跃变更置顶、干净仓库折叠收纳及点击一键跳转右侧 Git 变更视图。
+ */
+
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, CircleCheck, GitBranch } from 'lucide-react';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
@@ -7,6 +15,16 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { useBoardRepositories } from './useBoardRepositories';
 
+// ==============================
+// 导出看板至右侧 Git 变更跳转辅助
+// ==============================
+
+/**
+ * 聚焦目标 Git 仓库并切入右侧协作面板的「变更」子视图（折叠已有详情 Sheet）。
+ *
+ * @param root - 目标仓库根路径；单仓或恢复全仓视角时传 `null`
+ * @param paneIdx - 目标右侧面板索引（`0` 或 `1`）
+ */
 export function openBoardChanges(root: string | null, paneIdx: 0 | 1) {
   const workspace = useWorkspaceStore.getState();
   // 多仓即使点击当前仓也要指定目标，否则右栏会显示全部挂载。
@@ -17,12 +35,20 @@ export function openBoardChanges(root: string | null, paneIdx: 0 | 1) {
   useUiStore.getState().collapsePaneSheet(paneIdx);
 }
 
+// ==============================
+// 私有组件属性定义
+// ==============================
+
 interface GitStatusCardProps {
   git: LiveOverviewSnapshot['git'];
   scope: ReturnType<typeof useBoardRepositories>;
   paneIdx: 0 | 1;
   embedded?: boolean;
 }
+
+// ==============================
+// 导出分支清单组件
+// ==============================
 
 /**
  * `[Renderer]` 工作区卡片内的无框项目与分支直达清单（`design/0011 v2`）。

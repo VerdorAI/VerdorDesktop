@@ -170,7 +170,7 @@ export interface DesktopUpdaterSnapshot {
   readonly checkedAt: string;
   readonly desktop: DesktopSelfUpdateInfo;
   readonly service: LinkedServiceUpdateInfo | null;
-  /** 多设备并行池下按 `nodeId` 索引的各已连设备服务更新摘要（`design/0082`）。 */
+  /** 多设备并行池下按 `nodeId` 索引的各已连设备服务更新摘要（`design/0085`）。 */
   readonly servicesByNodeId?: Readonly<Record<string, LinkedServiceUpdateInfo>>;
   readonly bootstrap: DaemonBootstrapState;
 }

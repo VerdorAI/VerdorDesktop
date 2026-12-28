@@ -20,6 +20,7 @@ import type {
 
 const RESTART_BACKOFF_DELAYS_MS = [1_000, 3_000, 8_000] as const;
 
+/** `[Main]` {@link NotchIslandChannel} 初始化选项与生命周期回调集合（`design/0073`）。 */
 export interface NotchIslandChannelOptions {
   readonly desktopVersion: string;
   readonly transport: NotchHelperTransport;
@@ -30,6 +31,7 @@ export interface NotchIslandChannelOptions {
   readonly restartDelaysMs?: readonly number[];
 }
 
+/** `[Main]` macOS 刘海灵动岛当前可用性、物理刘海形态与避让高度只读快照。 */
 export interface NotchIslandSnapshot {
   readonly available: boolean;
   readonly active: boolean;

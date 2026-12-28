@@ -48,7 +48,7 @@ import { UnsupportedInWebRuntimeError } from '../capabilities';
 const MAX_WEB_DAEMON_TOTAL_BYTES = 4 * 1024 * 1024;
 const MAX_WEB_RENDERER_LOG_BYTES = 512 * 1024;
 
-/** 多设备并行池下单个目标节点的诊断日志采集句柄（`design/0082`）。 */
+/** 多设备并行池下单个目标节点的诊断日志采集句柄（`design/0085`）。 */
 export interface WebDiagnosticsNodeHandle {
   readonly nodeId: string;
   readonly alias?: string;

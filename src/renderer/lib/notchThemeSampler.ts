@@ -35,6 +35,7 @@ const BLACK_RGB: RgbColor = { r: 0, g: 0, b: 0 };
 const DARK_INK_RGB: RgbColor = { r: 16 / 255, g: 16 / 255, b: 15 / 255 };
 const LIGHT_INK_RGB: RgbColor = { r: 245 / 255, g: 244 / 255, b: 240 / 255 };
 
+/** `[Renderer]` {@link sampleNotchThemeColors} 动态色板采样入参（`design/0073`）。 */
 export interface SampleNotchThemeColorsOptions {
   readonly resolvedTheme: 'light' | 'dark';
   readonly colorPalette: ColorPalette;

@@ -1,8 +1,9 @@
 /**
- * `[Renderer]` 内置浏览器底部居中悬浮的毛玻璃人机共驾图标控制条（`design/0061`）。
+ * `[Renderer]` 内置浏览器底部居中悬浮的毛玻璃人机共驾图标控制条（`design/0061`、`design/0090`）。
  *
  * @remarks
  * - 采用 `spec/0015` 8px/6px 同心圆角与纯 Lucide 图标按钮，极致紧凑不占视口纵向空间；
+ * - 承接 `design/0090` 智能体临时让渡（`temp_release:<reason>`）视觉与一键「完成并交还」恢复交互；
  * - **macOS / Windows 原生可见态**：自动提升至同进程专用透明子窗口 Portal
  *   （`verdor-browser-pill-portal`）真实悬浮在 `WebContentsView` 底部居中之上，绝不被原生层遮挡，
  *   且使用显式像素 `maxWidth` + `w-max` 消除 `1×1` 子窗口首帧测量死锁，并关闭跨窗 `backdrop-filter` 避免 Windows DWM 伪影；
@@ -30,7 +31,7 @@ import {
 import type { BrowserDepthVisualMode } from './BrowserDepthFrame';
 
 // ==============================
-// 导出悬浮控制条属性与组件
+// 私有 Portal 几何内边距与尺寸常量
 // ==============================
 
 const PILL_PORTAL_PADDING_PX = 14;
@@ -38,6 +39,13 @@ const PILL_BOTTOM_INSET_PX = 12;
 const PILL_HORIZONTAL_INSET_PX = 10;
 const PILL_DEFAULT_MAX_WIDTH_PX = 420;
 
+// ==============================
+// 导出悬浮控制条属性与组件
+// ==============================
+
+/**
+ * {@link BrowserControlPill} 组件属性。
+ */
 export interface BrowserControlPillProps {
   /** 当前浏览器视口所处的视觉与协作模式。 */
   readonly mode: BrowserDepthVisualMode;

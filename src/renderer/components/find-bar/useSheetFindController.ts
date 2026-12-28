@@ -33,8 +33,10 @@ import type { FloatingFindBarProps } from './FloatingFindBar';
 // 导出 Hook 契约与实现
 // ==============================
 
+/** 悬浮查找控制器支持的预览/编辑视图模式。 */
 export type SheetFindViewMode = 'source' | 'diff' | 'render' | 'none';
 
+/** {@link useSheetFindController} Hook 的输入配置项。 */
 export interface UseSheetFindControllerOptions {
   /** 当前所处视图模式。 */
   readonly mode: SheetFindViewMode;
@@ -56,10 +58,15 @@ export interface UseSheetFindControllerOptions {
   readonly onBeforeOpen?: () => void;
 }
 
+/** {@link useSheetFindController} Hook 的返回控制句柄与受控属性包。 */
 export interface UseSheetFindControllerResult {
+  /** 查找条当前是否处于打开状态。 */
   readonly open: boolean;
+  /** 编程方式打开查找条（可选直接展开替换行）。 */
   readonly openFind: (opts?: { readonly expandReplace?: boolean }) => void;
+  /** 关闭查找条并清理残留高亮。 */
   readonly closeFind: () => void;
+  /** 切换查找条显隐状态。 */
   readonly toggleFind: () => void;
   /** 直接透传给 `<FloatingFindBar />` 的完整受控属性。 */
   readonly findBarProps: FloatingFindBarProps;
@@ -73,6 +80,12 @@ function isEditableOtherElement(target: EventTarget | null, sheetEl: HTMLElement
   return target.isContentEditable;
 }
 
+/**
+ * `[Renderer]` 源码、Diff 与渲染预览三视图共用的悬浮查找/替换状态机 Hook。
+ *
+ * @remarks
+ * 自动接管 `Mod+F` / `Mod+Alt+F` / `Escape` 快捷键并在切换内容版本或组件卸载时清理 CSS 高亮。
+ */
 export function useSheetFindController({
   mode,
   canReplace,

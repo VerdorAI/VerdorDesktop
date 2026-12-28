@@ -154,6 +154,12 @@ function toProtoCommentAnchor(anchor?: Partial<CommentAnchorDto>): ProtoCommentA
 // 导出产物服务 RPC 包装类
 // ==============================
 
+/**
+ * `[Main]` `ArtifactService` 产物版本库、分片传输与统一评论线程 gRPC 包装服务（`design/0071`、`design/0085`）。
+ *
+ * @remarks
+ * 所有方法支持按可选 `nodeId` 定向至多设备连接池中的指定槽位，并对 Proto3 响应执行归一化。
+ */
 export class ArtifactRpcService {
   constructor(private readonly pool: GrpcClientPool) {}
 

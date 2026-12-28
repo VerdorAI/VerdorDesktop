@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 输入舱顶沿融合式工具权限审批停靠容器组件模块（对应 `design/0019`、`design/0038`、`design/0044` 与 `spec/0008`）。
+ *
+ * @remarks
+ * 统一收口当前会话与派生子代理的未决权限审批队列，队首聚焦单卡交互并注册安全全局快捷键（`Mod+Enter` / `Escape`），
+ * 存在模态遮罩、命令面板或浮层开启时自动让位以防误裁决。
+ */
+
 import * as React from 'react';
 import type {
   ApprovalDecisionKind,

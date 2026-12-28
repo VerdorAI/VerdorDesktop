@@ -34,6 +34,7 @@ export interface ControlStatusPillAction {
   readonly onClick?: () => void;
 }
 
+/** {@link ControlStatusPill} 组件输入属性。 */
 export interface ControlStatusPillProps {
   /** 视觉色调：驱动边框光晕与状态圆点语义。 */
   readonly tone: ControlStatusPillTone;

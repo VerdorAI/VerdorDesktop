@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 工作区独立检查器「Worktree」标签页（列表浏览、快捷建聊与隔离目录清理，对应 `design/0016`）。
+ */
+
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { useNavigate } from '@tanstack/react-router';

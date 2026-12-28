@@ -55,6 +55,7 @@ const ARTIFACT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/;
 // 导出解析、URL 构造与 CSP 策略纯函数
 // ==============================
 
+/** `[Main]` 已解析并通过安全校验的 `verdor-artifact://` URL 结构。 */
 export interface ParsedVerdorArtifactUrl {
   readonly originHash: string;
   readonly assetPath: string;
@@ -206,6 +207,7 @@ export function buildArtifactCsp(offlineOnly: boolean): string {
 // 导出可测试协议请求处理器与注册入口
 // ==============================
 
+/** `[Main]` 多设备隔离下按 `originHash` 登记的产物预览 Origin 归属绑定记录（`design/0071`、`design/0085`）。 */
 export interface ArtifactOriginBinding {
   readonly originHash: string;
   readonly artifactId: string;
@@ -215,6 +217,7 @@ export interface ArtifactOriginBinding {
   readonly updatedUnixMs: number;
 }
 
+/** `[Main]` 构造 `verdor-artifact://` 特权协议控制器所需的外部 RPC 与状态查询依赖。 */
 export interface ArtifactProtocolDependencies {
   /** 查询当前是否启用纯离线模式（切换后 HTML 刷新即时生效）。 */
   readonly isOfflineOnly: () => boolean;
@@ -235,6 +238,7 @@ export interface ArtifactProtocolDependencies {
   }) => Promise<PullArtifactBlobResultDto>;
 }
 
+/** `[Main]` `verdor-artifact://` 特权协议请求分发、Origin 绑定与单节点清理控制器契约（`design/0071`、`design/0085`）。 */
 export interface ArtifactProtocolController {
   /** 处理单次 `verdor-artifact://` 请求（可直接用于单测无 Electron 环境验证）。 */
   readonly handleRequest: (request: Request) => Promise<Response>;

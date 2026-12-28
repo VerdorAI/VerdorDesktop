@@ -39,9 +39,13 @@ export const TIMELINE_STACK_HOVER_EXPAND_MS = 2000;
 /** 超过该数量展开时自动切为网格视图。 */
 export const TIMELINE_STACK_GRID_THRESHOLD = 8;
 
+/** {@link TimelineMediaStack} 组件属性。 */
 export interface TimelineMediaStackProps {
+  /** 用户该条消息附带的图片与文件附件列表。 */
   readonly attachments: readonly TimelineAttachment[];
+  /** 可选覆盖工作区根目录（用于解析相对路径本地文件与图片预览）。 */
   readonly workspaceRoot?: string;
+  /** 附加到外层堆叠容器的样式类名。 */
   readonly className?: string;
 }
 

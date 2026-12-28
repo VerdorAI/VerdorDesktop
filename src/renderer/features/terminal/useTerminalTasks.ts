@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 右侧终端工作区根目录与会话作用域派生 Hook 模块（对应 `design/0012`、`design/0016`）。
+ */
+
 import {
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 只读结构化后台调度与时间线视口组件模块（对应 `design/0081`、`spec/0007` 与 `spec/0008`）。
+ *
+ * @remarks
+ * 为 `TASK_LOG_FORMAT_STRUCTURED_TIMELINE` 类后台调度任务提供纯只读摘要卡、下次触发倒计时、
+ * 关联持久化自动化（`AutomationService`）快捷启停/立即执行与结构化事件时间线。
+ */
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
@@ -35,14 +43,22 @@ import {
 } from './ViewportClaimBar';
 
 // ==============================
-// 导出属性契约与纯辅助函数
+// 导出属性契约
 // ==============================
 
+/** {@link ReadOnlyScheduleViewport} 组件属性。 */
 export interface ReadOnlyScheduleViewportProps {
+  /** 待展示的后台调度任务摘要。 */
   task: BackgroundTaskSummary__Output;
+  /** 目标节点当前是否已连接；未连接时禁用远端拉取与自动化控制按钮。 @defaultValue true */
   connected?: boolean;
+  /** 可选所属会话 ID，用于多设备路由解析与操作后刷新会话任务列表。 */
   sessionId?: string | null;
 }
+
+// ==============================
+// 私有常量与格式化辅助
+// ==============================
 
 const EMPTY_EVENTS: readonly TaskTimelineEvent__Output[] = [];
 const COUNTDOWN_REFRESH_MS = 15_000;
@@ -119,17 +135,6 @@ function generateRunRequestId(): string {
   return `schedule-run-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// ==============================
-// 导出只读结构化调度视口组件
-// ==============================
-
-/**
- * 承载 `TASK_LOG_FORMAT_STRUCTURED_TIMELINE` 的 100% 只读结构化调度与时间线视口。
- *
- * @remarks
- * 不挂载 `@xterm/xterm` 与任何键盘输入框；展示触发规则、下次触发倒计时、触发统计、
- * 原生自动化快捷控制与结构化执行时间线，内容区域显式启用 `select-text` 便于复制与引用。
- */
 function getScopedScheduleClient(targetNodeId?: string | null): VerdorClient {
   const client = getVerdorClient();
   const clean = (targetNodeId ?? '').trim();
@@ -149,6 +154,18 @@ function resolveScheduleTargetNodeId(sessionId?: string | null): string | undefi
   return conn.focusedNodeId || conn.activeNodeId || undefined;
 }
 
+// ==============================
+// 导出只读结构化调度视口组件
+// ==============================
+
+/**
+ * 承载 `TASK_LOG_FORMAT_STRUCTURED_TIMELINE` 的 100% 只读结构化调度与时间线视口（对应 `design/0081`）。
+ *
+ * @remarks
+ * 不挂载 `@xterm/xterm` 与任何键盘输入框；展示触发规则、下次触发倒计时（15s 周期刷新）、触发统计、
+ * 原生自动化快捷控制与结构化执行时间线，内容区域显式启用 `select-text` 便于复制与引用；
+ * 组件卸载时自动清除倒计时定时器并取消在途自动化拉取回调。
+ */
 export function ReadOnlyScheduleViewport({
   task,
   connected = true,

@@ -1,8 +1,8 @@
 /**
- * `[Renderer]` 插件隔离渲染宿主机（`ui.iframe@v1`），通过 `verdor-plugin://` 协议与校验后 `postMessage` 桥接运行。
+ * `[Renderer]` 插件隔离渲染宿主机（`ui.iframe@v1`），通过 26 位 `<originHash>` 独占 `verdor-plugin://` 协议源与校验后 `postMessage` / `MessageChannel` 桥接运行。
  *
  * @remarks
- * 对应规范与设计见 `spec/0005`、`spec/0008`、`design/0001` 与 `design/0005`。
+ * 对应规范与设计见 `spec/0005`、`spec/0008`、`design/0001`、`design/0005`、`design/0014` 与 `design/0091 §工作方式.3.2`。
  */
 
 import * as React from 'react';
@@ -218,17 +218,19 @@ export function collectHostThemeTokens(): {
 }
 
 /**
- * `[Renderer]` 计算 `ui.iframe@v1` 插件的沙箱加载 URL 与严格 `event.origin` 期望源。
+ * `[Renderer]` 计算 `ui.iframe@v1` 插件的沙箱加载 URL 与严格 `event.origin` 期望源（`design/0091 §工作方式.3.2`）。
  *
  * @remarks
- * - **Electron 运行态**：生成自定义安全协议地址 `verdor-plugin://<pluginId>/<entry>`，
- *   期望源固定为 `verdor-plugin://<pluginId>`，配合主进程协议处理器经 Daemon 代理读取受限资源；
+ * - **Electron 运行态**：基于 `(daemonId, pluginId)` 计算 26 位十六进制 `<originHash>` 独占安全协议地址
+ *   `verdor-plugin://<originHash>/<entry>`，期望源固定为 `verdor-plugin://<originHash>`，
+ *   配合主进程协议处理器经 Daemon 代理读取受限资源；
  * - **Web 降级运行态**：通过 {@link detectRuntime} 检测为 `'web'` 且存在 `window` 时，
  *   回退至同源路径 `/plugins/<pluginId>/ui/<entry>`，期望源为 `window.location.origin`。
  *
  * @param pluginId - 插件唯一标识
  * @param entry - 插件前端入口路径，默认 `'./ui/index.html'`（自动裁剪前导 `./` 与 `ui/`）
  * @param workspaceRoot - 可选工作区根路径，非空时作为 `workspaceRoot` 查询参数附加
+ * @param daemonId - 目标守护进程 ID（用于多机隔离哈希，缺省 `'local'`）
  * @returns 包含 `iframe.src` 与消息源校验基准 `expectedOrigin` 的目标对象
  */
 export function resolvePluginIframeTarget(
@@ -256,19 +258,19 @@ export function resolvePluginIframeTarget(
 }
 
 /**
- * `[Renderer]` 沙箱化 `ui.iframe@v1` 插件前端宿主组件（`<iframe sandbox="allow-scripts">`）。
+ * `[Renderer]` 沙箱化 `ui.iframe@v1` 插件前端宿主组件（双运行时隔离模型，对应 `design/0091 §工作方式.3.2`）。
  *
  * @remarks
  * 安全隔离与跨边界契约：
- * - **隔离沙箱**：仅授予 `allow-scripts`，不授予 `allow-same-origin`，彻底隔离插件脚本与宿主的
- *   `window.verdor` 预加载桥接、IndexedDB 及宿主 DOM；
- * - **严格帧源校验**：在全局 `window.message` 监听中同时校验
- *   `event.source === iframe.contentWindow` 与 `event.origin === expectedOrigin`，且通道必须匹配
- *   {@link PLUGIN_IFRAME_CHANNEL}；
- * - **双向桥接消息**：支持处理插件侧 `ready`（立即回推主题令牌）、`composeQuote`（写入输入框待引用区）
- *   与 `callBackend`（转发至 {@link usePluginStore} 的 `invokePluginAction`），并在主题、动效或
- *   `refreshNonceByPlugin` 变更时主动向子帧推送 `host:theme` 与 `host:event`；
- * - **资源清理**：组件卸载时自动注销 `window` 上的 `message` 事件监听器。
+ * - **双运行时隔离沙箱**：Electron 下对 26 位 `<originHash>` 独占 `verdor-plugin://` 协议源启用
+ *   `allow-scripts allow-same-origin` 以恢复自然 Origin 并强校验 `event.origin === expectedOrigin`；
+ *   纯 Web SPA 锁死 `sandbox="allow-scripts"`（不透明 `'null'` 源）并在 `onLoad` 建立 `MessageChannel` 私有端口；
+ *   两端均严禁插件脚本访问 `window.verdor` 预加载桥接、宿主 IndexedDB 或宿主 DOM；
+ * - **严格帧源与消息白名单校验**：校验 `event.source === iframe.contentWindow`、通道固定为
+ *   {@link PLUGIN_IFRAME_CHANNEL} 且消息类型命中 {@link ALLOWED_PLUGIN_IFRAME_MESSAGE_TYPES}；
+ * - **双向桥接消息**：支持 `ready`、`composeQuote`、`callBackend`、`window:open`/`update`/`close`/`list`
+ *   及 `window:reportContentHeight`，并在主题、配色、动效或 `refreshNonceByPlugin` 变更时推送 `host:theme` 与 `host:event`；
+ * - **资源清理**：组件卸载时自动注销 `window` 的 `message` 监听器并关闭活跃 `MessagePort`。
  *
  * @param props - 宿主组件配置，详见 {@link PluginIframeHostProps}
  * @returns 带沙箱隔离属性的受控 `<iframe>` 元素

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 跨平台快捷键物理键帽徽标与无边框纯图标组组件（自动区分 macOS 与 Windows / Linux 键符）。
+ */
+
 import * as React from 'react';
 import {
   ArrowBigUp,

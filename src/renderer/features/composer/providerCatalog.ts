@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 具名 Provider 目录构建、配置项归一化、权限色调判定与按节点缓存模型配置模块。
+ *
+ * @remarks
+ * 承接 `design/0019`（过滤裸 `ACP` 条目与三段式配置项）、`design/0030`（Bamboo 直连配置）、
+ * `design/0046`（多 ACP Provider 精选直连目录）、`design/0068`（多账号）与 `design/0069`（上下文长度匹配）。
+ */
+
 import type {
   GetConfigSummaryResponse__Output,
   HarnessAuthState__Output,

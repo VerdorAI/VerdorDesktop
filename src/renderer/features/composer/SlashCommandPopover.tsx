@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 输入舱 `/` 触发的斜杠指令、插件 `command.slash@v1` 与工作区技能合并路由浮层模块（对应 `design/0019`、`design/0057`、`spec/0005`）。
+ */
+
 import * as React from 'react';
 import { AlertTriangle, Sparkles, Terminal } from 'lucide-react';
 import type {

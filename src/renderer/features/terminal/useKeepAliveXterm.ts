@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 保活 `@xterm/xterm` 实例管理 Hook、引用计数式后台流订阅与非 PTY 换行策略模块。
+ *
+ * @remarks
+ * 承接 `design/0012`（交互式终端 Keep-Alive 与多端视口归属）、`design/0081`（读写分流、大日志 256 KiB 尾部续流、
+ * 只读历史分片正序重放与三层不可交互防线）、`research/0007`（离屏 DOM 保留与单槽位 WebGL 回收）
+ * 及 `incidents/0017`（卸载时释放 `Terminal`、输入/输出订阅、WebGL 上下文与 `ResizeObserver` 防内存泄漏）。
+ */
+
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Terminal, type IMarker, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -44,11 +53,15 @@ const LARGE_LOG_TAIL_BIGINT = 262144n;
 const MAX_LIVE_REPLAY_BYTES = 512 * 1024;
 const MAX_LIVE_REPLAY_CHUNKS = 512;
 
+/** {@link useKeepAliveXterm} 配置选项。 */
 export interface KeepAliveOptions {
+  /** 目标后台任务 ID。 */
   taskId: string;
   /** 可选显式绑定的目标设备节点 ID（如设置弹窗跨节点认证终端）；省略时跟随终端活跃节点。 */
   nodeId?: string;
+  /** 当前终端槽位是否可见；不可见时释放独占 WebGL 上下文并暂停尺寸上报。 */
   visible: boolean;
+  /** 当前连接状态是否允许附着实时流或拉取持久化日志。 */
   canAttach: boolean;
   /** 综合能力、归属、解锁与运行态后的实时键盘可写状态。 */
   canInput: boolean;
@@ -68,16 +81,25 @@ export interface KeepAliveOptions {
   taskLogFormat?: TaskLogFormat__Output;
   /** 任务已知持久化日志总字节数（超过 256 KiB 时先拉尾部再续流）。 */
   logSizeBytes?: string;
+  /** 当前客户端是否持有该任务的视口控制权。 */
   ownsViewport: boolean;
+  /** 是否暂停自动滚底（暂停时使用 `IMarker` 锚定当前阅读行）。 */
   paused: boolean;
+  /** 当前明暗主题。 */
   theme: 'dark' | 'light';
   /** 当前配色（缺省为 `moon` 月下竹影）。 */
   palette?: ColorPalette;
+  /** 终端代码字体族；省略时使用默认 JetBrains Mono 回退栈。 */
   fontFamily?: string;
+  /** 终端字号（像素）。 @defaultValue 12 */
   fontSize?: number;
+  /** 字体异步加载修订号；递增时强制重测字符宽并清理 WebGL 纹理图集。 */
   fontRevision?: number;
+  /** 后端任务初始列数（缺省回退 `80`）。 */
   cols: number;
+  /** 后端任务初始行数（缺省回退 `24`）。 */
   rows: number;
+  /** 写入终端标准输入被拒绝或失败时的错误回调。 */
   onInputError: (error: string) => void;
 }
 

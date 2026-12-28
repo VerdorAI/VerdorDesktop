@@ -527,6 +527,7 @@ export function mergeAllowedApprovalIntoTurnItems(
   return next;
 }
 
+/** 判断指定 `approvalId` 是否已在活跃回合或已提交历史回合中存在对应解决横幅或已批准工具项。 */
 export function hasResolvedApproval(state: SessionViewState, approvalId: string): boolean {
   const matchesItem = (item: TimelineItem) =>
     (item.kind === 'approval_resolved' && item.approvalId === approvalId) ||

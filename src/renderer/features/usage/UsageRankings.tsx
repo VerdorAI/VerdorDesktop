@@ -25,11 +25,17 @@ import {
 // 导出组件属性契约
 // ==============================
 
+/** {@link UsageRankings} 组件输入属性。 */
 export interface UsageRankingsProps {
+  /** 按消耗排序的智能体与模型排行列表。 */
   readonly topModels: readonly ModelUsageRowDto[];
+  /** 按消耗排序的项目排行列表（兼容单设备与多设备聚合行）。 */
   readonly topProjects: readonly (ProjectUsageRowDto | AggregatedProjectUsageRow)[];
+  /** 当前处于选中高亮状态的提供方 ID。 */
   readonly selectedProviderId: string | null;
+  /** 多机聚合视图下是否在项目行展示设备语义色标。 */
   readonly showDeviceBadges?: boolean;
+  /** 点击模型行联动打开对应智能体详情的回调。 */
   readonly onSelectProvider: (providerId: string) => void;
 }
 

@@ -24,6 +24,7 @@ function at(key: string, options?: Record<string, unknown>): string {
 // 触发类型与状态展示映射
 // ==============================
 
+/** 自动化触发类型的完整本地化展示名称映射（通过 getter 实时跟随当前界面语种）。 */
 export const TRIGGER_KIND_LABEL: Readonly<Record<AutomationTriggerKindDto, string>> = {
   get time() {
     return at('automation.helpers.triggerLabel.time');
@@ -39,6 +40,7 @@ export const TRIGGER_KIND_LABEL: Readonly<Record<AutomationTriggerKindDto, strin
   },
 };
 
+/** 自动化触发类型的紧凑短徽标文案映射（通过 getter 实时跟随当前界面语种）。 */
 export const TRIGGER_KIND_SHORT_LABEL: Readonly<Record<AutomationTriggerKindDto, string>> = {
   get time() {
     return at('automation.helpers.triggerShort.time');
@@ -54,11 +56,16 @@ export const TRIGGER_KIND_SHORT_LABEL: Readonly<Record<AutomationTriggerKindDto,
   },
 };
 
+/** 自动化运行状态对应的语义视觉色调枚举。 */
 export type AutomationRunStatusTone = 'primary' | 'amber' | 'destructive' | 'muted' | 'lapis';
 
+/** 单条运行记录的状态展示元信息（文案、语义色调与是否处于活跃运行中）。 */
 export interface RunStatusPresentation {
+  /** 面向用户的本地化状态标签。 */
   readonly label: string;
+  /** 对应的设计令牌色调。 */
   readonly tone: AutomationRunStatusTone;
+  /** 是否仍处于运行或重试等待中的活跃状态。 */
   readonly active: boolean;
 }
 

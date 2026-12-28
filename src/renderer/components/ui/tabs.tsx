@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 页签切换原语（封装 `@base-ui/react/tabs`，对应 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Tabs as TabsPrimitive } from '@base-ui/react/tabs';
 import { cn } from '@/lib/utils';

@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 桌面端非敏感 UI 偏好、设备个性化元数据与远端节点档案本地持久化仓库（`design/0002`、`design/0085`、`incidents/0015`）。
+ *
+ * @remarks
+ * 严格执行白名单清洗与私有目录权限约束（绝不落盘明文密钥或 Token）；
+ * 维护内存缓存、异步原子写盘与单调 `writeGen` 代次守卫，防止过期异步 `rename` 反向覆盖退出前同步落盘（`incidents/0015`）。
+ */
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {

@@ -141,8 +141,9 @@ export const ALL_ZERO_HIT_BITMAP_FALLBACK_MS = 5_000;
 /** 全零掩码保底中心热区宽高（24 CSS px）。 */
 export const FALLBACK_SAFE_HIT_ZONE_PX = 24;
 
-/** `HitBitmap` 网格最大边长（`64 × 64` = `512 Bytes`）。 */
+/** `HitBitmap` 网格最大边长（`64 × 64`）。 */
 export const MAX_HIT_BITMAP_DIM = 64;
+/** `HitBitmap` 位图载荷最大字节上限（`64 × 64 / 8 = 512 Bytes`）。 */
 export const MAX_HIT_BITMAP_BYTES = 512;
 
 /**

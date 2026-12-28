@@ -99,6 +99,9 @@ export function parseContextDeltaPrefix(text: string): ParsedContextDeltaPrefix 
 // 导出用户消息、回执、署名与底栏操作组件
 // ==============================
 
+/**
+ * `[Renderer]` 渲染单条用户消息正文内容（自动识别前置上下文变更提示、结构化审阅批注卡片与行内 Markdown 引用）。
+ */
 export const UserMessageContent: React.FC<{
   readonly text: string;
   readonly attachments?: readonly TimelineAttachment[];

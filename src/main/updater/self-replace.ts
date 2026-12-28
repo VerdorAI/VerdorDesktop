@@ -2,7 +2,7 @@
  * `[Main]` `VerdorDesktop` 宿主更新能力前置自省与轨道 B（`self_verified`）三端原子自替换引擎。
  *
  * @remarks
- * 对应权威设计 [design/0060] §二.3–§二.5 与实施计划 `plan/0062` Wave 3：
+ * 对应权威设计 `design/0060 §二.3–§二.5`：
  * 1. **全平台双轨判定（{@link probeDesktopUpdateCapability}）**：
  *    - 轨道 A（`native_signed`）：仅在 macOS Developer ID 商业签名或 Windows Authenticode 商业签名就位时启用；
  *    - 轨道 B（`self_verified`）：无商业证书期的 macOS/Windows 以及**全部 Linux AppImage 默认轨道**；

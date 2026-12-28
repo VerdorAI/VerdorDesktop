@@ -1,5 +1,5 @@
 /**
- * `[Main]` Electron 默认会话集中式网络守卫与产物下载安全门控（`design/0071` · `plan/0083 Stage 3.1`）。
+ * `[Main]` Electron 默认会话集中式网络守卫与产物下载安全门控（`design/0071`、`design/0091`）。
  *
  * @remarks
  * 本模块是主进程 `session.defaultSession.webRequest.onBeforeRequest` 的**唯一集中持有者**，
@@ -126,6 +126,12 @@ export interface PluginBlockedRequestReport {
   readonly timestampUnixMs: number;
 }
 
+/**
+ * `[Main]` {@link MainNetworkGuard} 构造选项。
+ *
+ * @remarks
+ * 用于注入产物纯离线判定回调、Origin 反查回调、被拦截外联事件回调及单元测试用 Mock Session。
+ */
 export interface MainNetworkGuardOptions {
   /** 读取当前是否启用网页产物纯离线模式。 */
   readonly isArtifactOfflineOnly: () => boolean;
@@ -419,6 +425,14 @@ export function findPluginOriginInFrameAncestors(
 // 导出集中式网络守卫类与安装入口
 // ==============================
 
+/**
+ * `[Main]` Electron 默认会话的集中式出站网络请求守卫与产物下载门控控制器（`design/0071`、`design/0091`）。
+ *
+ * @remarks
+ * 作为 `session.defaultSession.webRequest.onBeforeRequest` 与 `will-download` 的唯一注册方，
+ * 依次执行命名规则链（内置产物沙箱 7 CDN 白名单/纯离线守卫与 `verdor-plugin://` 零外联守卫），
+ * 并在退出或重置时通过 `uninstall()` 幂等释放监听。
+ */
 export class MainNetworkGuard {
   private readonly rules = new Map<string, NamedNetworkGuardRule>();
   private readonly blockedByOrigin = new Map<string, number>();

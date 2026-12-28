@@ -28,14 +28,23 @@ import {
   getRunStatusPresentation,
 } from './automationHelpers';
 
+/** {@link AutomationRunHistoryList} 组件输入属性。 */
 export interface AutomationRunHistoryListProps {
+  /** 已加载的运行记录摘要列表。 */
   readonly runs: readonly AutomationRunSummaryDto[];
+  /** 是否正在加载运行历史。 */
   readonly loading: boolean;
+  /** 服务端是否还有更多分页记录可加载。 */
   readonly hasMore: boolean;
+  /** 按 `runId` 缓存的运行明细（含多次尝试记录）。 */
   readonly runDetailById: Readonly<Record<string, AutomationRunDetailDto>>;
+  /** 当前正在拉取明细的运行记录 ID。 */
   readonly runDetailLoadingId: string | null;
+  /** 展开某条运行记录时按需加载尝试明细的回调。 */
   readonly onLoadDetail: (runId: string) => void;
+  /** 点击加载更多分页历史的回调。 */
   readonly onLoadMore: () => void;
+  /** 点击关联对话链接跳转到目标会话的回调。 */
   readonly onOpenSession: (sessionId: string) => void;
 }
 

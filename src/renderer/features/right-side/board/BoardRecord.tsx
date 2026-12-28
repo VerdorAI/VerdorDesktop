@@ -1,9 +1,25 @@
+/**
+ * `[Renderer]` 实况看板静音轴线双行条目原语（{@link BoardRecord}）与活动状态行组件（{@link BoardActivity}）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`spec/0008` 与 `spec/0015`；
+ * 统一承载子代理、后台监视器、定时任务与终端条目的双行布局、语义状态微标及左侧悬停详情卡。
+ */
+
 import type { ReactNode } from 'react';
 import type { LiveSubAgentItem } from '@/entities/live-overview';
 import { SessionDetailHoverCard } from '@/features/sidebar/SessionDetailHoverCard';
 
+// ==============================
+// 导出状态类型
+// ==============================
+
 /** 看板活动行支持的语义状态集合（兼容子代理状态、后台定时等待态与未知收敛态）。 */
 export type BoardActivityStatus = LiveSubAgentItem['status'] | 'scheduled' | 'unknown';
+
+// ==============================
+// 私有语义色阶映射
+// ==============================
 
 const tones = {
   running: 'primary',
@@ -30,6 +46,10 @@ const tags = {
   destructive: 'bg-destructive/10 text-destructive',
   muted: 'bg-muted text-muted-foreground',
 };
+
+// ==============================
+// 导出条目容器样式与行组件
+// ==============================
 
 /** 静音轴线双行条目容器样式（`design/0011 v2`：去 `24×24` 灰方框，线性图标直贴左轴）。 */
 export const recordClass =

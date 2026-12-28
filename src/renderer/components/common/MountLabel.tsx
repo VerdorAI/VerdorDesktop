@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 多项目挂载来源标记微徽章组件（别名独立于物理路径与复制正文）。
+ */
+
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 

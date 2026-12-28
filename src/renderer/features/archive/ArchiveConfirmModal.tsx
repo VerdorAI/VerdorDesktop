@@ -398,6 +398,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
   // 单条模式状态推导
   // ==============================
+
   const singleLocalQueueCount = React.useMemo(
     () => (!batch && singleSession ? countLocalOnlyQueuedMessages(singleSession) : 0),
     [batch, singleSession, open, singlePreview],
@@ -445,6 +446,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
   // 批量模式状态推导
   // ==============================
+
   const batchSummary = React.useMemo(() => {
     if (!batch) {
       return {
@@ -470,6 +472,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
   // 确认提交构造
   // ==============================
+
   const handleSingleConfirm = () => {
     if (!singleSession || !singleCanSubmit) return;
     const clearLocalQueues =
@@ -596,6 +599,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
   // 阶段内容渲染辅助
   // ==============================
+
   const singleTitleText = singleSession?.title || singlePreview?.title || t('archive.untitled');
 
   const headerTitle = batch
@@ -1226,6 +1230,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
   // 底部提示与主按钮形态推导
   // ==============================
+
   const singleFooterHint =
     singleQueueMissingConfirm || singleForceMissingConfirm
       ? t('archive.modal.actions.hintConfirmRequired')

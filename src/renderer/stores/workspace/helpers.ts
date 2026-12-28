@@ -1,7 +1,13 @@
+/**
+ * `[Renderer]` 工作区缓存键、路径规范化、错误分类、审阅批注格式化与 Git Porcelain 拆分纯辅助模块（`design/0009`、`design/0010`、`design/0016`、`incidents/0017`）。
+ */
+
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import type { PendingReviewComment } from '../workspace.store';
 
+/** 单次分页读取工作区文件的默认字节步长（256 KiB）。 */
 export const FILE_PAGE_BYTES = 256 * 1024;
+/** 工作区文件预览内存缓存（`filePreviewCache`）LRU 条目上限（40 条，`incidents/0017`）。 */
 export const FILE_PREVIEW_LIMIT = 40;
 /** 右侧文件预览内存缓存条目的空闲主动卸载超时（5 分钟）。 */
 export const FILE_PREVIEW_IDLE_TTL_MS = 5 * 60 * 1000;
@@ -35,6 +41,7 @@ export function sanitizeWorkspaceRpcRoot(rawPath: string | null | undefined): st
   return trimmed;
 }
 
+/** 判断错误对象是否对应 gRPC `UNIMPLEMENTED (12)` 或旧版 Connect-Web 裸 HTTP 404/501。 */
 export function isUnimplemented(error: unknown): boolean {
   const errObj = error as { code?: unknown; grpcCode?: unknown } | null;
   const code = errObj?.code ?? errObj?.grpcCode;
@@ -52,6 +59,7 @@ export function isUnimplemented(error: unknown): boolean {
   return false;
 }
 
+/** 判断错误对象是否表示文件或目标不存在（gRPC `NOT_FOUND (5)` / `ENOENT`，排除 `UNIMPLEMENTED`）。 */
 export function isNotFoundError(error: unknown): boolean {
   if (isUnimplemented(error)) return false;
   const errObj = error as { code?: unknown; grpcCode?: unknown; errorReason?: unknown } | null;
@@ -69,18 +77,22 @@ export function isNotFoundError(error: unknown): boolean {
   return /\bnot[_ ]?found\b|\[gRPC NOT_FOUND\]|\bENOENT\b|no such file(?: or directory)?|file does not exist|未找到|不存在|^(?:Error: )?5(?:\b|:)/i.test(text);
 }
 
+/** 构造 `${root}::${path}` 形式的工作区条目缓存键。 */
 export function workspaceCacheKey(root: string, path: string): string {
   return `${root}::${path}`;
 }
 
+/** 构造外部临时只读文件专用的隔离预览缓存键。 */
 export function externalFileCacheKey(path: string): string {
   return workspaceCacheKey(EXTERNAL_WORKSPACE_ROOT, path);
 }
 
+/** 构造区分暂存区/工作区的单文件 Diff 缓存键。 */
 export function fileDiffKey(root: string, path: string, staged: boolean): string {
   return workspaceCacheKey(root, `${staged ? 'staged' : 'unstaged'}::${path}`);
 }
 
+/** 将绝对或相对文件路径剥离 `root` 前缀，归一化为工作区相对 POSIX 路径。 */
 export function workspaceRelativePath(root: string, path: string): string {
   const normPath = path.replace(/\\/g, '/').replace(/^\/([a-zA-Z]:\/)/, '$1');
   const normRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -97,10 +109,12 @@ export function workspaceRelativePath(root: string, path: string): string {
   return normPath.startsWith('./') ? normPath.slice(2) : normPath;
 }
 
+/** 返回 POSIX 相对路径的父目录部分；顶层路径返回空串 `''`。 */
 export function parentDirectory(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
 
+/** 从扁平 `@mention` 候选列表推导出指定子目录下的直接子项列表（用于回退目录浏览）。 */
 export function mentionDirectoryEntries(
   root: string, dir: string, candidates: readonly MentionCandidate__Output[],
 ): DirectoryEntry__Output[] {
@@ -177,6 +191,7 @@ export function isArtifactReviewComment(item: PendingReviewComment): boolean {
   return false;
 }
 
+/** 将待提交的代码行级、文档段落级或产物级审阅批注列表格式化为发给智能体的自然语言提示词。 */
 export function formatPendingReviewForComposer(comments: readonly PendingReviewComment[]): string {
   if (!comments.length) return '';
   const hasNonLine = comments.some(
@@ -254,6 +269,7 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon']);
 
+/** 为未截断的受支持图片或 SVG 字节内容创建浏览器预览用 `blob:` ObjectURL。 */
 export function createPreviewUrl(mime: string, data: Uint8Array, text: string, truncated: boolean): string | undefined {
   if (truncated || typeof URL.createObjectURL !== 'function') return;
   if (mime === 'image/svg+xml' && text) return URL.createObjectURL(new Blob([text], { type: mime }));
@@ -262,6 +278,7 @@ export function createPreviewUrl(mime: string, data: Uint8Array, text: string, t
   }
 }
 
+/** 判断 Git Porcelain 状态码是否属于合并冲突态（`C`/`U`/`DD`/`AU`/`UD`/`UA`/`DU`/`AA`/`UU`）。 */
 export const isGitConflict = (status: string): boolean => /^(?:C|U|DD|AU|UD|UA|DU|AA|UU)$/.test(status);
 
 interface GitChange {

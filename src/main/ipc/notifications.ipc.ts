@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 跨平台系统通知与 macOS 刘海灵动岛控制主进程 IPC 注册模块（`design/0073`、`design/0085`）。
+ *
+ * @remarks
+ * 暴露通知权限状态查询、测试推送、勿扰静音及前端聚焦上下文同步等白名单通道。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

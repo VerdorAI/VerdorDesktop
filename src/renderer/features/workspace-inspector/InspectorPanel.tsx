@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 工作区独立三标签检查器容器与 `/nodes/$nodeId/workspace` 路由页面组件（`design/0007`、`design/0010`）。
+ */
+
 import * as React from 'react';
 import { X } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';

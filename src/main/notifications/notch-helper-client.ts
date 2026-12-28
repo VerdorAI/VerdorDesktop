@@ -37,6 +37,7 @@ import type {
 const DEFAULT_RPC_TIMEOUT_MS = 6_000;
 const MAX_STDERR_TAIL_BYTES = 2048;
 
+/** `[Main]` 已完成打包定位与 SHA-256 核验的 macOS 刘海辅助程序启动规格。 */
 export interface ResolvedNotchHelperExecutable {
   readonly command: string;
   readonly args: string[];
@@ -46,6 +47,7 @@ export interface ResolvedNotchHelperExecutable {
   readonly verifiedSha256?: string;
 }
 
+/** `[Main]` 解析 macOS `verdor-notch-helper` 可执行文件路径的可选覆盖参数（主要用于测试注入）。 */
 export interface ResolveNotchHelperOptions {
   readonly isPackaged?: boolean;
   readonly resourcesPath?: string;

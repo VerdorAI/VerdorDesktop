@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 自动化任务管理（`AutomationService`）主进程 IPC 处理器注册模块（`design/0065`、`design/0085`）。
+ *
+ * @remarks
+ * 将渲染层经 Preload 白名单发来的自动化 CRUD、运行记录查询与 Webhook 密钥轮换请求，
+ * 按 `node-scope` 路由至对应设备的 gRPC 桥接槽位。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

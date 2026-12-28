@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 按 `sessionId` 隔离的本机待发队列内存/持久化存储状态容器与附件还原辅助模块（对应 `design/0019 §5.6`）。
+ *
+ * @remarks
+ * 区分进程内切换会话与冷刷新恢复语义（冷刷新强制暂停防误发，进程内切换保留队列快照），
+ * 二进制附件仅驻留内存并在 `localStorage` 持久化时跳过，避免破坏纯文本序列化与截断图文草稿。
+ */
+
 import {
   loadPersistedLocalQueue,
   savePersistedLocalQueue,
@@ -11,8 +19,17 @@ import { formatAttachmentBytes, type ExternalAttachmentItem } from '../composer/
 import { extractMentionsFromMarkup, markupToPlainPrompt } from '../composer/composerTriggers';
 import type { LocalQueueEnqueuePayload } from '../composer/useComposerSubmit';
 
+// ==============================
+// 导出队列条目契约与载荷转换辅助
+// ==============================
+
+/**
+ * 本机待发队列中的单条消息条目（合并持久化元数据与运行时发送/编辑瞬态标志）。
+ */
 export type LocalQueueItem = PersistedLocalQueueItem & Partial<LocalQueueEnqueuePayload> & {
+  /** 是否正在向后端提交本条消息。 */
   readonly sending?: boolean;
+  /** 是否已回填到下方输入框并原地锁定编辑。 */
   readonly editing?: boolean;
 };
 
@@ -32,6 +49,10 @@ export function queuedTurn(item: LocalQueueItem, extract: (markup: string) => st
     },
   };
 }
+
+// ==============================
+// 私有二进制转换与队列内存注册表
+// ==============================
 
 function toAttachmentBytes(raw: unknown): Uint8Array | null {
   if (raw instanceof Uint8Array) {
@@ -125,6 +146,17 @@ export function turnAttachmentsToExternalFiles(
 const pending = new Map<string, ReturnType<typeof createQueue>>();
 const hydratedStorageBySession = new Map<string, LocalQueueStorageAdapter | null | undefined>();
 
+// ==============================
+// 导出会话队列工厂与测试复位入口
+// ==============================
+
+/**
+ * 获取或创建指定 `sessionId` 对应的本机待发队列订阅句柄（供 `useSyncExternalStore` 消费）。
+ *
+ * @param sessionId - 目标会话 ID；空串返回空操作实例
+ * @param storage - 可选存储适配器覆写（省略时走默认浏览器 `localStorage`）
+ * @returns 包含 `snapshot` / `subscribe` / `update` / `beginEdit` / `finishEdit` / `dispatch` 的队列句柄
+ */
 export function sessionQueue(sessionId: string, storage?: LocalQueueStorageAdapter | null) {
   const existing = pending.get(sessionId);
   return existing && existing.storage === storage ? existing : createQueue(sessionId, storage);

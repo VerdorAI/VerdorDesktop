@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 实况看板固定首卡「工作区上下文卡片」（幽篁案头印）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0009`、`spec/0007` 与 `spec/0008`；
+ * 聚合项目名、节点/挂载角色、上下文占用微刻轨、运行元数据折叠详情、Git 分支清单及待审批直达警示条。
+ */
+
 import { useState } from 'react';
 import type * as React from 'react';
 import { ChevronDown, Copy, Folder, Layers, Minimize2, ShieldAlert } from 'lucide-react';
@@ -12,6 +20,10 @@ import { GitStatusCard } from './GitStatusCard';
 import { ProjectLandscape } from './ProjectLandscape';
 import { useBoardRepositories } from './useBoardRepositories';
 
+// ==============================
+// 私有审批定位辅助
+// ==============================
+
 function focusApproval(approvalId: string) {
   const selector = `[data-approval-id="${CSS.escape(approvalId)}"]`;
   const target =
@@ -21,19 +33,39 @@ function focusApproval(approvalId: string) {
   target?.querySelector('button')?.focus({ preventScroll: true });
 }
 
+// ==============================
+// 导出 Props 接口与工作区首卡组件
+// ==============================
+
+/**
+ * {@link ProjectContextCard} 组件属性。
+ */
 export interface ProjectContextCardProps {
+  /** 实况总览快照中的项目与上下文用量摘要。 */
   project: LiveOverviewSnapshot['project'];
+  /** 实况总览快照中的 Git 状态摘要（可选）。 */
   git?: LiveOverviewSnapshot['git'];
+  /** 所属右侧面板索引（用于分支点击跳转右侧 Git 面板）。 */
   paneIdx?: 0 | 1;
+  /** 是否处于右侧栏内嵌分卡态。 */
   embedded?: boolean;
+  /** 是否处于窄屏悬浮覆盖态。 */
   overlay?: boolean;
+  /** 悬浮态当前宽度（像素）。 */
   floatingWidthPx?: number;
+  /** 当前是否处于拖拽调宽激活态。 */
   draggingWidth?: boolean;
+  /** 双击宽度拖拽手柄复位默认宽度回调。 */
   onResetFloatingWidth?: () => void;
+  /** 覆盖态一键收束为微缩实况胶囊回调。 */
   onCollapseToPill?: () => void;
+  /** 悬浮宽度拖拽按下事件回调。 */
   onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽移动事件回调。 */
   onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽释放事件回调。 */
   onFloatingWidthPointerUp?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽取消事件回调。 */
   onFloatingWidthPointerCancel?: () => void;
 }
 

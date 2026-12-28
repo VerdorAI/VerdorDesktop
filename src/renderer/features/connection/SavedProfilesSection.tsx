@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 已保存直连远端节点档案清单区（`RemoteNodeCard` 内部拆分，按运行时能力诚实裁切不可用协议）。
+ */
+
 import { Trash2 } from 'lucide-react';
 import type { ConnectionState, RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';

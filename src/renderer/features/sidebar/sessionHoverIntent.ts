@@ -1,13 +1,41 @@
-/** 列表共用一次停稳检测，鼠标经过行时不创建预览组件、不写 React 状态。 */
-export const DETAIL_OPEN_DELAY_MS = 320;
-export const DETAIL_CLOSE_DELAY_MS = 160;
-const JITTER_PX = 3;
+/**
+ * `[Renderer]` 侧边栏长列表共享停稳悬浮意图检测器（`incidents/0014`）。
+ *
+ * @remarks
+ * 区分「快速滑过」与「真实停留」：整个滚动列表仅维护一份候选目标与停稳定时器，
+ * 指针移动超过 `3px` 或列表滚动时重算延迟，停稳 `320ms` 后才复核并确认目标，
+ * 滚动结束时按视口坐标重新命中行元素，杜绝快速跨行时逐行挂载预览与重复扫描 `title`。
+ */
 
+// ==============================
+// 导出悬浮延迟常量与目标契约
+// ==============================
+
+/** 指针在会话行停稳后展开详情悬浮卡的延迟时间（毫秒，对应 `incidents/0014`）。 */
+export const DETAIL_OPEN_DELAY_MS = 320;
+
+/** 指针移出会话行与悬浮卡后的宽限关闭延迟（毫秒，允许鼠标平滑移入卡片操作，对应 `incidents/0014`）。 */
+export const DETAIL_CLOSE_DELAY_MS = 160;
+
+/** 经停稳检测确认后的当前悬浮会话行目标。 */
 export interface SessionHoverTarget {
+  /** 命中的会话行宿主元素。 */
   readonly row: HTMLElement;
+  /** 会话唯一 ID。 */
   readonly sessionId: string;
+  /** 可选带设备作用域的复合会话键。 */
   readonly scopedKey?: string;
 }
+
+// ==============================
+// 私有防抖抖动阈值
+// ==============================
+
+const JITTER_PX = 3;
+
+// ==============================
+// 导出共享悬浮意图绑定函数
+// ==============================
 
 /** 绑定到实际滚动容器；指针坐标为视口坐标，惯性滚动结束后重新命中而非复用旧行。 */
 export function bindSessionHoverIntent(

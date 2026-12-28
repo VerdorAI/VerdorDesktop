@@ -28,6 +28,7 @@ import type { PendingReviewComment } from '@/stores/workspace.store';
 // 导出数据结构契约
 // ==============================
 
+/** 编辑器内部维护的 Frontmatter 结构（支持未改动时字节级无损写回 `rawBlock`）。 */
 export interface ParsedEditorFrontmatter {
   /** 原始完整 Frontmatter 文本（含首尾 `---` / `+++` 及紧随其后的分隔空行），用于未修改时字节级原样输出。 */
   readonly rawBlock: string;
@@ -41,6 +42,7 @@ export interface ParsedEditorFrontmatter {
   readonly modified?: boolean;
 }
 
+/** ProseMirror 顶级内容块元数据（与段落号轨道和防漂移批注锚点一一对应）。 */
 export interface TopLevelBlockMeta {
   /** 1-based 顶级内容块序号（与左侧段落号轨道 `1, 2, 3…` 严格一致）。 */
   readonly blockIndex: number;
@@ -56,16 +58,23 @@ export interface TopLevelBlockMeta {
   readonly approxEndLine: number;
 }
 
+/** Markdown 原文解析为编辑器文档树后的完整结果快照。 */
 export interface ParseMarkdownEditorResult {
+  /** 解析出的 Frontmatter 数据；文档无 Frontmatter 时为 `null`。 */
   readonly frontmatter: ParsedEditorFrontmatter | null;
+  /** TipTap / ProseMirror JSON 文档树。 */
   readonly doc: JSONContent;
+  /** 全部顶级内容块元数据列表。 */
   readonly topBlocks: readonly TopLevelBlockMeta[];
+  /** 提取的文档标题大纲目录列表。 */
   readonly headings: readonly TocHeading[];
+  /** 原始文本末尾是否带尾随换行符。 */
   readonly trailingNewline: boolean;
   /** 原始换行符风格（`\r\n` 或 `\n`），写回时自动还原。 */
   readonly lineEnding: '\n' | '\r\n';
 }
 
+/** 待发审阅批注与当前文档顶级块匹配对齐后的分组结果。 */
 export interface MatchedBlockComments {
   /** 按 `1-based` `blockIndex` 分组的原地批注卡片。 */
   readonly byBlockIndex: ReadonlyMap<number, readonly PendingReviewComment[]>;
@@ -381,6 +390,7 @@ export function toReadonlyFrontmatter(fm: ParsedEditorFrontmatter | null): Parse
 // 私有实现：Frontmatter 剥离与顶级块切分
 // ==============================
 
+/** 从 Markdown 原文头部提取 Frontmatter 块、剩余正文与正文起始行偏移（无 Frontmatter 时返回 `null`）。 */
 export function extractEditorFrontmatter(input: string): {
   readonly frontmatter: ParsedEditorFrontmatter;
   readonly body: string;

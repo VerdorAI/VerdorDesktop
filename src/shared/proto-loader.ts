@@ -9,9 +9,9 @@
  *
  * ## 核心导出分组
  *
- * - 协议常量：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}、{@link VERDOR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
- * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}、{@link ProjectServiceClient}；
- * - 核心线缆协议枚举与消息类型：{@link HandshakeRequest}、{@link SessionServerFrame__Output}、{@link BackgroundServerFrame__Output} 等。
+ * - 协议常量：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}（含 `design/0080` `x-verdor-locale`）、{@link VERDOR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
+ * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}、{@link ProjectServiceClient}、{@link BrowserServiceClient}、{@link ComputerServiceClient}、{@link AutomationServiceClient}、{@link ArtifactServiceClient}；
+ * - 核心线缆协议枚举与消息类型：{@link HandshakeRequest}、{@link SessionServerFrame__Output}、{@link BackgroundServerFrame__Output} 及 `design/0093` 内置工具强类型元数据（{@link ToolInvocationMeta} / {@link NativeToolUpdatedEvent}）等。
  *
  * @packageDocumentation
  */

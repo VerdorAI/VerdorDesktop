@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 对话时间轴中的 Git 提交、推送与切换仓库里程碑渲染组件模块（对应 `design/0052`、`spec/0007`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { m } from 'motion/react';
 import {

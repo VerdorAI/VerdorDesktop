@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 产物宿主同源真实内容版本差异视图（`design/0071 §2.2` / `plan/0083` Stage 4A）。
+ * `[Renderer]` 产物宿主同源真实内容版本差异视图（`design/0071 §2.2`）。
  *
  * @remarks
  * 调用 {@link useArtifactStore}`().loadArtifactDiff(artifactId, fromVersion, toVersion)` 拉取

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 双向翻页差异行数统计原语（`spec/0018`、`spec/0020`，零业务 Store 耦合）。
+ */
+
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { clearInlineMotionFilter, createDiffFlipPreset } from '@/lib/motion';

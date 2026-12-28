@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 工作区独立检查器「变更 Diff」标签页（汇总工作区 Git 变更与会话补丁，对应 `design/0009`、`design/0010`）。
+ */
+
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { GitBranch, RefreshCw } from 'lucide-react';

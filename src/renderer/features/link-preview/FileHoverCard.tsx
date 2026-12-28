@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 本地工作区文件、Markdown 文档与代码 Diff 悬浮预览卡片组件模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（文件与变更 HoverCard）、`design/0059`（复用主力 CodeMirror 6 / Lezer 高亮）、
+ * `design/0086`（复用 `FileHoverCard` 执行输入舱/时间轴 Quick Look 预览）及 `incidents/0004`。
+ */
+
 import * as React from 'react';
 import {
   Check,

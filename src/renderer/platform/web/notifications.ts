@@ -29,6 +29,7 @@ import {
   type SendTestNotificationResult,
 } from '@shared/types/notifications';
 
+/** `[Renderer]` {@link WebNotificationsBridge} 初始化选项。 */
 export interface WebNotificationsBridgeOptions {
   readonly readPreferences: () => NotificationPreferences;
   readonly now?: () => number;
@@ -57,6 +58,13 @@ function isDocumentVisible(): boolean {
   return document.visibilityState === 'visible';
 }
 
+/**
+ * `[Renderer]` 基于浏览器原生 `Notification` API 实现的纯 Web 通知桥接（`design/0073`）。
+ *
+ * @remarks
+ * 复用 `@shared/notifications-policy` 策略引擎与防洪折叠器；严禁自动弹窗申请通知权限，
+ * 并在页面恢复可见或销毁时及时清理已展示通知与窗口监听。
+ */
 export class WebNotificationsBridge implements DesktopNotificationsBridge {
   private readonly readPreferences: () => NotificationPreferences;
   private readonly now: () => number;

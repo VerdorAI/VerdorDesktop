@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 设置中心「浏览器」设备专属一级分区（链接自动预览、内置浏览器 Cookie 复用、Browser Use 受控白名单与调试，对应 `design/0007`、`design/0013`、`design/0061`、`design/0090`）。
+ */
+
 import * as React from 'react';
 import { AppWindow, Pencil } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
@@ -17,6 +21,10 @@ import {
   SettingsSwitch,
 } from '../components/SettingRow';
 
+// ==============================
+// 私有域名常量与主机校验辅助
+// ==============================
+
 const DEFAULT_HOSTS = 'localhost, 127.0.0.1, ::1';
 
 /** 只接受主机名或裸 IP，避免把端口、路径或用户信息误作信任范围。 */
@@ -30,6 +38,15 @@ function isHost(value: string): boolean {
   }
 }
 
+// ==============================
+// 导出浏览器设置分区组件
+// ==============================
+
+/**
+ * `[Renderer]` 设置中心「浏览器」一级分区，承载客户端本地公网链接预览与设备端 Browser Use 域白名单配置。
+ *
+ * @param props - 包含跨分组搜索聚焦定位行标识 `focusRowId` 的属性对象
+ */
 export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | null }) {
   const { t } = useAppTranslation('settings');
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);

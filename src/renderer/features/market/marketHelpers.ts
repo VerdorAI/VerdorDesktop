@@ -28,11 +28,17 @@ function mt(key: string, options?: Record<string, unknown>): string {
 // 信任等级与认证来源展示映射
 // ==============================
 
+/** 服务端插件信任等级对应的面向用户白话元信息与样式令牌。 */
 export interface TrustTierMeta {
+  /** 原始信任等级代号（内部仅作索引，不直接向 L0–L2 裸露）。 */
   readonly code: string;
+  /** 完整自然语言信任说明标签。 */
   readonly label: string;
+  /** 紧凑卡片微标短文案。 */
   readonly shortLabel: string;
+  /** 面向用户的权限与风险白话说明。 */
   readonly description: string;
+  /** 徽标容器语义样式类名。 */
   readonly badgeClass: string;
 }
 
@@ -83,11 +89,17 @@ export function getTrustTierMeta(rawTier: string | undefined): TrustTierMeta {
   }
 }
 
+/** 市场源体系归属（Verdor 插件 / Agent 插件）的展示元信息。 */
 export interface MarketScopeMeta {
+  /** 市场源体系归属枚举值。 */
   readonly scope: MarketSourceScope;
+  /** 完整体系名称。 */
   readonly label: string;
+  /** 卡片微标短标签。 */
   readonly shortLabel: string;
+  /** 体系定位简述。 */
   readonly description: string;
+  /** 徽标样式类名。 */
   readonly badgeClass: string;
 }
 
@@ -330,13 +342,21 @@ export function formatListingCapabilitySummary(item: MarketListingSummaryDto): s
   return getTrustTierMeta(item.trustTier).shortLabel;
 }
 
+/** 从用户粘贴的 `mcpServers` JSON 片段解析出的单条 MCP 服务结构。 */
 export interface ParsedMcpServerEntry {
+  /** 服务名称。 */
   readonly name: string;
+  /** 传输方式（本地 `stdio` 或远程 HTTP/SSE 协议）。 */
   readonly transport: 'stdio' | 'http' | 'sse' | 'streamable_http';
+  /** `stdio` 模式的启动命令。 */
   readonly command: string;
+  /** `stdio` 模式的命令行参数列表。 */
   readonly args: readonly string[];
+  /** 远程传输模式的接入地址。 */
   readonly url: string;
+  /** 需单向写入的环境变量键值对。 */
   readonly env: Readonly<Record<string, string>>;
+  /** 需单向写入的请求头键值对。 */
   readonly headers: Readonly<Record<string, string>>;
 }
 
@@ -421,8 +441,11 @@ export function parseMcpServersJsonSnippet(
   return { ok: true, entries };
 }
 
+/** 市场条目官方/已核验来源微标的展示文案与样式。 */
 export interface VerificationBadgeMeta {
+  /** 本地化核验来源标签。 */
   readonly label: string;
+  /** 徽标样式类名。 */
   readonly badgeClass: string;
 }
 
@@ -737,9 +760,13 @@ export function isExternalCapabilityEnabled(
 // MCP 实时状态展示映射
 // ==============================
 
+/** MCP 服务实时连接与审批态对应的色点、文字颜色与状态标签。 */
 export interface McpStatusMeta {
+  /** 本地化状态标签。 */
   readonly label: string;
+  /** 状态圆点背景样式类名。 */
   readonly dotClass: string;
+  /** 状态文字颜色样式类名。 */
   readonly textClass: string;
 }
 
@@ -808,9 +835,13 @@ export function formatMcpTransportLabel(transport: string | undefined): string {
 // 技能来源分组与通用格式化
 // ==============================
 
+/** 已发现技能按来源作用域归类后的分组桶。 */
 export interface SkillGroupBucket {
+  /** 来源分组稳定标识。 */
   readonly id: string;
+  /** 本地化分组标题。 */
   readonly label: string;
+  /** 归属于该分组的技能列表。 */
   readonly items: readonly SkillInfo__Output[];
 }
 

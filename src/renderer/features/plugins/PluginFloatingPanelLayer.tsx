@@ -151,8 +151,9 @@ export function computeEdgeSnappedOverlayPosition(
 // 导出纯 Web 浮动多窗层组件
 // ==============================
 
+/** {@link PluginFloatingPanelLayer} 组件属性。 */
 export interface PluginFloatingPanelLayerProps {
-  /** 测试或预览专用：强制启用纯 Web 浮动层而不受运行时检测门控。 */
+  /** 测试或预览专用：强制启用纯 Web 浮动层而不受运行时检测门控。 @defaultValue false */
   readonly forceEnable?: boolean;
 }
 

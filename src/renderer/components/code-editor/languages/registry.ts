@@ -36,6 +36,7 @@ export {
   type SupportedLanguageId,
 } from './detect';
 
+/** 扩展自 {@link LanguageMetadata} 的完整语言运行时配置（含解析器与家族 CSS 懒加载器，对应 `design/0059`）。 */
 export interface LanguageProfile extends LanguageMetadata {
   /** 按需异步加载语言解析扩展（Tier A Lezer / Tier B legacy-modes / Tier C 平滑复用）。 */
   readonly loadSupport: () => Promise<Extension>;

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 基于 `@tanstack/react-virtual` 的可变行高虚拟滚动列表与吸底判定封装（`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { useVirtualizer, type ScrollToOptions } from '@tanstack/react-virtual';
 import {

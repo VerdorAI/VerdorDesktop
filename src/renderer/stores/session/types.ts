@@ -162,6 +162,7 @@ export interface OptimisticApprovalDismissSnapshot {
   readonly prevRuntimeStateRevision: string;
 }
 
+/** `[Renderer]` 会话管理、流式合流、待审批裁决与统一标签 Zustand Store 完整状态与动作契约（`design/0019`、`design/0082`、`design/0085`）。 */
 export interface SessionStoreState {
   /** 当前按 `viewScope` 投影的顶层会话摘要列表（兼容单节点消费者）。 */
   sessions: SessionSummary__Output[];

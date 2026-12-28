@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 本地常驻（UDS / Named Pipe）、临时边车与远端（Direct TLS / SSH / Hub Relay）多模式拨号辅助模块（`design/0001`、`design/0058`、`design/0085`、`incidents/0013`）。
+ *
+ * @remarks
+ * 封装各连接模式的具体传输目标解析、隔离路径护栏校验与 `VerdorRpcFacade` 握手调用，
+ * 供 `ConnectionManager` 在初始建连与 Make-Before-Break 切换流程中复用。
+ */
+
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

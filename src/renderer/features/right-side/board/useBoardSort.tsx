@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 实况看板整卡实体拖拽重排与 WAAPI FLIP 让位动效 Hook 及纯重排辅助模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`spec/0008` 与 `spec/0020`；
+ * 支持指针跟手 1:1 克隆拖拽、键盘 `Alt + 方向键` 无障碍重排、边缘自动滚动及卸载/中断全量清理。
+ */
+
 import {
   useEffect,
   useLayoutEffect,
@@ -10,7 +18,15 @@ import type { BoardCardId } from '@shared/board-preferences';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 
+// ==============================
+// 私有布局副作用别名
+// ==============================
+
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+// ==============================
+// 导出纯排序计算辅助
+// ==============================
 
 /** 在可见子序列中移动卡片，暂时隐藏的分组不丢失原位置。工作区不是可排序项。 */
 export function moveVisibleCard(
@@ -27,6 +43,10 @@ export function moveVisibleCard(
   let i = 0;
   return order.map((key) => (visible.includes(key) ? next[i++] : key));
 }
+
+// ==============================
+// 私有 FLIP 几何采样与克隆净化辅助
+// ==============================
 
 function captureCardRects(root: HTMLElement): Map<string, DOMRect> {
   const rects = new Map<string, DOMRect>();
@@ -75,6 +95,10 @@ function sanitizeCloneNode(node: HTMLElement): HTMLElement {
   clone.setAttribute('aria-hidden', 'true');
   return clone;
 }
+
+// ==============================
+// 导出拖拽排序 Hook
+// ==============================
 
 /**
  * `[Renderer]` 实况看板 1:1 整卡实体拖拽 + FLIP 丝绒让位排序 Hook（`design/0011 v2`）。

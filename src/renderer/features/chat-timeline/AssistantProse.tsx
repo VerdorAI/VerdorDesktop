@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 无气泡助手 Markdown 长文渲染适配组件模块（委托 `VerdorMarkdown` `chat-prose` Profile，对应 `design/0023`）。
+ */
+
 import * as React from 'react';
 import { VerdorMarkdown } from '@/components/markdown';
 import { useWorkspaceStore } from '@/stores/workspace.store';

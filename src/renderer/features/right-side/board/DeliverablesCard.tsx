@@ -23,6 +23,10 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { BoardCard, boardActionClass } from './BoardCard';
 import { BoardRecord, recordClass } from './BoardRecord';
 
+// ==============================
+// 私有图标映射辅助
+// ==============================
+
 const legacyFileIcons = {
   html_prototype: Globe,
   markdown_doc: FileText,
@@ -39,6 +43,10 @@ function renderArtifactIcon(typeName: string | undefined, kind: LiveDeliverableI
   if (kind === 'markdown_doc') return <FileText size={15} />;
   return <Layers size={15} />;
 }
+
+// ==============================
+// 导出产物卡片组件
+// ==============================
 
 /**
  * `[Renderer]` 实况看板「产物」分组卡片。

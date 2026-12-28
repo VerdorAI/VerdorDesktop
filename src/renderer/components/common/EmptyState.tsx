@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 通用空态占位与轻引导组件（遵守 `spec/0007` 自然语言表达与 `spec/0008` 纸墨留白规范）。
+ */
+
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 

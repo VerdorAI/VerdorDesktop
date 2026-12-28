@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁 8 档设备语义色注册表（`design/0082` · `spec/0008`）。
+ * `[Renderer]` 幽篁 8 档设备语义色注册表（`design/0085` · `spec/0008`）。
  *
  * @remarks
  * 严格遵守 `spec/0008` 与 `scripts/check-ui-sop.mjs` 规则 C：

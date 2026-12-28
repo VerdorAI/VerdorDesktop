@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 多设备并行 `verdor.core.v1` gRPC 通道与全量领域服务 Stub 连接池（`design/0001`、`design/0085`、`design/0089`）。
+ *
+ * @remarks
+ * 按 `nodeId` 维护各已连节点的底层通道、传输清理句柄、请求超时元数据（含 `x-verdor-locale`）与全套 gRPC Stub；
+ * 支持多设备并行槽位接入/单节点断开与结构化错误格式化。
+ */
+
 import * as grpc from '@grpc/grpc-js';
 import type { ArtifactServiceClient } from '../../shared/gen/verdor/core/v1/ArtifactService';
 import type { AutomationServiceClient } from '../../shared/gen/verdor/core/v1/AutomationService';

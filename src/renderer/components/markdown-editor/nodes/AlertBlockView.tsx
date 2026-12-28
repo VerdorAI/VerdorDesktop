@@ -22,6 +22,10 @@ import type { MarkdownAlertKind } from '@/components/markdown';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 私有语义提示类别配置表
+// ==============================
+
 interface AlertMeta {
   readonly kind: MarkdownAlertKind;
   readonly Icon: LucideIcon;
@@ -41,6 +45,11 @@ function getAlertMeta(kind: unknown): AlertMeta {
   return ALERT_META_LIST.find((m) => m.kind === normalized) ?? ALERT_META_LIST[0];
 }
 
+// ==============================
+// 导出可编辑 Alert 节点视图组件
+// ==============================
+
+/** `[Renderer]` GFM 五类语义提示块（NOTE/TIP/IMPORTANT/WARNING/CAUTION）的 TipTap 可编辑 React NodeView。 */
 export function AlertBlockView({ node, updateAttributes }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const [open, setOpen] = React.useState(false);

@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 跨平台系统通知与 macOS 刘海灵动岛（`window.verdor.notifications`）白名单预加载桥接模块（`design/0073`）。
+ *
+ * @remarks
+ * 仅暴露白名单 `IPC_INVOKE` 方法与幂等 `IPC_EVENTS` 订阅，严禁泄露裸 `ipcRenderer`。
+ */
+
 import { ipcRenderer } from 'electron';
 import type { DesktopNotificationsBridge } from '../../shared/contracts/apis/notifications';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';

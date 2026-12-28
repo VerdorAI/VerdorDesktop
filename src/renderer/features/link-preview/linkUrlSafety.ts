@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 链接预览前端 SSRF 快速预拦截（过滤 IP 字面量、内网后缀、非默认端口与凭据）及宿主名提取模块（对应 `design/0015`）。
+ */
+
 import { LINK_CARD_LIMITS } from '@shared/types/index';
 
 // ==============================

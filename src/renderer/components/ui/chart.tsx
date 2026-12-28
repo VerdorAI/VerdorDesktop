@@ -368,9 +368,11 @@ function renderVerdorTooltipHtml(params: {
 
 const ChartConfigContext = React.createContext<ChartConfig>({});
 
+/** {@link ChartContainer} 组件输入属性。 */
 export interface ChartContainerProps extends React.HTMLAttributes<HTMLDivElement> {
   /** 图表系列标签与语义颜色配置。 */
   readonly config: ChartConfig;
+  /** 图表内容子节点。 */
   readonly children: React.ReactNode;
 }
 
@@ -412,8 +414,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
 };
 ChartContainer.displayName = 'ChartContainer';
 
+/** {@link ChartLegend} 组件输入属性。 */
 export interface ChartLegendProps {
+  /** 按顺序展示的系列键名列表。 */
   readonly keys: readonly string[];
+  /** 附加到图例容器的样式类名。 */
   readonly className?: string;
 }
 
@@ -455,6 +460,7 @@ ChartLegend.displayName = 'ChartLegend';
 // 导出底层 ECharts SVG 宿主组件
 // ==============================
 
+/** {@link VerdorEChart} 底层 ECharts SVG 宿主组件输入属性。 */
 export interface VerdorEChartProps {
   /** ECharts 模块化配置对象。 */
   readonly option: VerdorEChartsOption;
@@ -464,7 +470,9 @@ export interface VerdorEChartProps {
   readonly onCategoryClick?: (categoryIndex: number) => void;
   /** 类目总数（配合 `onCategoryClick` 做越界夹紧保护）。 */
   readonly categoryCount?: number;
+  /** 附加到图表容器的样式类名。 */
   readonly className?: string;
+  /** 自定义 `data-slot` 标识。 */
   readonly dataSlot?: string;
 }
 
@@ -592,24 +600,37 @@ export interface VerdorTrendSeries {
   readonly values: readonly number[];
 }
 
+/** {@link VerdorTrendChart} 多系列趋势图组件输入属性。 */
 export interface VerdorTrendChartProps {
   /** 可视化形态：`'area'` 平滑三次样条渐变面积图，`'bar'` 圆角堆叠胶囊柱图。 */
   readonly mode: 'area' | 'bar';
+  /** 横轴时间类目定义列表。 */
   readonly categories: readonly VerdorTrendCategory[];
+  /** 多系列折线/柱图数据集合。 */
   readonly series: readonly VerdorTrendSeries[];
   /** 当前点击锁定的类目键（如 `'2026-12-12'`），非选中柱自动柔化降暗。 */
   readonly selectedCategoryKey?: string | null;
   /** 周期日均值（大于 0 时绘制柔和水平虚线标线）。 */
   readonly averageValue?: number;
+  /** 日均参考线标签文案。 */
   readonly averageLabel?: string;
+  /** 纵轴刻度值格式化函数。 */
   readonly yAxisFormatter?: (value: number) => string;
+  /** 悬浮提示框单系列数值格式化函数。 */
   readonly tooltipValueFormatter?: (value: number, seriesKey: string) => string;
+  /** 是否在悬浮提示中追加各系列占比百分比。 */
   readonly showShareInTooltip?: boolean;
+  /** 是否在悬浮提示末尾展示各系列合计行。 */
   readonly showTotalInTooltip?: boolean;
+  /** 合计行展示标签。 */
   readonly totalLabel?: string;
+  /** 图表区域高度（像素）。 */
   readonly height?: number;
+  /** 是否启用入场与切换动画。 */
   readonly animate?: boolean;
+  /** 点击某横轴类目列触发的选中回调。 */
   readonly onSelectCategory?: (categoryKey: string) => void;
+  /** 附加到外层容器的样式类名。 */
   readonly className?: string;
 }
 
@@ -948,12 +969,17 @@ VerdorTrendChart.displayName = 'VerdorTrendChart';
 // 导出轻量微图原语（KPI Sparkline & 右侧抽屉单助手趋势微图）
 // ==============================
 
+/** {@link MiniSparkline} 迷你折线微图输入属性。 */
 export interface MiniSparklineProps {
+  /** 有序数值序列。 */
   readonly values: readonly number[];
   /** 语义 CSS 变量色（例如 `'var(--emphasis)'` / `'var(--verdor-lapis)'`）。 */
   readonly colorVar?: string;
+  /** 微图画布宽度（像素）。 */
   readonly width?: number;
+  /** 微图画布高度（像素）。 */
   readonly height?: number;
+  /** 附加到 SVG 根元素的样式类名。 */
   readonly className?: string;
 }
 
@@ -1102,19 +1128,31 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
 };
 MiniSparkline.displayName = 'MiniSparkline';
 
+/** {@link ProviderMiniAreaChart} 单日/单时数据点结构。 */
 export interface ProviderMiniTrendPoint {
+  /** 桶稳定键（如日期或小时键）。 */
   readonly dayKey: string;
+  /** 横轴短展示标签。 */
   readonly dayLabel: string;
+  /** 悬浮提示完整日期/时间标签。 */
   readonly fullLabel: string;
+  /** 当前统计指标数值。 */
   readonly value: number;
+  /** 该时间桶对应的对话轮次数。 */
   readonly turnCount: number;
 }
 
+/** {@link ProviderMiniAreaChart} 单助手趋势微图组件输入属性。 */
 export interface ProviderMiniAreaChartProps {
+  /** 时间序列数据点列表。 */
   readonly data: readonly ProviderMiniTrendPoint[];
+  /** 系列展示名称。 */
   readonly seriesLabel: string;
+  /** 语义 CSS 变量色（默认 `'var(--emphasis)'`）。 */
   readonly colorVar?: string;
+  /** 数值格式化函数。 */
   readonly valueFormatter: (value: number) => string;
+  /** 是否启用动画。 */
   readonly animate?: boolean;
 }
 

@@ -1,5 +1,5 @@
 /**
- * `[Main]` 本机 Computer Use 原生辅助进程管理、NDJSON-RPC 2.0 通信客户端与提交摘要哈希工具。
+ * `[Main]` 本机 Computer Use 原生辅助进程管理、NDJSON-RPC 2.0 通信客户端与提交摘要哈希工具（`design/0062`）。
  *
  * @remarks
  * 本模块仅运行于 Electron `main` 主进程，负责：
@@ -31,6 +31,7 @@ const SUBMIT_TURN_DIGEST_PREFIX = Buffer.from('verdor.computer.submit_turn.v1\0'
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 const MAX_STDERR_TAIL_BYTES = 2048;
 
+/** `[Main]` 原生 Computer Use 辅助进程 `handshake` RPC 返回的协议与能力快照。 */
 export interface HelperHandshakeResult {
   readonly protocolVersion: number;
   readonly platform: string;
@@ -41,6 +42,7 @@ export interface HelperHandshakeResult {
   readonly capabilities: ComputerCapabilitiesSnapshot;
 }
 
+/** `[Main]` 原生辅助进程枚举出的单个桌面可见窗口元数据条目。 */
 export interface HelperWindowEntry {
   readonly fingerprint: string;
   readonly alias: string;
@@ -57,12 +59,14 @@ export interface HelperWindowEntry {
   readonly isMinimized?: boolean;
 }
 
+/** `[Main]` 向原生辅助进程绑定目标桌面窗口租约的请求参数。 */
 export interface HelperBindWindowParams {
   readonly fingerprint: string;
   readonly leaseId: string;
   readonly localLockPath?: string;
 }
 
+/** `[Main]` 绑定目标桌面窗口租约成功后的返回结果与初始几何信息。 */
 export interface HelperBindWindowResult {
   readonly bound: boolean;
   readonly targetAlias: string;
@@ -71,6 +75,7 @@ export interface HelperBindWindowResult {
   readonly windowTitle: string;
 }
 
+/** `[Main]` 向原生辅助进程请求观测目标窗口无障碍树与可选截图的参数。 */
 export interface HelperObserveParams {
   readonly leaseId: string;
   readonly includeImage: boolean;
@@ -78,6 +83,7 @@ export interface HelperObserveParams {
   readonly boundsOnly?: boolean;
 }
 
+/** `[Main]` 辅助进程采集的单个 UI 语义无障碍节点摘要。 */
 export interface HelperObserveNode {
   readonly ref: string;
   readonly role: string;
@@ -87,6 +93,7 @@ export interface HelperObserveNode {
   readonly boundsDip?: ComputerWindowBoundsDip | null;
 }
 
+/** `[Main]` 辅助进程返回的窗口语义快照、存活状态与可选脱敏截图载荷。 */
 export interface HelperObserveResult {
   readonly snapshotId: string;
   readonly targetAlive: boolean;
@@ -99,6 +106,7 @@ export interface HelperObserveResult {
   readonly imageOmittedReason?: string;
 }
 
+/** `[Main]` 向目标窗口执行单次键鼠或无障碍语义动作的请求参数。 */
 export interface HelperActParams {
   readonly leaseId: string;
   readonly requestId: string;
@@ -117,8 +125,10 @@ export interface HelperActParams {
   readonly prepareOnly?: boolean;
 }
 
+/** `[Main]` 辅助进程动作投递确定性结果枚举（未派发 / 已派发 / 状态未知）。 */
 export type HelperDeliveryOutcome = 'not_dispatched' | 'dispatched' | 'unknown';
 
+/** `[Main]` 执行窗口动作后的投递回执、落点坐标与可选结构化错误信息。 */
 export interface HelperActResult {
   readonly ok: boolean;
   readonly delivery: HelperDeliveryOutcome;
@@ -128,18 +138,21 @@ export interface HelperActResult {
   readonly errorMessage?: string;
 }
 
+/** `[Main]` 取消在途辅助进程动作请求的入参。 */
 export interface HelperCancelParams {
   readonly requestId: string;
   readonly leaseId: string;
   readonly reason?: string;
 }
 
+/** `[Main]` 取消在途动作请求的回执结果。 */
 export interface HelperCancelResult {
   readonly requestId: string;
   readonly cancelled: boolean;
   readonly delivery: HelperDeliveryOutcome;
 }
 
+/** `[Main]` 轮询目标窗口存活态、遮挡态、锁屏与人工介入信号的响应结果。 */
 export interface HelperPollWindowStateResult {
   readonly alive: boolean;
   readonly frontmost: boolean;
@@ -169,8 +182,17 @@ export interface ComputerHelperTransport {
   onUnexpectedExit?(listener: (info: { code: number | null; signal: string | null }) => void): () => void;
 }
 
+/**
+ * `[Main]` 表示原生 Computer Use 辅助进程 NDJSON-RPC 2.0 调用失败的结构化错误。
+ *
+ * @remarks
+ * 携带底层 JSON-RPC 错误码（`rpcCode`）与业务稳定错误码（`errorCode`），
+ * 供 {@link ComputerController} 判定权限缺失、窗口失效或人工介入中断原因。
+ */
 export class ComputerHelperRpcError extends Error {
+  /** 原始 JSON-RPC 错误码。 */
   public readonly rpcCode: number | string;
+  /** 归一化后的稳定业务错误码。 */
   public readonly errorCode: string;
 
   public constructor(rpcCode: number | string, message: string, errorCode = '') {
@@ -181,6 +203,7 @@ export class ComputerHelperRpcError extends Error {
   }
 }
 
+/** `[Main]` 已通过定位与打包 SHA-256 校验的辅助执行器启动规格。 */
 export interface ResolvedHelperExecutable {
   readonly command: string;
   readonly args: string[];
@@ -190,6 +213,7 @@ export interface ResolvedHelperExecutable {
   readonly verifiedSha256?: string;
 }
 
+/** `[Main]` 解析本机原生 Computer Use 辅助执行器路径的可选覆盖参数（主要用于测试注入）。 */
 export interface ResolveHelperExecutableOptions {
   readonly isPackaged?: boolean;
   readonly resourcesPath?: string;

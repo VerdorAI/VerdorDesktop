@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 侧滑抽屉原语（基于 `@base-ui/react/dialog` 与模态遮挡追踪，对应 `spec/0008`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';

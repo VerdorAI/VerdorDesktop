@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置悬浮大卡片左侧导览栏（`240px` 宽 · 置顶极简搜索 + 应用级分类 → 显性「设置对象」作用域分水岭 → 设备专属分类 → 底部固定「关于与更新」，对应 `design/0045` 与 `bugs/archive/0083`）。
+ * `[Renderer]` 设置中心左侧导览栏（`240px` 宽 · 置顶极简搜索 + 应用级分类 → 显性「设置对象」作用域分水岭 → 设备专属分类 → 底部固定「关于与更新」，对应 `design/0007`、`design/0045`、`design/0076`、`design/0087`、`design/0089`）。
  *
  * @remarks
  * - 以显性「设置对象」分水岭（内嵌无头 {@link ContextualDeviceScopePill}）直观区分本机应用级偏好与绑定当前设备的配置项；
@@ -80,6 +80,9 @@ const NAV_GROUP_IDS: readonly SettingsCategoryGroupId[] = Object.freeze([
   'system',
 ]);
 
+/**
+ * `[Renderer]` 设置中心左侧导览栏组件，承载 4 组 15 项分类导航、即时搜索与「设置对象」作用域分水岭。
+ */
 export const SettingsNav: React.FC<SettingsNavProps> = ({
   activeSection,
   onSelectSection,

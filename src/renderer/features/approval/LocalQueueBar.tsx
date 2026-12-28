@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 会话级本机持久化待发暂存队列状态机 Hook 与叠层队列条 UI 组件模块。
+ *
+ * @remarks
+ * 落实 `design/0019 §5.6`（刷新恢复强制安全暂停、终态区分、在途跨会话对账）与 `design/0054`（运行中排队/插队投递协同）。
+ */
+
 import * as React from 'react';
 import {
   ArrowUp,

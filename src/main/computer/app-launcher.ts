@@ -754,6 +754,16 @@ if ($expectRunAs) {
   Start-Process -FilePath $canonExe -WorkingDirectory $workDir -ErrorAction Stop
 }`;
 
+/**
+ * `[Main]` 解析并安全校验 Windows 开始菜单 `.lnk` 快捷方式扫描记录（`design/0062`）。
+ *
+ * @remarks
+ * 拒绝相对路径、ADS 冒号、非 `.exe` 目标以及终端/提权代理类黑名单程序，
+ * 通过时返回归一化的 {@link InstalledDesktopApp} 描述对象。
+ *
+ * @param raw - PowerShell 扫描输出的单条原始快捷方式记录
+ * @returns 通过安全白名单校验的应用条目；非法或命中黑名单时返回 `null`
+ */
 export function parseDesktopShortcut(raw: unknown): InstalledDesktopApp | null {
   if (!raw || typeof raw !== 'object') return null;
   const { Link, Target, Flags } = raw as Record<string, unknown>;

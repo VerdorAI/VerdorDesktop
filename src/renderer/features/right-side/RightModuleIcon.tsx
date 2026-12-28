@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板内置模块与插件槽位线性图标映射组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0071`、`design/0078` 与 `spec/0008`；
+ * 统一使用 `strokeWidth=1.75` 的 Lucide 线性图标，并将插件注册表声明的图标名规范化后安全回退至 `Puzzle`。
+ */
+
 import * as React from 'react';
 import {
   Activity,
@@ -33,7 +41,7 @@ import type { RightSideModuleId } from '@/stores/ui.store';
  * {@link RightModuleIcon} 组件属性。
  */
 export interface RightModuleIconProps {
-  /** 右侧内置协作模块唯一标识（`git` / `files` / `board` / `terminal` / `browser`）。 */
+  /** 右侧内置协作模块唯一标识（`git` / `files` / `artifacts` / `board` / `terminal` / `browser`）。 */
   moduleId: RightSideModuleId;
 
   /**
@@ -100,11 +108,11 @@ function normalizeIconKey(iconName: string | undefined): string {
 // ==============================
 
 /**
- * `[Renderer]` 统一渲染右侧 5 个内置协作模块的 Lucide 线性图标（`strokeWidth=1.75`）。
+ * `[Renderer]` 统一渲染右侧 6 个内置协作模块的 Lucide 线性图标（`strokeWidth=1.75`）。
  *
  * @remarks
  * 图标携带 `aria-hidden="true"`，语义由外层按钮或标签文本承担；
- * 其中 `board`（「实况看板」）统一映射为 `Activity` 图标。
+ * 其中 `artifacts`（「产物」）映射为 `Layers`，`board`（「实况看板」）统一映射为 `Activity` 图标。
  *
  * @param props - 组件属性 {@link RightModuleIconProps}
  * @returns 对应模块的 Lucide SVG 图标节点

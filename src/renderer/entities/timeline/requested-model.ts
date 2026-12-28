@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 回合请求模型解析与 Bamboo 复合模型标识拆分辅助模块（`design/0053`、`design/0069`）。
+ */
+
 import type { TimelineTurn } from './types';
 
 /** 兼容 Web 的原始 JSON 与 Electron 的协议对象，不从会话补齐半组值。 */

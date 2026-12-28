@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 项目与分支切换无头命令面板主体及二级 Worktree 选择卡（`design/0016`、`design/0051`、`design/0057`）。
+ */
+
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Popover } from '@base-ui/react/popover';

@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 可插拔三段式行内 Label 芯片组件模块（对应 `design/0015 §3`、`design/0019 §4.3`、`design/0029` 与 `design/0084`）。
+ *
+ * @remarks
+ * 统一承载文件、目录、图片、会话、外链与插件实体胶囊，内置物理随风拖拽载荷启动与本地资源禁尾标硬规则。
+ */
+
 import * as React from 'react';
 import {
   ArrowUpRight,

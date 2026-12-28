@@ -1,5 +1,5 @@
 /**
- * `[Main]` `BrowserService.AttachBrowserClient` 独立双向控制流桥接服务（`design/0061`、`design/0082`）。
+ * `[Main]` `BrowserService.AttachBrowserClient` 独立双向控制流桥接服务（`design/0061`、`design/0085`）。
  *
  * @remarks
  * 将 Electron 桌面端注册为指定 `nodeId` 的 VerdorDaemon 在线内置浏览器执行后端，独立管理无截止期限的双向流、

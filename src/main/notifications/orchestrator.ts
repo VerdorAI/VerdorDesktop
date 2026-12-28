@@ -1,5 +1,5 @@
 /**
- * `[Main]` 幽篁桌面端跨平台通知与 macOS 刘海灵动岛统一编排中枢（`design/0073`）。
+ * `[Main]` 幽篁桌面端跨平台通知与 macOS 刘海灵动岛统一编排中枢（`design/0073`、`design/0085`）。
  *
  * @remarks
  * 单点订阅主进程常驻的 `NoticeFrame`、更新状态、锁屏事件与渲染层上下文摘要：
@@ -50,6 +50,9 @@ import type {
 // 导出编排中枢依赖接口与主类
 // ==============================
 
+/**
+ * `[Main]` {@link NotificationOrchestrator} 初始化依赖与多设备回调集合（`design/0073`、`design/0085`）。
+ */
 export interface NotificationOrchestratorOptions {
   readonly platform?: NodeJS.Platform;
   readonly loadPreferences: () => DesktopPreferences;

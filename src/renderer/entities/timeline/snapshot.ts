@@ -284,6 +284,13 @@ function enrichCommittedTurnToolLink(
   );
 }
 
+/**
+ * 将 `GetSessionSnapshot` 全量响应水合为不可变 {@link SessionViewState}（`design/0019`、`incidents/0016`）。
+ *
+ * @param snapshot - 服务端返回的会话快照响应
+ * @param deliveryDrafts - 可选需保留的本窗口运行中投递草稿映射
+ * @returns 初始化完成的会话视图状态对象
+ */
 export function hydrateSessionSnapshot(
   snapshot: GetSessionSnapshotResponse__Output,
   deliveryDrafts?: SessionViewState['deliveryDrafts'],

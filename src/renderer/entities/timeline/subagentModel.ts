@@ -198,6 +198,7 @@ export function canSubagentInheritParentModel(params: {
   return (params.recognitionTier ?? '').trim().toLowerCase() === 'meta_transcript';
 }
 
+/** 经三级优先级裁决后解析出的子代理生效模型信息。 */
 export interface ResolvedSubagentModel {
   readonly modelId: string;
   readonly modelProvider: string;
@@ -252,6 +253,7 @@ export function resolveSubagentEffectiveModel(params: {
 // 导出目录反查与友好模型名格式化
 // ==============================
 
+/** 面向顶栏徽标、实况看板与悬停提示展示的子代理模型呈现元数据。 */
 export interface SubagentModelPresentation {
   /** 面向顶栏徽标与看板行展示的简洁友好名称（如 `Gemini Carbon (High)`、`Claude Haiku 4.5`）。 */
   readonly label: string;

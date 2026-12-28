@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置中心「应用市场」设备专属一级分区（`design/0087` · `plan/0090`）。
+ * `[Renderer]` 设置中心「应用市场」设备专属一级分区（`design/0087`）。
  *
  * @remarks
  * 采用与 `setting-row.tsx` 同源的 `728px` 无框通透四段式正交布局：

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 可折叠展开原语（封装 `@base-ui/react/collapsible`，对应 `spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Collapsible as CollapsiblePrimitive } from '@base-ui/react/collapsible';
 

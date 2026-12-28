@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` Prompt-Kit 风格工具调用折叠步进原语（`design/0019`、`design/0052`）。
+ */
+
 import * as React from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';

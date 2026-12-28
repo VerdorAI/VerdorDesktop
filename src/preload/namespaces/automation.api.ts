@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 自动化任务管理（`window.verdor.automation`）白名单预加载桥接模块（`design/0065`、`design/0085`）。
+ *
+ * @remarks
+ * 仅暴露受 `IPC_INVOKE` 约束的语义化方法并支持 `forNode(nodeId)` 注入定向 `invoke`，绝不泄露裸 `ipcRenderer`。
+ */
+
 import type { AutomationAPI } from '../../shared/contracts/apis/automation';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';

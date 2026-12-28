@@ -14,6 +14,10 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
+// ==============================
+// 私有常用语言预设列表
+// ==============================
+
 const COMMON_LANGUAGES = [
   '',
   'typescript',
@@ -32,6 +36,11 @@ const COMMON_LANGUAGES = [
   'text',
 ] as const;
 
+// ==============================
+// 导出可编辑代码围栏节点视图组件
+// ==============================
+
+/** `[Renderer]` 围栏代码块与 Mermaid 图表（支持源码编辑与防抖实时预览切换）的 TipTap React NodeView。 */
 export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const language = typeof node.attrs.language === 'string' ? node.attrs.language : '';

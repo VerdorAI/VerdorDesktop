@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 全局命令面板（`CommandPalette`）内部动作注册清单、快捷键匹配与分组排序辅助模块。
+ */
+
 import type * as React from 'react';
 import {
   Activity,

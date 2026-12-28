@@ -143,6 +143,11 @@ function ArchivedDiff({
 // 导出归档快照摘要横幅组件
 // ==============================
 
+/**
+ * `[Renderer]` 已归档对话顶部现场快照摘要卡，按 4 种生命周期状态呈现恢复、释放与封存 Diff 审阅入口。
+ *
+ * @param props - 包含目标已归档会话摘要 `session` 的属性对象
+ */
 export function ArchiveSnapshotBanner({ session }: { readonly session: Session }) {
   const { t, locale } = useAppTranslation('chat');
   const { result, error } = useSnapshot(session.sessionId);

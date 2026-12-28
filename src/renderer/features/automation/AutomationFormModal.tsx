@@ -59,20 +59,33 @@ import {
 } from './automationHelpers';
 import { AutomationSelect, type AutomationSelectOption } from './AutomationSelect';
 
+// ==============================
+// 导出属性契约与表单弹窗组件
+// ==============================
+
+/** {@link AutomationFormModal} 组件输入属性。 */
 export interface AutomationFormModalProps {
+  /** 弹窗是否打开。 */
   readonly open: boolean;
+  /** 当前编辑的自动化计划；为 `null` 时处于新建模式。 */
   readonly editingSchedule: AutomationScheduleDto | null;
   /** 编辑模式下计划归属的设备 ID（只读锁定，确保编辑发往原属节点）。 */
   readonly editingNodeId?: string | null;
   /** 新建模式下默认预选的执行设备 ID。 */
   readonly defaultTargetNodeId?: string | null;
+  /** 关闭弹窗回调。 */
   readonly onClose: () => void;
+  /** 保存成功后的回调，外部回调计划首次创建时附带一次性 `webhookSecret`。 */
   readonly onSaved: (result: {
     readonly schedule: AutomationScheduleDto;
     readonly nodeId?: string;
     readonly webhookSecret?: string;
   }) => void;
 }
+
+// ==============================
+// 私有时间间隔换算辅助
+// ==============================
 
 type IntervalUnit = 'minutes' | 'hours' | 'days';
 

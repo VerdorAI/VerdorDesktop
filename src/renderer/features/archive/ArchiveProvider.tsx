@@ -80,6 +80,12 @@ const Context = React.createContext<Actions>({
   reclaim: async () => {},
 });
 
+/**
+ * `[Renderer]` 读取归档动作上下文（`archive` / `restore` / `reclaim`），供侧栏、快捷键与归档横幅调用。
+ *
+ * @remarks
+ * 需在 {@link ArchiveProvider} 子树内使用；脱离上下文时回退为空操作实现。
+ */
 export const useArchiveActions = () => React.useContext(Context);
 
 // ==============================

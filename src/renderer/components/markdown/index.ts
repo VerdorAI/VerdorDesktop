@@ -4,7 +4,8 @@
  * @remarks
  * 本模块运行于 `[Renderer]` 渲染进程，集成 Streamdown、GFM、CJK 标点微调、代码差异路由与
  * 路径安全校验，零 Node 与 Electron 主进程依赖。
- * 对应设计与规范见 `design/0023`、`design/0024`、`spec/0008` 与 `spec/0011`。
+ * 对应设计与规范见 `design/0023`（含嵌套代码围栏容错升格与 Markdown 围栏源码/预览双模切换）、
+ * `design/0024`、`design/0086`（本地图片链接与内联图点击直进全屏查看器）、`spec/0008` 与 `spec/0011`。
  *
  * ## 核心能力分组
  *

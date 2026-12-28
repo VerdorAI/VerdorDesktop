@@ -375,7 +375,7 @@ export function parseVerdorDeepLink(rawUrl: string): ParsedVerdorDeepLink {
     return invalid('unknown_hub_path', '不支持的 VerdorHub 链接动作');
   }
 
-  // 2.5 verdor://direct/pair（离线直连高熵配对链接，design/0082）
+  // 2.5 verdor://direct/pair（离线直连高熵配对链接，design/0085）
   if (host === 'direct') {
     if (normalizedPath !== '/pair') {
       return invalid('unknown_direct_path', '不支持的直连配对链接路径');

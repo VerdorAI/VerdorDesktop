@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 输入舱 `@` 触发的 Daemon 内置工作区文件/图片与历史会话补全浮层模块（对应 `design/0019`、`design/0016`、`design/0057`）。
+ */
+
 import * as React from 'react';
 import { AtSign, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
 import type {

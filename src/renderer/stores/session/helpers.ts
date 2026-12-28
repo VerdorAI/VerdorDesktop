@@ -19,7 +19,7 @@ import type { AggregatedSessionEntry, ProjectSessionGroup } from './types';
 // ==============================
 
 /**
- * 多设备会话 5 级优先级排序上下文（`design/0082 §3.2`）：
+ * 多设备会话 5 级优先级排序上下文（`design/0085`）：
  * 1. 待审批 / 待用户决策
  * 2. 运行中（`TURN_STATUS_RUNNING`）
  * 3. 未读已完成（`latestSeq > readSeq`）

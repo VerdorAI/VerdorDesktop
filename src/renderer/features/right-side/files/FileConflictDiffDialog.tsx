@@ -13,13 +13,27 @@ import { DiffViewer } from '@/components/common/DiffViewer';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 
+// ==============================
+// 导出 Props 接口与 Diff 生成辅助
+// ==============================
+
+/**
+ * {@link FileConflictDiffDialog} 组件属性。
+ */
 export interface FileConflictDiffDialogProps {
+  /** 冲突差异对比弹窗是否打开。 */
   readonly open: boolean;
+  /** 弹窗开关状态变更回调。 */
   readonly onOpenChange: (open: boolean) => void;
+  /** 发生写盘冲突的工作区文件路径。 */
   readonly filePath: string;
+  /** 磁盘上最新读取到的远端文件内容。 */
   readonly remoteContent: string;
+  /** 用户当前尚未落盘的本地编辑草稿内容。 */
   readonly draftContent: string;
+  /** 强制以本地草稿覆盖磁盘文件的确认回调。 */
   readonly onForceSave: () => void;
+  /** 放弃本地草稿并重新载入磁盘最新内容的回调。 */
   readonly onLoadRemote: () => void;
 }
 
@@ -127,6 +141,20 @@ export function buildUnifiedTextDiff(
   ].join('\n');
 }
 
+// ==============================
+// 导出冲突对比弹窗组件
+// ==============================
+
+/**
+ * `[Renderer]` 通用文本文件写盘冲突独立差异对比弹窗组件。
+ *
+ * @remarks
+ * 基于 {@link buildUnifiedTextDiff} 将磁盘最新内容与本地草稿即时生成标准 Unified Diff 并在模态弹窗内展示，
+ * 提供「加载最新版本」与「保留我的修改」两条明确决策路径（`design/0055`、`design/0059`、`spec/0007`）。
+ *
+ * @param props - 组件属性 {@link FileConflictDiffDialogProps}
+ * @returns 基于 `@base-ui/react/dialog` 的冲突差异弹窗元素
+ */
 export function FileConflictDiffDialog({
   open,
   onOpenChange,

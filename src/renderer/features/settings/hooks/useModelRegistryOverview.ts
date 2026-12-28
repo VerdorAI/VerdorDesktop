@@ -195,13 +195,21 @@ async function fetchOverviewForNode(nodeKey: string): Promise<OverviewCacheEntry
 
 const EXTERNAL_HARNESS_SCOPE_IDS = new Set(['codex', 'claude-code', 'pi', 'antigravity']);
 
+/** {@link useModelRegistryOverview} Hook 的返回值结构（按引擎汇总未匹配模型计数与刷新触发器）。 */
 export interface UseModelRegistryOverviewResult {
+  /** 服务端返回的模型上下文登记概览快照（未加载或不支持时为 `null`）。 */
   readonly overview: ListModelRegistryOverviewResponse__Output | null;
+  /** 各引擎对应的未匹配模型数量映射表。 */
   readonly unregisteredCountByProvider: ReadonlyMap<string, number>;
+  /** 各引擎对应的未匹配模型明细条目列表映射表。 */
   readonly unregisteredByProvider: ReadonlyMap<string, readonly UnregisteredModelEntry__Output[]>;
+  /** 外部智能体（Codex / Claude Code / Pi / Antigravity）未匹配模型总数。 */
   readonly externalHarnessUnregisteredTotal: number;
+  /** 当前连接的守护进程是否支持模型上下文登记概览 RPC。 */
   readonly supported: boolean;
+  /** 是否正在拉取最新概览。 */
   readonly loading: boolean;
+  /** 强制失效缓存并重新拉取当前节点模型登记概览的回调。 */
   readonly refresh: () => void;
 }
 

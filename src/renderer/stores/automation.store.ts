@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁「自动化管理」多设备聚合状态库（`design/0065`、`design/0082`）。
+ * `[Renderer]` 幽篁「自动化管理」多设备聚合状态库（`design/0065`、`design/0085`）。
  *
  * @remarks
  * - 内部采用 `byNode: Record<string, PerNodeAutomationBucket>` 按节点独立分桶，顶层同步保留聚焦节点兼容投影；
@@ -372,6 +372,7 @@ function buildTopLevelProjectionFromBucket(
 // 导出 Automation Store 实例
 // ==============================
 
+/** `[Renderer]` 管理多设备持久化自动化计划与历史运行记录的 Zustand Store（`design/0065`、`design/0085`）。 */
 export const useAutomationStore = create<AutomationStoreState>((set, get) => {
   const loadNodeInternal = async (
     rawNodeId: string,

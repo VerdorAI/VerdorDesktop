@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 幽篁单任务保活终端视口组件（`@xterm/xterm` 容器、只读横幅、历史向上补拉与内置搜索栏）。
+ *
+ * @remarks
+ * 遵循 `design/0012`（可选大屏与 Keep-Alive 保活）、`design/0081`（只读历史分片重放与截断提示）、
+ * `research/0007`（`@xterm/xterm` 离屏保留机制）及 `spec/0008`（语义 Token 与内容区 `select-text`）。
+ */
+
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, History, X } from 'lucide-react';
 import {
@@ -25,22 +33,29 @@ import { VERDOR_XTERM_THEMES } from './xtermThemes';
 // 导出属性与命令式句柄契约
 // ==============================
 
+/** 通过 {@link XtermViewportProps.onMountHandle} 向父容器暴露的命令式终端句柄。 */
 export interface XtermViewportHandle {
+  /** 清空当前终端可视区域与卷动缓冲。 */
   clear: () => void;
+  /** 读取终端缓冲末尾最多 `maxLines` 行纯文本及当前总行数（供快捷引用至输入舱）。 */
   readTailLines: (maxLines?: number) => { totalLines: number; text: string };
 }
 
+/** {@link XtermViewport} 组件属性。 */
 export interface XtermViewportProps {
+  /** 待承载的后台任务或终端摘要。 */
   task: BackgroundTaskSummary__Output;
   /** 可选显式绑定的目标设备节点 ID（如设置弹窗跨节点认证终端）；省略时跟随终端活跃节点。 */
   nodeId?: string;
+  /** 槽位当前是否处于可见状态；为 `false` 时以 `display: none` 离屏保活并释放独占 WebGL 上下文。 */
   visible: boolean;
+  /** 当前网络连接与上下文是否允许附着实时输出流或拉取日志。 */
   canAttach: boolean;
   /** 可选预解析的任务能力位图；省略时按 `resolveTaskCapabilities(task, sessionWritable)` 派生。 */
   capabilities?: TaskCapabilities__Output;
   /** 面向用户的自然来源显示名（供只读横幅呈现）。 */
   sourceLabel?: string;
-  /** 当前会话是否允许用户发送控制引导。 */
+  /** 当前会话是否允许用户发送控制引导。 @defaultValue true */
   sessionWritable?: boolean;
   /** 向前加载更早日志的回调；省略时直调 `useTerminalStore.getState().loadEarlierHistory`。 */
   onLoadEarlierLogs?: (taskId: string) => void | Promise<unknown>;
@@ -50,6 +65,7 @@ export interface XtermViewportProps {
   loadingEarlier?: boolean;
   /** 可选显式覆写日志是否已按单任务上限滚动截断。 */
   logTruncated?: boolean;
+  /** 挂载与卸载命令式句柄 {@link XtermViewportHandle} 时的注册回调。 */
   onMountHandle?: (taskId: string, handle: XtermViewportHandle | null) => void;
 }
 

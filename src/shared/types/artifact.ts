@@ -325,6 +325,7 @@ export interface ArtifactSecurityStatsDto {
 // RPC 请求与响应 DTO
 // ==============================
 
+/** 分页查询产物列表的请求入参（支持按项目、会话、类型与软删态筛选）。 */
 export interface ListArtifactsInputDto {
   readonly projectId?: string;
   readonly sessionId?: string;
@@ -336,49 +337,58 @@ export interface ListArtifactsInputDto {
   readonly cursor?: string;
 }
 
+/** 分页查询产物列表的响应载荷。 */
 export interface ListArtifactsResultDto {
   readonly artifacts: readonly ArtifactSummaryDto[];
   readonly nextCursor: string;
 }
 
+/** 获取单个产物详情及最新版本文件清单的请求入参。 */
 export interface GetArtifactInputDto {
   readonly artifactId: string;
   readonly includeDeleted?: boolean;
 }
 
+/** 获取单个产物详情、头版本元数据与文件列表的响应载荷。 */
 export interface GetArtifactResultDto {
   readonly artifact: ArtifactSummaryDto | null;
   readonly headVersionMeta: ArtifactVersionSummaryDto | null;
   readonly headFiles: readonly ArtifactVersionFileDto[];
 }
 
+/** 分页查询产物历史版本列表的请求入参。 */
 export interface ListArtifactVersionsInputDto {
   readonly artifactId: string;
   readonly pageSize?: number;
   readonly cursor?: string;
 }
 
+/** 分页查询产物历史版本列表的响应载荷。 */
 export interface ListArtifactVersionsResultDto {
   readonly versions: readonly ArtifactVersionSummaryDto[];
   readonly nextCursor: string;
 }
 
+/** 获取指定产物历史版本元数据与文件清单的请求入参。 */
 export interface GetArtifactVersionInputDto {
   readonly artifactId: string;
   readonly version: number;
 }
 
+/** 获取指定产物历史版本元数据与文件清单的响应载荷。 */
 export interface GetArtifactVersionResultDto {
   readonly versionMeta: ArtifactVersionSummaryDto | null;
   readonly files: readonly ArtifactVersionFileDto[];
 }
 
+/** 对比产物两个历史版本差异的请求入参。 */
 export interface GetArtifactDiffInputDto {
   readonly artifactId: string;
   readonly fromVersion: number;
   readonly toVersion: number;
 }
 
+/** 产物版本差异条目与变更路径列表响应载荷。 */
 export interface GetArtifactDiffResultDto {
   readonly artifactId: string;
   readonly fromVersion: number;
@@ -387,6 +397,7 @@ export interface GetArtifactDiffResultDto {
   readonly changedPaths: readonly string[];
 }
 
+/** 分片上传产物二进制 Blob 单个分块的请求入参（严守 4 MiB Unary 载荷守卫）。 */
 export interface UploadArtifactBlobChunkInputDto {
   readonly uploadId?: string;
   readonly offset: number;
@@ -396,6 +407,7 @@ export interface UploadArtifactBlobChunkInputDto {
   readonly isFinal: boolean;
 }
 
+/** 单次产物 Blob 分片上传的回执与终态 SHA-256 校验结果。 */
 export interface UploadArtifactBlobChunkResultDto {
   readonly uploadId: string;
   readonly receivedBytes: number;
@@ -404,25 +416,30 @@ export interface UploadArtifactBlobChunkResultDto {
   readonly sizeBytes: number;
 }
 
+/** 高层整包上传产物二进制 Blob 的便捷请求入参（内部自动按片切分上传）。 */
 export interface UploadArtifactBlobInputDto {
   readonly bytes: Uint8Array;
   readonly expectedSha256?: string;
   readonly chunkBytes?: number;
 }
 
+/** 整包上传产物二进制 Blob 成功后的内容寻址回执。 */
 export interface UploadArtifactBlobResultDto {
   readonly blobSha256: string;
   readonly sizeBytes: number;
 }
 
+/** 中止未完成产物 Blob 分片上传会话的请求入参。 */
 export interface AbortArtifactBlobUploadInputDto {
   readonly uploadId: string;
 }
 
+/** 中止产物 Blob 分片上传会话的回执结果。 */
 export interface AbortArtifactBlobUploadResultDto {
   readonly aborted: boolean;
 }
 
+/** 按 `blobSha256` 分块拉取产物二进制载荷的请求入参。 */
 export interface PullArtifactBlobInputDto {
   readonly blobSha256: string;
   readonly offset?: number;
@@ -430,6 +447,7 @@ export interface PullArtifactBlobInputDto {
   readonly bypassCache?: boolean;
 }
 
+/** 拉取产物二进制载荷的响应结果（含是否命中本地 CAS 缓存标记）。 */
 export interface PullArtifactBlobResultDto {
   readonly blobSha256: string;
   readonly bytes: Uint8Array;
@@ -437,6 +455,7 @@ export interface PullArtifactBlobResultDto {
   readonly fromCache: boolean;
 }
 
+/** 创建新产物及其首个版本的请求入参。 */
 export interface CreateArtifactInputDto {
   readonly projectId?: string;
   readonly sessionId?: string;
@@ -448,12 +467,14 @@ export interface CreateArtifactInputDto {
   readonly linkedRelativePath?: string;
 }
 
+/** 创建新产物成功后的摘要、头版本与文件列表响应。 */
 export interface CreateArtifactResultDto {
   readonly artifact: ArtifactSummaryDto | null;
   readonly versionMeta: ArtifactVersionSummaryDto | null;
   readonly files: readonly ArtifactVersionFileDto[];
 }
 
+/** 基于 `baseVersion` 乐观锁更新产物内容或文件的请求入参。 */
 export interface UpdateArtifactInputDto {
   readonly artifactId: string;
   readonly baseVersion: number;
@@ -467,6 +488,7 @@ export interface UpdateArtifactInputDto {
   readonly linkedExpectedSha256?: string;
 }
 
+/** 更新产物内容的响应载荷（含乐观锁冲突状态与最新版本信息）。 */
 export interface UpdateArtifactResultDto {
   readonly artifact: ArtifactSummaryDto | null;
   readonly versionMeta: ArtifactVersionSummaryDto | null;
@@ -476,6 +498,7 @@ export interface UpdateArtifactResultDto {
   readonly changedPaths: readonly string[];
 }
 
+/** 将产物回滚恢复到指定历史版本（生成新头版本）的请求入参。 */
 export interface RestoreArtifactVersionInputDto {
   readonly artifactId: string;
   readonly targetVersion: number;
@@ -484,60 +507,72 @@ export interface RestoreArtifactVersionInputDto {
   readonly note?: string;
 }
 
+/** 恢复产物历史版本成功后的新头版本响应载荷。 */
 export interface RestoreArtifactVersionResultDto {
   readonly artifact: ArtifactSummaryDto | null;
   readonly versionMeta: ArtifactVersionSummaryDto | null;
   readonly files: readonly ArtifactVersionFileDto[];
 }
 
+/** 重命名产物标题的请求入参。 */
 export interface RenameArtifactInputDto {
   readonly artifactId: string;
   readonly title: string;
 }
 
+/** 软删除产物（移入回收站）的请求入参。 */
 export interface DeleteArtifactInputDto {
   readonly artifactId: string;
 }
 
+/** 从回收站恢复软删除产物的请求入参。 */
 export interface RestoreDeletedArtifactInputDto {
   readonly artifactId: string;
 }
 
+/** 彻底物理抹除软删除产物的请求入参。 */
 export interface EraseArtifactInputDto {
   readonly artifactId: string;
 }
 
+/** 彻底物理抹除产物后的清理回执。 */
 export interface EraseArtifactResultDto {
   readonly erased: boolean;
   readonly purgedBlobs: number;
 }
 
+/** 按保留期限批量清理过期软删产物的请求入参。 */
 export interface PurgeExpiredArtifactsInputDto {
   readonly retentionMs?: number;
 }
 
+/** 批量清理过期软删产物的统计回执。 */
 export interface PurgeExpiredArtifactsResultDto {
   readonly purgedArtifacts: number;
   readonly purgedBlobs: number;
   readonly reclaimedBytes: number;
 }
 
+/** 推进产物已读版本号水位的请求入参。 */
 export interface MarkArtifactSeenInputDto {
   readonly artifactId: string;
   readonly version: number;
 }
 
+/** 推进产物已读版本号水位的确认回执。 */
 export interface MarkArtifactSeenResultDto {
   readonly artifactId: string;
   readonly seenVersion: number;
 }
 
+/** 订阅产物实时事件流（版本变更/落笔/占用锁/评论）的过滤入参。 */
 export interface WatchArtifactEventsInputDto {
   readonly projectId?: string;
   readonly sessionId?: string;
   readonly artifactId?: string;
 }
 
+/** 查询产物或工作区文件统一评论线程列表的请求入参。 */
 export interface ListCommentThreadsInputDto {
   readonly targetKind?: CommentTargetKind;
   readonly targetId?: string;
@@ -546,10 +581,12 @@ export interface ListCommentThreadsInputDto {
   readonly onlyUnsent?: boolean;
 }
 
+/** 查询统一评论线程列表的响应载荷。 */
 export interface ListCommentThreadsResultDto {
   readonly threads: readonly CommentThreadDto[];
 }
 
+/** 新建一条带锚点定位的评论线程请求入参。 */
 export interface CreateCommentThreadInputDto {
   readonly targetKind: CommentTargetKind;
   readonly targetId: string;
@@ -558,6 +595,7 @@ export interface CreateCommentThreadInputDto {
   readonly body: string;
 }
 
+/** 向已有评论线程追加回复条目的请求入参。 */
 export interface ReplyCommentThreadInputDto {
   readonly threadId: string;
   readonly authorKind?: CommentAuthorKind;
@@ -565,57 +603,69 @@ export interface ReplyCommentThreadInputDto {
   readonly body: string;
 }
 
+/** 回复评论线程成功后的线程与新增回复条目响应。 */
 export interface ReplyCommentThreadResultDto {
   readonly thread: CommentThreadDto | null;
   readonly entry: CommentEntryDto | null;
 }
 
+/** 切换评论线程已解决/重新打开状态的请求入参。 */
 export interface SetCommentThreadResolvedInputDto {
   readonly threadId: string;
   readonly resolved: boolean;
 }
 
+/** 删除整条评论线程的请求入参。 */
 export interface DeleteCommentThreadInputDto {
   readonly threadId: string;
 }
 
+/** 删除整条评论线程的回执结果。 */
 export interface DeleteCommentThreadResultDto {
   readonly deleted: boolean;
 }
 
+/** 删除单条尚未发送给智能体的草稿评论请求入参。 */
 export interface DeleteUnsentCommentInputDto {
   readonly commentId: string;
 }
 
+/** 删除未发送评论条目的回执（若为空线程会级联删除线程）。 */
 export interface DeleteUnsentCommentResultDto {
   readonly deleted: boolean;
   readonly threadDeleted: boolean;
 }
 
+/** 将若干评论线程批量标记为已提交至目标会话的请求入参。 */
 export interface MarkCommentsSentInputDto {
   readonly threadIds: readonly string[];
   readonly sessionId: string;
 }
 
+/** 批量标记评论已发送的确认回执。 */
 export interface MarkCommentsSentResultDto {
   readonly markedThreads: number;
   readonly sentUnixMs: number;
 }
 
+/** 查询内置与插件扩展产物类型注册表的请求入参。 */
 export interface ListArtifactTypesInputDto {
   readonly workspaceRoot?: string;
 }
 
+/** 查询可用产物类型注册表的响应载荷。 */
 export interface ListArtifactTypesResultDto {
   readonly types: readonly ArtifactTypeDescriptorDto[];
 }
 
+/** 读取指定产物类型创作指南与参考文档的请求入参。 */
 export interface GetArtifactTypeGuidanceInputDto {
   readonly typeName: string;
   readonly referenceName?: string;
   readonly workspaceRoot?: string;
 }
 
+/** 产物类型创作指南与参考文档正文响应载荷。 */
 export interface GetArtifactTypeGuidanceResultDto {
   readonly typeName: string;
   readonly formatVersion: number;
@@ -625,6 +675,7 @@ export interface GetArtifactTypeGuidanceResultDto {
   readonly references: readonly ArtifactTypeReferenceSummaryDto[];
 }
 
+/** 向主进程请求签发按 `(daemonId, artifactId)` 隔离的 `verdor-artifact://` 预览地址入参。 */
 export interface BuildArtifactPreviewUrlInputDto {
   readonly nodeId?: string;
   readonly artifactId: string;
@@ -633,11 +684,13 @@ export interface BuildArtifactPreviewUrlInputDto {
   readonly daemonId?: string;
 }
 
+/** 主进程签发的安全 `verdor-artifact://` 预览 URL 与对应独占 Origin 哈希。 */
 export interface BuildArtifactPreviewUrlResultDto {
   readonly url: string;
   readonly originHash: string;
 }
 
+/** 清空桌面端本地磁盘产物 CAS 缓存后的统计回执。 */
 export interface ClearArtifactCacheResultDto {
   readonly clearedEntries: number;
   readonly reclaimedBytes: number;
@@ -875,6 +928,7 @@ function asStrArray(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.map((item) => asStr(item)) : [];
 }
 
+/** 将 Proto 枚举归一化为 {@link CommentTargetKind}（默认 `'ARTIFACT'`）。 */
 export function normalizeCommentTargetKind(raw: unknown): CommentTargetKind {
   if (raw === 2 || raw === 'WORKSPACE_FILE' || raw === 'COMMENT_TARGET_KIND_WORKSPACE_FILE') {
     return 'WORKSPACE_FILE';
@@ -882,6 +936,7 @@ export function normalizeCommentTargetKind(raw: unknown): CommentTargetKind {
   return 'ARTIFACT';
 }
 
+/** 将 {@link CommentTargetKind} 编码为 Proto 枚举字符串。 */
 export function toProtoCommentTargetKind(
   kind?: CommentTargetKind | null,
 ): 'COMMENT_TARGET_KIND_UNSPECIFIED' | 'COMMENT_TARGET_KIND_ARTIFACT' | 'COMMENT_TARGET_KIND_WORKSPACE_FILE' {
@@ -890,6 +945,7 @@ export function toProtoCommentTargetKind(
   return 'COMMENT_TARGET_KIND_UNSPECIFIED';
 }
 
+/** 将 Proto 枚举归一化为 {@link CommentThreadStatus}（默认 `'OPEN'`）。 */
 export function normalizeCommentThreadStatus(raw: unknown): CommentThreadStatus {
   if (raw === 2 || raw === 'RESOLVED' || raw === 'COMMENT_THREAD_STATUS_RESOLVED') {
     return 'RESOLVED';
@@ -897,6 +953,7 @@ export function normalizeCommentThreadStatus(raw: unknown): CommentThreadStatus 
   return 'OPEN';
 }
 
+/** 将 Proto 枚举归一化为 {@link CommentAuthorKind}（默认 `'USER'`）。 */
 export function normalizeCommentAuthorKind(raw: unknown): CommentAuthorKind {
   if (raw === 2 || raw === 'AGENT' || raw === 'COMMENT_AUTHOR_KIND_AGENT') {
     return 'AGENT';
@@ -904,6 +961,7 @@ export function normalizeCommentAuthorKind(raw: unknown): CommentAuthorKind {
   return 'USER';
 }
 
+/** 将 {@link CommentAuthorKind} 编码为 Proto 枚举字符串。 */
 export function toProtoCommentAuthorKind(
   kind?: CommentAuthorKind | null,
 ): 'COMMENT_AUTHOR_KIND_UNSPECIFIED' | 'COMMENT_AUTHOR_KIND_USER' | 'COMMENT_AUTHOR_KIND_AGENT' {
@@ -912,6 +970,7 @@ export function toProtoCommentAuthorKind(
   return 'COMMENT_AUTHOR_KIND_UNSPECIFIED';
 }
 
+/** 将 Proto 枚举归一化为 {@link ArtifactDiffChangeKind}（默认 `'MODIFIED'`）。 */
 export function normalizeArtifactDiffChangeKind(raw: unknown): ArtifactDiffChangeKind {
   if (raw === 1 || raw === 'ADDED' || raw === 'ARTIFACT_DIFF_CHANGE_KIND_ADDED') {
     return 'ADDED';
@@ -922,6 +981,7 @@ export function normalizeArtifactDiffChangeKind(raw: unknown): ArtifactDiffChang
   return 'MODIFIED';
 }
 
+/** 归一化产物当前运行占用锁状态；载荷为空时返回 `null`。 */
 export function normalizeArtifactHoldState(raw: unknown): ArtifactHoldStateDto | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = asRec(raw);
@@ -941,6 +1001,7 @@ export function normalizeArtifactHoldState(raw: unknown): ArtifactHoldStateDto |
   };
 }
 
+/** 归一化单条产物摘要 DTO（兼容 gRPC 与 Connect-Web camelCase/snake_case）。 */
 export function normalizeArtifactSummary(raw: unknown): ArtifactSummaryDto {
   const r = asRec(raw);
   return {
@@ -965,6 +1026,7 @@ export function normalizeArtifactSummary(raw: unknown): ArtifactSummaryDto {
   };
 }
 
+/** 归一化单条产物历史版本元数据 DTO。 */
 export function normalizeArtifactVersionSummary(raw: unknown): ArtifactVersionSummaryDto {
   const r = asRec(raw);
   return {
@@ -980,6 +1042,7 @@ export function normalizeArtifactVersionSummary(raw: unknown): ArtifactVersionSu
   };
 }
 
+/** 归一化单个产物版本内文件索引项 DTO。 */
 export function normalizeArtifactVersionFile(raw: unknown): ArtifactVersionFileDto {
   const r = asRec(raw);
   return {
@@ -990,6 +1053,7 @@ export function normalizeArtifactVersionFile(raw: unknown): ArtifactVersionFileD
   };
 }
 
+/** 归一化单条产物版本差异条目 DTO。 */
 export function normalizeArtifactDiffEntry(raw: unknown): ArtifactDiffEntryDto {
   const r = asRec(raw);
   return {
@@ -1006,6 +1070,7 @@ export function normalizeArtifactDiffEntry(raw: unknown): ArtifactDiffEntryDto {
   };
 }
 
+/** 归一化统一评论定位锚点 DTO。 */
 export function normalizeCommentAnchor(raw: unknown): CommentAnchorDto {
   const r = asRec(raw);
   return {
@@ -1029,6 +1094,7 @@ export function normalizeCommentAnchor(raw: unknown): CommentAnchorDto {
   };
 }
 
+/** 归一化单条评论消息条目 DTO。 */
 export function normalizeCommentEntry(raw: unknown): CommentEntryDto {
   const r = asRec(raw);
   return {
@@ -1043,6 +1109,7 @@ export function normalizeCommentEntry(raw: unknown): CommentEntryDto {
   };
 }
 
+/** 归一化整条统一评论线程及其内部回复列表 DTO。 */
 export function normalizeCommentThread(raw: unknown): CommentThreadDto {
   const r = asRec(raw);
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
@@ -1062,6 +1129,7 @@ export function normalizeCommentThread(raw: unknown): CommentThreadDto {
   };
 }
 
+/** 归一化单条产物类型描述符 DTO（未知 `viewerKind` 回退 `'fallback'`）。 */
 export function normalizeArtifactTypeDescriptor(raw: unknown): ArtifactTypeDescriptorDto {
   const r = asRec(raw);
   const rawViewer = asStr(r.viewerKind ?? r.viewer_kind);
@@ -1093,6 +1161,7 @@ export function normalizeArtifactTypeDescriptor(raw: unknown): ArtifactTypeDescr
   };
 }
 
+/** 归一化产物事件推送帧（`WatchArtifactEvents`），自动推导 `event` 判别分支。 */
 export function normalizeArtifactEventFrame(raw: unknown): ArtifactEventFrameDto {
   const r = asRec(raw);
   const rawVersionChanged = r.versionChanged ?? r.version_changed;
@@ -1170,6 +1239,7 @@ export function normalizeArtifactEventFrame(raw: unknown): ArtifactEventFrameDto
   };
 }
 
+/** 归一化 `ListArtifacts` 响应载荷。 */
 export function normalizeListArtifactsResult(raw: unknown): ListArtifactsResultDto {
   const r = asRec(raw);
   const list = Array.isArray(r.artifacts) ? r.artifacts : [];
@@ -1179,6 +1249,7 @@ export function normalizeListArtifactsResult(raw: unknown): ListArtifactsResultD
   };
 }
 
+/** 归一化 `GetArtifact` 响应载荷。 */
 export function normalizeGetArtifactResult(raw: unknown): GetArtifactResultDto {
   const r = asRec(raw);
   const rawFiles = r.headFiles ?? r.head_files;
@@ -1192,6 +1263,7 @@ export function normalizeGetArtifactResult(raw: unknown): GetArtifactResultDto {
   };
 }
 
+/** 归一化 `ListArtifactVersions` 响应载荷。 */
 export function normalizeListArtifactVersionsResult(raw: unknown): ListArtifactVersionsResultDto {
   const r = asRec(raw);
   const list = Array.isArray(r.versions) ? r.versions : [];
@@ -1201,6 +1273,7 @@ export function normalizeListArtifactVersionsResult(raw: unknown): ListArtifactV
   };
 }
 
+/** 归一化 `GetArtifactVersion` 响应载荷。 */
 export function normalizeGetArtifactVersionResult(raw: unknown): GetArtifactVersionResultDto {
   const r = asRec(raw);
   const rawMeta = r.versionMeta ?? r.version_meta;
@@ -1211,6 +1284,7 @@ export function normalizeGetArtifactVersionResult(raw: unknown): GetArtifactVers
   };
 }
 
+/** 归一化 `GetArtifactDiff` 响应载荷。 */
 export function normalizeGetArtifactDiffResult(raw: unknown): GetArtifactDiffResultDto {
   const r = asRec(raw);
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
@@ -1223,6 +1297,7 @@ export function normalizeGetArtifactDiffResult(raw: unknown): GetArtifactDiffRes
   };
 }
 
+/** 归一化 `UploadArtifactBlobChunk` 响应载荷。 */
 export function normalizeUploadArtifactBlobChunkResult(
   raw: unknown,
 ): UploadArtifactBlobChunkResultDto {
@@ -1236,6 +1311,7 @@ export function normalizeUploadArtifactBlobChunkResult(
   };
 }
 
+/** 归一化 `CreateArtifact` 响应载荷。 */
 export function normalizeCreateArtifactResult(raw: unknown): CreateArtifactResultDto {
   const r = asRec(raw);
   const rawMeta = r.versionMeta ?? r.version_meta;
@@ -1247,6 +1323,7 @@ export function normalizeCreateArtifactResult(raw: unknown): CreateArtifactResul
   };
 }
 
+/** 归一化 `UpdateArtifact` 响应载荷。 */
 export function normalizeUpdateArtifactResult(raw: unknown): UpdateArtifactResultDto {
   const r = asRec(raw);
   const rawMeta = r.versionMeta ?? r.version_meta;
@@ -1261,6 +1338,7 @@ export function normalizeUpdateArtifactResult(raw: unknown): UpdateArtifactResul
   };
 }
 
+/** 归一化 `RestoreArtifactVersion` 响应载荷。 */
 export function normalizeRestoreArtifactVersionResult(
   raw: unknown,
 ): RestoreArtifactVersionResultDto {
@@ -1274,6 +1352,7 @@ export function normalizeRestoreArtifactVersionResult(
   };
 }
 
+/** 归一化 `EraseArtifact` 响应载荷。 */
 export function normalizeEraseArtifactResult(raw: unknown): EraseArtifactResultDto {
   const r = asRec(raw);
   return {
@@ -1282,6 +1361,7 @@ export function normalizeEraseArtifactResult(raw: unknown): EraseArtifactResultD
   };
 }
 
+/** 归一化 `PurgeExpiredArtifacts` 响应载荷。 */
 export function normalizePurgeExpiredArtifactsResult(
   raw: unknown,
 ): PurgeExpiredArtifactsResultDto {
@@ -1293,6 +1373,7 @@ export function normalizePurgeExpiredArtifactsResult(
   };
 }
 
+/** 归一化 `MarkArtifactSeen` 响应载荷。 */
 export function normalizeMarkArtifactSeenResult(raw: unknown): MarkArtifactSeenResultDto {
   const r = asRec(raw);
   return {
@@ -1301,6 +1382,7 @@ export function normalizeMarkArtifactSeenResult(raw: unknown): MarkArtifactSeenR
   };
 }
 
+/** 归一化 `ListCommentThreads` 响应载荷。 */
 export function normalizeListCommentThreadsResult(raw: unknown): ListCommentThreadsResultDto {
   const r = asRec(raw);
   const list = Array.isArray(r.threads) ? r.threads : [];
@@ -1309,6 +1391,7 @@ export function normalizeListCommentThreadsResult(raw: unknown): ListCommentThre
   };
 }
 
+/** 归一化 `ReplyCommentThread` 响应载荷。 */
 export function normalizeReplyCommentThreadResult(raw: unknown): ReplyCommentThreadResultDto {
   const r = asRec(raw);
   return {
@@ -1317,6 +1400,7 @@ export function normalizeReplyCommentThreadResult(raw: unknown): ReplyCommentThr
   };
 }
 
+/** 归一化 `DeleteUnsentComment` 响应载荷。 */
 export function normalizeDeleteUnsentCommentResult(raw: unknown): DeleteUnsentCommentResultDto {
   const r = asRec(raw);
   return {
@@ -1325,6 +1409,7 @@ export function normalizeDeleteUnsentCommentResult(raw: unknown): DeleteUnsentCo
   };
 }
 
+/** 归一化 `MarkCommentsSent` 响应载荷。 */
 export function normalizeMarkCommentsSentResult(raw: unknown): MarkCommentsSentResultDto {
   const r = asRec(raw);
   return {
@@ -1333,6 +1418,7 @@ export function normalizeMarkCommentsSentResult(raw: unknown): MarkCommentsSentR
   };
 }
 
+/** 归一化 `ListArtifactTypes` 响应载荷。 */
 export function normalizeListArtifactTypesResult(raw: unknown): ListArtifactTypesResultDto {
   const r = asRec(raw);
   const list = Array.isArray(r.types) ? r.types : [];
@@ -1341,6 +1427,7 @@ export function normalizeListArtifactTypesResult(raw: unknown): ListArtifactType
   };
 }
 
+/** 归一化 `GetArtifactTypeGuidance` 响应载荷。 */
 export function normalizeGetArtifactTypeGuidanceResult(
   raw: unknown,
 ): GetArtifactTypeGuidanceResultDto {

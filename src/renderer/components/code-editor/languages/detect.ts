@@ -12,6 +12,7 @@
 // 导出语言标识、元数据契约与识别表
 // ==============================
 
+/** 统一代码编辑器与语法高亮管线支持的全部规范化语言标识联合类型（`design/0059`）。 */
 export type SupportedLanguageId =
   | 'typescript'
   | 'tsx'
@@ -48,6 +49,7 @@ export type SupportedLanguageId =
   | 'ruby'
   | 'plaintext';
 
+/** 语言所属的视觉与语义家族分类（用于对应动态色板与家族 CSS 渲染策略）。 */
 export type LanguageFamily =
   | 'script'
   | 'systems'
@@ -59,6 +61,7 @@ export type LanguageFamily =
   | 'doc'
   | 'plain';
 
+/** 可选视口级轻量语法增强装饰器类型标识。 */
 export type LanguageEnhancerKind =
   | 'json-depth'
   | 'yaml-depth'

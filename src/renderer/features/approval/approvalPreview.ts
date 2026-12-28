@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 待审批工具调用的强类型人类可读摘要、挂载/归档载荷解析与高危受限域门禁模块。
+ *
+ * @remarks
+ * 承接 `design/0093 §5.3`（强类型 `ToolInvocationMeta` 摘要投影、Computer Use C5 隐私脱敏与高危域双端禁「始终允许」）、
+ * `design/0016`（虚拟项目挂载审批与内部 `p/<hash>` 投影路径脱敏）、`design/0042 §6`（AI 受控归档预检解析）
+ * 与 `spec/0007`（自然语言表达）。
+ */
+
 import type {
   PendingApproval__Output,
   ProjectMount__Output,

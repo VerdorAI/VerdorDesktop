@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 无卡片垂直时间轴引线与可折叠过程组原语（`spec/0018`、`design/0052`）。
+ */
+
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

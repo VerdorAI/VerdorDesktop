@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 跨平台系统托盘图标、连接态摘要、电脑控制接管与插件独立窗口总控菜单模块（`design/0080`、`design/0091`）。
+ *
+ * @remarks
+ * 维护托盘图标与动态上下文菜单，支持界面语言热切换后原位重建托盘文案，
+ * 并在退出阶段释放原生 `Tray` 句柄。
+ */
+
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { tMain } from '../i18n';

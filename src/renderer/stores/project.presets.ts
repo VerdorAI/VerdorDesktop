@@ -1,4 +1,6 @@
-/** `[Renderer]` 设计 0051：项目库的工作区预设切片，不持久化预设与草稿/会话的关联。 */
+/**
+ * `[Renderer]` 虚拟工作区预设状态切片（`design/0051`），不持久化预设与草稿/会话的关联。
+ */
 import type { StoreApi } from 'zustand';
 import type {
   AddWorkspaceToSessionInput,
@@ -12,6 +14,7 @@ import { getVerdorClient } from '@/platform/runtime';
 import type { ProjectStoreState } from './project.store';
 import { useSessionStore } from './session.store';
 
+/** `[Renderer]` 混入 `ProjectStore` 的虚拟工作区预设状态与增删改查动作切片契约（`design/0051`）。 */
 export interface WorkspacePresetSlice {
   workspacePresets: WorkspacePreset__Output[];
   loadingPresets: boolean;
@@ -39,6 +42,7 @@ export interface WorkspacePresetSlice {
   ): Promise<AddWorkspaceToSessionResult>;
 }
 
+/** 构造虚拟工作区预设切片的初始空状态对象（供 Store 初始化与节点重置复用）。 */
 export function emptyPresetState() {
   return {
     workspacePresets: [],

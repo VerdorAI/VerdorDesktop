@@ -1,9 +1,10 @@
 /**
- * `[Renderer]` 设置页面「高阶能力」独立一级分区（`scope: 'device'`）。
+ * `[Renderer]` 设置页面「高阶能力」独立一级分区（`scope: 'device'`，对应 `design/0030`、`design/0067`、`design/0080`）。
  *
  * @remarks
- * 将原本位于「智能体引擎」中的两类进阶能力收口至本页：
- * 1. {@link BambooControlCard}：Bamboo 对话智能体开关、默认模型/思考深度与平台内置高阶能力；
+ * 当前实现将两类进阶能力收口至本页：
+ * 1. {@link BambooControlCard}：Bamboo 对话智能体开关、默认模型/思考深度与平台内置高阶能力
+ *    （当前仍共用 Bamboo 合并总控卡，`design/0092` 规划的外部零存储槽后端拆分尚未在本页落地）；
  * 2. {@link HarnessIsolationPanel}：外部引擎配置模式（Verdor 托管接管 / 透传原有配置）与隔离能力开关。
  */
 

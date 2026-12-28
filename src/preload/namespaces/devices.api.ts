@@ -1,5 +1,5 @@
 /**
- * `[Preload]` 多设备并行连接池、智能选路策略与直连凭据管理白名单预加载命名空间（`design/0082`）。
+ * `[Preload]` 多设备并行连接池、智能选路策略与直连凭据管理白名单预加载命名空间（`design/0085`）。
  *
  * @remarks
  * 本模块运行于 Electron `preload` 受限沙盒层（`contextIsolation: true`），

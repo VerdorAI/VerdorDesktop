@@ -4,12 +4,16 @@
  * @packageDocumentation
  */
 
+/** 自动化计划触发来源类型（定时 / 手动 / Git 分支 / Webhook）。 */
 export type AutomationTriggerKindDto = 'time' | 'manual' | 'git' | 'webhook';
 
+/** 定时触发规则子类型（单次指定时刻 / 固定间隔 / Cron 表达式）。 */
 export type AutomationTimeRuleKindDto = 'at' | 'every' | 'cron';
 
+/** 自动化触发执行时的会话承载模式（每次新建会话 / 复用目标会话）。 */
 export type AutomationSessionModeDto = 'new_session' | 'existing_session';
 
+/** 单次自动化运行记录的生命周期状态枚举。 */
 export type AutomationRunStateDto =
   | 'claimed'
   | 'dispatching'
@@ -22,6 +26,7 @@ export type AutomationRunStateDto =
   | 'skipped'
   | 'missed';
 
+/** 定时触发规则配置载荷。 */
 export interface AutomationTimeRuleDto {
   kind: AutomationTimeRuleKindDto;
   atUnixMs: number;
@@ -30,12 +35,14 @@ export interface AutomationTimeRuleDto {
   timezone: string;
 }
 
+/** Git 分支提交触发配置载荷。 */
 export interface AutomationGitTriggerDto {
   repoId: string;
   branch: string;
   lastSeenOid?: string;
 }
 
+/** 外部 Webhook 脱敏触发配置载荷（仅返回掩码提示，不含密钥明文）。 */
 export interface AutomationWebhookTriggerDto {
   secretConfigured: boolean;
   secretHint: string;
@@ -43,6 +50,7 @@ export interface AutomationWebhookTriggerDto {
   secretRotatedUnixMs: number;
 }
 
+/** 单次自动化运行摘要记录。 */
 export interface AutomationRunSummaryDto {
   runId: string;
   scheduleId: string;
@@ -64,6 +72,7 @@ export interface AutomationRunSummaryDto {
   durationMs: number;
 }
 
+/** 单次运行中某一次重试尝试的明细记录。 */
 export interface AutomationAttemptRecordDto {
   runId: string;
   attemptNo: number;
@@ -77,11 +86,13 @@ export interface AutomationAttemptRecordDto {
   durationMs: number;
 }
 
+/** 自动化运行详情（主摘要与全部重试尝试记录）。 */
 export interface AutomationRunDetailDto {
   run: AutomationRunSummaryDto;
   attempts: AutomationAttemptRecordDto[];
 }
 
+/** 单条持久化自动化计划完整只读视图 DTO。 */
 export interface AutomationScheduleDto {
   scheduleId: string;
   revision: number;
@@ -111,6 +122,7 @@ export interface AutomationScheduleDto {
   latestRun?: AutomationRunSummaryDto;
 }
 
+/** 创建或更新自动化计划时提交的输入配置载荷。 */
 export interface AutomationScheduleInputDto {
   title: string;
   enabled: boolean;
@@ -131,11 +143,13 @@ export interface AutomationScheduleInputDto {
   busyPolicy?: string;
 }
 
+/** 查询自动化计划列表的过滤条件入参。 */
 export interface ListAutomationsInputDto {
   projectId?: string;
   triggerKind?: AutomationTriggerKindDto;
 }
 
+/** 查询自动化计划列表的响应结果与节点级调度并发配额摘要。 */
 export interface ListAutomationsResultDto {
   schedules: AutomationScheduleDto[];
   automationEnabled: boolean;
@@ -145,27 +159,32 @@ export interface ListAutomationsResultDto {
   maxConcurrentRuns: number;
 }
 
+/** 创建自动化计划成功后的响应载荷（Webhook 模式一次性返回初始密钥明文）。 */
 export interface CreateAutomationResultDto {
   schedule: AutomationScheduleDto;
   webhookSecret?: string;
 }
 
+/** 乐观锁更新既有自动化计划的请求载荷。 */
 export interface UpdateAutomationInputDto {
   scheduleId: string;
   expectedRevision: number;
   input: AutomationScheduleInputDto;
 }
 
+/** 乐观锁删除自动化计划的请求载荷。 */
 export interface DeleteAutomationInputDto {
   scheduleId: string;
   expectedRevision: number;
 }
 
+/** 预览定时规则未来若干次触发时间的请求载荷。 */
 export interface PreviewAutomationScheduleInputDto {
   timeRule: AutomationTimeRuleDto;
   count?: number;
 }
 
+/** 定时规则语法校验与未来触发时间预览结果。 */
 export interface PreviewAutomationScheduleResultDto {
   valid: boolean;
   errorMessage?: string;
@@ -173,38 +192,45 @@ export interface PreviewAutomationScheduleResultDto {
   timezoneOffsets: string[];
 }
 
+/** 手动立即触发单条自动化计划的幂等请求载荷。 */
 export interface RunAutomationInputDto {
   scheduleId: string;
   requestId: string;
   expectedRevision?: number;
 }
 
+/** 手动触发自动化计划的响应载荷（含幂等去重标记）。 */
 export interface RunAutomationResultDto {
   run: AutomationRunSummaryDto;
   deduplicated: boolean;
 }
 
+/** 分页查询单条自动化计划历史运行记录的请求载荷。 */
 export interface ListAutomationRunsInputDto {
   scheduleId: string;
   limit?: number;
   cursor?: string;
 }
 
+/** 分页查询自动化运行记录的响应结果。 */
 export interface ListAutomationRunsResultDto {
   runs: AutomationRunSummaryDto[];
   nextCursor: string;
 }
 
+/** 轮换 Webhook 签名密钥的乐观锁请求载荷。 */
 export interface RotateAutomationWebhookSecretInputDto {
   scheduleId: string;
   expectedRevision: number;
 }
 
+/** 轮换 Webhook 密钥成功后的响应（一次性返回新密钥明文）。 */
 export interface RotateAutomationWebhookSecretResultDto {
   schedule: AutomationScheduleDto;
   webhookSecret: string;
 }
 
+/** 服务端经 `NoticeService` 广播的自动化计划或运行态变更通知载荷。 */
 export interface AutomationChangedNoticeDto {
   scheduleId: string;
   runId: string;
@@ -213,6 +239,7 @@ export interface AutomationChangedNoticeDto {
   state: string;
 }
 
+/** 删除自动化计划成功后的回执载荷。 */
 export interface DeleteAutomationResultDto {
   deleted: boolean;
   scheduleId: string;

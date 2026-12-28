@@ -45,9 +45,13 @@ import {
 // 导出组件属性契约
 // ==============================
 
+/** {@link QuotaRingCard} 组件输入属性。 */
 export interface QuotaRingCardProps {
+  /** 单条智能体或受管账号的实时订阅配额快照。 */
   readonly snapshot: ProviderQuotaSnapshotDto;
+  /** 当前选中的统计时间范围键。 */
   readonly activeRange: UsageTimeRangeKey;
+  /** 当前行是否处于详情抽屉选中高亮态。 */
   readonly selected: boolean;
   /** 当同引擎存在多个账号或当前为非默认受管账号时显式展示账号别名徽章（`design/0068`）。 */
   readonly showAccountBadge?: boolean;
@@ -57,21 +61,33 @@ export interface QuotaRingCardProps {
   readonly ownerDevice?: UsageDeviceRef;
   /** 经 `accountIdentityHash` 精确去重合并多台设备时的共用设备清单。 */
   readonly sharedDevices?: readonly UsageDeviceRef[];
+  /** 可选外部注入当前时间戳（毫秒），用于统一驱动窗口倒计时与节奏刻线。 */
   readonly nowMs?: number;
   /** 兼容历史属性（无框单列横表模式下无需跨列补空）。 */
   readonly spanFullOnTwo?: boolean;
+  /** 点击行打开右侧智能体详情抽屉的回调。 */
   readonly onSelect: (providerScopeKey: string, ownerNodeId?: string) => void;
+  /** 可选点击重新认证入口的回调。 */
   readonly onManageAuth?: (providerId: string) => void;
 }
 
+/** {@link CompactLocalUsageCard} 组件输入属性。 */
 export interface CompactLocalUsageCardProps {
+  /** 按量计费或仅本地记录类智能体的用量快照。 */
   readonly snapshot: ProviderQuotaSnapshotDto;
+  /** 当前选中的统计时间范围键。 */
   readonly activeRange: UsageTimeRangeKey;
+  /** 当前胶囊是否处于选中高亮态。 */
   readonly selected: boolean;
+  /** 是否展示受管账号别名徽章（`design/0068`）。 */
   readonly showAccountBadge?: boolean;
+  /** 多机聚合视图下是否展示所属或共用设备徽标。 */
   readonly showDeviceOwnership?: boolean;
+  /** 单设备归属元信息。 */
   readonly ownerDevice?: UsageDeviceRef;
+  /** 跨设备共享同一账号时的共用设备列表。 */
   readonly sharedDevices?: readonly UsageDeviceRef[];
+  /** 点击轻胶囊选中查看详情的回调。 */
   readonly onSelect: (providerScopeKey: string, ownerNodeId?: string) => void;
 }
 

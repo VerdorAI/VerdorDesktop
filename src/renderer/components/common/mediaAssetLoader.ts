@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 媒体缩略图、全屏大屏预览与轻量文本文件的统一安全资产加载器。
+ * `[Renderer]` 媒体缩略图、全屏大屏预览与轻量文本文件的统一安全资产加载器（`design/0086`）。
  *
  * @remarks
  * 供 `QuickLookPreviewBubble` 与 `MediaLightboxModal` 共享复用：
@@ -71,10 +71,15 @@ export function extractFileExtBadge(nameOrPath: string): string {
 // 导出图片与文本资产异步解析 Hook
 // ==============================
 
+/** {@link useResolvedImageAsset} 返回的图片加载状态与可用预览地址。 */
 export interface ResolvedImageAssetState {
+  /** 可直接渲染的图片 URL（`blob:`、`data:` 或安全同源地址），未就绪时为 `null`。 */
   readonly src: string | null;
+  /** 是否正在异步读取本地或远端高清图片。 */
   readonly loading: boolean;
+  /** 图片读取失败且无可用初始缩略图时为 `true`。 */
   readonly error: boolean;
+  /** 文件超过预览体积上限（`2 MiB`）被服务端截断时为 `true`。 */
   readonly truncated?: boolean;
 }
 
@@ -204,9 +209,13 @@ export function useResolvedImageAsset(options: {
   };
 }
 
+/** {@link useResolvedTextFilePreview} 返回的纯文本预览加载状态与内容。 */
 export interface ResolvedTextPreviewState {
+  /** 已读取的文本正文片段（上限 `64 KiB`）；不可预览或未加载完成时为 `null`。 */
   readonly text: string | null;
+  /** 原文件超出预览读取上限被截断时为 `true`。 */
   readonly truncated: boolean;
+  /** 是否正在异步读取文本内容。 */
   readonly loading: boolean;
 }
 

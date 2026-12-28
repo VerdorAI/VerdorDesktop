@@ -1,4 +1,7 @@
-/** 当前设备的隔离工作区保留策略。只保存本次修改的字段，设备回包为准。 */
+/**
+ * `[Renderer]` 当前设备的隔离工作区（Worktree）保留策略卡片，仅提交本次修改字段并以设备回包为准（`design/0042`、`design/0076`）。
+ */
+
 import * as React from 'react';
 import { GitBranch } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
@@ -8,14 +11,32 @@ import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTar
 import { SettingsGroupCard, SettingsRow } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 
+// ==============================
+// 导出属性契约与保留策略卡片组件
+// ==============================
+
+/** {@link WorktreeRetentionCard} 组件输入属性。 */
 export interface WorktreeRetentionCardProps {
+  /** 当前设置目标节点的稳定标识键。 */
   readonly nodeKey: string;
+  /** 是否处于跨分组搜索命中脉冲聚焦态。 */
   readonly focused?: boolean;
 }
+
+// ==============================
+// 私有字段与状态枚举类型
+// ==============================
 
 type Policy = 'archivedWorktreeMaxCount' | 'archivedWorktreeTtlDays';
 type WorktreeStatusKey = 'loading' | 'disconnected' | 'unsupported' | 'loadFailed';
 
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 已归档会话隔离工作树数量上限与过期天数保留策略配置卡（并入「对话、回退与隐私」分区）。
+ */
 export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
   nodeKey,
   focused = false,

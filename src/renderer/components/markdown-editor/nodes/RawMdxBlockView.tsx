@@ -12,6 +12,7 @@ import { ChevronRight, Code2 } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+/** `[Renderer]` 原始 HTML / MDX 保护块的 TipTap 折叠展示与字节级无损编辑 React NodeView（`design/0055`）。 */
 export function RawMdxBlockView({ node, updateAttributes }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const raw = typeof node.attrs.raw === 'string' ? node.attrs.raw : '';

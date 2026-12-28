@@ -2,7 +2,7 @@
  * `[Renderer]` 零依赖活跃会话标识与复合键读取桥接（阻断 `plugin.store` / `connection.store` ↔ `session.store` 循环导入）。
  */
 
-/** 当前聚焦活跃会话的多设备复合定位键（`design/0082`）。 */
+/** 当前聚焦活跃会话的多设备复合定位键（`design/0085`）。 */
 export interface ActiveSessionKey {
   /** 活跃会话归属设备节点 ID；欢迎态或未绑定节点时为 `null`。 */
   readonly nodeId: string | null;

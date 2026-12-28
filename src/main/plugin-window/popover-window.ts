@@ -27,12 +27,17 @@ export type PopoverPreferredPlacement = 'auto' | 'top' | 'bottom' | 'left' | 'ri
 /** 弹出卡与主悬浮窗之间的默认间距（CSS px）。 */
 export const DEFAULT_POPOVER_GAP_PX = 10;
 
-/** 弹出卡限幅常量（对齐 `design/0091`）。 */
+/** 弹出卡最小逻辑宽度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_MIN_WIDTH_PX = 160;
+/** 弹出卡最大逻辑宽度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_MAX_WIDTH_PX = 320;
+/** 弹出卡默认逻辑宽度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_DEFAULT_WIDTH_PX = 280;
+/** 弹出卡最小逻辑高度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_MIN_HEIGHT_PX = 80;
+/** 弹出卡最大逻辑高度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_MAX_HEIGHT_PX = 240;
+/** 弹出卡默认逻辑高度（CSS px，`design/0091 §4.3`）。 */
 export const POPOVER_DEFAULT_HEIGHT_PX = 160;
 
 /**

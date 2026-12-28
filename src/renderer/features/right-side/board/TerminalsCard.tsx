@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 实况看板「终端与后台任务」分组卡片及单行条目组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0012`、`design/0081`、`spec/0007`、`spec/0008` 与 `spec/0015`；
+ * 统一呈现交互式用户 PTY、智能体后台命令与结构化定时任务，支持秒级运行计时、端口预览直达内置浏览器、只读锁提示与直接终止操作。
+ */
+
 import { useMemo, useState } from 'react';
 import { Clock, Globe, Lock, Radar, Square, SquareTerminal, Terminal } from 'lucide-react';
 import type { TaskCategory__Output } from '@shared/types/index';
@@ -14,6 +22,10 @@ import { useUiStore } from '@/stores/ui.store';
 import { BoardCard, BoardCompleted, boardActionClass } from './BoardCard';
 import { BoardActivity } from './BoardRecord';
 import { useLiveBoardClock } from './useLiveBoardClock';
+
+// ==============================
+// 私有分类图标、副标题与端口预览辅助
+// ==============================
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 
@@ -121,6 +133,20 @@ function portButton(item: LiveTerminalItem, t: TranslateFn) {
   );
 }
 
+// ==============================
+// 导出终端条目与分组卡片组件
+// ==============================
+
+/**
+ * `[Renderer]` 实况看板单条终端或后台任务活动行组件。
+ *
+ * @remarks
+ * 根据任务分类（`TASK_CATEGORY_USER_PTY` / `TASK_CATEGORY_SCHEDULE_OR_TIMER` / 后台监视器等）渲染对应图标与语义副标题；
+ * 点击行身跳转右侧终端面板并激活该任务，监听预览端口时展示 `:port` 快捷入口，只读任务显示锁标，可终止任务提供停止按钮。
+ *
+ * @param props - 任务条目摘要、面板索引、秒级时钟时间戳与停止回调
+ * @returns 单条终端活动行元素
+ */
 export function BoardTerminalRow({
   item,
   paneIdx,
@@ -221,6 +247,16 @@ export function BoardTerminalRow({
   );
 }
 
+/**
+ * `[Renderer]` 实况看板「终端」分组独立卡片组件。
+ *
+ * @remarks
+ * 将活跃运行中终端与待触发定时任务置顶并按秒驱动运行计时，已结束任务收纳进 {@link BoardCompleted} 折叠区；
+ * 卡片收起时若存在首个监听端口服务，则在顶栏角标保留快捷预览入口。当终端列表为空时返回 `null`。
+ *
+ * @param props - 终端条目列表、面板索引、看板可见性及展示模式属性
+ * @returns 终端分组卡片元素，或列表为空时返回 `null`
+ */
 export function TerminalsCard({
   terminals,
   paneIdx,

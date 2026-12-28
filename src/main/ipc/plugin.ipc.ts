@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 开放插件管理、市场源、声明式视图、独立窗口及特权资产 URL 主进程 IPC 注册模块（`design/0014`、`design/0037`、`design/0078`、`design/0085`、`design/0088`、`design/0091`）。
+ *
+ * @remarks
+ * 统一将结构化业务错误经 `serializeStructuredIpcError` 序列化透传至渲染层，并按 `node-scope` 路由至目标设备槽位。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import {

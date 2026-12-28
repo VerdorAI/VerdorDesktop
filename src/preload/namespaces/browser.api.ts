@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 内嵌原生浏览器与 Browser Use 协作（`window.verdor.browser`）白名单预加载桥接模块（`design/0013`、`design/0061`、`design/0090`、`incidents/0018`）。
+ *
+ * @remarks
+ * 仅暴露受 `IPC_INVOKE` 与 `IPC_EVENTS` 约束的浏览器表面操作与事件订阅，绝不泄露裸 `ipcRenderer`。
+ */
+
 import { ipcRenderer } from 'electron';
 import type { DesktopBrowserBridge } from '../../shared/contracts/apis/browser';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';

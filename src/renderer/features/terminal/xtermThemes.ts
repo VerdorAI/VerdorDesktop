@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 幽篁内置终端双配色四态（月下竹影 × 琴漆朱批，明暗双主题）ANSI 色板与搜索高亮装饰定义。
+ *
+ * @remarks
+ * 严格对齐 `spec/0008` 与 `design/0012` 语义色板体系，确保终端背景、选区与光标跟随主画布配色无割裂感。
+ */
+
 import type { ISearchDecorationOptions } from '@xterm/addon-search';
 import type { ITheme } from '@xterm/xterm';
 import type { ColorPalette } from '@shared/types/preferences';

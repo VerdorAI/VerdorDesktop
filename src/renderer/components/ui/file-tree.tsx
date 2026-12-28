@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 基于 `@headless-tree/react` 与 `@tanstack/react-virtual` 的虚拟化文件树与逐级滑动寻路原语（`design/0010`、`design/0029`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { hotkeysCoreFeature, syncDataLoaderFeature } from '@headless-tree/core';
 import { useTree } from '@headless-tree/react';
@@ -18,6 +22,7 @@ import { cn } from '@/lib/utils';
 // 导出目录排序与逐级滑动寻路纯函数
 // ==============================
 
+/** 按「目录优先、自然数值序不区分大小写」规则对同级目录条目进行稳定排序。 */
 export function sortFileTreeEntries<T extends Pick<DirectoryEntry__Output, 'isDir' | 'name'>>(entries: readonly T[]): T[] {
   return [...entries].sort((left, right) => Number(right.isDir) - Number(left.isDir) ||
     left.name.localeCompare(right.name, undefined, { sensitivity: 'base', numeric: true }) ||
@@ -199,20 +204,31 @@ export function classifyRowForDrawerAnim(
 // 导出组件属性与节点前导图标
 // ==============================
 
+/** {@link FileTree} 组件输入属性。 */
 export interface FileTreeProps {
+  /** 按目录相对路径缓存的子条目映射表。 */
   directories: Readonly<Record<string, readonly DirectoryEntry__Output[]>>;
+  /** 当前展开的目录路径列表。 */
   expanded: string[];
+  /** 当前高亮选中的文件或目录路径。 */
   selectedPath?: string | null;
+  /** 外部被动请求定位并逐级展开的目标路径。 */
   revealPath?: string | null;
+  /** 递增以重新触发同一 `revealPath` 的定位滚动与闪光高亮。 */
   revealNonce?: number;
   /** 本次被动定位触发前原本处于折叠状态的祖先目录 ID（按由浅入深排列），用于逐级滑动展开寻路。 */
   revealCollapsedAncestors?: readonly string[];
+  /** 按相对路径索引的 Git 变更状态码映射。 */
   gitStatusByPath?: ReadonlyMap<string, string>;
+  /** 展开目录集合变更回调。 */
   onExpandedChange: (paths: string[]) => void;
+  /** 单击打开文件预览的回调。 */
   onOpen: (entry: DirectoryEntry__Output) => void;
   /** 双击文件条目时固定该文件为常驻预览标签页。 */
   onPin?: (entry: DirectoryEntry__Output) => void;
+  /** 点击条目 Git 变更徽标打开 Diff 视图的回调。 */
   onOpenDiff?: (entry: DirectoryEntry__Output) => void;
+  /** 可选行尾操作按钮渲染器。 */
   renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
   /** 可选自定义行悬停标题（多项目合成树中去除内部前缀）。 */
   getEntryTitle?: (entry: DirectoryEntry__Output) => string;
@@ -279,6 +295,9 @@ export function FileTreeEntryLeading({
 // 导出 FileTree 组件实现
 // ==============================
 
+/**
+ * `[Renderer]` 虚拟化工作区文件树组件，支持键盘导航、平滑悬浮滑板、逐级展开寻路与统一物理拖拽接入。
+ */
 export function FileTree({
   directories,
   expanded,

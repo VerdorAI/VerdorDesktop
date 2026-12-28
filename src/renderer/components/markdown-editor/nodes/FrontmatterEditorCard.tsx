@@ -14,15 +14,33 @@ import { cn } from '@/lib/utils';
 import { parseFrontmatterEntries } from '@/components/markdown/frontmatter';
 import type { ParsedEditorFrontmatter } from '../serializer';
 
+// ==============================
+// 导出属性契约与 Frontmatter 折叠编辑卡
+// ==============================
+
+/** {@link FrontmatterEditorCard} 组件输入属性。 */
 export interface FrontmatterEditorCardProps {
+  /** 已解析的文档头部 Frontmatter 对象。 */
   readonly frontmatter: ParsedEditorFrontmatter;
+  /** 用户修改原始 Frontmatter 正文并提交后的更新回调。 */
   readonly onChange: (next: ParsedEditorFrontmatter) => void;
+  /** 是否处于只读展示态。 */
   readonly readOnly?: boolean;
+  /** 附加到外层卡片容器的样式类名。 */
   readonly className?: string;
 }
 
+// ==============================
+// 私有摘要优先展示键顺序
+// ==============================
+
 const PRIORITY_KEYS = ['status', 'scope', 'date', 'title'] as const;
 
+// ==============================
+// 导出组件实现
+// ==============================
+
+/** `[Renderer]` Markdown 编辑器顶部 YAML/TOML Frontmatter 折叠摘要与原位编辑微卡（`design/0055`）。 */
 export function FrontmatterEditorCard({
   frontmatter,
   onChange,

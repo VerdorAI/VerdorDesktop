@@ -116,7 +116,7 @@ export interface ProviderQuotaSnapshotDto {
   readonly fetchStatus: QuotaFetchStatusDto;
   readonly planLabel: string;
   readonly maskedAccount: string;
-  /** 探针在脱敏前计算的 32 位小写十六进制不可逆匿名主体哈希（`design/0082` 跨设备配额环精确去重键；旧版 Daemon 或单测缺省时为空/未填）。 */
+  /** 探针在脱敏前计算的 32 位小写十六进制不可逆匿名主体哈希（`design/0085` 跨设备配额环精确去重键；旧版 Daemon 或单测缺省时为空/未填）。 */
   readonly accountIdentityHash?: string;
   readonly windows: readonly QuotaWindowDto[];
   readonly extraUsage: ExtraUsageInfoDto | null;

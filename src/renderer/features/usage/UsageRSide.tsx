@@ -83,14 +83,23 @@ import {
 // 导出组件属性契约
 // ==============================
 
+/** {@link UsageRSide} 与 {@link UsageAgentDetailView} 组件输入属性。 */
 export interface UsageRSideProps {
+  /** 目标智能体提供方标识。 */
   readonly providerId: string;
+  /** 当前智能体的实时配额快照（未拉取到时为 `null`）。 */
   readonly snapshot: ProviderQuotaSnapshotDto | null;
+  /** 服务端返回的按模型/会话/每日明细详情（加载中时为 `null`）。 */
   readonly detail: ProviderUsageDetailDto | null;
+  /** 当前选中的统计时间范围键。 */
   readonly activeRange: UsageTimeRangeKey;
+  /** 是否正在加载智能体明细数据。 */
   readonly loading: boolean;
+  /** 详情加载报错文案（无错时为 `null`）。 */
   readonly error: string | null;
+  /** 是否正在执行手动刷新。 */
   readonly refreshing: boolean;
+  /** 可选外部注入当前时间戳（毫秒）。 */
   readonly nowMs?: number;
   /** 可选由总览下传的每日/每小时分桶兜底（详情 RPC 在途时即可即时绘制该助手趋势）。 */
   readonly fallbackBuckets?: readonly UsageDailyBucketDto[];
@@ -98,13 +107,19 @@ export interface UsageRSideProps {
   readonly ownerNodeId?: string;
   /** 多设备聚合视图下是否展示所属或共用设备徽标。 */
   readonly showDeviceOwnership?: boolean;
+  /** 单设备归属元信息。 */
   readonly ownerDevice?: UsageDeviceRef;
+  /** 跨设备合并共享账号时的共用设备清单。 */
   readonly sharedDevices?: readonly UsageDeviceRef[];
   /** 兼容历史属性。 */
   readonly showWindowControls?: boolean;
+  /** 关闭详情抽屉并返回总览的回调。 */
   readonly onClose: () => void;
+  /** 手动刷新当前提供方配额与详情的回调。 */
   readonly onRefreshProvider: (providerId: string) => void;
+  /** 点击高消耗会话条目跳往目标对话页的回调。 */
   readonly onOpenSession: (sessionId: string, nodeId?: string) => void;
+  /** 跳转设置中心管理该智能体认证信息的回调。 */
   readonly onManageAuth: () => void;
 }
 

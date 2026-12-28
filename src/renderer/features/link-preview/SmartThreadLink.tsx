@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 面向 Markdown 与对话时间轴的五路智能线程链接路由组件与插件规则上下文模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（五路智能路由与流式未闭合零 RPC 保护）、`design/0078 §8.1`（插件链接左键 0ms 直开右侧面板）、
+ * `design/0086`（本地图片链接直开无感全屏查看器而不跳转文件系统）与 `spec/0005`。
+ */
+
 import * as React from 'react';
 import { ArrowUpRight, ExternalLink } from 'lucide-react';
 import type {

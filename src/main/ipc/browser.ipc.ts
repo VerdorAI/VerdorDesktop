@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 内嵌原生浏览器（`WebContentsView`）控制与 Browser Use 自动化主进程 IPC 注册模块（`design/0013`、`design/0061`、`design/0090`、`incidents/0018`）。
+ *
+ * @remarks
+ * 仅放行来自受管主窗口主帧的请求，协调视口绑定、遮挡/保活、导航与人工接管协作动作。
+ */
+
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

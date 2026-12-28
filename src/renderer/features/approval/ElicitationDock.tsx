@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` ACP `CreateElicitation` 表单与防钓鱼主机名高亮 URL 问询停靠卡模块（对应 `design/0019 §5.3`、`incidents/0004`）。
+ */
+
 import * as React from 'react';
 import {
   AlertTriangle,

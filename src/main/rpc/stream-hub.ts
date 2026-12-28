@@ -2,7 +2,7 @@
  * `[Main]` 多节点并行流订阅编排中心（按 `nodeId` 隔离 `PerNodeStreamController`，支持单路代次切流重挂）。
  *
  * @remarks
- * 对应设计与故障复盘见 `design/0001`、`design/0006`、`design/0082`、`BUG 0099`、`BUG 0109` 与 `BUG 0165`。
+ * 对应设计与故障复盘见 `design/0001`、`design/0006`、`design/0085`、`design/0094`、`BUG 0099`、`BUG 0109` 与 `BUG 0165`。
  * 所有对外发射事件（`'notice'`、`'callbackFrame'`、`'sessionFrame'`、`'sessionSnapshotRefresh'`、
  * `'backgroundFrame'`、`'artifactEvent'`、`'streamError'`）统一附带所属 `nodeId`。
  */
@@ -107,14 +107,17 @@ export interface NodeStreamCutoverSnapshot {
   readonly backgrounds: ReadonlyArray<{ readonly taskId: string; readonly lastOffset: string }>;
 }
 
-/**
- * `[Main]` 节点级 `WatchNotices` 保活看门狗软/硬超时与旧版 25s Daemon 自适应常量（`design/0094`）。
- */
+/** `[Main]` 新版 15s 心跳 Daemon 的 `WatchNotices` 软看门狗静默阈值（22s，超时后触发 `Handshake(5s)` 主动探活，`design/0094`）。 */
 export const NOTICE_WATCHDOG_SOFT_MS = 22_000;
+/** `[Main]` 自适应旧版 25s 心跳 Daemon 的 `WatchNotices` 软看门狗静默阈值（32s，`design/0094`）。 */
 export const NOTICE_WATCHDOG_LEGACY_SOFT_MS = 32_000;
+/** `[Main]` 新版 15s 心跳 Daemon 的 `WatchNotices` 硬超时阈值（35s，强制重建流，`design/0094`）。 */
 export const NOTICE_WATCHDOG_HARD_MS = 35_000;
+/** `[Main]` 自适应旧版 25s 心跳 Daemon 的 `WatchNotices` 硬超时阈值（45s，`design/0094`）。 */
 export const NOTICE_WATCHDOG_LEGACY_HARD_MS = 45_000;
+/** `[Main]` 判定远端为旧版 25s 心跳 Daemon 的观测心跳最小间隔下限（22s，`design/0094`）。 */
 export const LEGACY_HEARTBEAT_INTERVAL_MIN_MS = 22_000;
+/** `[Main]` 判定远端为旧版 25s 心跳 Daemon 的观测心跳最大间隔上限（35s，`design/0094`）。 */
 export const LEGACY_HEARTBEAT_INTERVAL_MAX_MS = 35_000;
 
 /**

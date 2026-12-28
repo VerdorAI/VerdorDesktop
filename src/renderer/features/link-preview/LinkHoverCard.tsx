@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 基于 `@base-ui/react/preview-card` 的统一线程链接悬浮预览门面组件模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（五路卡片分流、400ms/500ms 延迟与移动端禁用）、`design/0078`（插件多候选切换与直开面板）、
+ * `spec/0011`（统一 `@base-ui/react` 无头原语）及 `incidents/0004`、`incidents/0014`。
+ */
+
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { ArrowUpRight, Folder, Globe, ShieldOff } from 'lucide-react';

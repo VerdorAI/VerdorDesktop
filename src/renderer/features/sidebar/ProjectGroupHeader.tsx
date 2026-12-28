@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 按项目分组视图下的单项目折叠标题行子组件（兼容保留，供项目分组展示模式复用）。
+ */
+
 import * as React from 'react';
 import { ChevronRight, Folder, Plus } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

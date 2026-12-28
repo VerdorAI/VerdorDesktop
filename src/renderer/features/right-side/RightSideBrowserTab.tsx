@@ -4,7 +4,8 @@
  * 悬浮纯图标控制条与终端开放端口快捷入口渲染网页视图。
  *
  * @remarks
- * 对应设计见 `design/0013`、`design/0061`、`spec/0007`、`spec/0008` 与 `spec/0015`。
+ * 对应设计与规范见 `design/0013`、`design/0061`、`design/0063`、`design/0090`、`spec/0007`、`spec/0008`、
+ * `spec/0015` 以及 `incidents/0017`、`incidents/0018`。
  */
 
 import * as React from 'react';
@@ -70,6 +71,10 @@ import {
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
+
+// ==============================
+// 私有样式常量、辅助函数与子组件
+// ==============================
 
 const recoveryButton =
   'rounded-md border border-border bg-card px-2.5 py-1 text-[11px] tx-fast cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
@@ -172,6 +177,10 @@ const BrowserTabFavicon: React.FC<{
     </span>
   );
 };
+
+// ==============================
+// 导出右侧浏览器面板组件
+// ==============================
 
 /**
  * 右侧协作浏览器面板（`sheet-on-select` + Chrome 风格单行垂直标签 + 可收起图标轨 + 实时终端开放端口）。

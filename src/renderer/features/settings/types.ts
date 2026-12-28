@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置分类、作用域与即时搜索契约。
+ * `[Renderer]` 设置分类、作用域与即时搜索契约（`design/0045`、`design/0076`、`design/0087`、`design/0089`）。
  */
 
 import type { SettingsScope, SettingsSectionId } from '@/stores/ui.store';
@@ -24,7 +24,7 @@ export type SettingsCapabilityGate =
 // 导出导览元数据与检索条目接口
 // ==============================
 
-/** 设置中心 V2 左侧导览单个一级分类的元数据描述。 */
+/** 设置中心左侧导览单个一级分类的元数据描述。 */
 export interface SettingsNavSectionMeta {
   /** 一级分类唯一标识，对应 `SettingsSectionId`。 */
   readonly id: SettingsSectionId;

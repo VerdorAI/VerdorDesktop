@@ -90,7 +90,7 @@ import type {
 } from './types';
 
 // ==============================
-// 导出多设备复合会话偏好键工具（design/0082）
+// 导出多设备复合会话偏好键工具（design/0085、incidents/0015）
 // ==============================
 
 const SCOPED_SESSION_KEY_SEP = '::';

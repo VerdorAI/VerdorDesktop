@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 风格 A「静谧裱框」输入舱顶沿实时工作脉搏条组件模块（对应 `design/0019`、`design/0081` 与 `design/0094`）。
+ */
+
 import * as React from 'react';
 import { Square } from 'lucide-react';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
@@ -32,7 +36,7 @@ export interface WorkRimBarProps {
 // ==============================
 
 /**
- * `[Renderer]` 风格 A（静谧裱框）附着于输入卡片顶沿的轻盈实时工作脉搏条（`design/0019`、`design/0081`）。
+ * `[Renderer]` 风格 A（静谧裱框）附着于输入卡片顶沿的轻盈实时工作脉搏条（`design/0019`、`design/0081`、`design/0094`）。
  *
  * @remarks
  * 独立订阅当前会话的 `activeTurn`、`pendingApprovals`、`lastFrameReceivedUnixMs` 与本会话后台任务分桶，

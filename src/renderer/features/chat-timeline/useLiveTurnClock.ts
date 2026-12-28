@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 活跃回合 1 秒局部计时与节点保活联动脉搏采样 Hook 模块（对应 `design/0019`、`design/0094`）。
+ */
+
 import * as React from 'react';
 
 // ==============================

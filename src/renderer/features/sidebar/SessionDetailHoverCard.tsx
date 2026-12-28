@@ -1,9 +1,9 @@
 /**
- * `[Renderer]` 侧边栏单条会话卡片的悬浮详情卡（`Z-30`，对应 `design/0027`）。
+ * `[Renderer]` 侧边栏单条会话卡片的悬浮详情卡（`Z-30`，对应 `design/0027`、`design/0015`、`incidents/0014`）。
  *
  * @remarks
- * 遵循视觉分层纪律：
- * - 悬停防抖 `320ms` 展开、离开宽限 `160ms`，允许鼠标移入卡片查看长项目列表或点击「编辑对话…」；
+ * 遵循视觉分层与长列表悬浮性能防线（`incidents/0014`）：
+ * - 列表级共享一次停稳检测，悬停防抖 `320ms` 展开、离开宽限 `160ms`，仅在确认目标后按需挂载卡片并抑制原生 `title`，允许鼠标移入卡片查看长项目列表或点击「编辑对话…」；
  * - 当 `disabled` 为 `true`、右键上下文菜单开启或「编辑对话」弹窗打开时立即隐藏并禁止触发，绝不叠层冲突；
  * - 完整展示会话标题、书脊状态色与中文释义、相对时间、全部多选关联项目（空态显「自由对话 · 未关联项目」）、
  *   全量标签列表（对 `origin === 'TAG_ORIGIN_AI'` 柔和展示低对比度 `AI 标注` 小标与归因提示）及当前模型名称。
@@ -130,19 +130,19 @@ function resolveModelLabel(
   };
 }
 
-// ==============================
-// 导出组件实现
-// ==============================
-
-/**
- * `[Renderer]` 侧边栏单条对话卡片的完整元数据悬浮详情卡。
- */
 type ActivityDetailProps = Omit<SessionDetailHoverCardProps, 'session' | 'indicator'> & {
   session?: never;
   indicator?: never;
   activity: { status: IndicatorDetailMeta; time?: string; detail?: string; footer?: string };
 };
 
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 侧边栏单条对话卡片及看板活动条目的完整元数据悬浮详情卡。
+ */
 export const SessionDetailHoverCard: React.FC<
   (SessionDetailHoverCardProps & { activity?: never }) | ActivityDetailProps
 > = ({

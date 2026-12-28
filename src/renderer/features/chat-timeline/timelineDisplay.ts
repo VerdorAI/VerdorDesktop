@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 对话时间线按正文隔断的过程段投影、轮级展开态缓存与丝绒展开锚点锁 Hook 模块（对应 `design/0052`）。
+ */
+
 import * as React from 'react';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 import type { TimelineTurn } from '@/entities/timeline';
@@ -128,8 +132,16 @@ export interface TurnDisplay {
   expandedBrowserGroups: Set<string>;
 }
 
+/** 向下游时间线块共享轮级展开态缓存 `Map<turnId, TurnDisplay>` 的 React Context。 */
 export const TimelineDisplayContext = React.createContext<Map<string, TurnDisplay> | null>(null);
 
+/**
+ * 为当前会话维护按 `turnId` 索引的轮级展示状态缓存，并在轮次被移除或展示模式变更时自动清理。
+ *
+ * @param sessionId - 当前活跃会话 ID
+ * @param turns - 当前保留的已提交轮次列表
+ * @returns 供 {@link TimelineDisplayContext} 提供的可变缓存 Map
+ */
 export function useTimelineDisplayCache(sessionId: string | null, turns: readonly TimelineTurn[]) {
   const mode = useUiStore(s => s.timelineDisplayMode);
   const count = useUiStore(s => s.timelineRecentCount);
@@ -147,6 +159,12 @@ export function useTimelineDisplayCache(sessionId: string | null, turns: readonl
   return cache;
 }
 
+/**
+ * 读取或初始化指定 `turnId` 的展示模式与局部展开状态，并返回触发局部重绘的段切换函数。
+ *
+ * @param turnId - 目标回合唯一标识
+ * @returns 当前全局展示模式、最近保留步数、轮级可写展开态及段折叠切换函数
+ */
 export function useTurnDisplay(turnId: string) {
   const cache = React.useContext(TimelineDisplayContext);
   const mode = useUiStore(s => s.timelineDisplayMode);

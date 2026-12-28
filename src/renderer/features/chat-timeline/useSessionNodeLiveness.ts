@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 会话归属节点保活状态精准订阅 Hook 模块（对应 `design/0094`、`design/0085`）。
+ *
+ * @remarks
+ * 解耦节点级 Daemon 保活连接监控与单会话活跃态：多设备混排下严格按会话所属 `owningNodeId`
+ * 订阅对应设备状态，避免单台设备断连或重连误伤其他在线设备的活跃对话。
+ */
+
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import type { ConnectionStatus } from '@shared/types/index';

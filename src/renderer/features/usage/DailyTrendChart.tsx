@@ -46,14 +46,19 @@ import {
 /** 趋势图可视化形态。 */
 export type UsageChartMode = 'area' | 'bar';
 
+/** {@link DailyTrendChart} 组件输入属性。 */
 export interface DailyTrendChartProps {
+  /** 按天或按小时聚合的本地消耗时间桶列表。 */
   readonly buckets: readonly UsageDailyBucketDto[];
+  /** 当前展示的纵轴度量指标（费用或 Token 总量）。 */
   readonly metric: UsageChartMetric;
+  /** 切换纵轴度量指标的回调。 */
   readonly onChangeMetric: (metric: UsageChartMetric) => void;
   /** `providerId -> displayName` 映射表，用于图例与悬浮提示的自然可读名称展示。 */
   readonly providerNameMap: Readonly<Record<string, string>>;
   /** 当前点击高亮的日期或小时桶键（`YYYY-MM-DD` 或 `YYYY-MM-DDTHH:mm`）。 */
   readonly selectedDayKey: string | null;
+  /** 选中或取消选中指定日期/小时桶的回调。 */
   readonly onSelectDayKey: (dayKey: string | null) => void;
   /** 可选本地消耗汇总 KPI（传入时在趋势舞台上方呈现无框四维英雄数字带与四色光谱）。 */
   readonly summary?: UsageLocalSummaryDto | null;

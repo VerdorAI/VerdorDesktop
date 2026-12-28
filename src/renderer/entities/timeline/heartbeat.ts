@@ -59,8 +59,8 @@ export const LIVE_ASYNC_WAIT_AFTER_TOOL_MS = 4_000;
  * 活跃回合的核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 与 `SemanticTailOrb` 动画形态）。
  *
  * @remarks
- * - `design/0052` 与 `BUG 0195` 细化为 `thinking` / `reading` / `editing` / `running` / `writing` / `waiting_async` / `approval` / `stalled` / `idle`；
- * - 保留 `'tool'` 作为向后兼容别名，渲染层自动按 `'running'` 形态呈现。
+ * - `design/0052`、`design/0094` 与 `BUG 0195` 细化为 `thinking` / `reading` / `editing` / `running` / `writing` / `waiting_async` / `approval` / `reconnecting` / `disconnected` / `idle`；
+ * - 保留 `'tool'`（渲染层按 `'running'` 呈现）与 `'stalled'` 作为向后兼容类型值，在线会话不再触发 30s `stalled`。
  */
 export type LiveActivityPhase =
   | 'thinking'

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 工作区文件系统读写、Git 变更/提交树、Worktree、Skills 与目录监听（`WorkspaceService`）主进程 IPC 注册模块（`design/0009`、`design/0010`、`design/0017`、`design/0070`、`design/0085`）。
+ *
+ * @remarks
+ * 通过 `node-scope` 哨兵支持多设备工作区隔离访问，所有路径边界与写锁均由远端 Daemon 强校验。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

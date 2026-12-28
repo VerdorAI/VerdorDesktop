@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 运行时冻结 `verdor.core.v1` Proto 文件同步动态加载器（`design/0001`、`design/0093`）。
+ *
+ * @remarks
+ * 复用 `src/shared/proto-loader.ts` 中的 {@link PROTO_LOADER_OPTIONS} 与文件清单，
+ * 确保 `@grpc/proto-loader` 运行时 Stub 与 `pnpm run proto:gen` 生成类型零偏差。
+ */
+
 import path from 'node:path';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';

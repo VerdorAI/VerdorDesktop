@@ -352,21 +352,25 @@ export interface ExternalPluginInspectionDto {
   readonly readmeMarkdown?: string;
 }
 
+/** 扫描本机已安装的外部生态插件（Claude Code / Codex）缓存目录请求入参（`design/0028`）。 */
 export interface ScanLocalExternalPluginsInput {
   readonly includeDisabled?: boolean;
 }
 
+/** 扫描本机外部生态插件候选列表的响应载荷（`design/0028`）。 */
 export interface ScanLocalExternalPluginsResult {
   readonly candidates: readonly ExternalPluginCandidateDto[];
   readonly warnings: readonly string[];
 }
 
+/** 预检外部插件来源兼容性与环境变量需求的请求入参（`design/0028`）。 */
 export interface InspectExternalPluginInput {
   readonly sourceKind: ExternalPluginSourceKindDto;
   readonly location: string;
   readonly pluginSelector?: string;
 }
 
+/** 从本地路径、Git 仓库或市场 URL 导入安装外部生态插件的请求入参（`design/0028`）。 */
 export interface InstallExternalPluginInput {
   readonly sourceKind: ExternalPluginSourceKindDto;
   readonly location: string;
@@ -377,11 +381,13 @@ export interface InstallExternalPluginInput {
   readonly overwriteExisting?: boolean;
 }
 
+/** 导入安装外部生态插件成功后的插件清单与兼容性报告响应载荷。 */
 export interface InstallExternalPluginResult {
   readonly plugin: PluginInfoDto;
   readonly inspection: ExternalPluginInspectionDto;
 }
 
+/** 检查或更新已导入外部生态插件的请求入参（`design/0028`）。 */
 export interface UpdateImportedPluginInput {
   readonly pluginId: string;
   readonly checkOnly?: boolean;
@@ -389,6 +395,7 @@ export interface UpdateImportedPluginInput {
   readonly envValues?: Readonly<Record<string, string>>;
 }
 
+/** 检查或更新已导入外部生态插件的结果载荷。 */
 export interface UpdateImportedPluginResult {
   readonly updateAvailable: boolean;
   readonly updated: boolean;
@@ -396,11 +403,13 @@ export interface UpdateImportedPluginResult {
   readonly inspection?: ExternalPluginInspectionDto;
 }
 
+/** 卸载已安装插件并可选清理私有数据目录的请求入参。 */
 export interface UninstallPluginInput {
   readonly pluginId: string;
   readonly purgeData?: boolean;
 }
 
+/** 卸载插件操作完成后的回执载荷。 */
 export interface UninstallPluginResult {
   readonly removed: boolean;
   readonly pluginId: string;
@@ -483,7 +492,7 @@ export interface ReadPluginAssetResult {
   readonly content: Uint8Array;
 }
 
-/** 构造按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://` 静态资源 URL 请求参数（`design/0082`）。 */
+/** 构造按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://` 静态资源 URL 请求参数（`design/0085`、`design/0091`）。 */
 export interface BuildPluginAssetUrlInput {
   /** 归属连接节点 ID（缺省走当前聚焦节点）。 */
   readonly nodeId?: string;
@@ -520,7 +529,7 @@ export interface ReadPluginBundleFileResult {
 }
 
 // ==============================
-// 权限分级、宿主动作审批与协议级交互扩展 DTO（plan/0063）
+// 权限分级、宿主动作审批与协议级交互扩展 DTO（spec/0005、design/0014）
 // ==============================
 
 /** 插件权限风险等级分类（对齐 `spec/0005` §4.2）。 */
@@ -554,22 +563,26 @@ export interface PluginActionApprovalDto {
   readonly resolvedUnixMs: number;
 }
 
+/** 查询待用户审批的插件高风险宿主写操作列表请求入参（`spec/0005`、`design/0014`）。 */
 export interface ListPendingPluginApprovalsInput {
   readonly projectId?: string;
   readonly pluginId?: string;
 }
 
+/** 查询待用户审批的插件高风险宿主写操作列表响应载荷。 */
 export interface ListPendingPluginApprovalsResult {
   readonly approvals: readonly PluginActionApprovalDto[];
   readonly unimplemented?: boolean;
 }
 
+/** 批准或拒绝单条插件宿主写操作审批请求入参（`spec/0005`、`design/0014`）。 */
 export interface ResolvePluginApprovalInput {
   readonly approvalId: string;
   readonly approve: boolean;
   readonly reason?: string;
 }
 
+/** 处理插件宿主写操作审批后的状态回执载荷。 */
 export interface ResolvePluginApprovalResult {
   readonly approval: PluginActionApprovalDto;
 }
@@ -584,17 +597,20 @@ export interface PluginSlashCommandDescriptorDto {
   readonly argumentHint: string;
 }
 
+/** 查询当前上下文可用插件斜杠命令列表的请求入参（`spec/0005`、`design/0014`）。 */
 export interface ListPluginSlashCommandsInput {
   readonly workspaceRoot?: string;
   readonly projectId?: string;
   readonly sessionId?: string;
 }
 
+/** 查询插件斜杠命令列表的响应载荷。 */
 export interface ListPluginSlashCommandsResult {
   readonly commands: readonly PluginSlashCommandDescriptorDto[];
   readonly unimplemented?: boolean;
 }
 
+/** 执行指定插件协议级斜杠命令的请求入参（`spec/0005`、`design/0014`）。 */
 export interface InvokePluginSlashCommandInput {
   readonly pluginId: string;
   readonly workspaceRoot?: string;
@@ -604,6 +620,7 @@ export interface InvokePluginSlashCommandInput {
   readonly arguments?: string;
 }
 
+/** 执行插件协议级斜杠命令的输出与可选输入框引用回填结果。 */
 export interface InvokePluginSlashCommandResult {
   readonly ok: boolean;
   readonly outputMarkdown: string;
@@ -624,6 +641,7 @@ export interface PluginMentionCandidateDto {
   readonly icon: string;
 }
 
+/** 检索插件提供的 `@` 上下文引用候选列表的请求入参（`spec/0005`、`design/0014`）。 */
 export interface CompletePluginMentionInput {
   readonly workspaceRoot?: string;
   readonly projectId?: string;
@@ -632,11 +650,13 @@ export interface CompletePluginMentionInput {
   readonly limit?: number;
 }
 
+/** 检索插件 `@` 上下文引用候选列表的响应载荷。 */
 export interface CompletePluginMentionResult {
   readonly candidates: readonly PluginMentionCandidateDto[];
   readonly unimplemented?: boolean;
 }
 
+/** 将用户选中的插件 `@` 候选项展开为完整上下文正文的请求入参（`spec/0005`、`design/0014`）。 */
 export interface ResolvePluginMentionInput {
   readonly pluginId: string;
   readonly workspaceRoot?: string;
@@ -646,6 +666,7 @@ export interface ResolvePluginMentionInput {
   readonly insertToken?: string;
 }
 
+/** 展开插件 `@` 上下文引用候选项的预览与注入正文结果。 */
 export interface ResolvePluginMentionResult {
   readonly ok: boolean;
   readonly title: string;
@@ -654,6 +675,7 @@ export interface ResolvePluginMentionResult {
   readonly errorMessage: string;
 }
 
+/** 调用插件扩展点生成 Git 提交信息建议的请求入参（`spec/0005`、`design/0014`）。 */
 export interface SuggestPluginCommitMessageInput {
   readonly pluginId?: string;
   readonly workspaceRoot?: string;
@@ -662,6 +684,7 @@ export interface SuggestPluginCommitMessageInput {
   readonly locale?: string;
 }
 
+/** 插件生成的 Git 提交标题与正文建议响应载荷。 */
 export interface SuggestPluginCommitMessageResult {
   readonly ok: boolean;
   readonly pluginId: string;

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 右侧栏实况看板所在活跃分栏索引推导纯辅助模块（`design/0011`）。
+ */
+
 import type { UiStoreState } from './types';
 
 /** 收起 RSide 不改变活动标签；再次打开时保留原分栏。 */

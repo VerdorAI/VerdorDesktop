@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板内嵌实况看板标签页容器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0008` 与 `spec/0008`；
+ * 当桌面端看板处于外部悬浮态时渲染引导回嵌占位提示，否则展示内嵌分卡栈（{@link BoardCardsStack}）。
+ */
+
 import { PanelRight, Settings } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useUiStore } from '@/stores/ui.store';

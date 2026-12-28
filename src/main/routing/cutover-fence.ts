@@ -1,5 +1,5 @@
 /**
- * `[Main]` 单路代次围栏（Cutover Fence）无损切流控制器（`design/0082`）。
+ * `[Main]` 单路代次围栏（Cutover Fence）无损切流控制器（`design/0085`）。
  *
  * @remarks
  * 严格按以下五步完成单台设备的底层物理链路无缝升迁（如 `hub_zk_relay` → `lan` / `tailscale`），

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 对话时间轴单步工具调用与思考链展开节点组件及入场动效 Hook 模块。
+ *
+ * @remarks
+ * 承接 `design/0052`（语义左轨中性图标与折叠步进）、`design/0015`（文件路径与变更 HoverCard 联动）、
+ * `design/0086`（图片点击直开无感全屏查看器）、`design/0093`（与原生工具卡片族协同分流）及 `spec/0008`、`spec/0020`。
+ */
+
 import * as React from 'react';
 import { m, type TargetAndTransition, type Transition } from 'motion/react';
 import {
@@ -1447,6 +1455,7 @@ function formatInputPreview(inputJson: string): string {
   }
 }
 
+/** 标识该工具调用已获授权放行的紧凑只读状态微标（`design/0052`）。 */
 export function ApprovalGrantedTag() {
   const { t } = useAppTranslation('chat');
   return (

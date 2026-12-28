@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 输入舱光标处行内富文本混排编辑器与无 `×` 原子芯片 DOM 引擎模块。
+ *
+ * @remarks
+ * 承接 `design/0019 §4.3`（`contentEditable` + `Range` 记忆 + 中文 IME 保护 + `@`/`#`/`/` 三路触发）、
+ * `design/0084`（无 `×` 行内芯片 `.composer-chip` 物理拖拽至顶部回收坞移除与自源重投豁免）
+ * 及 `design/0029`（文件/目录彩色图标芯片内嵌）。
+ */
+
 import * as React from 'react';
 import {
   splitTrailingPluginRefSuffix,

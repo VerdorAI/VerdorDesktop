@@ -43,6 +43,7 @@ export function selectComputerConfirmation(
   return lease?.sessionId === sessionId && lease.leaseId === request.leaseId ? request : null;
 }
 
+/** {@link ComputerUseRimContent} 组件属性（对应 `design/0062`）。 */
 export interface ComputerUseRimContentProps {
   /** 当前活跃的电脑控制租约状态。 */
   readonly activeLease: ComputerLeaseStatus | null;

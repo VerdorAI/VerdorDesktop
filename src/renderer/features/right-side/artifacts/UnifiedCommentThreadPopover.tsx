@@ -103,6 +103,16 @@ function formatCompactTime(unixMs: number): string {
 // 导出统一评论线程浮层组件
 // ==============================
 
+/**
+ * `[Renderer]` 产物与文件详情共享的统一评论线程定位浮层组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0071`、`design/0085`、`spec/0007` 与 `spec/0008`；
+ * 基于锚点（文档段落、行号范围或版本号）展示已有评论线程，并支持新建讨论、回复、已解决切换、删除及按节点路由提交。
+ *
+ * @param props - 组件属性 {@link UnifiedCommentThreadPopoverProps}
+ * @returns 评论线程浮层元素
+ */
 export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverProps> = ({
   open,
   onOpenChange,

@@ -1,6 +1,6 @@
 /**
  * `[Main]` 零配置安全直连凭据（`vdir_` 令牌、钉扎叶证书指纹与 ECDSA P-256 SPKI 公钥）的
- * Electron `safeStorage` 加密持久化存储模块（`design/0082`）。
+ * Electron `safeStorage` 加密持久化存储模块（`design/0085`）。
  *
  * @remarks
  * 镜像 {@link ./hub-session#HubSessionStore | HubSessionStore} 的安全红线与降级策略：

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板空标签态模块启动台组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0071`、`design/0078` 与 `spec/0007`；
+ * 根据 Daemon 握手能力筛选可见内置协作模块，并在存在已注册扩展时追加插件槽位入口分组。
+ */
+
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
@@ -10,6 +18,10 @@ import {
   type RightSideModuleId,
 } from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
+
+// ==============================
+// 私有模块色阶配置
+// ==============================
 
 const MODULE_ICON_TONE: Readonly<Record<RightSideModuleId, string>> = {
   git: 'bg-emphasis/12 text-emphasis',
@@ -43,8 +55,8 @@ export interface RightModuleLaunchpadProps {
  * `[Renderer]` 右侧卡片全部标签关闭后展示的空状态协作模块启动台。
  *
  * @remarks
- * 依赖 {@link useUiStore} 读取并操作右侧面板状态：
- * - 展示 5 个内置协作模块（`git`、`files`、`board`、`terminal`、`browser`）及其 Sheet 策略标签；
+ * 依赖 {@link useUiStore} 与 {@link useConnectionStore} 读取并操作右侧面板状态：
+ * - 按 Daemon 能力展示可见的内置协作模块（覆盖 `git`、`files`、`artifacts`、`board`、`terminal`、`browser` 共 6 个模块）及其 Sheet 策略标签；
  * - 当存在 `register === true` 的 `ui.right_side@v1` 插件槽位时追加「扩展」分组，无可用扩展时自动隐藏该区块（不会渲染空骨架）。
  *
  * @param props - 组件属性 {@link RightModuleLaunchpadProps}

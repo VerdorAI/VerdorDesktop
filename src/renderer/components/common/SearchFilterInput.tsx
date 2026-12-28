@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 通用防抖搜索过滤输入框组件（支持清除按钮与空态快捷键徽标）。
+ */
+
 import * as React from 'react';
 import { Search, X } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 命令面板列表与搜索原语（封装 `cmdk` 与 `@/components/ui/dialog`，对应 `spec/0011`、`design/0007`）。
+ */
+
 import * as React from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
 import { Search } from 'lucide-react';

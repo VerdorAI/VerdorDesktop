@@ -19,7 +19,7 @@
 import { computeSha256Hex } from '../artifact';
 
 /**
- * 为 `verdor-plugin://<originHash>/` 计算按 `(daemonId, pluginId)` 强隔离的 26 位小写十六进制 Origin 标识（`design/0082`）。
+ * 为 `verdor-plugin://<originHash>/` 计算按 `(daemonId, pluginId)` 强隔离的 26 位小写十六进制 Origin 标识（`design/0085`）。
  */
 export function computePluginOriginHash(daemonId: string, pluginId: string): string {
   const cleanDaemon = daemonId.trim();

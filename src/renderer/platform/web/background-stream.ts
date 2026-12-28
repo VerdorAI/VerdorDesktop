@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 纯 Web SPA `BackgroundService.WatchBackground` 服务端流消费与 PTY 微批模块（`design/0012`、`design/0081`）。
+ *
+ * @remarks
+ * 通过 Connect-Web 分帧流接收远端 PTY 字节输出、状态变更与结构化后台时间线事件，
+ * 并在每个订阅实例内部维护独占微批缓冲以避免高频终端刷新拖慢渲染线程。
+ */
+
 import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/protocol';
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {

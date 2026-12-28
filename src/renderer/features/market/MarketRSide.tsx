@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 市场 v2 右侧全高浮动详情与向导抽屉（`Market RSide`，对应 `design/0037` v2）。
+ * `[Renderer]` 市场右侧全高浮动详情与向导抽屉（`Market RSide`，对应 `design/0037`、`design/0087`、`design/0088`）。
  *
  * @remarks
  * 根据当前选中上下文渲染八类面板：
@@ -114,16 +114,25 @@ function isMarkdownRelPath(relPath: string): boolean {
 // 导出属性契约与组件实现
 // ==============================
 
+/** {@link MarketRSide} 组件输入属性。 */
 export interface MarketRSideProps {
+  /** 当前右侧抽屉或主区展示的选中实体上下文。 */
   readonly selection: MarketSelection;
+  /** 当前会话工作区根路径（用于工作区级插件/技能预览与安装）。 */
   readonly workspaceRoot: string;
+  /** 是否处于加宽阅读模式。 */
   readonly wideRead: boolean;
+  /** 是否处于窄屏移动端模式。 */
   readonly isMobile: boolean;
   /** 呈现模式：`'center'` 为全宽中间主区详情与设置页，`'drawer'` 保留给旧抽屉单测兼容。 */
   readonly layoutMode?: 'drawer' | 'center';
+  /** 是否在顶栏右侧渲染自定义窗口控制按钮（Windows / Linux）。 */
   readonly showWindowControls?: boolean;
+  /** 切换宽屏阅读态的回调。 */
   readonly onToggleWideRead: () => void;
+  /** 关闭详情抽屉并返回列表的回调。 */
   readonly onClose: () => void;
+  /** 切换至另一个详情实体或清空选中态的回调。 */
   readonly onSelect: (next: MarketSelection | null) => void;
 }
 

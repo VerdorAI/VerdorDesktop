@@ -24,19 +24,29 @@ export interface HighlightedCodeSpan {
   readonly className?: string;
 }
 
+/** {@link useHighlightedCodeLines} 异步行级语法高亮 Hook 的输入参数。 */
 export interface UseHighlightedCodeLinesParams {
+  /** 待高亮的源码行数组。 */
   readonly lines: readonly string[];
+  /** 可选文件路径（用于扩展名与文件名识别）。 */
   readonly filePath?: string;
+  /** 可选显式语言提示标识。 */
   readonly languageHint?: string;
+  /** 可选完整文件首行文本（用于 Shebang 识别）。 */
   readonly firstLine?: string;
+  /** 可选局部预览前文上下文（用于延续 YAML/JSON 嵌套层级）。 */
   readonly contextPrefix?: string;
   /** 为 `true` 时暂缓语法高亮（例如流式未闭合输出期间），直接返回明文。 */
   readonly disabled?: boolean;
 }
 
+/** {@link useHighlightedCodeLines} 返回的语言识别结果与逐行高亮片段数组。 */
 export interface UseHighlightedCodeLinesResult {
+  /** 规范化语言标识。 */
   readonly languageId: SupportedLanguageId;
+  /** 所属语言视觉家族。 */
   readonly family: LanguageFamily;
+  /** 面向展示的语言名称。 */
   readonly displayName: string;
   /** 长度与 `lines` 对齐的高亮片段数组；未就绪或禁用时为 `null`。 */
   readonly highlightedLines: readonly (readonly HighlightedCodeSpan[])[] | null;

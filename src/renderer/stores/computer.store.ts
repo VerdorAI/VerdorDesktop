@@ -37,6 +37,7 @@ export function resolveArmedSessionKey(sessionId?: string | null): string {
 // 导出电脑控制 Store 状态模型
 // ==============================
 
+/** `[Renderer]` 本机电脑控制（Computer Use）授权窗口、租约状态与人工接管提示 Zustand Store 状态契约（`design/0062`）。 */
 export interface ComputerStoreState {
   readonly status: ComputerControlStatusSnapshot | null;
   readonly windows: readonly ComputerEligibleWindow[];

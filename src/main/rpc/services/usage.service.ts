@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `UsageService` 智能体用量统计与订阅配额 gRPC 包装服务（`design/0056`、`design/0085`）。
+ */
+
 import {
   normalizeProviderUsageDetail,
   normalizeRefreshProviderQuota,

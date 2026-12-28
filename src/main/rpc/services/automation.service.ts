@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `AutomationService` 自动化计划 CRUD、调度预览与运行记录 gRPC 包装服务（`design/0065`、`design/0085`）。
+ */
+
 import type { AutomationScheduleInput as ProtoAutomationScheduleInput } from '../../../shared/gen/verdor/core/v1/AutomationScheduleInput';
 import type { AutomationTimeRuleConfig as ProtoAutomationTimeRuleConfig } from '../../../shared/gen/verdor/core/v1/AutomationTimeRuleConfig';
 import type { AutomationTriggerKind as ProtoAutomationTriggerKind } from '../../../shared/gen/verdor/core/v1/AutomationTriggerKind';

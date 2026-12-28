@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 宿主托管的扩展高风险写操作审批横幅（`spec/0005 §4.2` & `plan/0063` Wave 4）。
+ * `[Renderer]` 宿主托管的扩展高风险写操作审批横幅（`spec/0005 §4.2`、`design/0014` 与 `spec/0007`）。
  *
  * @remarks
  * 本审批通道完全独立于对话 AI 工具审批与自动通过模式，确保任何扩展发起的文件修改、
@@ -18,9 +18,11 @@ import { useUiStore } from '@/stores/ui.store';
 // 导出组件属性与实现
 // ==============================
 
+/** {@link PluginActionApprovalBanner} 组件属性。 */
 export interface PluginActionApprovalBannerProps {
   /** 待处理的扩展操作审批请求列表。 */
   readonly approvals: readonly PluginActionApprovalDto[];
+  /** 附加到审批横幅根容器的样式类名。 */
   readonly className?: string;
 }
 

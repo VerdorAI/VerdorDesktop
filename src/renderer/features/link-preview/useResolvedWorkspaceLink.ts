@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 结合虚拟项目挂载上下文与单父目录缓存切片的本地文件/文件夹链接实时解析 Hook 模块。
+ *
+ * @remarks
+ * 承接 `design/0015`、`design/0016`（跨挂载虚拟路径解析）及 `incidents/0015`（精准订阅单条 `directoryCache[parentCacheKey]` 避免全量目录变动触发历史链接重渲染）。
+ */
+
 import * as React from 'react';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';

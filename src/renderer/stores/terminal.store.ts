@@ -5,7 +5,7 @@
  * 管理工作区及会话作用域内的双桶后台任务（`tasks` 与 `sessionTasksBySessionId`）、
  * PTY 视口所有权（`viewportOwners`）、终端尺寸同步、历史日志有序分片（`historyByTaskId`）、
  * 结构化调度时间线（`timelineEventsByTaskId`）以及来自守护进程的增量背景帧应用。
- * 对应设计见 `design/0012` 与 `design/0081`。
+ * 对应设计与故障复盘见 `design/0012`、`design/0081`、`design/0085` 与 `incidents/0017`（15s 轮询定时器终态自清）。
  */
 
 import { create } from 'zustand';

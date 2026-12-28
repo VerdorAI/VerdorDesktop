@@ -1,11 +1,11 @@
 /**
- * `[Renderer]` 幽篁「用量与订阅额度」（Usage）多设备聚合状态库（`design/0056`、`design/0082 §7.3`）。
+ * `[Renderer]` 幽篁「用量与订阅额度」（Usage）多设备聚合状态库（`design/0056`、`design/0085`）。
  *
  * @remarks
  * - 内部采用 `byNode: Record<string, PerNodeUsageBucket>` 按节点独立分桶缓存总览、详情与快照，
  *   并导出纯函数 {@link aggregateUsageOverviews} 执行跨设备精确聚合：
  *   1. 本地 SQLite 台账（`localSummary`、`dailyBuckets`、`topModels`、`topProjects`）跨设备求和累加并计算设备拆解；
- *   2. 实时订阅配额环严格遵循 `design/0082 §7.3` 去重契约：仅当 `(providerId, accountIdentityHash)`
+ *   2. 实时订阅配额环严格遵循 `design/0085` 跨设备去重契约：仅当 `(providerId, accountIdentityHash)`
  *      均非空且 `accountIdentityHash` 通过 32 位小写 hex 校验（`/^[a-f0-9]{32}$/`）且严格相等时合并去重，
  *      取 `fetchedAtUnixMs` 较新者为主环并累加本地消耗，同时附上 `sharedDevices` 共用设备徽标；
  *      缺失/空/非法哈希绝不按 `maskedAccount` 或 `accountId` 猜测合并；
@@ -212,7 +212,7 @@ function sumMetricsTokens(m: UsageMetricsDto): number {
 }
 
 /**
- * 纯函数：跨多台设备精确聚合用量总览（`design/0082 §7.3`）。
+ * 纯函数：跨多台设备精确聚合用量总览（`design/0085`）。
  *
  * @remarks
  * 1. **本地 SQLite 台账**：跨设备求和 `inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`、
@@ -972,6 +972,7 @@ function removeId(list: readonly string[], target: string): readonly string[] {
 // 导出 Usage Store 实例
 // ==============================
 
+/** `[Renderer]` 管理多设备智能体用量台账与订阅配额环的 Zustand Store（`design/0056`、`design/0085`）。 */
 export const useUsageStore = create<UsageStoreState>((set, get) => {
   const loadOverviewForNodeInternal = async (
     rawNodeId: string,

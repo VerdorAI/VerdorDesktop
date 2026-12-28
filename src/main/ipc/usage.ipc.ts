@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 智能体用量统计与订阅配额查询（`UsageService`）主进程 IPC 注册模块（`design/0056`、`design/0085`）。
+ *
+ * @remarks
+ * 支持多设备 `node-scope` 路由，用于全设备聚合用量总览与单机配额刷新。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {

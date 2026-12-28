@@ -1,6 +1,6 @@
 /**
  * `[Renderer]` 复用现有 `LinkHoverCard`（`@base-ui/react/preview-card` + `HoverCardOverlayContent` +
- * `ImageHoverCard` + `FileHoverCard` + `popover-glass`）的 Quick Look 指向浮卡适配器。
+ * `ImageHoverCard` + `FileHoverCard` + `popover-glass`）的 Quick Look 指向浮卡适配器（`design/0086`、`design/0015`）。
  *
  * @remarks
  * - 绝不另起炉灶重复造悬浮预览壳体：直接复用 `@base-ui/react/preview-card` 碰撞定位与 `PreviewCard.Arrow`
@@ -68,8 +68,11 @@ import {
 /** 悬停触发 Quick Look 大略缩预览的停留时长（毫秒）；按空格键可 0ms 提前打开。 */
 export const QUICK_LOOK_HOVER_DELAY_MS = 1200;
 
+/** Quick Look 浮卡当前锚定的条目与宿主触发元素。 */
 export interface QuickLookActiveTarget {
+  /** 待快速预览的媒体或结构化引用条目。 */
   readonly item: MediaLightboxItem;
+  /** 用于箭头定位与碰撞检测的宿主锚点元素。 */
   readonly anchorElement: HTMLElement;
 }
 
@@ -604,13 +607,19 @@ const QuickLookPluginMentionHoverCard: React.FC<{
 // 导出复用 PreviewCard + HoverCardOverlayContent 的 Quick Look 浮卡
 // ==============================
 
+/** {@link QuickLookPreviewBubble} 组件输入属性。 */
 export interface QuickLookPreviewBubbleProps {
+  /** 当前激活的预览目标；为 `null` 时隐藏浮卡。 */
   readonly target: QuickLookActiveTarget | null;
   /** 首选弹出方位：扇形右侧传 `'left'`，网格与时间轴传 `'top'`。 */
   readonly preferredSide?: 'left' | 'top';
+  /** 点击右上角大屏图标进入全屏查看器的回调。 */
   readonly onOpenFullscreen: (item: MediaLightboxItem) => void;
+  /** 指针移入浮卡时保活预览的回调。 */
   readonly onPointerEnter?: () => void;
+  /** 指针移出浮卡时调度关闭的回调。 */
   readonly onPointerLeave?: () => void;
+  /** 主动关闭 Quick Look 浮卡的回调。 */
   readonly onClose: () => void;
 }
 

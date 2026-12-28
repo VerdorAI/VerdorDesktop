@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 对话时间轴视口入场动效并发预算与滚屏即停调度 Hook 模块（对应 `design/0006 §5.2`、`spec/0020`）。
+ */
+
 import * as React from 'react';
 import { animate } from 'motion/react';
 import type { TimelineTurn } from '@/entities/timeline';

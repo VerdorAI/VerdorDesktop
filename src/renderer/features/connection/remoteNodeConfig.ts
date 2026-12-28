@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 远端直连节点表单校验、连接配置组装与敏感凭据剥离纯函数（`design/0001`、`design/0002`）。
+ */
+
 import type {
   ConnectionConfig,
   RemoteNodeProfile,

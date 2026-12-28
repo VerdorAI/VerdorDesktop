@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 工作区与多挂载虚拟项目（`p/<hash>/<alias>`）相对/绝对路径解析模块（`design/0016`、`incidents/0001`）。
+ *
+ * @remarks
+ * 将 AI 工具或时间线中引用的各类路径安全映射回真实已授权挂载根与合法相对 POSIX 路径，
+ * 拦截虚拟投影根 `p/<hash>` 裸传与路径穿越，保障右侧文件预览与 Diff 跳转准确无越界。
+ */
+
 import type {
   ProjectMount__Output,
   RegisteredRepo__Output,

@@ -4382,6 +4382,15 @@ function isSameRegistrableSiteHost(
   return false;
 }
 
+/**
+ * `[Main]` 按长边上限等比缩放并将浏览器截图优先压缩为体积受控的 JPEG/PNG 载荷（`design/0061`、`design/0090`）。
+ *
+ * @param rawPng - 原始 PNG 截图字节缓冲
+ * @param logicalRegion - 截图对应的页面逻辑坐标区域，用于输出回算元数据
+ * @param maxLongEdge - 输出图像长边最大像素上限
+ * @param initialQuality - 初始 JPEG 压缩质量（0–100）
+ * @returns 压缩后的字节缓冲、MIME 类型与可选缩放坐标映射元数据
+ */
 export function compressScreenshotProportionally(
   rawPng: Buffer,
   logicalRegion: { originX: number; originY: number; width: number; height: number },

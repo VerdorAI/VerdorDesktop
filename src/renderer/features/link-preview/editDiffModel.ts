@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 编辑工具调用变更集解析、聚焦 Diff Hunk 切分与 Markdown 渲染态变更块编排模块。
+ *
+ * @remarks
+ * 承接 `design/0015`（文件与代码变更 HoverCard 差异聚焦）与 `design/0023`（Markdown 文档变更块级呈现）。
+ */
+
 import type { ToolCallTimelineItem } from '@/entities/timeline/index';
 import {
   parseMarkdownToBlocks,

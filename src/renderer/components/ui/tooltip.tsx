@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 轻量悬停提示原语（封装 `@base-ui/react/tooltip` 与模态层层级自适应，对应 `spec/0008`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import { cn } from '@/lib/utils';

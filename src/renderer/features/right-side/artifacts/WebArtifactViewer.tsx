@@ -122,6 +122,17 @@ function formatCompactBytes(bytes: number): string {
 // 导出网页产物双运行时沙箱查看器组件
 // ==============================
 
+/**
+ * `[Renderer]` 内置网页产物（`web_app`）双运行时隔离沙箱预览与离线网络护栏查看器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0071`、`design/0085`、`spec/0007` 与 `spec/0008`；
+ * 在 Electron 端通过独立 `verdor-artifact://` 哈希隔离源加载、在纯 Web 端通过沙箱 `iframe` / 离线受控预览渲染，
+ * 支持「仅离线模式」切换、外链拦截计数提示以及同源版本评论联动。
+ *
+ * @param props - 组件属性 {@link WebArtifactViewerProps}
+ * @returns 网页产物沙箱查看器元素
+ */
 export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
   artifact,
   artifactNodeId,

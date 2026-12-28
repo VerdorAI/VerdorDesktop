@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧覆盖式详情 Sheet 的外部点击自动收起 Hook 与纯事件判定函数。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`spec/0008` 与 `BUG 0137`；通过文档捕获阶段监听 `mousedown`，
+ * 配合豁免选择器白名单与遮罩层协调，防止点击浮层时误关 Sheet 或关闭时事件穿透底层工作区。
+ */
+
 import * as React from 'react';
 import {
   OUTSIDE_COLLAPSE_EXEMPT_SELECTORS,

@@ -1,6 +1,6 @@
 /**
  * `[Main]` 零配置多路径智能选路编排器、延迟票据 Staggered Happy-Eyeballs、后台无感升迁探活
- * 与离线 `verdor://direct/pair` 直连配对换牌助手（`design/0082`）。
+ * 与离线 `verdor://direct/pair` 直连配对换牌助手（`design/0085`）。
  *
  * @remarks
  * 核心安全与性能不变量：

@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 产物工作台多设备视图辅助、设备微标、目标设备选择器与节点路由解析（`design/0082`、`design/0071`）。
+ * `[Renderer]` 产物工作台多设备视图辅助、设备微标、目标设备选择器与节点路由解析（`design/0085`、`design/0071`）。
  *
  * @remarks
  * - 零硬编码色值：全部设备语义色经 `@/components/ui/device-color-registry` 的 {@link resolveDeviceColorTone} 绑定 CSS 变量；
@@ -128,6 +128,16 @@ export interface ArtifactDeviceBadgeProps {
   readonly className?: string;
 }
 
+/**
+ * `[Renderer]` 轻量设备语义色点与别名徽标组件。
+ *
+ * @remarks
+ * 用于「全部设备」混排场景下的产物卡片、回收站与详情顶栏，色阶经 `resolveDeviceColorTone`
+ * 映射到语义 Token，零硬编码色值（`design/0085`、`spec/0008`）。
+ *
+ * @param props - 组件属性 {@link ArtifactDeviceBadgeProps}
+ * @returns 设备微标胶囊元素
+ */
 export const ArtifactDeviceBadge: React.FC<ArtifactDeviceBadgeProps> = ({
   device,
   dataSlot = 'artifact-device-badge',
@@ -172,6 +182,16 @@ export interface ArtifactTargetDeviceSelectorProps {
   readonly dataSlot?: string;
 }
 
+/**
+ * `[Renderer]` 新建或上传产物表单顶部的单选「创建于设备」胶囊选择器。
+ *
+ * @remarks
+ * 采用 `role="radiogroup"` 语义胶囊，无原生 `<select>` 与硬编码色值；当可用设备列表为空时返回 `null`
+ * （`design/0085`、`spec/0007`、`spec/0008`）。
+ *
+ * @param props - 组件属性 {@link ArtifactTargetDeviceSelectorProps}
+ * @returns 目标设备单选胶囊组元素，或无设备时返回 `null`
+ */
 export const ArtifactTargetDeviceSelector: React.FC<ArtifactTargetDeviceSelectorProps> = ({
   devices,
   value,

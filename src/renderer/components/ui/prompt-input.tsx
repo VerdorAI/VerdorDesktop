@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` Prompt-Kit 风格多行对话输入舱复合原语（`design/0019`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';

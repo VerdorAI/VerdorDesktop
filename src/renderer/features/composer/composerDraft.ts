@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 会话级输入草稿内存 LRU 缓存（24 槽）、`blob:` URL 生命周期管理与 Daemon SQLite 异步落盘同步模块。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0085`（多设备节点隔离，切换焦点节点绝不清空在线副设备草稿）
+ * 与 `incidents/0017`（24 槽有界 LRU 保护 `welcome`、在途请求与未落盘脏改，并在离场/删改时及时回收 `blob:` URL）。
+ */
+
 import * as React from 'react';
 import type { ComposerDraft__Output, TurnAttachmentInput } from '@shared/types/index';
 import { getVerdorClient } from '@/platform';
@@ -5,6 +13,10 @@ import type { ComposerQuote, PendingReviewComment } from '@/stores/workspace.sto
 import { formatPendingReviewForComposer } from '@/stores/workspace/helpers';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import { tComposer } from './composerI18n';
+
+// ==============================
+// 导出草稿数据结构、键构造与字节格式化
+// ==============================
 
 /**
  * 将字节数格式化为紧凑人类可读体积文本（置于零 UI 依赖模块，供 `composerDraft` 与 `ComposerAttachments` 共用，杜绝循环导入）。
@@ -16,8 +28,11 @@ export function formatAttachmentBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** 单个会话或欢迎态输入舱持有的草稿快照。 */
 export interface ComposerDraft {
+  /** 行内富文本序列化标记文本（含 `{{ref:...}}` 原子芯片标记）。 */
   readonly markup: string;
+  /** 待发送的外部图片与文件附件列表。 */
   readonly files: readonly ExternalAttachmentItem[];
   /** 当前草稿槽位关联的输入舱上方待发引用芯片（按 draftKey 严格会话隔离，随 payloadJson 持久化，BUG 0174）。 */
   readonly quotes?: readonly ComposerQuote[];
@@ -29,11 +44,15 @@ export interface ComposerDraft {
 
 /** 序列化写入 Daemon SQLite `session_drafts.payload_json` 的结构化草稿载荷（BUG 0174）。 */
 export interface PersistedDraftPayload {
+  /** 载荷格式版本号（固定 `1`）。 */
   readonly v: 1;
+  /** 随草稿持久化的结构化引用芯片列表。 */
   readonly quotes?: readonly ComposerQuote[];
+  /** 随草稿持久化的待发审阅批注列表。 */
   readonly reviewComments?: readonly PendingReviewComment[];
 }
 
+/** 从 Daemon 水合出草稿附加引用/审阅载荷后回写 `workspace.store` 的桥接回调类型。 */
 export type DraftPayloadHydrator = (
   sessionId: string,
   payload: {
@@ -46,17 +65,21 @@ export type DraftPayloadHydrator = (
  * 向当前输入舱光标处直插行内原子芯片的载荷（与 `InlineRichEditor` 保持同构）。
  */
 export interface InlineChipInsertRequest {
+  /** 目标资源引用键（如 `file:src/app.ts` 或规范化插件实体 URL）。 */
   readonly targetKey: string;
+  /** 可选显示标签文本。 */
   readonly displayName?: string;
 }
 
 /** 实时编辑器直插回调返回态：`inserted` 已插入、`blocked` 当前编辑器锁定/禁用需跳过。 */
 export type ActiveInlineChipInsertOutcome = 'inserted' | 'blocked';
 
+/** 注册于当前活跃输入舱实例上的光标处行内芯片直插函数签名。 */
 export type ActiveInlineChipInserter = (
   payload: InlineChipInsertRequest,
 ) => ActiveInlineChipInsertOutcome;
 
+/** 构造按 `(node, sessionId)` 严格隔离的会话级草稿缓存键。 */
 export function sessionDraftKey(node: string, sessionId: string) {
   return JSON.stringify([node, 'session', sessionId]);
 }
@@ -826,15 +849,33 @@ function schedulePersistDraft(key: string, immediate = false) {
   persistTimers.set(key, timer);
 }
 
+// ==============================
+// 导出草稿读写、订阅 Hook 与消费/恢复接口
+// ==============================
+
+/** 同步读取指定 `key` 槽位的当前草稿快照（未命中返回只读空草稿单例）。 */
 export function readDraft(key: string): ComposerDraft {
   return drafts.get(key) ?? empty;
 }
 
+/**
+ * 订阅指定草稿槽位变化的 React Hook（基于 `useSyncExternalStore`）。
+ *
+ * @param key - 由 {@link sessionDraftKey} 或 {@link welcomeDraftKey} 生成的槽位键
+ * @returns 当前槽位最新的只读 {@link ComposerDraft} 快照
+ */
 export function useComposerDraft(key: string) {
   const snapshot = () => readDraft(key);
   return React.useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
+/**
+ * 增量更新指定槽位的草稿内容、刷新 24 槽 LRU 顺序、自动回收被移除附件的 `blob:` URL，并调度防抖落盘。
+ *
+ * @param key - 目标草稿槽位键
+ * @param patch - 局部变更字段
+ * @param options - 可选控制项；`keepPreviewUrls: true` 用于异步乐观发送期间延迟回收预览 URL
+ */
 export function updateDraft(
   key: string,
   patch: Partial<ComposerDraft>,
@@ -897,7 +938,13 @@ export function updateDraftSessionPayload(
   });
 }
 
-// 回执可能晚于路由切换、删除或再次编辑。只消费本次实际发送的草稿文字与附件（不误删右侧未发送审阅批注）。
+/**
+ * 在提交发送成功后精确消费本次实际提交的草稿正文与附件（不误删并发新增输入或右侧未发送审阅批注）。
+ *
+ * @param key - 目标草稿槽位键
+ * @param submitted - 发起提交瞬间捕获的草稿快照引用
+ * @param options - 可选控制项；`keepPreviewUrls: true` 允许外部在确认落盘后再释放 `blob:` URL
+ */
 export function consumeDraft(
   key: string,
   submitted: ComposerDraft,

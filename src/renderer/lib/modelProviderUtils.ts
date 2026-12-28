@@ -23,6 +23,7 @@ export const BAMBOO_THINKING_OPTIONS = [
   { value: 'high', label: '深度', dataSlot: 'bamboo-thinking-high' },
 ] as const;
 
+/** Bamboo 思考深度分段合法取值联合类型（`'off' | 'low' | 'medium' | 'high'`）。 */
 export type BambooThinkingLevel = (typeof BAMBOO_THINKING_OPTIONS)[number]['value'];
 
 /** 旧版守护进程增量探测的三项辅助能力键名。 */

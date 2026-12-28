@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 侧栏归档箱切换按钮与多设备聚合已归档对话清单（`design/0042` · `design/0082`）。
+ * `[Renderer]` 侧栏归档箱切换按钮与多设备聚合已归档对话清单（`design/0042` · `design/0085`）。
  *
  * @remarks
  * 每条归档行清晰展示 4 类工作树与快照生命周期状态：
@@ -31,6 +31,11 @@ import { ARCHIVE_DAY_MS, computeSnapshotDaysRemaining } from './archiveHelpers';
 // 导出侧栏归档切换按钮
 // ==============================
 
+/**
+ * `[Renderer]` 侧栏归档箱展开/返回切换按钮，按当前多机视角聚合已归档计数并在不支持时禁用。
+ *
+ * @param props - 布局控制属性，`integrated` 为 `true` 时适配融合式侧栏边距
+ */
 export function ArchiveToggle({ integrated = false }: { integrated?: boolean } = {}) {
   const { t } = useAppTranslation('chat');
   const { supported: topSupported, viewing, setViewing, items, byNode, activeNodeId: archiveActiveNodeId, load } =
@@ -156,6 +161,11 @@ interface AggregatedArchivedEntry {
 // 导出侧栏归档列表组件
 // ==============================
 
+/**
+ * `[Renderer]` 多设备聚合已归档对话清单，支持本地搜索过滤、悬浮高亮滑板与 4 类工作树快照状态呈现。
+ *
+ * @param props - 导航收尾回调与侧栏融合边距控制属性
+ */
 export function ArchiveList({
   onNavigateDone,
   integrated = false,

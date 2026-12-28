@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 文件源码视图行选审阅批注创建/编辑对话框与行内批注卡片组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0010`、`design/0059`、`spec/0007`、`spec/0008` 与 `BUG 0177`；
+ * 与 `GitDiffSheet` 审阅批注视觉与交互同源，支持新建待发批注、原位二次编辑及将选中代码直接引用至对话输入舱。
+ */
+
 import * as React from 'react';
 import { MessageSquareQuote, Quote, X } from 'lucide-react';
 import {
@@ -13,6 +21,9 @@ import type { PendingReviewComment } from '@/stores/workspace.store';
 // 导出属性契约
 // ==============================
 
+/**
+ * {@link SourceReviewDraftDialog} 组件属性。
+ */
 export interface SourceReviewDraftDialogProps {
   /** 文件相对或规范路径。 */
   filePath: string;
@@ -38,22 +49,34 @@ export interface SourceReviewDraftDialogProps {
   className?: string;
 }
 
+/**
+ * {@link SourceInlineCommentCard} 组件属性。
+ */
 export interface SourceInlineCommentCardProps {
+  /** 待展示的源码待发审阅批注条目。 */
   comment: PendingReviewComment;
+  /** 点击批注标题定位跳转至对应源码行回调。 */
   onJump?: (comment: PendingReviewComment) => void;
+  /** 保存原位编辑后的批注正文回调（省略时以只读形式展示）。 */
   onUpdate?: (id: string, comment: string) => void;
+  /** 移除当前待发审阅批注回调。 */
   onRemove: (id: string) => void;
+  /** 可选附加容器类名。 */
   className?: string;
 }
 
 // ==============================
-// 导出源码行选评论对话框与行内批注卡片
+// 私有路径辅助函数
 // ==============================
 
 function getBasename(path: string): string {
   const parts = path.split('/');
   return parts[parts.length - 1] || path;
 }
+
+// ==============================
+// 导出源码行选评论对话框与行内批注卡片
+// ==============================
 
 /**
  * `[Renderer]` 文件源码视图行选评论对话框，与 `GitDiffSheet` 的 `ReviewDraft` 同源设计：

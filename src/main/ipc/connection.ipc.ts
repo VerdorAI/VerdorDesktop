@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 连接引导、本地偏好档案持久化、系统文件选择与节点安装授权主进程 IPC 注册模块（`design/0001`、`design/0002`、`design/0046`、`design/0080`、`design/0085`）。
+ *
+ * @remarks
+ * 负责连接配置变更、界面语言与主进程菜单热同步、以及 `NodeService` 流式安装/授权事件转发。
+ */
+
 import crypto from 'node:crypto';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';

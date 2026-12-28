@@ -88,6 +88,9 @@ type EditorState =
 // 导出模型服务商与密钥管理卡组件
 // ==============================
 
+/**
+ * `[Renderer]` 模型服务商列表与 Write-Only 凭据管理卡组件，支持官方预设快捷新建、连通性测速与行内编辑（`design/0030`、`design/0069`）。
+ */
 export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
   nodeKey,
   summary,

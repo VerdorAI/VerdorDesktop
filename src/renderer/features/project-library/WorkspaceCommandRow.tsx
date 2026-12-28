@@ -1,8 +1,16 @@
+/**
+ * `[Renderer]` 项目选择浮层中的单条虚拟工作区预设行组件（支持成员展开预览与一键批量挂载，对应 `design/0051`、`design/0057`）。
+ */
+
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { workspaceRows } from './workspaceSelection';
+
+// ==============================
+// 私有属性类型定义
+// ==============================
 
 interface WorkspaceCommandRowProps {
   row: ReturnType<typeof workspaceRows>[number];
@@ -11,6 +19,10 @@ interface WorkspaceCommandRowProps {
   onHover: () => void;
   onAction: () => void;
 }
+
+// ==============================
+// 导出工作区命令选项行组件
+// ==============================
 
 /** 成员预览与加入分开，避免检查项目时误改本次选择。 */
 export function WorkspaceCommandRow({ row, focused, disabled, onHover, onAction }: WorkspaceCommandRowProps) {

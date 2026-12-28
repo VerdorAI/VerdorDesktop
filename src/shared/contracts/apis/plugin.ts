@@ -173,7 +173,7 @@ export interface PluginPreviewBridge {
   readPluginBundleFile?(req: ReadPluginBundleFileInput): Promise<ReadPluginBundleFileResult>;
 
   /**
-   * 为插件静态界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径并返回可信 Origin（`design/0082`）。
+   * 为插件静态界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径并返回可信 Origin（`design/0085`）。
    */
   buildPluginAssetUrl?(req: BuildPluginAssetUrlInput): Promise<BuildPluginAssetUrlResult>;
 

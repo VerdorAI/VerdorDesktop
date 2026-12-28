@@ -1,5 +1,13 @@
+/**
+ * `[Renderer]` 虚拟工作区成员匹配、项目库挂载对账与命令面板行聚合纯函数（`design/0016`、`design/0051`）。
+ */
+
 import type { ProjectMount__Output, RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+// ==============================
+// 私有翻译与路径归一化辅助
+// ==============================
 
 type ProjectsTranslate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -12,14 +20,18 @@ function defaultProjectsTranslate(key: string, options?: Record<string, unknown>
   return typeof result === 'string' ? result : String(result);
 }
 
+function pathKey(path: string) {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
+}
+
+// ==============================
+// 导出草稿排序与工作区行计算纯函数
+// ==============================
+
 /** 草稿顺序独立于项目库排序；缺失项由项目库刷新时统一提示。 */
 export function orderedDraftRepos(ids: readonly string[], repos: readonly RegisteredRepo__Output[]) {
   const byId = new Map(repos.map((repo) => [repo.repoId, repo]));
   return ids.flatMap((id) => byId.get(id) ?? []);
-}
-
-function pathKey(path: string) {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
 }
 
 /** 同一仓库可挂载多个工作树：逐项保留挂载，工作区计数只认一次。 */

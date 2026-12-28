@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 后台任务、异步调度历史与交互式 PTY 终端（`BackgroundService`）主进程 IPC 注册模块（`design/0012`、`design/0081`、`design/0085`）。
+ *
+ * @remarks
+ * 承接渲染层终端与后台任务控制调用，并按 `node-scope` 哨兵透传至多设备连接池目标槽位。
+ */
+
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { BackgroundTaskHistoryQuery, TaskScope } from '../../shared/types';

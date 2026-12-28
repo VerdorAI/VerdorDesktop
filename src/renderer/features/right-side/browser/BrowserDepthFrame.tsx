@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 内置浏览器四层光学景深边框容器（`design/0061`）。
+ * `[Renderer]` 内置浏览器四层光学景深边框容器（`design/0061`、`design/0090`）。
  *
  * @remarks
  * 在智能体受控、人类接管暂停、开发者工具互斥暂停或元素圈选标注状态下，
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 // 导出景深框架属性与组件
 // ==============================
 
+/** 内置浏览器光学景深框架支持的视觉协作模式（含空闲、智能体受控/待命、人工/DevTools 暂停与元素圈选标注）。 */
 export type BrowserDepthVisualMode =
   | 'idle'
   | 'agent_controlled'
@@ -23,6 +24,9 @@ export type BrowserDepthVisualMode =
   | 'paused_by_devtools'
   | 'annotating';
 
+/**
+ * {@link BrowserDepthFrame} 组件属性。
+ */
 export interface BrowserDepthFrameProps {
   /** 当前展示的视觉状态（圈选标注优先于控制态显示）。 */
   readonly mode: BrowserDepthVisualMode;

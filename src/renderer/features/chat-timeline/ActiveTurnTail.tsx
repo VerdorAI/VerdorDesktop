@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 活跃轮次高频流式尾部容器组件模块（对应 `design/0052`、`design/0081`、`design/0094` 与 `incidents/0015`）。
+ *
+ * @remarks
+ * 独占订阅高频流式活跃轮次与当前会话所属节点的实时保活态，确保外层历史时间轴零重渲染，
+ * 并在节点进入 `reconnecting` / `disconnected` 异常态时高优先级透出连接告警。
+ */
+
 import * as React from 'react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
@@ -43,7 +51,7 @@ export interface ActiveTurnTailProps {
 // ==============================
 
 /**
- * `[Renderer]` 隔离高频流式增量订阅的活跃轮次尾部容器（`design/0052` ADR、`design/0081`）。
+ * `[Renderer]` 隔离高频流式增量订阅的活跃轮次尾部容器（`design/0052` ADR、`design/0081`、`design/0094`）。
  *
  * @remarks
  * - 独占订阅 `useSessionStore` 中的 `activeTurn`、`view.pendingApprovals`、`view.capabilities`、`view.latestTurnUsage`

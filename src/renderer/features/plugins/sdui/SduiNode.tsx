@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` `ui.sdui@v1` 声明式视图递归节点分发与基础控件渲染器内部模块。
+ *
+ * @remarks
+ * 承接 `spec/0005`、`design/0078`（开放宿主原生原语与原槽位刷新反馈）及 `design/0091`（`sprite_sheet` 序列帧节点）。
+ */
+
 import * as React from 'react';
 import {
   ArrowLeft,
@@ -49,24 +56,9 @@ import {
 } from './sduiStyles';
 
 // ==============================
-// 内部递归节点渲染组件
+// 私有布局填充判定辅助
 // ==============================
 
-/**
- * `[Renderer]` 递归渲染单个 `ui.sdui@v1` 声明式视图节点。
- *
- * @remarks
- * - **安全条件裁剪**：依据 {@link evaluateSafeBool} 评估 `visibleWhen` 与 `disabledWhen`，
- *   动态控制显隐与禁用态；文本插值通过 {@link interpolateSafeText} 在白名单下展开；
- * - **支持节点类别**：容器类（`stack` / `split` / `tabs` / `scroll` / `collapsible` / `action_bar`）、
- *   展示类（`divider` / `text` / `markdown` / `badge` / `stat` / `kv` / `table` / `list` / `code` /
- *   `progress` / `empty`）与表单交互类（`button` / `input` / `search` / `select` / `checkbox` / `switch`）；
- * - **未知节点降级**：遇到未定义 `kind` 时安全回退为文本与子节点容器，避免渲染崩溃。
- *
- * @internal
- * @param nodeProps - 节点渲染属性，详见 {@link SduiNodeProps}
- * @returns 对应语义的原生 React 元素；当 `visibleWhen` 求值为 `false` 时返回 `null`
- */
 const VIEWPORT_FILL_NODE_KINDS = new Set([
   'diff_viewer',
   'file_tree',
@@ -88,13 +80,34 @@ function hasViewportFillDescendant(children: readonly PluginViewNodeDto[]): bool
   return false;
 }
 
+// ==============================
+// 内部递归节点渲染组件
+// ==============================
+
 /**
  * {@link SduiNode} 节点渲染属性（支持异步布尔返回值动作契约）。
+ *
+ * @internal
  */
 export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
   onAction: SduiActionHandler;
 };
 
+/**
+ * `[Renderer]` 递归渲染单个 `ui.sdui@v1` 声明式视图节点。
+ *
+ * @remarks
+ * - **安全条件裁剪**：依据 {@link evaluateSafeBool} 评估 `visibleWhen` 与 `disabledWhen`，
+ *   动态控制显隐与禁用态；文本插值通过 {@link interpolateSafeText} 在白名单下展开；
+ * - **支持节点类别**：宿主原生原语（`file_tree` / `diff_viewer` / `git_graph` / `file_preview` /
+ *   `toolbar` / `segmented` / `compact_list` / `check_list` / `comment_thread` / `entity_sidebar` /
+ *   `device_auth_card` / `sprite_sheet`）、容器类（`stack` / `split` / `tabs` / `scroll` / `collapsible` / `action_bar`）、
+ *   展示类（`divider` / `text` / `markdown` / `badge` / `stat` / `kv` / `table` / `list` / `code` /
+ *   `progress` / `empty`）与表单交互类（`button` / `input` / `search` / `select` / `checkbox` / `switch`）；
+ * - **未知节点降级**：遇到未定义 `kind` 时安全回退为文本与子节点容器，避免渲染崩溃。
+ *
+ * @internal
+ */
 export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateChange, onAction }) => {
   const { t } = useAppTranslation('market');
   const { edgeChrome, isRefreshing = false } = useSduiHostContext();

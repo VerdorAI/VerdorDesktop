@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板纯计算辅助模块（自适应宽度、分栏几何、Keep-Alive 键值、瞬态模糊判定与页签拖放落区）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0063` 与 `spec/0008`；保持无 DOM / 无 React 状态的纯函数实现，
+ * 供 {@link RightSideStack}、{@link RightSideCard} 与单元测试直接复用。
+ */
+
 import type { RightSideFsViewMode } from '@shared/types/index';
 import {
   RIGHT_MIN_WIDTH,

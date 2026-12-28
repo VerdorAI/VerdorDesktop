@@ -1,9 +1,10 @@
 /**
- * `[Renderer]` 设置分类元数据与即时搜索索引（`design/0045`）。
+ * `[Renderer]` 设置分类元数据与跨 15 域双语即时搜索索引（`design/0045`、`design/0076`、`design/0087`、`design/0089`）。
  *
  * @remarks
- * 对应设计与规范见 `design/0045`、`design/0024`、`design/0025`、`design/0030`、`design/0036`、
- * `design/0040`、`design/0042` 与 `spec/0007`。
+ * 对应设计与规范见 `design/0007`、`design/0024`、`design/0030`、`design/0036`、`design/0040`、
+ * `design/0042`、`design/0045`、`design/0073`、`design/0076`、`design/0077`、`design/0080`、
+ * `design/0087`、`design/0089` 与 `spec/0007`。
  */
 
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';

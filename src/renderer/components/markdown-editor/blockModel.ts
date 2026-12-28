@@ -115,6 +115,7 @@ function tMarkdownEditor(key: string): string {
   );
 }
 
+/** Markdown 混合块类别到当前界面语言展示标签的只读映射表（通过 getter 实时跟随语种切换）。 */
 export const BLOCK_KIND_LABELS: Readonly<Record<MarkdownBlockKind, string>> = Object.freeze({
   get heading() {
     return tMarkdownEditor('blockKinds.heading');

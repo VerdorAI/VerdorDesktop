@@ -39,6 +39,7 @@ export interface HighlightedCodeLinesResult {
   readonly lines: readonly (readonly HighlightedCodeSpan[])[];
 }
 
+/** {@link highlightCodeLines} 异步行级语法高亮的可选输入参数。 */
 export interface HighlightCodeLinesOptions {
   /** 可选目标文件路径（用于精确识别语言）。 */
   readonly filePath?: string;

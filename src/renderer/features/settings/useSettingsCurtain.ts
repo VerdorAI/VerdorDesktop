@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 全页设置切换 View Transitions 过渡幕编排 Hook（`design/0007`、`spec/0020`）。
+ */
+
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ResolvedMotionMode } from '@/stores/ui.store';
 import { flushSync } from 'react-dom';

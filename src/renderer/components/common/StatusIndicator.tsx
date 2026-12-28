@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 五态语义连接与运行状态指示圆点组件（`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 只读脱敏模型与 Provider 配置摘要视图（历史诊断与兼容展示，严守 `design/0030` 零明文密钥红线）。
+ */
+
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { RefreshCw, ShieldCheck } from 'lucide-react';

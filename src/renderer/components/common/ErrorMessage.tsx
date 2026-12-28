@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 结构化错误行内展示组件（三层本地化解析 + 默认折叠脱敏排障详情，对应 `design/0079`、`spec/0007`）。
+ */
+
 import * as React from 'react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError, presentStructuredError } from '@/lib/presentError';

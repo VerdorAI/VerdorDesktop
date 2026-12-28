@@ -11,6 +11,7 @@ import { SafeMarkdownImage } from '@/components/markdown';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+/** `[Renderer]` 工作区安全图片的 TipTap 可编辑 React NodeView，复用 `SafeMarkdownImage` 并支持就地修改 `alt` 文本。 */
 export function WorkspaceImageView({ node, updateAttributes, editor, selected }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';

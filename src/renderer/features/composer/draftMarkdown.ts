@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 输入舱草稿轻量 Markdown 词法扫描与 CSS Custom Highlight API 实时语法着色模块（对应 `design/0019`、`design/0023`）。
+ */
+
+// ==============================
+// 私有高亮区间类型定义
+// ==============================
+
 type DraftStyle =
   | 'heading'
   | 'marker'
@@ -15,6 +23,10 @@ interface DraftSpan {
   start: number;
   end: number;
 }
+
+// ==============================
+// 导出词法扫描、DOM 遍历与实时高亮引擎
+// ==============================
 
 /** 只标注源码区间，不生成 HTML。偏移与 DOM Range 一样按 UTF-16 计数。 */
 export function draftMarkdownSpans(source: string): DraftSpan[] {

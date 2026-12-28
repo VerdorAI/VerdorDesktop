@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 全局 `Mod+K` 命令面板组件（会话跳转、设置直达、主题切换与 L3 系统诊断入口，对应 `design/0007`、`spec/0007`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { useLocation, useNavigate } from '@tanstack/react-router';

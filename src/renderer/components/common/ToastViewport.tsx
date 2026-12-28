@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 全局轻量 Toast 通知队列视口（悬停暂停计时、最多同时展示 3 条，对应 `spec/0008`、`spec/0020`）。
+ */
+
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { AlertCircle, AlertTriangle, Info, X } from 'lucide-react';

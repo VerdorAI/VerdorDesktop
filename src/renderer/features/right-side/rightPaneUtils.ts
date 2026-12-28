@@ -1,13 +1,25 @@
+/**
+ * `[Renderer]` 右侧 Git 与工作区文件面板共享的数据归并、状态映射与 Diff 嗅探纯辅助函数。
+ *
+ * @remarks
+ * 对应设计见 `design/0009`、`design/0010` 与 `BUG 0136`；将 Daemon Git 状态与会话时间线编辑统计合并为
+ * 统一展示条目，同时提供多仓共享的严格行数统计转换逻辑。
+ */
+
 import type { GetGitStatusResponse__Output } from '@shared/types/index';
 import type { TimelineItem } from '@/entities/timeline/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 
 // ==============================
-// 内部数据模型与状态常量
+// 私有类型与徽标构造辅助
 // ==============================
 
 // Daemon Git 状态响应中单条文件变更记录的别名
 type GitFileChangeItem = GetGitStatusResponse__Output['changes'][number];
+
+// ==============================
+// 内部数据模型与状态常量
+// ==============================
 
 /**
  * 合并 Git 变更状态与会话内实时编辑工具统计后的展示条目。
@@ -66,11 +78,10 @@ export interface WorkspaceFileEntry {
  */
 export type GitStageFilter = 'all' | 'staged' | 'unstaged';
 
-/**
- * Git 变更状态码到中文文案与样式色阶的映射表。
- *
- * @internal
- */
+// ==============================
+// 私有徽标构造辅助
+// ==============================
+
 function createStatusBadge(key: string, toneClass: string) {
   return {
     get label() {
@@ -82,6 +93,15 @@ function createStatusBadge(key: string, toneClass: string) {
   };
 }
 
+// ==============================
+// 导出状态徽标映射表
+// ==============================
+
+/**
+ * Git 变更状态码到当前界面语言文案与样式色阶的只读映射表。
+ *
+ * @internal
+ */
 export const GIT_STATUS_BADGE_MAP: Readonly<
   Record<string, { label: string; toneClass: string }>
 > = {
@@ -153,16 +173,16 @@ export function buildSessionEditMap(
   return map;
 }
 
-/**
- * 将 `gitStatus.changes` 与会话级编辑工具记录按路径前缀/后缀对齐归并。
- *
- * @internal
- * @param changes - Daemon 返回的 Git 工作区变更列表
- * @param sessionEditMap - 由 {@link buildSessionEditMap} 构建的会话级编辑映射
- * @returns 合并后的去重变更文件条目数组
- */
+// ==============================
+// 私有变更条目结构别名
+// ==============================
+
 type GitChangeLike = Pick<GitFileChangeItem, 'path' | 'status' | 'staged' | 'oldPath'> &
   Partial<Pick<GitFileChangeItem, 'additions' | 'deletions' | 'hasStats' | 'isBinary'>>;
+
+// ==============================
+// 导出变更归并与文件聚合纯函数
+// ==============================
 
 /**
  * 将 `splitGitChanges` 拆分后的 Git 变更记录规范映射为带展示行数的 {@link EnrichedGitFile} 列表（BUG 0136）。
@@ -191,6 +211,14 @@ export function toEnrichedGitFiles(changes: readonly GitChangeLike[]): EnrichedG
   });
 }
 
+/**
+ * 将 `gitStatus.changes` 与会话级编辑工具记录按路径前缀/后缀对齐归并。
+ *
+ * @internal
+ * @param changes - Daemon 返回的 Git 工作区变更列表
+ * @param sessionEditMap - 由 {@link buildSessionEditMap} 构建的会话级编辑映射
+ * @returns 合并后的去重变更文件条目数组
+ */
 export function mergeGitChangeFiles(
   changes: readonly GitChangeLike[],
   sessionEditMap: ReadonlyMap<string, { added: number; removed: number; patch?: string }>,

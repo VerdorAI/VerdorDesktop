@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 单层无嵌套本地图片悬浮预览与 Quick Look 大图卡片组件及安全 URL 白名单模块。
+ *
+ * @remarks
+ * 承接 `design/0015 §2`（单层全幅无嵌套图片卡与拒 SVG）、`design/0086`（`large` Quick Look 预览与 Electron `blob:file:///` 安全白名单）
+ * 及 `spec/0008`（语义 Token 与无框工艺）。
+ */
+
 import * as React from 'react';
 import { ArrowUpRight, Image as ImageIcon } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -83,7 +91,7 @@ export function isLocalImageFilePath(filePath: string): boolean {
  * {@link ImageHoverCard} 单层无嵌套本地图片悬浮预览卡片组件属性。
  */
 export interface ImageHoverCardProps {
-  /** 经安全校验的图片源（仅放行 `data:image/(png|jpeg|webp);base64,...`、无 `.svg` 的 `blob:` / `verdor-plugin://` 位图路径）。 */
+  /** 经安全校验的图片源（放行 `data:image/(png|jpeg|gif|webp|x-icon|vnd.microsoft.icon);base64,...`、同源/本机 `blob:` 及无 `.svg` 的 `verdor-plugin://`/相对位图路径）。 */
   readonly src: string;
   /** 图片显示文件名（用于底部元信息条与 `alt` 属性）。 */
   readonly name: string;

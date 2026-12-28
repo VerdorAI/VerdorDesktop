@@ -1,8 +1,11 @@
 /**
- * `[Renderer]` 单个会话的完整聊天工作台页面容器（时间轴、顶栏、审批停靠与输入舱编排）。
+ * `[Renderer]` 单个会话的完整聊天工作台页面容器（时间轴、顶栏、审批/托盘停靠、回收坞与输入舱编排）。
  *
  * @remarks
- * 对应设计与规范见 `design/0007`、`design/0016`、`design/0019`、`design/0020`、`design/0022`、`design/0038` 与 `spec/0007`。
+ * 对应设计与规范见 `design/0007`、`design/0016`、`design/0019`、`design/0020`、`design/0022`、
+ * `design/0038`、`design/0044`、`design/0050`、`design/0052`、`design/0054`、`design/0067`、
+ * `design/0075`、`design/0084`（顶部悬浮拖拽回收坞）、`design/0086`、`design/0094`（会话消费归属节点级保活态）、
+ * `spec/0007`、`spec/0008` 与 `incidents/0015`、`incidents/0016`。
  */
 
 import * as React from 'react';

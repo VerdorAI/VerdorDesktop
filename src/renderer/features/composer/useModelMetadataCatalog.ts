@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 跨引擎模型上下文窗口元信息按节点内存缓存、全局失效总线与批量解析 Hook 模块（对应 `design/0069`、`design/0068`）。
+ */
+
 import * as React from 'react';
 import type {
   ModelMetadataQueryInput,

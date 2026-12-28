@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁「市场」（Market）单机目标操作状态库（`design/0037`、`design/0082 §7.4`）。
+ * `[Renderer]` 幽篁「市场」（Market）单机目标操作状态库（`design/0037`、`design/0085`）。
  *
  * @remarks
  * - 市场是强单机目标操作板块（`mode="target"`）：通过 `targetNodeId` 独立追踪当前安装与管理的目标设备
@@ -452,6 +452,7 @@ function getTargetInstalledPlugins(nodeKey: string): readonly PluginInfoDto[] {
 // 导出 Market Store 实例
 // ==============================
 
+/** `[Renderer]` 管理单机目标设备插件市场、MCP 服务与托管技能安装更新的 Zustand Store（`design/0037`、`design/0085`、`design/0087`）。 */
 export const useMarketStore = create<MarketStoreState>((set, get) => {
   const refreshTargetPlugins = async (workspaceRoot = '', explicitNodeKey?: string) => {
     const targetKey = explicitNodeKey ?? resolveNodeKey(get());

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 新建会话冷启动等待真实回合落地前的首条用户消息气泡渲染模块（对应 `design/0022`、`spec/0020`）。
+ */
+
 import * as React from 'react';
 import { m } from 'motion/react';
 import { useMagicSendGenieTarget } from '@/components/ui/magic-send-genie';

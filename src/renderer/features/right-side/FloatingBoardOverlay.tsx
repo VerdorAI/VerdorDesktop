@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 对话区右侧外部悬浮实况看板容器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0008` 与 `spec/0008`；管理宽屏独立占列、窄屏覆层微缩胶囊收束、
+ * 左右拖拽调宽（`300–520px`）以及与顶栏和右侧栏开合联动的 `rightX` 横向让位动画。
+ */
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { m, type MotionValue } from 'motion/react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

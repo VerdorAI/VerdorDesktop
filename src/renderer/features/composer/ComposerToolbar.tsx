@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 输入舱极简底部工具栏组件模块（`+` 聚合菜单、目标设备胶囊、模型与权限选择器及发送/中断按钮）。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0054`（运行中插队/排队发送）、`design/0057`（无头 `+` 弹出菜单）、
+ * `design/0085`（多设备新建运行目标胶囊）与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {

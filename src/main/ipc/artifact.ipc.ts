@@ -1,5 +1,5 @@
 /**
- * `[Main]` 注册 `ArtifactService` 全部主进程 IPC 处理器、本地 CAS 缓存查询与沙箱安全统计通道（`design/0071`）。
+ * `[Main]` 注册 `ArtifactService` 全部主进程 IPC 处理器、本地 CAS 缓存查询与沙箱安全统计通道（`design/0071`、`design/0085`）。
  */
 
 import { ipcMain } from 'electron';
@@ -49,6 +49,7 @@ import {
   resolveScopedBridge,
 } from './node-scope';
 
+/** `[Main]` 注册产物 IPC 处理器时注入的本地缓存、特权协议与网络守卫可选依赖。 */
 export interface RegisterArtifactIpcDeps {
   readonly cache?: ArtifactDiskCache;
   readonly protocolController?: ArtifactProtocolController;

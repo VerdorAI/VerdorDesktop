@@ -1,3 +1,7 @@
+/**
+ * `[Main]` 本机 Unix Domain Socket 与 Windows Named Pipe gRPC 传输拨号器（`design/0001`、`incidents/0013`）。
+ */
+
 import path from 'node:path';
 import * as grpc from '@grpc/grpc-js';
 import { isWindowsNamedPipePath } from '../daemon/paths';

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 多色自定义 SVG 图标容器基座（保留内部多色填充与渐变，严禁覆写为单一 `currentColor`）。
+ */
+
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 

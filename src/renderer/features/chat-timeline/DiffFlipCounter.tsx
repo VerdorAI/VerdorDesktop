@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 绑定工作区 Diff 跳转动作的流式代码变更行数翻页计数器适配模块（对应 `design/0006`、`spec/0008`）。
+ */
+
 import * as React from 'react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

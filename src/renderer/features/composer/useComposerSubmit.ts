@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 输入舱统一消息提交、首轮新建会话、斜杠命令分派、运行中排队/插队与授权拦截续发 Hook 模块。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0022`（新建冷启动转场）、`design/0054`（运行中插队与排队投递）、
+ * `design/0085`（多设备新建目标路由）与 `design/0086`（右侧媒体与引用随轮次提交）。
+ */
+
 import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import {

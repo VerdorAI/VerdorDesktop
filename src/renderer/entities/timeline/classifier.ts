@@ -757,6 +757,18 @@ function extractActivityFilePath(
 // 公开活动步骤分类主入口
 // ==============================
 
+/** {@link classifyActivityStep} 的可选上下文与状态参数。 */
+export interface ClassifyActivityOptions {
+  /** 同一调用上一帧的目标，参数增量未携带路径时沿用。 */
+  readonly previousFilePath?: string;
+  /** 父工具调用通过 L1 SessionReference 或 L2 `_meta` 关联的外部子代理 ID（可选）。 */
+  readonly linkedSubagentId?: string;
+  /** 后端识别来源层级（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
+  readonly recognitionTier?: string;
+  /** 本次工具调用是否以错误终态结束（用于避免对失败中断的多段推送伪造成功条目）。 */
+  readonly isError?: boolean;
+}
+
 /**
  * 将单次工具调用的实时输入输出归类为统一的 `design/0006` 活动时间线元数据。
  *
@@ -770,6 +782,7 @@ function extractActivityFilePath(
  * @param output - 工具累计输出文本
  * @defaultValue `output` 默认为空串 `''`
  * @param prevRepoContext - 可选的上一阶段仓库上下文，用于补全 Git 事件中的仓库与分支信息
+ * @param options - 可选分类上下文（前帧路径、关联子代理 ID、识别层级与错误终态标记）
  * @returns 归一化后的 {@link ActivityStepMeta} 元数据对象
  *
  * @example
@@ -781,17 +794,6 @@ function extractActivityFilePath(
  * // => { verb: 'read', verbLabel: { active: '读取中', done: '已读取' }, target: 'src/renderer/main.tsx', filePath: 'src/renderer/main.tsx' }
  * ```
  */
-export interface ClassifyActivityOptions {
-  /** 同一调用上一帧的目标，参数增量未携带路径时沿用。 */
-  readonly previousFilePath?: string;
-  /** 父工具调用通过 L1 SessionReference 或 L2 `_meta` 关联的外部子代理 ID（可选）。 */
-  readonly linkedSubagentId?: string;
-  /** 后端识别来源层级（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
-  readonly recognitionTier?: string;
-  /** 本次工具调用是否以错误终态结束（用于避免对失败中断的多段推送伪造成功条目）。 */
-  readonly isError?: boolean;
-}
-
 export function classifyActivityStep(
   toolName: string,
   inputJson: string,

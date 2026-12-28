@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 侧边栏紧凑型 Git Worktree 预览列表（同步 `useWorkspaceStore`，对应 `design/0016`）。
+ */
+
 import * as React from 'react';
 import { GitBranch } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

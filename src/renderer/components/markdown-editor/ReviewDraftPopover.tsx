@@ -7,28 +7,56 @@ import { X } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出批注目标与组件属性契约
+// ==============================
+
+/** 待创建审阅批注绑定的 Markdown 段落范围与防漂移指纹目标。 */
 export interface ParagraphReviewDraftTarget {
+  /** 1-based 起始顶级内容块序号。 */
   readonly startBlock: number;
+  /** 1-based 结束顶级内容块序号。 */
   readonly endBlock: number;
+  /** 估算源码起始行号（1-based）。 */
   readonly approxStartLine: number;
+  /** 估算源码结束行号（1-based）。 */
   readonly approxEndLine: number;
+  /** 目标块纯文本防漂移哈希（用于编辑期批注重定位）。 */
   readonly blockTextHash: string;
+  /** 可选划选摘录原文。 */
   readonly quoteText?: string;
 }
 
+/** {@link ReviewDraftPopover} 组件输入属性。 */
 export interface ReviewDraftPopoverProps {
+  /** 当前批注所属文件路径。 */
   readonly filePath: string;
+  /** 批注绑定的段落范围与指纹目标。 */
   readonly target: ParagraphReviewDraftTarget;
+  /** 提交非空批注正文时的回调。 */
   readonly onSubmit: (comment: string) => void;
+  /** 取消关闭草稿浮层的回调。 */
   readonly onClose: () => void;
+  /** 附加到表单容器的样式类名。 */
   readonly className?: string;
 }
+
+// ==============================
+// 私有路径辅助函数
+// ==============================
 
 function basename(path: string): string {
   const parts = path.split('/');
   return parts[parts.length - 1] || path;
 }
 
+// ==============================
+// 导出批注草稿浮层组件
+// ==============================
+
+/**
+ * `[Renderer]` Markdown 段落或划选审阅批注草稿输入浮层（`design/0055`）。
+ */
 export function ReviewDraftPopover({
   filePath,
   target,

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 语义状态微标（`StatusMicroBadge`）与侧栏状态书脊（`StatusSpine`）基础原语（`spec/0008`、`spec/0018`、`design/0007`）。
+ */
+
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';

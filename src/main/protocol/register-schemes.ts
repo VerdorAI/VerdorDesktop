@@ -1,5 +1,5 @@
 /**
- * `[Main]` 统一单次特权自定义协议注册入口（`design/0071` · `plan/0083 Stage 3.1`）。
+ * `[Main]` 统一单次特权自定义协议注册入口（`design/0071`、`design/0091`）。
  *
  * @remarks
  * Electron 强制要求 `protocol.registerSchemesAsPrivileged` 必须在 `app.whenReady()` 之前

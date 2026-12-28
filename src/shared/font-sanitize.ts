@@ -46,19 +46,25 @@ export const VALID_CODE_FONT_PRESET_IDS: ReadonlySet<string> = new Set([
 /** 允许的代码字号三档枚举白名单。 */
 export const VALID_CODE_FONT_SCALES: ReadonlySet<CodeFontScale> = new Set(['sm', 'md', 'lg']);
 
-/** 软件界面字号安全范围与默认值（像素）。 */
+/** 软件界面字号安全下限（像素）。 */
 export const UI_FONT_SIZE_MIN = 11;
+/** 软件界面字号安全上限（像素）。 */
 export const UI_FONT_SIZE_MAX = 16;
+/** 软件界面默认字号（像素）。 */
 export const UI_FONT_SIZE_DEFAULT = 13;
 
-/** 对话与文档阅读字号安全范围与默认值（像素）。 */
+/** 对话与文档阅读字号安全下限（像素）。 */
 export const PROSE_FONT_SIZE_MIN = 12;
+/** 对话与文档阅读字号安全上限（像素）。 */
 export const PROSE_FONT_SIZE_MAX = 20;
+/** 对话与文档阅读默认字号（像素）。 */
 export const PROSE_FONT_SIZE_DEFAULT = 15;
 
-/** 代码区域字号安全范围与默认值（像素）。 */
+/** 代码区域字号安全下限（像素）。 */
 export const CODE_FONT_SIZE_MIN = 10;
+/** 代码区域字号安全上限（像素）。 */
 export const CODE_FONT_SIZE_MAX = 18;
+/** 代码区域默认字号（像素）。 */
 export const CODE_FONT_SIZE_DEFAULT = 12;
 
 /** 三域字体与三域字号的默认持久化偏好快照。 */
@@ -132,9 +138,9 @@ export function sanitizeSystemFontFamily(raw: unknown): string | null {
 }
 
 /**
- * 按字体域白名单校验单个字体槽位值。
+ * 按字体域白名单校验 `prose` 域字体槽位值（允许 `'inherit-ui'` 继承界面字族）。
  *
- * @param domain - 所属语义域（`'ui'` / `'prose'` / `'code'`）
+ * @param domain - 固定为 `'prose'`
  * @param raw - 原始槽位值
  * @returns 合法且经过清洗的 {@link FontPreferenceValue}；不合法时返回 `undefined`
  */
@@ -142,14 +148,29 @@ export function sanitizeFontPreferenceValue(
   domain: 'prose',
   raw: unknown,
 ): FontPreferenceValue | undefined;
+/**
+ * 按字体域白名单校验 `ui` 或 `code` 域字体槽位值（禁止 `'inherit-ui'`）。
+ *
+ * @param domain - `'ui'` 或 `'code'`
+ * @param raw - 原始槽位值
+ * @returns 合法且经过清洗的字体槽位值（不含 `'inherit-ui'`）；不合法时返回 `undefined`
+ */
 export function sanitizeFontPreferenceValue(
   domain: 'ui' | 'code',
   raw: unknown,
 ): Exclude<FontPreferenceValue, 'inherit-ui'> | undefined;
+/**
+ * 按动态字体域白名单校验单个字体槽位值。
+ *
+ * @param domain - 所属语义域（`'ui'` / `'prose'` / `'code'`）
+ * @param raw - 原始槽位值
+ * @returns 合法且经过清洗的 {@link FontPreferenceValue}；不合法时返回 `undefined`
+ */
 export function sanitizeFontPreferenceValue(
   domain: FontSanitizeDomain,
   raw: unknown,
 ): FontPreferenceValue | undefined;
+/** 实现签名：按字体域白名单统一校验并清洗单个字体槽位值。 */
 export function sanitizeFontPreferenceValue(
   domain: FontSanitizeDomain,
   raw: unknown,

@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 对话时间线与右侧 Sheet 慢加载阶段的纯结构语义骨架屏组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`spec/0007`、`spec/0008` 与 `BUG 0166`；
+ * 按视图形态提供无边框、零旋转噪点的语义骨架占位，并按全局动效档位自动降级为静态骨架。
+ */
+
 import * as React from 'react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';

@@ -30,6 +30,7 @@ export interface YamlLineDepthAnalysis {
   readonly inPrefixBlockScalarByLine: readonly boolean[];
 }
 
+/** {@link analyzeYamlLineDepths} 的可选上下文配置。 */
 export interface AnalyzeYamlLineDepthsOptions {
   /** 可选完整文件位于当前预览窗口之前的行集合，用于精确继承祖先层级栈与块标量状态。 */
   readonly contextPrefixLines?: readonly string[];

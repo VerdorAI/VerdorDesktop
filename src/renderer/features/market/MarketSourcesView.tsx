@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 市场源订阅管理视图：按「Verdor 插件市场」与「Claude / Codex 插件市场」双市场分组管理。
+ * `[Renderer]` 市场源订阅管理视图：按「Verdor 插件市场」与「Claude / Codex 插件市场」双市场分组管理（`design/0037`、`design/0087`）。
  */
 
 import * as React from 'react';
@@ -35,6 +35,7 @@ import {
 // 导出属性契约与组件实现
 // ==============================
 
+/** {@link MarketSourcesView} 组件输入属性。 */
 export interface MarketSourcesViewProps {
   /** 当前右侧详情选中态。 */
   readonly selection: MarketSelection | null;

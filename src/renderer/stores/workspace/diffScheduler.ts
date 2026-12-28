@@ -12,6 +12,7 @@
  *    {@link DiffLoadScheduler.cancelLowPriority} 静默取消未发出的排队请求，{@link putWithLruLimit} 将缓存总量限制在上限内。
  */
 
+/** Diff 加载队列三级抢占优先级枚举（`high` > `normal` > `low`）。 */
 export type DiffLoadPriority = 'high' | 'normal' | 'low';
 
 /** 单个仓库/全局 Diff 缓存默认 LRU 上限条目数。 */
@@ -29,6 +30,9 @@ const PRIORITY_RANK: Readonly<Record<DiffLoadPriority, number>> = {
   low: 2,
 };
 
+/**
+ * 表示排队中的 Diff 加载任务在发出前被主动取消或抢占淘汰的结构化异常。
+ */
 export class DiffLoadCancelledError extends Error {
   public readonly cancelled = true;
   constructor() {

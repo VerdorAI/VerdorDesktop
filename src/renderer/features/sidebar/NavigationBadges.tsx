@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 活动栏与侧栏一级板块红点提示徽章（产物未读 / 市场待审与更新 / 用量配额告警）。
+ */
+
 import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArtifactStore } from '@/stores/artifact.store';
@@ -10,6 +14,10 @@ import { usePluginStore } from '@/stores/plugin.store';
 import { useUsageStore } from '@/stores/usage.store';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 私有圆点原子组件
+// ==============================
+
 function Dot({ slot, label, color }: { slot: string; label: string; color: string }) {
   return (
     <span
@@ -21,6 +29,11 @@ function Dot({ slot, label, color }: { slot: string; label: string; color: strin
   );
 }
 
+// ==============================
+// 导出板块状态徽章组件
+// ==============================
+
+/** `[Renderer]` 「产物」入口未读版本微点徽章（仅在服务端支持产物能力且存在未读更新时渲染）。 */
 export function ArtifactsBadge() {
   const { t } = useAppTranslation('nav');
   const supported = useConnectionStore((s) =>
@@ -40,6 +53,7 @@ export function ArtifactsBadge() {
   );
 }
 
+/** `[Renderer]` 「市场」入口状态微点徽章（插件总开关关闭时隐藏，优先提示待审批扩展，其次提示可用更新）。 */
 export function MarketBadge() {
   const { t } = useAppTranslation('nav');
   const pluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
@@ -85,6 +99,7 @@ export function MarketBadge() {
   ) : null;
 }
 
+/** `[Renderer]` 「用量」入口订阅配额高水位微点徽章（`warning` 琥珀 / `critical` 朱砂，对应 `design/0056`）。 */
 export function UsageBadge() {
   const { t } = useAppTranslation('nav');
   const highest = useUsageStore(({ unsupportedByOldDaemon, quotaAlertsByProvider }) => {

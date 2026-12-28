@@ -69,6 +69,7 @@ import {
 // 导出属性契约与私有辅助
 // ==============================
 
+/** {@link MarketAddWizard} 组件输入属性。 */
 export interface MarketAddWizardProps {
   /** 初始轨道（默认 `verdor_plugin`）。 */
   readonly initialTrack?: MarketAddTrack;
@@ -530,9 +531,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         </div>
       </div>
 
-      {/* ================================ */}
       {/* 轨道 A：Verdor 插件体系 */}
-      {/* ================================ */}
       {track === 'verdor_plugin' ? (
         <div data-slot="market-add-panel-plugin" className="space-y-4">
           {!pluginInspection ? (
@@ -1115,9 +1114,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           )}
         </div>
       ) : (
-        /* ================================ */
         /* 轨道 B：Agent MCP & 技能体系 */
-        /* ================================ */
         <div data-slot="market-add-panel-agent" className="space-y-4">
           <SegmentedControl
             role="tablist"

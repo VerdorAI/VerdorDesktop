@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 离线 Mermaid 图表安全渲染与无感顶底栏全屏缩放查看器组件（`design/0023`、`spec/0008`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import {

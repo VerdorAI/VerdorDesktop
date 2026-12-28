@@ -26,10 +26,13 @@ import { isAgentMarketSource, parseMcpServersJsonSnippet } from './marketHelpers
 // 自定义 MCP 服务新增/编辑表单
 // ==============================
 
+/** {@link MarketMcpForm} 组件输入属性。 */
 export interface MarketMcpFormProps {
   /** 编辑模式下传入既有 MCP 服务摘要；新建模式为空。 */
   readonly existing?: McpServerSummaryDto | null;
+  /** 提交自定义 MCP 服务配置时的异步回调。 */
   readonly onSubmit: (input: UpsertMcpServerInput) => Promise<void>;
+  /** 取消编辑或新增表单的回调。 */
   readonly onCancel: () => void;
 }
 
@@ -39,6 +42,9 @@ interface KeyValueRow {
   readonly value: string;
 }
 
+/**
+ * `[Renderer]` 自定义 MCP 服务新增与编辑表单，支持 `mcpServers` JSON 一键粘贴解析与 Write-Only 凭据写入。
+ */
 export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
   existing,
   onSubmit,
@@ -413,12 +419,19 @@ MarketMcpForm.displayName = 'MarketMcpForm';
 // 自定义市场源新增/编辑表单
 // ==============================
 
+/** {@link MarketSourceForm} 组件输入属性。 */
 export interface MarketSourceFormProps {
+  /** 编辑模式下传入既有市场源信息；新建模式为空。 */
   readonly existing?: MarketSourceInfoDto | null;
+  /** 提交市场源配置时的异步回调。 */
   readonly onSubmit: (input: UpsertMarketSourceInput) => Promise<void>;
+  /** 取消编辑或新增表单的回调。 */
   readonly onCancel: () => void;
 }
 
+/**
+ * `[Renderer]` 自定义市场源新增与编辑表单（支持 Verdor 插件源与 Agent Git 市场源及 Write-Only 访问令牌）。
+ */
 export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
   existing,
   onSubmit,

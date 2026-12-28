@@ -1,3 +1,10 @@
+/**
+ * `[Preload]` 项目库、虚拟项目挂载与工作区预设（`window.verdor.project`）白名单预加载桥接模块（`design/0016`、`design/0076`、`design/0082`、`design/0085`）。
+ *
+ * @remarks
+ * 支持经 `createProjectApi(scopedInvoke)` 绑定特定设备节点，严禁暴露裸 `ipcRenderer`。
+ */
+
 import type { DesktopProjectBridge } from '../../shared/contracts/apis/project.api';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';

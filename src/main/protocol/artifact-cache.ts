@@ -24,6 +24,7 @@ export const DEFAULT_ARTIFACT_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 /** 合法 64 位小写十六进制 SHA-256 正则。 */
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
+/** `[Main]` {@link ArtifactDiskCache} 初始化配置选项。 */
 export interface ArtifactDiskCacheOptions {
   /** 缓存根目录绝对路径（生产环境为 `<userData>/artifact-cache`）。 */
   readonly cacheDir: string;
@@ -31,6 +32,7 @@ export interface ArtifactDiskCacheOptions {
   readonly maxBytes?: number;
 }
 
+/** `[Main]` 本地磁盘产物 CAS 缓存当前条目数与容量占用统计摘要。 */
 export interface ArtifactDiskCacheStats {
   readonly entryCount: number;
   readonly totalBytes: number;
@@ -48,6 +50,13 @@ interface CacheIndexEntry {
 // 导出磁盘 CAS 缓存实现类
 // ==============================
 
+/**
+ * `[Main]` 基于 SHA-256 的本地磁盘产物内容寻址（CAS）分块 LRU 缓存管理器（`design/0071`）。
+ *
+ * @remarks
+ * 落盘目录遵循私有权限与拒绝符号链接约束，并在读写两端执行 SHA-256 双向校验；
+ * 超出 `maxBytes`（默认 256 MiB）时按最近访问时间自动驱逐旧分块。
+ */
 export class ArtifactDiskCache {
   private readonly cacheDir: string;
   private readonly blobsDir: string;

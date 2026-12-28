@@ -1,3 +1,13 @@
+/**
+ * `[Renderer]` 实况看板卡片聚合栈组件（内嵌态与外部悬浮态共享同一语义卡片集合与排序交互）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011`、`design/0071`、`design/0078`、`design/0084`、`spec/0008`、
+ * `spec/0020`、`incidents/0015` 与 `BUG 0100`；
+ * 采用细粒度 `useShallow` 与外部子代理结构等值去抖，彻底隔离 50fps 字符流输出造成的无效重渲染，
+ * 并统一编排工作区、智能体、产物、终端与插件状态卡片的拖拽排序与宽屏 Bento 布局。
+ */
+
 import * as React from 'react';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
@@ -53,6 +63,10 @@ import { useBoardSort } from './useBoardSort';
 import { PluginStatusCard, isCompatibleBoardStatusDrag } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
+
+// ==============================
+// 私有常量、子代理去抖与引擎标签解析
+// ==============================
 
 const EMPTY_SESSION_TASKS: readonly BackgroundTaskSummary__Output[] = [];
 
@@ -190,21 +204,39 @@ function resolveSessionProviderLabel(
   return undefined;
 }
 
+// ==============================
+// 导出 Props 接口与看板聚合栈组件
+// ==============================
+
+/**
+ * {@link BoardCardsStack} 组件属性。
+ */
 export interface BoardCardsStackProps {
   /** 外部看板的可见目标；退场期间保留卡片和滚动容器。 */
   visible?: boolean;
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx?: 0 | 1;
+  /** 是否处于右侧栏内嵌模式（`false` 表示对话区右侧外部悬浮态）。 */
   embedded?: boolean;
+  /** 是否处于窄屏悬浮覆盖态。 */
   overlay?: boolean;
   /** 窄屏覆盖态是否临时收束为 36px 单行微缩实况胶囊（Compact HUD Pill）。 */
   overlayCompact?: boolean;
+  /** 切换窄屏覆盖态收束微缩胶囊的回调。 */
   onOverlayCompactChange?: (compact: boolean) => void;
+  /** 悬浮看板当前生效宽度（像素）。 */
   floatingWidthPx?: number;
+  /** 当前是否正通过工作区首卡左缘手柄拖拽调整悬浮宽度。 */
   draggingWidth?: boolean;
+  /** 双击宽度手柄复位默认宽度的回调。 */
   onResetFloatingWidth?: () => void;
+  /** 悬浮宽度拖拽按下事件回调。 */
   onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽移动事件回调。 */
   onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽释放提交事件回调。 */
   onFloatingWidthPointerUp?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** 悬浮宽度拖拽取消回退事件回调。 */
   onFloatingWidthPointerCancel?: () => void;
 }
 

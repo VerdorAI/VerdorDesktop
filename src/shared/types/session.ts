@@ -603,6 +603,7 @@ export interface ManageDeliveryInput {
   expectedQueueRevision?: number | string;
 }
 
+/** `[Shared]` 向 `SessionService.SendSessionCommand` 提交的跨进程会话交互命令载荷（`design/0019`、`design/0054`）。 */
 export interface SendSessionCommandInput {
   /** 目标会话唯一标识。 */
   sessionId: string;
@@ -900,6 +901,7 @@ export function normalizeHarnessCapabilities(
   };
 }
 
+/** `[Shared]` 归一化单条待审批条目（兼容 gRPC-JS 与 Connect-Web 缺省数组及 `design/0093` `toolMeta` 投影）。 */
 export function normalizePendingApproval(
   raw: Partial<PendingApproval> | Partial<PendingApproval__Output> | null | undefined,
 ): PendingApproval__Output {
@@ -1797,21 +1799,25 @@ const CONTINUATION_ERROR_CODE_MAP: Record<string, ContinuationErrorCode__Output>
   CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT: 'CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT',
 };
 
+/** 归一化跨渠道接续模式枚举为标准 `ContinuationMode__Output`（`design/0050`）。 */
 export function normalizeContinuationMode(raw: unknown): ContinuationMode__Output {
   const key = String(raw ?? 'CONTINUATION_MODE_UNSPECIFIED').trim();
   return CONTINUATION_MODE_MAP[key] ?? 'CONTINUATION_MODE_UNSPECIFIED';
 }
 
+/** 归一化跨渠道接续原因枚举为标准 `ContinuationReason__Output`（`design/0050`）。 */
 export function normalizeContinuationReason(raw: unknown): ContinuationReason__Output {
   const key = String(raw ?? 'CONTINUATION_REASON_UNSPECIFIED').trim();
   return CONTINUATION_REASON_MAP[key] ?? 'CONTINUATION_REASON_UNSPECIFIED';
 }
 
+/** 归一化跨渠道接续阶段枚举为标准 `ContinuationPhase__Output`（`design/0050`）。 */
 export function normalizeContinuationPhase(raw: unknown): ContinuationPhase__Output {
   const key = String(raw ?? 'CONTINUATION_PHASE_UNSPECIFIED').trim();
   return CONTINUATION_PHASE_MAP[key] ?? 'CONTINUATION_PHASE_UNSPECIFIED';
 }
 
+/** 归一化跨渠道接续错误码枚举为标准 `ContinuationErrorCode__Output`（`design/0050`）。 */
 export function normalizeContinuationErrorCode(raw: unknown): ContinuationErrorCode__Output {
   const key = String(raw ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
   return CONTINUATION_ERROR_CODE_MAP[key] ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED';

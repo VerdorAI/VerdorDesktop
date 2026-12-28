@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 多 Harness 引擎能力对比矩阵与侧滑抽屉视图（`design/0006`、`design/0038`、`spec/0007`）。
+ */
+
 import * as React from 'react';
 import { AlertTriangle, Check, Minus, RefreshCw } from 'lucide-react';
 import type { HarnessInfo__Output } from '@shared/types/index';

@@ -1,3 +1,11 @@
+/**
+ * `[Main]` 打包态与开发态统一应用图标资源路径解析辅助模块。
+ *
+ * @remarks
+ * 仅供 Electron 主进程窗口、托盘与通知图标加载复用，按打包 `resources/icons`、
+ * 构建产物相对路径与源码调试路径顺序探测首个真实存在的文件。
+ */
+
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';

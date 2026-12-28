@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 桌面端左侧 52px 固定活动栏导航组件（首页 / 项目 / 产物 / 自动化 / 市场 / 用量 / 主题 / 设置，对应 `design/0007`、`design/0076`）。
+ */
+
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
   CalendarClock,
@@ -25,10 +29,19 @@ import { useSessionStore } from '@/stores/session.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { ArtifactsBadge, MarketBadge, UsageBadge } from './NavigationBadges';
 
+// ==============================
+// 导出属性契约与活动栏组件
+// ==============================
+
+/** {@link ActivityBar} 组件输入属性。 */
 export interface ActivityBarProps {
+  /** 当前是否处于全页设置打开态（用于高亮底部设置图标与切换点击行为）。 */
   settings: boolean;
 }
 
+/**
+ * `[Renderer]` 幽篁桌面端左侧一级板块活动栏，支持多设备聚合/具体节点路由解析与丝滑悬浮高亮滑板。
+ */
 export function ActivityBar({ settings }: ActivityBarProps) {
   const { t } = useAppTranslation('nav');
   const navigate = useNavigate();

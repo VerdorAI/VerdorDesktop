@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` Vite 静态资源模块（`.png` / `.svg?url` / `.css`）类型声明文件。
+ */
+
 declare module '*.png' {
   const src: string;
   export default src;

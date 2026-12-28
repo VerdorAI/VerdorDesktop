@@ -12,6 +12,10 @@ import katex from 'katex';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 私有 KaTeX 渲染辅助
+// ==============================
+
 function renderKatexHtml(latex: string, displayMode: boolean, fallbackLabel: string): string {
   try {
     return katex.renderToString(latex || `\\text{${fallbackLabel}}`, {
@@ -24,6 +28,11 @@ function renderKatexHtml(latex: string, displayMode: boolean, fallbackLabel: str
   }
 }
 
+// ==============================
+// 导出块级与行内公式节点视图组件
+// ==============================
+
+/** `[Renderer]` 块级数学公式（`$$...$$`）的 TipTap 可编辑 React NodeView，点击展开 TeX 源码编辑与实时预览。 */
 export function MathBlockView({ node, updateAttributes, selected }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const latex = typeof node.attrs.latex === 'string' ? node.attrs.latex : '';
@@ -100,6 +109,7 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
   );
 }
 
+/** `[Renderer]` 行内数学公式（`$...$`）的 TipTap 可编辑 React NodeView，支持点击就地编辑并失焦回退精排态。 */
 export function InlineMathView({ node, updateAttributes, selected }: NodeViewProps) {
   const { t } = useAppTranslation('rightSide');
   const latex = typeof node.attrs.latex === 'string' ? node.attrs.latex : '';

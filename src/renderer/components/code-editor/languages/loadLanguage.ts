@@ -10,9 +10,13 @@ import type { LanguageProfile, SupportedLanguageId } from './registry';
 // 导出带缓存异步语言加载入口
 // ==============================
 
+/** 异步加载完成的单语言解析扩展与视口增强扩展包。 */
 export interface LoadedLanguageBundle {
+  /** 已加载的目标语言标识。 */
   readonly languageId: SupportedLanguageId;
+  /** CodeMirror 语言语法解析扩展。 */
   readonly support: Extension;
+  /** 视口级语义增强装饰扩展（无增强时为空数组）。 */
   readonly enhancer: Extension;
 }
 

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 会话生命周期、实时对话命令、归档/回退、跨渠道接续与统一标签（`SessionService`）主进程 IPC 注册模块（`design/0019`、`design/0040`、`design/0042`、`design/0050`、`design/0082`、`design/0085`）。
+ *
+ * @remarks
+ * 同时负责转发 `CreateSessionStream` 与 `GenerateContinuationSummary` 等一次性动作流事件至渲染进程。
+ */
+
 import crypto from 'node:crypto';
 import { ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';

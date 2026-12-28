@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 实况看板工作区首卡右上角双层水墨远山与孤月微光装饰 SVG 组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0011` 与 `spec/0008`；100% 绑定语义色 `currentColor`，自动适配全部四套主题。
+ */
+
 import { memo, useId } from 'react';
 
 /**

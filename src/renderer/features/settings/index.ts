@@ -1,12 +1,15 @@
 /**
- * `[Renderer]` 幽篁桌面端居中悬浮设置大卡片 V2、跨 10 域即时检索与 4 组 10 大设置分类模块导出入口。
+ * `[Renderer]` 幽篁桌面端全页设置中心、跨 15 域即时检索与 4 组作用域导览模块导出入口。
  *
  * @remarks
- * 本模块运行于 `[Renderer]` 渲染进程，统一承载设置模态窗、上下文设备范围胶囊、
- * 可视化预览图卡与交互微沙盒、Write-Only 模型服务商配置（`design/0030`）、阅读排版与三域字体
- * （`design/0024` / `design/0045`）及联合检查更新。
- * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036`、`design/0045`、
- * `spec/0007` 与 `spec/0008`。
+ * 本模块运行于 `[Renderer]` 渲染进程，统一承载全页设置模态壳（桌面端 240px 侧栏 + 728px 正文轴、
+ * 移动端双步抽屉）、上下文设备作用域胶囊、可视化预览图卡与交互微沙盒、Write-Only 模型服务商配置
+ * （`design/0030`）、多账号外部智能体管理（`design/0068`）、模型上下文映射（`design/0069`）、
+ * 阅读排版与三域字体（`design/0024`）、系统通知与灵动岛（`design/0073`）、应用市场治理（`design/0087`）、
+ * 全链路网络代理（`design/0089`）、诊断日志导出（`design/0077`）及双轨更新检查（`design/0036` / `design/0060`）。
+ * 对应设计与规范见 `design/0007`、`design/0024`、`design/0030`、`design/0036`、`design/0045`、
+ * `design/0067`、`design/0068`、`design/0069`、`design/0073`、`design/0076`、`design/0077`、
+ * `design/0080`、`design/0085`、`design/0087`、`design/0089`、`spec/0007`、`spec/0008` 与 `incidents/0008`。
  *
  * @packageDocumentation
  */

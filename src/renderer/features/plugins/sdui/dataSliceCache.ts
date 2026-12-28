@@ -77,9 +77,12 @@ export interface BuildPluginDataSliceCacheKeyInput {
 }
 
 /**
- * 构造插件切片数据缓存键 `${nodeKey}::${workspaceScope}::${pluginId}::${dataKey}::${paramsJson}`。
+ * 以对象形式构造插件切片数据缓存键 `${nodeKey}::${workspaceScope}::${pluginId}::${dataKey}::${paramsJson}`。
  */
 export function buildPluginDataSliceCacheKey(input: BuildPluginDataSliceCacheKeyInput): string;
+/**
+ * 以位置参数形式构造插件切片数据缓存键 `${nodeKey}::${workspaceScope}::${pluginId}::${dataKey}::${paramsJson}`。
+ */
 export function buildPluginDataSliceCacheKey(
   nodeKey: string,
   workspaceScope: string,
@@ -87,6 +90,7 @@ export function buildPluginDataSliceCacheKey(
   dataKey: string,
   paramsJson?: string,
 ): string;
+/** 构造插件切片数据隔离缓存键的实现体。 */
 export function buildPluginDataSliceCacheKey(
   nodeKeyOrInput: string | BuildPluginDataSliceCacheKeyInput,
   workspaceScope?: string,

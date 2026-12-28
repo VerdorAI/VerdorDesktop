@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 右侧栏插件内容分发容器模块（`design/0078` v2.1、`design/0091` 与 `spec/0005`）。
+ *
+ * @remarks
+ * 承接插件在 `compact` / `sheet` 槽位中的信任门控、`ui.iframe@v1` 与 `ui.sdui@v1` 分发、
+ * 五段式视图缓存与无闪烁 SWR、原槽位刷新去重（`consumeDirectPluginRefreshNonce`）、
+ * Keep-Alive 久离切回超期静默刷新以及 `ui:navigate` / `open_window` 动作路由。
+ */
+
 import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { AlertTriangle, KeyRound, RefreshCw } from 'lucide-react';

@@ -510,6 +510,9 @@ function computeNextFocusedNodeForPool(params: {
   return null;
 }
 
+/**
+ * `[Renderer]` 管理多设备并行连接池、路由策略、节点保活态与全局视角的 Zustand Store（`design/0001`、`design/0085`、`design/0094`）。
+ */
 export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   devices: [],
   devicesById: {},

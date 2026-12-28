@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 输入舱独立执行权限模式（标准审批 / 完全权限 YOLO 等）快速切换胶囊与分段控件模块。
+ *
+ * @remarks
+ * 承接 `design/0019`、`design/0090`（完全权限联动语义）及 `incidents/0008`（单项局部配置更新与切会话脏回包守卫）。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {

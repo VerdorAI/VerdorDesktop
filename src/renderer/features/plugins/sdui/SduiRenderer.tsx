@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` `ui.sdui@v1` 声明式插件视图根渲染器组件模块（对应 `spec/0005`、`design/0078` 与 `design/0091`）。
+ */
+
 import * as React from 'react';
 import type { PluginViewDocumentDto } from '@shared/types/index';
 import { cn } from '@/lib/utils';
@@ -68,6 +72,9 @@ function rootLeadsWithFramelessBar(rootKind: string | undefined, firstChildKind:
   );
 }
 
+const EMPTY_SDUI_STATE: Record<string, unknown> = {};
+const NOOP_STATE_CHANGE = () => {};
+
 // ==============================
 // 导出声明式 SDUI 根渲染器组件
 // ==============================
@@ -80,15 +87,13 @@ function rootLeadsWithFramelessBar(rootKind: string | undefined, firstChildKind:
  *   严禁注入插件侧未受控的内联样式或外部 CSS；
  * - **全出血无框工艺（`chromeMode: 'edge'`）**：在 `edge` 模式下取消外层默认 `space-y-3` 间隙，使 `toolbar`、
  *   `diff_viewer`、`file_tree` 等原语 100% 贴边满铺；
+ * - **宿主只读 `$host` 投影**：自动合并 {@link useSduiHostActivity} 产出的脱敏活动快照（`design/0091`）；
  * - **安全表达式沙箱**：所有显隐条件、禁用条件与文本插值均在 {@link SduiNode} 内部交由白名单求值器处理，
  *   不执行任何插件侧动态脚本。
  *
  * @param props - 渲染器配置属性，详见 {@link SduiRendererProps}
  * @returns 渲染完成的声明式插件面板容器
  */
-const EMPTY_SDUI_STATE: Record<string, unknown> = {};
-const NOOP_STATE_CHANGE = () => {};
-
 export const SduiRenderer: React.FC<SduiRendererProps> = ({
   document,
   state = EMPTY_SDUI_STATE,

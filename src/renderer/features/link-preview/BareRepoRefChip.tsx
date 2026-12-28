@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` Markdown 缺省编号短代码（`` `#1234` ``）跨仓查询解析与 HoverCard 候选切换胶囊模块。
+ *
+ * @remarks
+ * 承接 `design/0078`（开放插件 `ref:lookup` 切片探测、Open 优先排序与点击 0ms 直开插件 Sheet）、
+ * `design/0015`（三段式行内 Label 与统一悬浮卡）与 `spec/0005`。
+ */
+
 import * as React from 'react';
 import {
   normalizeProtoLinkCard,

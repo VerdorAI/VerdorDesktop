@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 工作区文件预览类型识别、面包屑路径差异拆分、瞬态局部模糊动效与分片读取 Hook。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0010`、`design/0059`、`spec/0008`、`spec/0020` 与 `BUG 0175`；
+ * 统一服务 `FilePreviewSheet` 与右侧卡片标题栏，隔离工作区文件与外部只读文件拉取通道，并在缓存瞬态淘汰时保留最近有效快照避免滚动重置。
+ */
+
 import * as React from 'react';
 import { animate } from 'motion/react';
 import {

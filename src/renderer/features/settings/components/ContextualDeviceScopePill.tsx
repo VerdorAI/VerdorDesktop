@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置中心「设置对象」单机目标切换胶囊薄包装（`design/0082` · `design/0045`）。
+ * `[Renderer]` 设置中心「设置对象」单机目标切换胶囊薄包装（`design/0085` · `design/0045`）。
  *
  * @remarks
  * 显式锁定 `mode="target"`，读写设置域共享的 {@link useSettingsTargetNodeStore}，
@@ -19,8 +19,12 @@ import {
   useSettingsTargetNodeStore,
 } from '../settingsTargetNode';
 
+/** {@link ContextualDeviceScopePill} 设置域薄包装输入属性。 */
 export type ContextualDeviceScopePillProps = Pick<CommonProps, 'compact' | 'className'>;
 
+/**
+ * `[Renderer]` 设置中心专用的单机目标设备切换胶囊组件，锁定 `mode="target"` 并接入内层 `Escape` 退栈。
+ */
 export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps> = ({
   compact = false,
   className,

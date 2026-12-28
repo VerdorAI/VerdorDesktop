@@ -1,3 +1,7 @@
+/**
+ * `[Main]` `WorkspaceService` 工作区文件读写、Git 变更/提交树、Worktree 与 Skills gRPC 包装服务（`design/0009`、`design/0010`、`design/0017`、`design/0070`、`design/0085`）。
+ */
+
 import * as grpc from '@grpc/grpc-js';
 import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
 import type { CreateWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateWorktreeResponse';

@@ -30,6 +30,7 @@ import type { FindOptions } from './findEngine';
 // 导出属性契约与悬浮查找替换条组件
 // ==============================
 
+/** {@link FloatingFindBar} 组件输入属性。 */
 export interface FloatingFindBarProps {
   /** 查找条是否可见。 */
   readonly open: boolean;
@@ -59,16 +60,27 @@ export interface FloatingFindBarProps {
   readonly focusNonce?: number;
   /** 每次递增时主动聚焦替换输入框（用于 `⌥⌘F` / `Ctrl+H`）。 */
   readonly focusReplaceNonce?: number;
+  /** 查找关键词变更回调。 */
   readonly onQueryChange: (next: string) => void;
+  /** 替换文本变更回调。 */
   readonly onReplacementChange?: (next: string) => void;
+  /** 查找选项变更回调。 */
   readonly onOptionsChange: (next: FindOptions) => void;
+  /** 切换替换行展开/收起态的回调。 */
   readonly onToggleReplaceExpanded?: (expanded: boolean) => void;
+  /** 切换「仅在选区中查找」状态的回调。 */
   readonly onToggleSearchInSelection?: (enabled: boolean) => void;
+  /** 跳转下一处命中的回调。 */
   readonly onNext: () => void;
+  /** 跳转上一处命中的回调。 */
   readonly onPrev: () => void;
+  /** 替换当前命中的回调。 */
   readonly onReplaceCurrent?: () => void;
+  /** 原子替换全部命中的回调。 */
   readonly onReplaceAll?: () => void;
+  /** 关闭查找栏并归还焦点的回调。 */
   readonly onClose: () => void;
+  /** 附加到悬浮栏根容器的样式类名。 */
   readonly className?: string;
 }
 
@@ -83,6 +95,9 @@ const toggleBtn = (active: boolean) =>
       : 'text-muted-foreground hover:bg-accent hover:text-foreground',
   );
 
+/**
+ * `[Renderer]` 悬浮查找与替换交互条组件，悬浮于内容区右上角并屏蔽外层 `Escape` 穿透。
+ */
 export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(function FloatingFindBar({
   open,
   query,

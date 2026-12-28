@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 外部图片/文档附件提交前分流编码、体积预算守卫与浏览器元素圈选快照转换模块（对应 `design/0019`、`design/0061`、`design/0086`）。
+ */
+
 import type { TurnAttachmentInput } from '@shared/types/index';
 import { tryNormalizeWorkspaceRelativePath, type ComposerQuote } from '@/stores/workspace.store';
 import type { ExternalAttachmentItem } from './ComposerAttachments';

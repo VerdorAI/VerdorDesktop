@@ -1,6 +1,18 @@
+/**
+ * `[Renderer]` 工作区文件树、搜索、预览与 Diff 加载失败的局部错误提示组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0009`、`design/0010` 与 `spec/0007`；将底层 RPC / 系统错误消息归类为
+ * 面向人类的可理解文案与可重试策略，永久性限制（目录、非正规文件、超限等）自动隐藏重试按钮。
+ */
+
 import { CircleAlert, FileQuestion, LockKeyhole, RotateCw } from 'lucide-react';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
+
+// ==============================
+// 私有错误归类与标题映射
+// ==============================
 
 const titleKeys = {
   tree: 'fileLoadError.titles.tree',
@@ -44,7 +56,21 @@ function describeFailure(
   return { description: t('fileLoadError.generic') };
 }
 
-/** 文件与差异面板的局部告警；重试由调用方按当前路径、分页或搜索条件执行。 */
+// ==============================
+// 导出告警组件
+// ==============================
+
+/**
+ * `[Renderer]` 文件与差异面板的局部告警组件。
+ *
+ * @remarks
+ * 根据操作场景（`tree` / `search` / `preview` / `append` / `diff`）与错误特征选择图标及人类可读说明；
+ * 遇到永久性不可读取类型（如目录、符号链接、超体积上限或未实现外部文件读取）时隐藏重试按钮，
+ * 其余瞬态失败由调用方通过 `onRetry` 按当前路径、分页或搜索条件重试。
+ *
+ * @param props - 告警操作类型、原始错误信息、重试回调与布局选项
+ * @returns 带 `role="alert"` 语义的局部错误提示区域
+ */
 export function FileLoadError({
   operation,
   message,

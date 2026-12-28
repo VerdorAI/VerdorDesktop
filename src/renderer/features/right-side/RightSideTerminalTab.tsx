@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 右侧协作面板终端与后台任务标签页组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0012`、`design/0081`、`design/0089`、`spec/0007`、`spec/0008` 与 `incidents/0017`；
+ * 统一承载交互式 PTY 终端、只读任务流、结构化定时任务视口、6 槽历史终端 LRU 保活与代理环境变更感知。
+ */
+
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -71,7 +79,11 @@ import { SheetContentLoading } from './SheetContentLoading';
 // 导出属性、纯辅助与常量
 // ==============================
 
+/**
+ * {@link RightSideTerminalTab} 组件属性。
+ */
 export interface RightSideTerminalTabProps {
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx?: 0 | 1;
   /** 保活宿主可显式传递实际可见性。省略时跟随右侧面板所选标签。 */
   visible?: boolean;
@@ -130,6 +142,10 @@ export function buildTerminalEffectiveProxySignature(
     `bypass=${bypass}`,
   ].join('|');
 }
+
+// ==============================
+// 私有样式常量、任务分类图标与历史槽位筛选辅助
+// ==============================
 
 const compactActionButton =
   'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45';

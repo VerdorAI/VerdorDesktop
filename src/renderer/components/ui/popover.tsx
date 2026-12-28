@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 无头悬浮弹出层原语（封装 `@base-ui/react/popover` 与遮挡计数联动，对应 `design/0057`、`spec/0011`）。
+ */
+
 import * as React from 'react';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { useRender } from '@base-ui/react/use-render';

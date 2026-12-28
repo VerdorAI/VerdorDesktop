@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 统一只读代码块组件（按需懒加载 Lezer/CodeMirror 6 语法高亮、长代码渐隐折叠与一键复制，对应 `design/0023`、`design/0059`）。
+ */
+
 import * as React from "react";
 import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
 import { FileTypeColorIcon } from "@/components/icons/FileTypeColorIcons";

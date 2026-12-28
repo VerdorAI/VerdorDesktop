@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` SDUI `table` 声明式表格节点渲染器内部模块（本地过滤、列排序与游标分页，对应 `spec/0005`）。
+ */
+
 import * as React from 'react';
 import { Search } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';

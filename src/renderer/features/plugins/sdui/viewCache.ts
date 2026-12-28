@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` SDUI 视图五段式隔离键构造、增量补丁应用与内存 + IndexedDB 双层视图缓存模块（对应 `design/0078`、`spec/0005`）。
+ *
+ * @remarks
+ * 同时重导出 `dataSliceCache.ts` 中的切片级缓存与作用域归一化工具；当运行环境无 `indexedDB`（单测或隐私模式）时自动降级纯内存模式。
+ */
+
 import type {
   PluginViewDocumentDto,
   PluginViewNodeDto,
@@ -72,10 +79,13 @@ export interface BuildPluginViewCacheKeyInput {
 }
 
 /**
- * 构造按节点与工作区强隔离的插件 SDUI 视图缓存键
+ * 以对象参数构造按节点与工作区强隔离的插件 SDUI 视图缓存键
  * `${nodeKey || 'local'}::${workspaceScope || '__global__'}::${pluginId}::${viewId || 'main'}::${slot}`。
  */
 export function buildPluginViewCacheKey(input: BuildPluginViewCacheKeyInput): string;
+/**
+ * 以向后兼容顺序 `(pluginId, viewId, slot, nodeKey?, workspaceScope?)` 构造插件 SDUI 视图缓存键。
+ */
 export function buildPluginViewCacheKey(
   pluginId: string,
   viewId: string,
@@ -83,6 +93,9 @@ export function buildPluginViewCacheKey(
   nodeKey?: string,
   workspaceScope?: string,
 ): string;
+/**
+ * 以完整五元组 `(nodeKey, workspaceScope, pluginId, viewId, slot)` 构造插件 SDUI 视图缓存键。
+ */
 export function buildPluginViewCacheKey(
   nodeKey: string,
   workspaceScope: string,
@@ -90,6 +103,7 @@ export function buildPluginViewCacheKey(
   viewId: string,
   slot: 'compact' | 'sheet',
 ): string;
+/** 构造按节点与工作区强隔离的插件 SDUI 视图缓存键的实现体。 */
 export function buildPluginViewCacheKey(
   arg0: string | BuildPluginViewCacheKeyInput,
   arg1?: string,
