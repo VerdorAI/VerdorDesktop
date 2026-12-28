@@ -1,8 +1,13 @@
 import * as React from 'react';
 import {
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   GitCommitHorizontal,
+  GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Globe,
   Hash,
   Layers,
@@ -401,13 +406,46 @@ export const HashMentionPopover = React.forwardRef<
 function renderPluginIcon(icon?: string) {
   switch ((icon ?? '').trim().toLowerCase()) {
     case 'pr':
+    case 'pr-open':
     case 'git-pull-request':
     case 'gitpullrequest':
-      return <GitPullRequest className="size-3.5" strokeWidth={1.8} />;
+      return <GitPullRequest className="size-3.5 text-[var(--verdor-done)]" strokeWidth={1.85} />;
+    case 'pr-closed':
+    case 'git-pull-request-closed':
+    case 'gitpullrequestclosed':
+      return <GitPullRequestClosed className="size-3.5 text-destructive" strokeWidth={1.85} />;
+    case 'pr-draft':
+    case 'git-pull-request-draft':
+    case 'gitpullrequestdraft':
+      return <GitPullRequestDraft className="size-3.5 text-muted-foreground" strokeWidth={1.85} />;
+    case 'pr-merged':
+    case 'git-merge':
+    case 'gitmerge':
+      return (
+        <GitMerge
+          className="size-3.5 text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+          strokeWidth={1.85}
+        />
+      );
     case 'issue':
+    case 'issue-open':
     case 'circle-dot':
     case 'circledot':
-      return <CircleDot className="size-3.5" strokeWidth={1.8} />;
+      return <CircleDot className="size-3.5 text-[var(--verdor-done)]" strokeWidth={1.85} />;
+    case 'issue-closed':
+    case 'circle-check':
+    case 'circlecheck':
+    case 'check-circle-2':
+      return (
+        <CircleCheck
+          className="size-3.5 text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+          strokeWidth={1.85}
+        />
+      );
+    case 'issue-not-planned':
+    case 'circle-slash':
+    case 'circleslash':
+      return <CircleSlash className="size-3.5 text-muted-foreground" strokeWidth={1.85} />;
     case 'commit':
     case 'git-commit':
     case 'git-commit-horizontal':

@@ -604,6 +604,8 @@
     "emptyPreview": "No preview content available",
     "previewTruncatedNotice": "Showing first 64 KB of text",
     "openInFilesPanel": "Open in Files panel",
+    "openInPluginPanel": "Open in panel",
+    "openInPluginPanelAria": "Open {{name}} in right side panel",
     "fitWindow": "Fit window",
     "actualSize": "1:1 actual size",
     "prevItemAria": "Previous item",

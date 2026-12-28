@@ -13,26 +13,26 @@
 import * as React from 'react';
 import {
   AlertCircle,
-  GitPullRequest,
   Image as ImageIcon,
   Loader2,
   MessageSquareQuote,
   MousePointerClick,
-  Puzzle,
 } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { extractFileExtBadge } from './mediaAssetLoader';
 import type { MediaLightboxItem } from './mediaLightbox.store';
+import { renderPluginMentionStatusIcon } from './pluginMentionVisual';
 
 // ==============================
 // 导出辅助识别与略缩卡片组件
 // ==============================
 
 const ISSUE_OR_PR_NUMBER_RE = /#\d+\b/;
+const SHORT_SHA_RE = /@[0-9a-f]{7,12}\b/i;
 
 function extractEntityBadgeText(label: string): string {
-  const m = ISSUE_OR_PR_NUMBER_RE.exec(label);
+  const m = ISSUE_OR_PR_NUMBER_RE.exec(label) ?? SHORT_SHA_RE.exec(label);
   if (m) return m[0];
   const clean = label.trim();
   return clean.length > 8 ? `${clean.slice(0, 7)}…` : clean;
@@ -126,12 +126,11 @@ export const MediaStackThumbCard: React.FC<MediaStackThumbCardProps> = ({
   }
 
   if (item.kind === 'plugin_mention') {
-    const isGithub =
-      item.quote.pluginId.toLowerCase().includes('github') ||
-      (item.quote.pluginDisplayName ?? '').toLowerCase().includes('github');
     const isResolving = item.quote.status === 'resolving';
     const isFailed = item.quote.status === 'failed';
-    const badge = extractEntityBadgeText(item.quote.title || item.quote.label);
+    const badge = extractEntityBadgeText(
+      item.quote.title || item.quote.label || item.quote.insertToken,
+    );
     return (
       <span
         className={cn(
@@ -152,20 +151,12 @@ export const MediaStackThumbCard: React.FC<MediaStackThumbCardProps> = ({
           <Loader2 className="relative size-4 spin-slow text-emphasis" aria-hidden="true" />
         ) : isFailed ? (
           <AlertCircle className="relative size-4 text-destructive" aria-hidden="true" />
-        ) : isGithub ? (
-          <GitPullRequest
-            className={cn('relative text-emphasis', size === 'lg' ? 'size-5' : 'size-4')}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
         ) : (
-          <Puzzle
-            className={cn('relative text-emphasis', size === 'lg' ? 'size-5' : 'size-4')}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
+          <span className="relative inline-flex items-center justify-center">
+            {renderPluginMentionStatusIcon(item.quote, size === 'lg' ? 'size-5' : 'size-4')}
+          </span>
         )}
-        <span className="relative max-w-full truncate px-0.5 font-mono text-[9.5px] font-medium leading-none text-foreground/90">
+        <span className="relative max-w-full truncate px-0.5 font-mono text-[9.5px] font-medium leading-none text-foreground/90 tabular-nums">
           {badge}
         </span>
       </span>

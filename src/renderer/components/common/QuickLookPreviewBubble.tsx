@@ -17,8 +17,8 @@ import {
   Loader2,
   MessageSquareQuote,
   MousePointerClick,
+  PanelRightOpen,
   Pencil,
-  Puzzle,
   X,
 } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
@@ -55,6 +55,11 @@ import {
   type MediaLightboxPluginMentionItem,
   type MediaLightboxReviewItem,
 } from './mediaLightbox.store';
+import {
+  canOpenPluginMentionInRightPanel,
+  openPluginMentionInRightPanel,
+  renderPluginMentionStatusIcon,
+} from './pluginMentionVisual';
 
 // ==============================
 // 导出常量与 Hook（1.2s 悬停 + Space 0ms 即开）
@@ -527,7 +532,8 @@ const QuickLookReviewHoverCard: React.FC<{
 const QuickLookPluginMentionHoverCard: React.FC<{
   readonly item: MediaLightboxPluginMentionItem;
   readonly onOpenFullscreen: () => void;
-}> = ({ item, onOpenFullscreen }) => {
+  readonly onClose: () => void;
+}> = ({ item, onOpenFullscreen, onClose }) => {
   const { t } = useAppTranslation('composer');
   const liveQuote = useWorkspaceStore((s) =>
     s.composerQuotes.find((q) => q.id === item.quote.id),
@@ -536,23 +542,43 @@ const QuickLookPluginMentionHoverCard: React.FC<{
     liveQuote && liveQuote.kind === 'plugin_mention' ? liveQuote : item.quote;
   const title = quote.title || quote.label || item.name;
   const md = (quote.previewMarkdown || quote.resolvedContext || '').trim();
+  const canOpenPanel = canOpenPluginMentionInRightPanel(quote);
 
   return (
     <div className="popover-glass w-[min(400px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--hovercard-hairline)] px-3 py-2 text-[12px]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Puzzle className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} />
+          {renderPluginMentionStatusIcon(quote, 'size-3.5')}
           <span className="truncate font-medium text-foreground">{title}</span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenFullscreen}
-          title={t('mediaStack.openFullscreenTitle')}
-          aria-label={t('mediaStack.openFullscreenAria', { name: title })}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.06] hover:text-foreground"
-        >
-          <ArrowUpRight className="size-[13px]" strokeWidth={1.75} />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {canOpenPanel ? (
+            <button
+              type="button"
+              data-slot="quick-look-open-plugin-panel"
+              onClick={() => {
+                if (openPluginMentionInRightPanel(quote)) {
+                  onClose();
+                }
+              }}
+              title={t('mediaStack.openInPluginPanel')}
+              aria-label={t('mediaStack.openInPluginPanelAria', { name: title })}
+              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.06] hover:text-foreground"
+            >
+              <PanelRightOpen className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('mediaStack.openInPluginPanel')}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onOpenFullscreen}
+            title={t('mediaStack.openFullscreenTitle')}
+            aria-label={t('mediaStack.openFullscreenAria', { name: title })}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.06] hover:text-foreground"
+          >
+            <ArrowUpRight className="size-[13px]" strokeWidth={1.75} />
+          </button>
+        </div>
       </div>
       <div className="max-h-[300px] overflow-y-auto bg-[var(--hovercard-well)] p-3 text-[12px] leading-relaxed text-foreground select-text">
         {quote.status === 'resolving' ? (
@@ -711,6 +737,7 @@ export const QuickLookPreviewBubble: React.FC<QuickLookPreviewBubbleProps> = ({
             key={item.id}
             item={item}
             onOpenFullscreen={() => onOpenFullscreen(item)}
+            onClose={onClose}
           />
         );
       case 'browser_annotation':

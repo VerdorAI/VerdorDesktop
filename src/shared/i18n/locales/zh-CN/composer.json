@@ -604,6 +604,8 @@
     "emptyPreview": "暂无可预览内容",
     "previewTruncatedNotice": "仅预览前 64 KB 文本内容",
     "openInFilesPanel": "在文件面板中打开",
+    "openInPluginPanel": "在面板查看",
+    "openInPluginPanelAria": "在右侧面板查看 {{name}}",
     "fitWindow": "适应窗口",
     "actualSize": "1:1 原尺寸",
     "prevItemAria": "上一项",

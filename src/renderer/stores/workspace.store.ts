@@ -483,6 +483,10 @@ export interface PluginMentionQuote {
   readonly status: 'resolving' | 'ready' | 'failed';
   readonly errorMessage?: string;
   readonly filePath: string;
+  /** 可选语义状态图标键名（如 `git-pull-request` / `git-merge` / `circle-dot`）。 */
+  readonly icon?: string;
+  /** 可选直开右侧插件详情 Sheet 的视图 ID（如 `pr-owner/repo#251`）。 */
+  readonly openViewId?: string;
 }
 
 /**

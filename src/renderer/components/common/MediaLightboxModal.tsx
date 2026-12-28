@@ -25,8 +25,8 @@ import {
   MessageSquareQuote,
   Minimize2,
   MousePointerClick,
+  PanelRightOpen,
   Pencil,
-  Puzzle,
   RotateCcw,
   Trash2,
   X,
@@ -65,6 +65,11 @@ import {
   type MediaLightboxPluginMentionItem,
   type MediaLightboxReviewItem,
 } from './mediaLightbox.store';
+import {
+  canOpenPluginMentionInRightPanel,
+  openPluginMentionInRightPanel,
+  renderPluginMentionStatusIcon,
+} from './pluginMentionVisual';
 
 // ==============================
 // 私有常量与位置格式化辅助
@@ -108,7 +113,7 @@ function renderItemIcon(item: MediaLightboxItem, sizeClass = 'size-3.5'): React.
         />
       );
     case 'plugin_mention':
-      return <Puzzle className={cn(sizeClass, 'shrink-0 text-emphasis')} strokeWidth={1.75} aria-hidden="true" />;
+      return renderPluginMentionStatusIcon(item.quote, sizeClass);
     case 'code_quote':
       return <FileCode2 className={cn(sizeClass, 'shrink-0 text-emphasis')} strokeWidth={1.75} aria-hidden="true" />;
     case 'browser_annotation':
@@ -491,17 +496,35 @@ const PluginMentionStage: React.FC<{
   const quote =
     liveQuote && liveQuote.kind === 'plugin_mention' ? liveQuote : item.quote;
   const content = (quote.previewMarkdown || quote.resolvedContext || '').trim();
+  const title = quote.title || quote.label;
+  const canOpenPanel = canOpenPluginMentionInRightPanel(quote);
   return (
     <CenteredFloatingCardShell onBackdropClose={onClose}>
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <div className="mb-4 flex flex-wrap items-center gap-2 select-none">
-          <span className="inline-flex items-center gap-1 rounded-full bg-muted/85 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-            <Puzzle className="size-3 text-emphasis" strokeWidth={1.8} />
-            <span>{quote.pluginDisplayName || quote.pluginId}</span>
-          </span>
-          <span className="text-[14px] font-semibold text-foreground">
-            {quote.title || quote.label}
-          </span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 select-none">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-muted/85 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {renderPluginMentionStatusIcon(quote, 'size-3')}
+              <span>{quote.pluginDisplayName || quote.pluginId}</span>
+            </span>
+            <span className="text-[14px] font-semibold text-foreground">{title}</span>
+          </div>
+          {canOpenPanel ? (
+            <button
+              type="button"
+              data-slot="lightbox-open-plugin-panel"
+              onClick={() => {
+                if (openPluginMentionInRightPanel(quote)) {
+                  onClose();
+                }
+              }}
+              aria-label={t('mediaStack.openInPluginPanelAria', { name: title })}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/75 bg-card/85 px-3 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            >
+              <PanelRightOpen className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('mediaStack.openInPluginPanel')}</span>
+            </button>
+          ) : null}
         </div>
         {quote.status === 'resolving' ? (
           <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground select-none">

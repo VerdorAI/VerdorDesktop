@@ -47,6 +47,7 @@ import {
 import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUseRimContent';
 import { isImageFilePath } from '@/components/common/mediaAssetLoader';
 import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
+import { derivePluginMentionOpenViewId } from '@/components/common/pluginMentionVisual';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
 import {
@@ -945,7 +946,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const hashPopoverRef = React.useRef<HashMentionPopoverHandle | null>(null);
   const slashPopoverRef = React.useRef<SlashCommandPopoverHandle | null>(null);
   const chipLabelCacheRef = React.useRef<
-    Map<string, Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>>
+    Map<string, Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'leadingIconTone' | 'badgeText'>>
   >(new Map());
 
   // 拉取脱敏模型目录摘要到全局响应式 Store，驱动 Bamboo 三段式模型选择面板（设置修改时由全局 Store 即时同步）。
@@ -2702,6 +2703,7 @@ const DraftComposer = React.memo(function DraftComposer({
       const meta = {
         tone: item.tone,
         leadingIcon: item.leadingIcon,
+        leadingIconTone: item.leadingIconTone,
         badgeText: item.badgeText,
       };
       chipLabelCacheRef.current.set(item.key, meta);
@@ -2733,6 +2735,7 @@ const DraftComposer = React.memo(function DraftComposer({
         editorRef.current?.insertTextAtCaret('', caretTrigger);
       }
 
+      const derivedOpenViewId = derivePluginMentionOpenViewId(candidate.id);
       const quoteId = enqueueComposerQuote({
         kind: 'plugin_mention',
         pluginId: candidate.pluginId,
@@ -2746,6 +2749,8 @@ const DraftComposer = React.memo(function DraftComposer({
         resolvedContext: '',
         status: 'resolving',
         filePath: token,
+        ...(candidate.icon ? { icon: candidate.icon } : {}),
+        ...(derivedOpenViewId ? { openViewId: derivedOpenViewId } : {}),
       });
       closePopovers();
 
