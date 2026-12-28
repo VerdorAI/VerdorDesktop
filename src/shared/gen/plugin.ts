@@ -145,9 +145,11 @@ export interface ProtoGrpcType {
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
         SearchMarketResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SetExternalCapabilityDecisionRequest: MessageTypeDefinition
         SetExternalCapabilityDecisionResponse: MessageTypeDefinition
         SetPluginSecretsRequest: MessageTypeDefinition

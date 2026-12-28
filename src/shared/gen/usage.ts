@@ -44,9 +44,11 @@ export interface ProtoGrpcType {
         QuotaWindow: MessageTypeDefinition
         RefreshProviderQuotaRequest: MessageTypeDefinition
         RefreshProviderQuotaResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition

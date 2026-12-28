@@ -10,6 +10,7 @@ import type { SessionTagBinding as _verdor_core_v1_SessionTagBinding, SessionTag
 import type { ArchiveWorktreeState as _verdor_core_v1_ArchiveWorktreeState, ArchiveWorktreeState__Output as _verdor_core_v1_ArchiveWorktreeState__Output } from '../../../verdor/core/v1/ArchiveWorktreeState';
 import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 import type { ContinuationPhase as _verdor_core_v1_ContinuationPhase, ContinuationPhase__Output as _verdor_core_v1_ContinuationPhase__Output } from '../../../verdor/core/v1/ContinuationPhase';
+import type { SessionForegroundPhase as _verdor_core_v1_SessionForegroundPhase, SessionForegroundPhase__Output as _verdor_core_v1_SessionForegroundPhase__Output } from '../../../verdor/core/v1/SessionForegroundPhase';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -60,6 +61,7 @@ export interface SessionSummary {
   'accountLabel'?: (string);
   'workspaceId'?: (string);
   'waitingForDecision'?: (boolean);
+  'foregroundPhase'?: (_verdor_core_v1_SessionForegroundPhase);
 }
 
 export interface SessionSummary__Output {
@@ -110,4 +112,5 @@ export interface SessionSummary__Output {
   'accountLabel': (string);
   'workspaceId': (string);
   'waitingForDecision': (boolean);
+  'foregroundPhase': (_verdor_core_v1_SessionForegroundPhase__Output);
 }

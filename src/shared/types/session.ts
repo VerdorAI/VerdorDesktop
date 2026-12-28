@@ -98,8 +98,10 @@ import type { RollbackSessionRequest } from '../gen/verdor/core/v1/RollbackSessi
 import type { RollbackSessionResponse, RollbackSessionResponse__Output } from '../gen/verdor/core/v1/RollbackSessionResponse';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
 import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
+import type { SessionAsyncWaitSummary, SessionAsyncWaitSummary__Output } from '../gen/verdor/core/v1/SessionAsyncWaitSummary';
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
+import type { SessionForegroundPhase, SessionForegroundPhase__Output } from '../gen/verdor/core/v1/SessionForegroundPhase';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionPlanEntry, SessionPlanEntry__Output } from '../gen/verdor/core/v1/SessionPlanEntry';
 import type { SessionPlanSnapshot, SessionPlanSnapshot__Output } from '../gen/verdor/core/v1/SessionPlanSnapshot';
@@ -140,6 +142,10 @@ export type {
   ApprovalExecution__Output,
   HarnessRuntimeState,
   HarnessRuntimeState__Output,
+  SessionAsyncWaitSummary,
+  SessionAsyncWaitSummary__Output,
+  SessionForegroundPhase,
+  SessionForegroundPhase__Output,
   SessionRuntimeState,
   SessionRuntimeState__Output,
   ApprovalExecutionChangedEvent,
@@ -1109,6 +1115,9 @@ export function normalizeSessionSummary(
       rec.continuationState ?? rec.continuation_state,
     ),
     waitingForDecision: Boolean(rec.waitingForDecision ?? rec.waiting_for_decision),
+    foregroundPhase: normalizeSessionForegroundPhase(
+      rec.foregroundPhase ?? rec.foreground_phase,
+    ),
   };
 }
 
@@ -2160,10 +2169,73 @@ function normalizeHarnessRuntimeStateOutput(
   return 'HARNESS_RUNTIME_STATE_UNSPECIFIED';
 }
 
+const SESSION_FOREGROUND_PHASE_BY_NUM: readonly SessionForegroundPhase__Output[] = [
+  'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+  'SESSION_FOREGROUND_PHASE_IDLE',
+  'SESSION_FOREGROUND_PHASE_ACTIVE',
+  'SESSION_FOREGROUND_PHASE_WAITING_DECISION',
+  'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+];
+
+/**
+ * 归一化协议级 `SessionForegroundPhase__Output`（兼容 gRPC 字符串枚举、Connect-Web 数字枚举与缺省回退）。
+ */
+export function normalizeSessionForegroundPhase(raw: unknown): SessionForegroundPhase__Output {
+  if (typeof raw === 'number') {
+    return SESSION_FOREGROUND_PHASE_BY_NUM[raw] ?? 'SESSION_FOREGROUND_PHASE_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    SESSION_FOREGROUND_PHASE_BY_NUM.includes(raw as SessionForegroundPhase__Output)
+  ) {
+    return raw as SessionForegroundPhase__Output;
+  }
+  return 'SESSION_FOREGROUND_PHASE_UNSPECIFIED';
+}
+
+/**
+ * 归一化协议级 `SessionAsyncWaitSummary__Output`（兼容 camelCase 与 snake_case）。
+ */
+export function normalizeSessionAsyncWaitSummary(
+  raw: unknown,
+): SessionAsyncWaitSummary__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const activeSubagentCount =
+    Number(rec.activeSubagentCount ?? rec.active_subagent_count ?? 0) || 0;
+  const activeScheduleCount =
+    Number(rec.activeScheduleCount ?? rec.active_schedule_count ?? 0) || 0;
+  const activeCommandCount =
+    Number(rec.activeCommandCount ?? rec.active_command_count ?? 0) || 0;
+  const primarySubagentId = String(rec.primarySubagentId ?? rec.primary_subagent_id ?? '');
+  const primaryTaskId = String(rec.primaryTaskId ?? rec.primary_task_id ?? '');
+  const primaryTitle = String(rec.primaryTitle ?? rec.primary_title ?? '');
+  const waitingSinceUnixMs = String(rec.waitingSinceUnixMs ?? rec.waiting_since_unix_ms ?? '0');
+  if (
+    activeSubagentCount === 0 &&
+    activeScheduleCount === 0 &&
+    activeCommandCount === 0 &&
+    !primarySubagentId &&
+    !primaryTaskId &&
+    !primaryTitle
+  ) {
+    return null;
+  }
+  return {
+    activeSubagentCount,
+    activeScheduleCount,
+    activeCommandCount,
+    primarySubagentId,
+    primaryTaskId,
+    primaryTitle,
+    waitingSinceUnixMs,
+  };
+}
+
 /**
  * 归一化协议级 `SessionRuntimeState__Output`（兼容 Electron gRPC 与 Connect-Web Proto3 JSON，
  * 显式补全 `turnEndArchivePending` / `turnEndArchiveAction` / `approvalExecutions` / `queue` /
- * `promptSuggestion` / `promptSuggestionTurnId` 等字段）。
+ * `promptSuggestion` / `promptSuggestionTurnId` / `foregroundPhase` / `asyncWait` / `lastMainActivityUnixMs` 等字段）。
  */
 export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState__Output | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -2194,6 +2266,13 @@ export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState_
     promptSuggestion: String(rec.promptSuggestion ?? rec.prompt_suggestion ?? ''),
     promptSuggestionTurnId: String(
       rec.promptSuggestionTurnId ?? rec.prompt_suggestion_turn_id ?? '',
+    ),
+    foregroundPhase: normalizeSessionForegroundPhase(
+      rec.foregroundPhase ?? rec.foreground_phase,
+    ),
+    asyncWait: normalizeSessionAsyncWaitSummary(rec.asyncWait ?? rec.async_wait),
+    lastMainActivityUnixMs: String(
+      rec.lastMainActivityUnixMs ?? rec.last_main_activity_unix_ms ?? '0',
     ),
   };
 }

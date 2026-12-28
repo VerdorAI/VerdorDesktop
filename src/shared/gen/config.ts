@@ -117,9 +117,11 @@ export interface ProtoGrpcType {
         SaveHarnessThirdPartyModelsResponse: MessageTypeDefinition
         SearchModelCatalogRequest: MessageTypeDefinition
         SearchModelCatalogResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SetDefaultHarnessAccountRequest: MessageTypeDefinition
         SetDefaultHarnessAccountResponse: MessageTypeDefinition
         SetHubRelayConfigRequest: MessageTypeDefinition

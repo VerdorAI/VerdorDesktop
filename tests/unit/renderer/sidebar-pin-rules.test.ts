@@ -65,6 +65,7 @@ function makeSession(
     accountLabel: overrides.accountLabel ?? '',
     workspaceId: overrides.workspaceId ?? '',
     waitingForDecision: overrides.waitingForDecision ?? false,
+    foregroundPhase: overrides.foregroundPhase ?? 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   };
 }
 
@@ -450,6 +451,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       title: '置顶待决策对话',
       turnStatus: 'TURN_STATUS_COMPLETED',
       waitingForDecision: true,
+      foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       latestSeq: '8',
       lastReadSeq: '8',
       updatedUnixMs: String(nowMs - 30_000),

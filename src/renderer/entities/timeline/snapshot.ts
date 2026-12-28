@@ -424,6 +424,70 @@ export function hydrateSessionSnapshot(
   }
   const initialPlans = hydrateSessionPlans(snapshot.plans);
 
+  const initialExternalSubagents = mergeExternalSubagentSnapshots(
+    [],
+    snapshot.externalSubagents,
+    Date.now(),
+  );
+
+  // 为运行中快照精确水合最近一次父主线活动时间，严禁以快照到达时刻冲掉真实静默基线（BUG 0195）。
+  let initialMainActivityMs: number | undefined;
+  let initialMainActivityKind: SessionViewState['lastMainActivityKind'];
+  if (isLiveRunning) {
+    const serverMainMs = parseTimestamp(snapshot.runtimeState?.lastMainActivityUnixMs);
+    if (serverMainMs > 0) {
+      initialMainActivityMs = serverMainMs;
+    } else if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+      const orderedDesc = [...snapshot.recentEvents].sort((a, b) =>
+        compareSeq(b.seq || '0', a.seq || '0'),
+      );
+      for (const ev of orderedDesc) {
+        if (ev.turnId && ev.turnId !== sessionActiveTurnId) continue;
+        if (isExternalSubagentFrame(ev)) continue;
+        if (
+          ev.event === 'textDelta' ||
+          ev.event === 'thinkingDelta' ||
+          ev.event === 'toolCallStarted' ||
+          ev.event === 'toolCallDelta' ||
+          ev.event === 'toolCallCompleted' ||
+          ev.event === 'userTurnCommitted'
+        ) {
+          const evTs = parseTimestamp(ev.timestampUnixMs);
+          if (evTs > 0) {
+            initialMainActivityMs = evTs;
+            initialMainActivityKind =
+              ev.event === 'textDelta'
+                ? 'text'
+                : ev.event === 'thinkingDelta'
+                  ? 'thinking'
+                  : ev.event === 'toolCallCompleted'
+                    ? 'tool_completed'
+                    : ev.event === 'toolCallStarted' || ev.event === 'toolCallDelta'
+                      ? 'tool_running'
+                      : 'other';
+            break;
+          }
+        }
+      }
+    }
+    if (initialMainActivityMs === undefined && activeTurn?.startedUnixMs) {
+      initialMainActivityMs = activeTurn.startedUnixMs;
+    }
+  }
+  const initialDispatchedAsync = isLiveRunning
+    ? snapshot.runtimeState?.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      initialExternalSubagents.some((s) => {
+        const st = (s.state || '').trim().toLowerCase();
+        return st === 'running' || st === 'requires_action';
+      }) ||
+      (snapshot.sessionTasks ?? []).some(
+        (task) =>
+          task.category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER' &&
+          !task.scheduleMeta?.durable &&
+          (task.status === 'TASK_STATUS_SCHEDULED' || task.status === 'TASK_STATUS_RUNNING'),
+      )
+    : undefined;
+
   let state: SessionViewState = {
     session: snapshot.session ?? null,
     latestSeq: snapshot.latestSeq || snapshot.session?.latestSeq || '0',
@@ -451,9 +515,16 @@ export function hydrateSessionSnapshot(
     deliveryDrafts,
     remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
+    ...(initialMainActivityMs !== undefined
+      ? { lastMainActivityUnixMs: initialMainActivityMs }
+      : {}),
+    ...(initialMainActivityKind !== undefined
+      ? { lastMainActivityKind: initialMainActivityKind }
+      : {}),
+    ...(initialDispatchedAsync ? { turnDispatchedAsyncWaiter: true } : {}),
     hasMoreMessages: Boolean(snapshot.hasMoreMessages),
     oldestMessageSeq,
-    externalSubagents: mergeExternalSubagentSnapshots([], snapshot.externalSubagents, Date.now()),
+    externalSubagents: initialExternalSubagents,
     continuationMarkers: initialMarkers,
     activeContinuation: initialActiveContinuation,
     approvalExecutions: initialApprovalExecutions,

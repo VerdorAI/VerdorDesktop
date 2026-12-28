@@ -446,11 +446,13 @@ export interface ProtoGrpcType {
         SendSessionCommandResponse: MessageTypeDefinition
         SessionArchiveFilter: EnumTypeDefinition
         SessionArchiveSnapshot: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionChangedNotice: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlChangedEvent: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionMetaToolDetail: MessageTypeDefinition

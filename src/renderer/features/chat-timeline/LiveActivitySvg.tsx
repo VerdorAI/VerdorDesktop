@@ -42,6 +42,7 @@ function resolveSvgStrokeColor(
   if (tone === 'currentColor') return 'currentColor';
   if (normalized === 'approval') return 'var(--verdor-amber)';
   if (normalized === 'stalled') return 'var(--destructive)';
+  if (normalized === 'waiting_async') return 'var(--muted-foreground)';
   return 'var(--primary)';
 }
 
@@ -253,6 +254,29 @@ export const LiveActivitySvg: React.FC<LiveActivitySvgProps> = React.memo(
               strokeLinejoin="round"
               className={animate ? 'verdor-live-blink' : undefined}
             />
+          </>
+        ) : null}
+
+        {normalized === 'waiting_async' ? (
+          <>
+            <circle
+              cx="10"
+              cy="10"
+              r="7.2"
+              stroke={stroke}
+              strokeOpacity="0.34"
+              strokeWidth="1.45"
+              strokeDasharray="3.2 2.8"
+            />
+            <circle
+              cx="10"
+              cy="10"
+              r="3.2"
+              fill={stroke}
+              fillOpacity="0.22"
+              className={animate ? 'verdor-live-breathe' : undefined}
+            />
+            <circle cx="10" cy="10" r="1.75" fill={stroke} />
           </>
         ) : null}
 

@@ -7,9 +7,13 @@
  * {@link parseTimestamp}、{@link compareSeq} 与 {@link flattenTurns}。
  */
 
-import type { SessionServerFrame__Output } from '@shared/types/index';
+import {
+  inferTaskCategory,
+  type SessionServerFrame__Output,
+} from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
 import { applyPlanUpdatedToPlans } from './reducer-plans';
+import { isExternalSubagentFrame } from './reducer-subagents';
 import { applyNativeToolUpdated, applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
@@ -170,14 +174,44 @@ export function applySessionFrame(
       const nextSession =
         shouldApply &&
         prev.session &&
-        prev.session.waitingForDecision !== effectiveIncoming.waitingForDecision
-          ? { ...prev.session, waitingForDecision: effectiveIncoming.waitingForDecision }
+        (prev.session.waitingForDecision !== effectiveIncoming.waitingForDecision ||
+          (effectiveIncoming.foregroundPhase &&
+            effectiveIncoming.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' &&
+            prev.session.foregroundPhase !== effectiveIncoming.foregroundPhase))
+          ? {
+              ...prev.session,
+              waitingForDecision: effectiveIncoming.waitingForDecision,
+              ...(effectiveIncoming.foregroundPhase &&
+              effectiveIncoming.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+                ? { foregroundPhase: effectiveIncoming.foregroundPhase }
+                : {}),
+            }
           : prev.session;
+      const serverMainActivityMs = shouldApply
+        ? parseTimestamp(effectiveIncoming.lastMainActivityUnixMs)
+        : 0;
+      const nextMainActivityMs =
+        serverMainActivityMs > 0 &&
+        (prev.lastMainActivityUnixMs === undefined ||
+          serverMainActivityMs > prev.lastMainActivityUnixMs)
+          ? serverMainActivityMs
+          : prev.lastMainActivityUnixMs;
+      const nextDispatchedAsync =
+        shouldApply &&
+        effectiveIncoming.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC'
+          ? true
+          : prev.turnDispatchedAsyncWaiter;
       next = {
         ...prev,
         latestSeq: nextLatestSeq,
         runtimeState: shouldApply ? effectiveIncoming : prev.runtimeState,
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
+        ...(nextMainActivityMs !== prev.lastMainActivityUnixMs
+          ? { lastMainActivityUnixMs: nextMainActivityMs }
+          : {}),
+        ...(nextDispatchedAsync !== prev.turnDispatchedAsyncWaiter
+          ? { turnDispatchedAsyncWaiter: nextDispatchedAsync }
+          : {}),
       };
     } else {
       next = { ...prev, latestSeq: nextLatestSeq };
@@ -247,24 +281,96 @@ export function applySessionFrame(
   if (allowReplay) {
     return next;
   }
-  // seq=0 的后台任务旁路快照更新不属于对话输出进展：不刷新 lastFrameReceivedUnixMs，
-  // 从而在无变化时直接返回原 prev 引用（零重渲染）且不干扰静默计时。
+  const isSubFrame = isExternalSubagentFrame(frame);
+
+  // seq=0 的后台任务旁路快照更新不属于对话输出进展：不刷新 lastFrameReceivedUnixMs 与 lastMainActivityUnixMs，
+  // 仅在活跃回合下观测到非持久定时任务时标记本轮已派发异步等待物，其余情况零分配原引用返回（守住 design/0081 引用恒等契约）。
   if (frame.event === 'backgroundTaskUpdated') {
+    const task = frame.backgroundTaskUpdated;
+    if (next.activeTurn?.status === 'running' && task && !next.turnDispatchedAsyncWaiter) {
+      const category = inferTaskCategory(task);
+      const isNonDurableSchedule =
+        category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER' &&
+        !task.scheduleMeta?.durable &&
+        (task.status === 'TASK_STATUS_SCHEDULED' || task.status === 'TASK_STATUS_RUNNING');
+      if (isNonDurableSchedule) {
+        return {
+          ...next,
+          turnDispatchedAsyncWaiter: true,
+        };
+      }
+    }
     return next;
   }
+
   if (next.activeTurn?.status === 'running') {
-    if (next.lastFrameReceivedUnixMs === receivedAtUnixMs) {
+    let nextMainActivityMs = next.lastMainActivityUnixMs;
+    let nextMainActivityKind = next.lastMainActivityKind;
+    let nextTurnDispatchedAsync = next.turnDispatchedAsyncWaiter;
+
+    if (frame.event === 'userTurnCommitted') {
+      nextMainActivityMs = receivedAtUnixMs;
+      nextMainActivityKind = 'other';
+      nextTurnDispatchedAsync = false;
+    } else if (!isSubFrame) {
+      if (frame.event === 'thinkingDelta') {
+        nextMainActivityMs = receivedAtUnixMs;
+        nextMainActivityKind = 'thinking';
+      } else if (frame.event === 'textDelta') {
+        nextMainActivityMs = receivedAtUnixMs;
+        nextMainActivityKind = 'text';
+      } else if (frame.event === 'toolCallStarted' || frame.event === 'toolCallDelta') {
+        nextMainActivityMs = receivedAtUnixMs;
+        nextMainActivityKind = 'tool_running';
+      } else if (frame.event === 'toolCallCompleted') {
+        nextMainActivityMs = receivedAtUnixMs;
+        nextMainActivityKind = 'tool_completed';
+      } else if (frame.event === 'nativeToolUpdated') {
+        const phase = frame.nativeToolUpdated?.toolMeta?.phase;
+        if (phase === 'NATIVE_TOOL_PHASE_PREPARING' || phase === 'NATIVE_TOOL_PHASE_RUNNING') {
+          nextMainActivityMs = receivedAtUnixMs;
+          nextMainActivityKind = 'tool_running';
+        }
+      }
+    } else if (frame.event === 'subagentUpdated') {
+      const subState = (frame.subagentUpdated?.subagent?.state || '').trim().toLowerCase();
+      if (subState === 'running' || subState === 'requires_action') {
+        nextTurnDispatchedAsync = true;
+      }
+    }
+
+    if (
+      next.lastFrameReceivedUnixMs === receivedAtUnixMs &&
+      next.lastMainActivityUnixMs === nextMainActivityMs &&
+      next.lastMainActivityKind === nextMainActivityKind &&
+      next.turnDispatchedAsyncWaiter === nextTurnDispatchedAsync
+    ) {
       return next;
     }
     return {
       ...next,
       lastFrameReceivedUnixMs: receivedAtUnixMs,
+      ...(nextMainActivityMs !== undefined ? { lastMainActivityUnixMs: nextMainActivityMs } : {}),
+      ...(nextMainActivityKind !== undefined
+        ? { lastMainActivityKind: nextMainActivityKind }
+        : {}),
+      ...(nextTurnDispatchedAsync !== undefined
+        ? { turnDispatchedAsyncWaiter: nextTurnDispatchedAsync }
+        : {}),
     };
   }
-  if (next.lastFrameReceivedUnixMs !== undefined) {
+  if (
+    next.lastFrameReceivedUnixMs !== undefined ||
+    next.lastMainActivityUnixMs !== undefined ||
+    next.lastMainActivityKind !== undefined ||
+    next.turnDispatchedAsyncWaiter !== undefined
+  ) {
     return {
       ...next,
       lastFrameReceivedUnixMs: undefined,
+      lastMainActivityUnixMs: undefined,
+      lastMainActivityKind: undefined,
+      turnDispatchedAsyncWaiter: undefined,
     };
   }
   return next;

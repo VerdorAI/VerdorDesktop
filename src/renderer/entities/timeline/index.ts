@@ -166,9 +166,12 @@ export {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,
   formatElapsedClock,
+  LIVE_ASYNC_WAIT_AFTER_TEXT_MS,
+  LIVE_ASYNC_WAIT_AFTER_TOOL_MS,
   LIVE_BACKGROUND_SETTLE_DELAY_MS,
   LIVE_STALL_THRESHOLD_MS,
   type DeriveLiveActivityInput,
   type LiveActivityPhase,
   type LiveActivitySnapshot,
+  type LiveAsyncWaitInfo,
 } from './heartbeat';

@@ -49,9 +49,11 @@ export interface ProtoGrpcType {
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition

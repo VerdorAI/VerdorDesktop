@@ -743,6 +743,13 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       (Boolean(ext.parentToolCallId) && approvals.has(ext.parentToolCallId)) ||
       rawState === 'requires_action';
     let status: LiveSubAgentItem['status'];
+    const isEmptyStateStillRunning =
+      rawState === '' &&
+      !isParentTurnSettled &&
+      (parentTool == null ||
+        parentTool.status === 'running' ||
+        (!parentTool.isError &&
+          isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson)));
     if (hasExtApproval) {
       status = 'approval';
     } else if (
@@ -751,7 +758,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       rawState === 'pending' ||
       rawState === 'active' ||
       rawState === 'starting' ||
-      (rawState === '' && (parentTool?.status === 'running' || !isParentTurnSettled))
+      isEmptyStateStillRunning
     ) {
       status = 'running';
     } else if (rawState === 'cancelled' || rawState === 'canceled') {

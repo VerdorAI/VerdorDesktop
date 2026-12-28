@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CircleStop, Terminal } from 'lucide-react';
+import { Bot, CircleStop, Clock, Terminal } from 'lucide-react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
 import {
@@ -68,8 +68,16 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
+  const lastMainActivityUnixMs = useSessionStore((s) => s.view.lastMainActivityUnixMs);
+  const lastMainActivityKind = useSessionStore((s) => s.view.lastMainActivityKind);
+  const turnDispatchedAsyncWaiter = useSessionStore((s) => s.view.turnDispatchedAsyncWaiter);
+  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const latestTurnUsage = useSessionStore((s) => s.view.latestTurnUsage);
   const harnessState = useSessionStore((s) => s.view.runtimeState?.harnessState ?? null);
+  const foregroundPhase = useSessionStore(
+    (s) => s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null,
+  );
+  const asyncWait = useSessionStore((s) => s.view.runtimeState?.asyncWait ?? null);
   const workspaceTasks = useTerminalStore((s) => s.tasks);
   const sessionBucket = useTerminalStore((s) =>
     activeSessionId ? s.sessionTasksBySessionId[activeSessionId] : undefined,
@@ -145,6 +153,12 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         activeTurn,
         pendingApprovals,
         lastFrameReceivedUnixMs,
+        lastMainActivityUnixMs,
+        lastMainActivityKind,
+        turnDispatchedAsyncWaiter,
+        foregroundPhase,
+        asyncWait,
+        externalSubagents,
         latestTurnUsage,
         harnessState,
         activeBackgroundTasks: sessionBackgroundTasks,
@@ -152,13 +166,19 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
       }),
     [
       activeTurn,
+      asyncWait,
+      externalSubagents,
+      foregroundPhase,
       harnessState,
       lastFrameReceivedUnixMs,
+      lastMainActivityKind,
+      lastMainActivityUnixMs,
       latestTurnUsage,
       locale,
       nowMs,
       pendingApprovals,
       sessionBackgroundTasks,
+      turnDispatchedAsyncWaiter,
     ],
   );
 
@@ -180,6 +200,19 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     useTerminalStore.getState().setActiveTask(primaryBgTask.taskId);
     useUiStore.getState().openModuleInPane(0, 'terminal');
   }, [primaryBgTask]);
+
+  const handleOpenWaitingTarget = React.useCallback(() => {
+    const info = liveSnapshot.asyncWaitInfo;
+    if (!info) return;
+    if (info.primarySubagentId) {
+      useSessionStore.getState().focusExternalSubagent(info.primarySubagentId);
+      return;
+    }
+    if (info.primaryTaskId) {
+      useTerminalStore.getState().setActiveTask(info.primaryTaskId);
+      useUiStore.getState().openModuleInPane(0, 'terminal');
+    }
+  }, [liveSnapshot.asyncWaitInfo]);
 
   const handleStopBackgroundTask = React.useCallback(async () => {
     if (!stoppableBgTask || stoppingTaskId) return;
@@ -257,6 +290,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
           data-slot="active-turn-live-indicator"
           data-detached="true"
           data-phase={liveSnapshot.phase}
+          data-waiting-async={liveSnapshot.isWaitingAsync ? 'true' : undefined}
           data-background-running={liveSnapshot.isBackgroundRunning ? 'true' : undefined}
           className="pt-2.5"
         >
@@ -283,6 +317,43 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
                 >
                   {tokenText}
                 </span>
+              </>
+            ) : null}
+            {liveSnapshot.isWaitingAsync ? (
+              <>
+                <span aria-hidden="true" className="text-[11px] text-muted-foreground/55">
+                  ·
+                </span>
+                <span className="text-[12px] text-muted-foreground">{liveSnapshot.detail}</span>
+                {liveSnapshot.asyncWaitInfo?.primarySubagentId ? (
+                  <button
+                    type="button"
+                    onClick={handleOpenWaitingTarget}
+                    aria-label={t('heartbeat.viewSubagentAria', {
+                      title: liveSnapshot.asyncWaitInfo.primaryTitle || t('subagent.defaultRole'),
+                    })}
+                    data-slot="active-turn-view-subagent-btn"
+                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <Bot className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('heartbeat.viewSubagent')}</span>
+                  </button>
+                ) : liveSnapshot.asyncWaitInfo?.primaryTaskId ? (
+                  <button
+                    type="button"
+                    onClick={handleOpenWaitingTarget}
+                    aria-label={t('heartbeat.viewScheduleAria', {
+                      title:
+                        liveSnapshot.asyncWaitInfo.primaryTitle ||
+                        t('heartbeat.waitingScheduleFallbackTitle'),
+                    })}
+                    data-slot="active-turn-view-async-task-btn"
+                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <Clock className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('heartbeat.viewAsyncTask')}</span>
+                  </button>
+                ) : null}
               </>
             ) : null}
             {liveSnapshot.isBackgroundRunning ? (

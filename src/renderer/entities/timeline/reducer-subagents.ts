@@ -389,11 +389,35 @@ function reconcileSubagentAliases(
           ? Math.min(alias.createdUnixMs, merged.createdUnixMs)
           : merged.createdUnixMs || alias.createdUnixMs;
       const updatedUnixMs = Math.max(merged.updatedUnixMs || 0, alias.updatedUnixMs || 0);
+      const mergedNormState = (merged.state || '').trim().toLowerCase();
+      const aliasNormState = (alias.state || '').trim().toLowerCase();
+      const isTerminal = (st: string) =>
+        st === 'idle' || st === 'failed' || st === 'error' || st === 'cancelled' || st === 'canceled';
+      const isActive = (st: string) =>
+        st === 'running' || st === 'requires_action' || st === 'in_progress' || st === 'pending' || st === 'active' || st === 'starting';
+      let nextState = merged.state;
+      if (!mergedNormState && aliasNormState) {
+        nextState = alias.state;
+      } else if (
+        isTerminal(aliasNormState) &&
+        !isTerminal(mergedNormState) &&
+        (alias.updatedUnixMs || 0) >= (merged.updatedUnixMs || 0)
+      ) {
+        // 别名条目已记录较新的终态时不得被陈旧的运行态规范条目吞没（BUG 0195）。
+        nextState = alias.state;
+      } else if (
+        isActive(aliasNormState) &&
+        mergedNormState === 'unknown' &&
+        (alias.updatedUnixMs || 0) > (merged.updatedUnixMs || 0)
+      ) {
+        nextState = alias.state;
+      }
       merged = {
         ...merged,
         parentToolCallId: merged.parentToolCallId || alias.parentToolCallId,
         title: merged.title || alias.title,
         description: merged.description || alias.description,
+        state: nextState,
         modelId: selectAuthoritativeSubagentModel(alias.modelId, merged.modelId),
         modelProvider: (merged.modelProvider || alias.modelProvider || '').trim(),
         createdUnixMs,

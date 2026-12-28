@@ -56,9 +56,11 @@ export interface ProtoGrpcType {
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         RevokeDirectCredentialRequest: MessageTypeDefinition
         RevokeDirectCredentialResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         StartHarnessAuthRequest: MessageTypeDefinition
         StartHarnessAuthResponse: MessageTypeDefinition

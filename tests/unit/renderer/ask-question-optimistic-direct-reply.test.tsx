@@ -71,6 +71,7 @@ function makeSummary(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: true,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }
@@ -137,6 +138,9 @@ function makeRuntimeState(
     turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_UNSPECIFIED',
     promptSuggestion: '',
     promptSuggestionTurnId: '',
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    asyncWait: null,
+    lastMainActivityUnixMs: '0',
     ...overrides,
   };
 }
@@ -279,6 +283,7 @@ describe('AskQuestion 启用后直接发送消息：0ms 乐观异步清除「需
       listSessions: vi.fn().mockResolvedValue([
         makeSummary({
           waitingForDecision: true,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
           turnStatus: 'TURN_STATUS_COMPLETED',
           latestSeq: '10',
         }),
@@ -296,6 +301,7 @@ describe('AskQuestion 启用后直接发送消息：0ms 乐观异步清除「需
         turnStatus: 'TURN_STATUS_COMPLETED',
         latestSeq: '10',
         waitingForDecision: true,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
         spawnedBySessionId: '',
         previewSummary: '',
         errorSummary: '',

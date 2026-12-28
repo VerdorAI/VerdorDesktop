@@ -110,6 +110,7 @@ function makeVirtualSession(
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }

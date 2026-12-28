@@ -86,6 +86,7 @@ function makeSession(
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   };
 }
 
@@ -230,6 +231,7 @@ describe('Session title, floating board, and virtual project displayName unified
         previewSummary: '',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' as const,
       },
     };
     useSessionStore.getState().handleNotice(aiNotice);
@@ -319,6 +321,7 @@ describe('Session title, floating board, and virtual project displayName unified
         previewSummary: '',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' as const,
       },
     };
     useSessionStore.getState().handleNotice(forkNotice);

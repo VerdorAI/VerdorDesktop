@@ -152,6 +152,7 @@ describe('notifications-policy · NoticeFrame 归一化与脱敏规则', () => {
         previewSummary: '已完成全部单元测试，所有门禁通过。',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     };
 
@@ -176,6 +177,7 @@ describe('notifications-policy · NoticeFrame 归一化与脱敏规则', () => {
         ...frame.sessionChanged!,
         previewSummary: '请选择发布环境',
         waitingForDecision: true,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     };
     const waitingNotice = buildNotificationFromNotice(waitingQuestionFrame, {
@@ -323,6 +325,7 @@ describe('notifications-policy · 前后台门控、防洪合并与偏好清洗'
           previewSummary: 'done',
           errorSummary: '',
           waitingForDecision: false,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
         },
       },
       { prefs: DEFAULT_NOTIFICATION_PREFERENCES, isLocked: false },
@@ -371,6 +374,7 @@ describe('notifications-policy · 前后台门控、防洪合并与偏好清洗'
           previewSummary: 'ok',
           errorSummary: '',
           waitingForDecision: false,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
         },
       },
       { prefs: DEFAULT_NOTIFICATION_PREFERENCES, isLocked: false },

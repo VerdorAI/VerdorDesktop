@@ -84,6 +84,7 @@ function makeSession(id: string, title: string, pinned = false): SessionSummary_
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   };
 }
 

@@ -146,6 +146,7 @@ function makeMultiMountSession(): SessionSummary__Output {
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   };
 }
 

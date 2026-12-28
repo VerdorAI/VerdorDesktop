@@ -410,6 +410,7 @@
       "runningSessionTitle": "进行中的对话",
       "modelReplying": "{{model}} · 正在回复",
       "replying": "正在回复",
+      "waitingAsync": "等待后台协作完成",
       "backgroundTaskTitle": "后台命令",
       "runningInBackground": "正在后台运行"
     },

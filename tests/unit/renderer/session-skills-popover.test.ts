@@ -945,6 +945,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           accountLabel: '',
           workspaceId: '',
           waitingForDecision: false,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
         },
       },
     });

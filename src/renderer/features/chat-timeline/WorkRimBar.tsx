@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CircleStop, Square, Terminal } from 'lucide-react';
+import { Bot, CircleStop, Clock, Square, Terminal } from 'lucide-react';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import {
   deriveLiveActivitySnapshot,
@@ -48,6 +48,14 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
+  const lastMainActivityUnixMs = useSessionStore((s) => s.view.lastMainActivityUnixMs);
+  const lastMainActivityKind = useSessionStore((s) => s.view.lastMainActivityKind);
+  const turnDispatchedAsyncWaiter = useSessionStore((s) => s.view.turnDispatchedAsyncWaiter);
+  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
+  const foregroundPhase = useSessionStore(
+    (s) => s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null,
+  );
+  const asyncWait = useSessionStore((s) => s.view.runtimeState?.asyncWait ?? null);
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const workspaceTasks = useTerminalStore((s) => s.tasks);
   const sessionBucket = useTerminalStore((s) =>
@@ -80,10 +88,29 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
         activeTurn,
         pendingApprovals,
         lastFrameReceivedUnixMs,
+        lastMainActivityUnixMs,
+        lastMainActivityKind,
+        turnDispatchedAsyncWaiter,
+        foregroundPhase,
+        asyncWait,
+        externalSubagents,
         activeBackgroundTasks: sessionBackgroundTasks,
         nowMs,
       }),
-    [activeTurn, lastFrameReceivedUnixMs, locale, nowMs, pendingApprovals, sessionBackgroundTasks],
+    [
+      activeTurn,
+      asyncWait,
+      externalSubagents,
+      foregroundPhase,
+      lastFrameReceivedUnixMs,
+      lastMainActivityKind,
+      lastMainActivityUnixMs,
+      locale,
+      nowMs,
+      pendingApprovals,
+      sessionBackgroundTasks,
+      turnDispatchedAsyncWaiter,
+    ],
   );
 
   React.useEffect(() => {
@@ -142,6 +169,19 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
     useUiStore.getState().openModuleInPane(0, 'terminal');
   }, [primaryBgTask]);
 
+  const handleOpenWaitingTarget = React.useCallback(() => {
+    const info = snapshot.asyncWaitInfo;
+    if (!info) return;
+    if (info.primarySubagentId) {
+      useSessionStore.getState().focusExternalSubagent(info.primarySubagentId);
+      return;
+    }
+    if (info.primaryTaskId) {
+      useTerminalStore.getState().setActiveTask(info.primaryTaskId);
+      useUiStore.getState().openModuleInPane(0, 'terminal');
+    }
+  }, [snapshot.asyncWaitInfo]);
+
   if (!visible || snapshot.phase === 'approval') return null;
 
   const primaryBgTitle =
@@ -155,6 +195,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
       aria-live="polite"
       data-slot="work-rim-bar"
       data-phase={snapshot.phase}
+      data-waiting-async={snapshot.isWaitingAsync ? 'true' : undefined}
       data-background-running={snapshot.isBackgroundRunning ? 'true' : undefined}
       tone={snapshot.phase === 'stalled' ? 'destructive' : 'default'}
       className={className}
@@ -182,6 +223,35 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
             <span className="font-mono text-[11px] text-muted-foreground tabular">
               {formatElapsedClock(snapshot.elapsedSec)}
             </span>
+          ) : null}
+          {snapshot.isWaitingAsync && snapshot.asyncWaitInfo?.primarySubagentId ? (
+            <button
+              type="button"
+              onClick={handleOpenWaitingTarget}
+              aria-label={t('heartbeat.viewSubagentAria', {
+                title: snapshot.asyncWaitInfo.primaryTitle || t('subagent.defaultRole'),
+              })}
+              data-slot="work-rim-view-subagent-btn"
+              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <Bot className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('heartbeat.viewSubagent')}</span>
+            </button>
+          ) : snapshot.isWaitingAsync && snapshot.asyncWaitInfo?.primaryTaskId ? (
+            <button
+              type="button"
+              onClick={handleOpenWaitingTarget}
+              aria-label={t('heartbeat.viewScheduleAria', {
+                title:
+                  snapshot.asyncWaitInfo.primaryTitle ||
+                  t('heartbeat.waitingScheduleFallbackTitle'),
+              })}
+              data-slot="work-rim-view-async-task-btn"
+              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <Clock className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('heartbeat.viewAsyncTask')}</span>
+            </button>
           ) : null}
           {snapshot.isBackgroundRunning && primaryBgTask ? (
             <button

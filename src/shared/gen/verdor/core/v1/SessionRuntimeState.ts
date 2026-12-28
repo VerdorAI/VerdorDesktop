@@ -5,6 +5,8 @@ import type { HarnessRuntimeState as _verdor_core_v1_HarnessRuntimeState, Harnes
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
 import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalExecution__Output as _verdor_core_v1_ApprovalExecution__Output } from '../../../verdor/core/v1/ApprovalExecution';
 import type { ArchiveWorktreeAction as _verdor_core_v1_ArchiveWorktreeAction, ArchiveWorktreeAction__Output as _verdor_core_v1_ArchiveWorktreeAction__Output } from '../../../verdor/core/v1/ArchiveWorktreeAction';
+import type { SessionForegroundPhase as _verdor_core_v1_SessionForegroundPhase, SessionForegroundPhase__Output as _verdor_core_v1_SessionForegroundPhase__Output } from '../../../verdor/core/v1/SessionForegroundPhase';
+import type { SessionAsyncWaitSummary as _verdor_core_v1_SessionAsyncWaitSummary, SessionAsyncWaitSummary__Output as _verdor_core_v1_SessionAsyncWaitSummary__Output } from '../../../verdor/core/v1/SessionAsyncWaitSummary';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionRuntimeState {
@@ -23,6 +25,9 @@ export interface SessionRuntimeState {
   'turnEndArchiveAction'?: (_verdor_core_v1_ArchiveWorktreeAction);
   'promptSuggestion'?: (string);
   'promptSuggestionTurnId'?: (string);
+  'foregroundPhase'?: (_verdor_core_v1_SessionForegroundPhase);
+  'asyncWait'?: (_verdor_core_v1_SessionAsyncWaitSummary | null);
+  'lastMainActivityUnixMs'?: (number | string | Long);
 }
 
 export interface SessionRuntimeState__Output {
@@ -41,4 +46,7 @@ export interface SessionRuntimeState__Output {
   'turnEndArchiveAction': (_verdor_core_v1_ArchiveWorktreeAction__Output);
   'promptSuggestion': (string);
   'promptSuggestionTurnId': (string);
+  'foregroundPhase': (_verdor_core_v1_SessionForegroundPhase__Output);
+  'asyncWait': (_verdor_core_v1_SessionAsyncWaitSummary__Output | null);
+  'lastMainActivityUnixMs': (string);
 }

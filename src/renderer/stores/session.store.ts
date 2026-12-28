@@ -5304,6 +5304,53 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         // 仅推进已读位点的轻量通知，绝不触发全量 refreshSessions() 回声风暴。
         return;
       }
+      if (changed?.action === 'runtime_phase_changed' && changed.sessionId) {
+        // 仅同步前景静默阶段（ACTIVE ⇄ WAITING_ASYNC / WAITING_DECISION / IDLE）的轻量通知，
+        // 原位刷新侧栏摘要与当前视图会话前景态，绝不触发全量 refreshSessions() 回声风暴（BUG 0195）。
+        const targetSid = changed.sessionId.trim();
+        const nextFgPhase = changed.foregroundPhase;
+        if (targetSid && nextFgPhase && nextFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED') {
+          set((prev) => {
+            let sessionsChanged = false;
+            const nextSessions = prev.sessions.map((item) => {
+              if (item.sessionId !== targetSid || item.foregroundPhase === nextFgPhase) {
+                return item;
+              }
+              sessionsChanged = true;
+              return { ...item, foregroundPhase: nextFgPhase };
+            });
+            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
+              item.sessionId === targetSid &&
+              item.foregroundPhase !== nextFgPhase &&
+              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId)
+                ? { ...item, foregroundPhase: nextFgPhase }
+                : item,
+            );
+            const nextViewSession =
+              prev.view.session?.sessionId === targetSid &&
+              prev.view.session.foregroundPhase !== nextFgPhase
+                ? { ...prev.view.session, foregroundPhase: nextFgPhase }
+                : prev.view.session;
+            if (
+              !sessionsChanged &&
+              nextSessionsByNode === prev.sessionsByNode &&
+              nextViewSession === prev.view.session
+            ) {
+              return prev;
+            }
+            return {
+              ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              ...(nextSessionsByNode !== prev.sessionsByNode
+                ? { sessionsByNode: nextSessionsByNode }
+                : {}),
+              ...(nextViewSession !== prev.view.session
+                ? { view: { ...prev.view, session: nextViewSession } }
+                : {}),
+            };
+          });
+        }
+        return;
+      }
       if (
         changed?.action === 'tag_definition_upserted' ||
         changed?.action === 'tag_definition_deleted' ||
@@ -5505,24 +5552,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               targetSid,
               nextWait,
             );
+            const noticeFgPhase = changed.foregroundPhase;
+            const hasNoticeFgPhase = Boolean(
+              noticeFgPhase && noticeFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+            );
             let sessionsChanged = false;
             const nextSessions = prev.sessions.map((item) => {
-              if (item.sessionId !== targetSid || item.waitingForDecision === nextWait) {
+              if (item.sessionId !== targetSid) {
+                return item;
+              }
+              const waitDiff = item.waitingForDecision !== nextWait;
+              const fgDiff = hasNoticeFgPhase && item.foregroundPhase !== noticeFgPhase;
+              if (!waitDiff && !fgDiff) {
                 return item;
               }
               sessionsChanged = true;
-              return { ...item, waitingForDecision: nextWait };
+              return {
+                ...item,
+                waitingForDecision: nextWait,
+                ...(fgDiff ? { foregroundPhase: noticeFgPhase } : {}),
+              };
             });
-            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
-              item.sessionId === targetSid &&
-              item.waitingForDecision !== nextWait &&
-              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId)
-                ? { ...item, waitingForDecision: nextWait }
-                : item,
-            );
+            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) => {
+              if (
+                item.sessionId !== targetSid ||
+                (noticeNodeId && noticeNodeId !== 'default' && nid !== noticeNodeId)
+              ) {
+                return item;
+              }
+              const waitDiff = item.waitingForDecision !== nextWait;
+              const fgDiff = hasNoticeFgPhase && item.foregroundPhase !== noticeFgPhase;
+              if (!waitDiff && !fgDiff) {
+                return item;
+              }
+              return {
+                ...item,
+                waitingForDecision: nextWait,
+                ...(fgDiff ? { foregroundPhase: noticeFgPhase } : {}),
+              };
+            });
             const nextViewSession =
-              isActiveTarget && prev.view.session && prev.view.session.waitingForDecision !== nextWait
-                ? { ...prev.view.session, waitingForDecision: nextWait }
+              isActiveTarget &&
+              prev.view.session &&
+              (prev.view.session.waitingForDecision !== nextWait ||
+                (hasNoticeFgPhase && prev.view.session.foregroundPhase !== noticeFgPhase))
+                ? {
+                    ...prev.view.session,
+                    waitingForDecision: nextWait,
+                    ...(hasNoticeFgPhase ? { foregroundPhase: noticeFgPhase } : {}),
+                  }
                 : prev.view.session;
             const nextViewRuntime =
               isActiveTarget &&

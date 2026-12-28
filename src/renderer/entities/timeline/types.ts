@@ -1132,8 +1132,14 @@ export interface SessionViewState {
     readonly followUp: readonly string[];
     readonly queueRevision?: string;
   };
-  /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于 >30s 无帧停滞检测）。 */
+  /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于传输层诊断）。 */
   readonly lastFrameReceivedUnixMs?: number;
+  /** 最近一次父主线（`subagentId === ''`）思考/正文/工具活动时间戳（Unix 毫秒，严格与子代理/后台任务/心跳隔离，BUG 0195）。 */
+  readonly lastMainActivityUnixMs?: number;
+  /** 最近一次父主线活动类别（用于区分正文静默 2.5s 与工具完成静默 4.0s 防抖窗口，BUG 0195）。 */
+  readonly lastMainActivityKind?: 'thinking' | 'text' | 'tool_running' | 'tool_completed' | 'other';
+  /** 本活跃回合是否已派发或观测到阻断型异步等待物（运行中子代理或非持久定时任务，BUG 0195）。 */
+  readonly turnDispatchedAsyncWaiter?: boolean;
   /** 是否仍存在比当前时间线更早的持久化历史消息可供向上懒加载。 */
   readonly hasMoreMessages: boolean;
   /** 当前已加载最早一条持久化消息的事件序号（用于 `listSessionMessages` 游标）。 */
@@ -1185,6 +1191,9 @@ export function createEmptySessionViewState(): SessionViewState {
     availableCommands: [],
     remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: undefined,
+    lastMainActivityUnixMs: undefined,
+    lastMainActivityKind: undefined,
+    turnDispatchedAsyncWaiter: undefined,
     hasMoreMessages: false,
     oldestMessageSeq: '0',
     externalSubagents: [],

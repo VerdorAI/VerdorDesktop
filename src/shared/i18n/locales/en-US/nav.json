@@ -410,6 +410,7 @@
       "runningSessionTitle": "Active Chat",
       "modelReplying": "{{model}} · Replying",
       "replying": "Replying",
+      "waitingAsync": "Waiting on background tasks",
       "backgroundTaskTitle": "Background Task",
       "runningInBackground": "Running in background"
     },

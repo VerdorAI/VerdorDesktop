@@ -47,6 +47,8 @@ export interface AmbientLifecycleInput {
   readonly isSending: boolean;
   /** 当前会话是否存在正在流式输出的活跃回合。 */
   readonly isTurnRunning: boolean;
+  /** 当前会话是否处于前景静默等待后台子代理/定时任务态（保持沉静柔光且绝不误播收尾脉冲，BUG 0195）。 */
+  readonly isWaitingAsync?: boolean;
   /** 上一次计算时的会话 ID，用于识别跨会话切换并屏蔽误触发收尾脉冲。 */
   readonly prevSessionId: string | null;
   /** 上一次计算出的环境光晕生命周期态。 */
@@ -107,6 +109,9 @@ const SPRING_COMPLETED: Transition = { type: 'spring', stiffness: 56, damping: 1
 export function resolveAmbientLifecyclePhase(
   input: AmbientLifecycleInput,
 ): AmbientLifecyclePhase {
+  if (input.isWaitingAsync) {
+    return 'idle';
+  }
   if (input.isTurnRunning) {
     return 'streaming';
   }
@@ -284,6 +289,9 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
   const isSending = useSessionStore((s) => s.sendingCommand);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
+  const foregroundPhase = useSessionStore(
+    (s) => s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null,
+  );
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
@@ -300,6 +308,8 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
   const isTurnRunning =
     Boolean(activeSessionId) &&
     (activeTurnStatus === 'running' || turnStatus === 'TURN_STATUS_RUNNING');
+  const isWaitingAsync =
+    isTurnRunning && foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC';
 
   const [phase, setPhase] = React.useState<AmbientLifecyclePhase>(() =>
     resolveAmbientLifecyclePhase({
@@ -307,6 +317,7 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
       isBootstrapping,
       isSending,
       isTurnRunning,
+      isWaitingAsync,
       prevSessionId: activeSessionId,
       prevPhase: 'idle',
     }),
@@ -329,6 +340,7 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
       isBootstrapping,
       isSending,
       isTurnRunning,
+      isWaitingAsync,
       prevSessionId: prevRef.current.sessionId,
       prevPhase: prevRef.current.phase,
     });
@@ -400,7 +412,7 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, effectiveMotionMode]);
+  }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, isWaitingAsync, effectiveMotionMode]);
 
   const hasActiveSession = Boolean(activeSessionId);
   // 标准动效 + 原生高刷 + 窗口可见时：

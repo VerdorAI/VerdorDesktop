@@ -47,6 +47,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     spawnedBySessionId: '', controlUpdatedUnixMs: '1765000120000', activeSegmentId: '1', segmentCount: 1,
     pendingContinuationId: '', continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default', accountLabel: '', workspaceId: '', waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }

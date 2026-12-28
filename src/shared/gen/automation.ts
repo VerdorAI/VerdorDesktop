@@ -61,9 +61,11 @@ export interface ProtoGrpcType {
         RotateAutomationWebhookSecretResponse: MessageTypeDefinition
         RunAutomationRequest: MessageTypeDefinition
         RunAutomationResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition

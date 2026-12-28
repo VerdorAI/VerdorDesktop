@@ -321,8 +321,9 @@ export function SubagentConversationView({
             !parentTool.isError &&
             isParentTurnRunning &&
             isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson)))));
-  const isCancelled = rawState === 'cancelled';
+  const isCancelled = rawState === 'cancelled' || rawState === 'canceled';
   const isFailed = rawState === 'failed' || rawState === 'error' || Boolean(parentTool?.isError);
+  const isUnknown = !isApproval && !isRunning && !isCancelled && !isFailed && rawState === 'unknown';
   const isLive = isRunning || isApproval;
 
   // 接入与 ChatTimeline 同源的视图切换状态机与顺序滑入编排（spec/0008 · spec/0020 · BUG 0188）。
@@ -419,7 +420,9 @@ export function SubagentConversationView({
         ? t('subagent.statusCancelled')
         : isFailed
           ? t('subagent.statusFailed')
-          : t('subagent.statusCompleted');
+          : isUnknown
+            ? t('subagent.statusUnknown')
+            : t('subagent.statusCompleted');
 
   const roleTitle =
     externalSubagent?.title?.trim() ||
@@ -618,6 +621,19 @@ export function SubagentConversationView({
 
             <span
               data-slot="subagent-view-status"
+              data-subagent-state={
+                isApproval
+                  ? 'approval'
+                  : isRunning
+                    ? 'running'
+                    : isCancelled
+                      ? 'cancelled'
+                      : isFailed
+                        ? 'failed'
+                        : isUnknown
+                          ? 'unknown'
+                          : 'completed'
+              }
               className={cn(
                 'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular',
                 isApproval

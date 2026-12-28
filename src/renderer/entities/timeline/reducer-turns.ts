@@ -244,6 +244,23 @@ export function dispatchSessionFrameEvent(
         nextActiveTurn = null;
       }
 
+      const serverWatchMainActivityMs = Number(ev.runtimeState?.lastMainActivityUnixMs || 0);
+      const nextWatchMainActivityMs =
+        shouldSettleStaleActiveTurnNow
+          ? undefined
+          : Number.isFinite(serverWatchMainActivityMs) && serverWatchMainActivityMs > 0
+            ? serverWatchMainActivityMs
+            : prev.lastMainActivityUnixMs;
+      const nextWatchDispatchedAsync = shouldSettleStaleActiveTurnNow
+        ? undefined
+        : ev.runtimeState?.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+            nextExternalSubagents.some((s) => {
+              const st = (s.state || '').trim().toLowerCase();
+              return st === 'running' || st === 'requires_action';
+            })
+          ? true
+          : prev.turnDispatchedAsyncWaiter;
+
       const patch: Partial<SessionViewState> = {
         session: syncedWatchSession,
         latestSeq: watchLatestSeq,
@@ -261,6 +278,12 @@ export function dispatchSessionFrameEvent(
         ...(nextPlans !== prev.plans ? { plans: nextPlans } : {}),
         ...(nextHasServerPlans !== prev.hasServerPlans
           ? { hasServerPlans: nextHasServerPlans }
+          : {}),
+        ...(nextWatchMainActivityMs !== prev.lastMainActivityUnixMs
+          ? { lastMainActivityUnixMs: nextWatchMainActivityMs }
+          : {}),
+        ...(nextWatchDispatchedAsync !== prev.turnDispatchedAsyncWaiter
+          ? { turnDispatchedAsyncWaiter: nextWatchDispatchedAsync }
           : {}),
       };
       const nextState: SessionViewState =
@@ -369,18 +392,19 @@ export function dispatchSessionFrameEvent(
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
             waitingForDecision: false,
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
             updatedUnixMs: String(ts),
           }
         : prev.session;
-      const nextRuntimeState =
-        prev.runtimeState &&
-        (prev.runtimeState.waitingForDecision || prev.runtimeState.waitingDecisionTurnId)
-          ? {
-              ...prev.runtimeState,
-              waitingForDecision: false,
-              waitingDecisionTurnId: '',
-            }
-          : prev.runtimeState;
+      const nextRuntimeState = prev.runtimeState
+        ? {
+            ...prev.runtimeState,
+            waitingForDecision: false,
+            waitingDecisionTurnId: '',
+            foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+            asyncWait: null,
+          }
+        : prev.runtimeState;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
         ...commitDeliveries(prev, ev.sourceDeliveryIds),

@@ -206,6 +206,9 @@ describe('design/0042：归档预检、v2 动作参数、预约撤销、Connect 
           turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE',
           promptSuggestion: '',
           promptSuggestionTurnId: '',
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+          asyncWait: null,
+          lastMainActivityUnixMs: '0',
         },
       },
     }));

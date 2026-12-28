@@ -94,6 +94,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     accountLabel: '',
     workspaceId: '',
     waitingForDecision: false,
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }
@@ -280,6 +281,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
           turnStatus: 'TURN_STATUS_COMPLETED',
           latestSeq: '15',
           waitingForDecision: true,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
           updatedUnixMs: String(nowMs - 30_000),
         }),
       ],
@@ -795,6 +797,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
         previewSummary: '请选择目标环境',
         errorSummary: '',
         waitingForDecision: true,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     });
     expect(useSessionStore.getState().pendingDecisionBySession['s-bg-question']).toBe(1);
@@ -825,6 +828,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
         previewSummary: '',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     });
     expect(useSessionStore.getState().sessions[0]?.title).toBe('生产部署确认');
@@ -845,6 +849,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
         previewSummary: '',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     });
     expect(useSessionStore.getState().pendingDecisionBySession['s-bg-question']).toBeUndefined();

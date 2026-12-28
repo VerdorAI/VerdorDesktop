@@ -139,13 +139,18 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     const status = String(s.turnStatus ?? '');
     if (status === 'TURN_STATUS_RUNNING' || status === '1') {
       includedSessionKeys.add(dedupKey);
+      const isWaitingAsync =
+        String(s.foregroundPhase ?? '') === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+        String(s.foregroundPhase ?? '') === '4';
       items.push({
         id: `session:${nodeId ?? 'local'}:${s.sessionId}`,
         kind: 'session_running',
         title: s.title || t('app.notifications.runningSessionTitle'),
-        subtitle: s.modelId
-          ? t('app.notifications.modelReplying', { model: s.modelId })
-          : t('app.notifications.replying'),
+        subtitle: isWaitingAsync
+          ? t('app.notifications.waitingAsync')
+          : s.modelId
+            ? t('app.notifications.modelReplying', { model: s.modelId })
+            : t('app.notifications.replying'),
         ...(nodeId ? { nodeId } : {}),
         ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: s.sessionId,

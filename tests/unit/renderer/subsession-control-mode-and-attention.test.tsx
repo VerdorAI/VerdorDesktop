@@ -138,6 +138,7 @@ function makeSession(
     accountLabel: overrides.accountLabel ?? '',
     workspaceId: overrides.workspaceId ?? '',
     waitingForDecision: overrides.waitingForDecision ?? false,
+    foregroundPhase: overrides.foregroundPhase ?? 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   };
 }
 
@@ -962,6 +963,7 @@ describe('Plan 0041 / Design 0044: SubSession 控制权状态机与主对话单�
         previewSummary: '',
         errorSummary: '',
         waitingForDecision: false,
+        foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
       },
     });
 

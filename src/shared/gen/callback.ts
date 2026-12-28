@@ -81,9 +81,11 @@ export interface ProtoGrpcType {
         RemoveWorktreeResponse: MessageTypeDefinition
         ScanLocalSkillsRequest: MessageTypeDefinition
         ScanLocalSkillsResponse: MessageTypeDefinition
+        SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForegroundPhase: EnumTypeDefinition
         SkillInfo: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         StageWorkspaceFilesRequest: MessageTypeDefinition

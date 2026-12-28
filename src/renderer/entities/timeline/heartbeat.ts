@@ -14,11 +14,15 @@ import {
   type BackgroundTaskSummary__Output,
   type HarnessRuntimeState,
   type PendingApproval__Output,
+  type SessionAsyncWaitSummary__Output,
+  type SessionForegroundPhase__Output,
 } from '@shared/types/index';
+import { isAsyncSubagentSpawnTool } from './classifier';
 import {
   resolveLocalizedVerbLabel,
   tChat,
   type ActivityVerbKind,
+  type ExternalSubagentState,
   type SessionUsageSummary,
   type TimelineTurn,
   type ToolCallTimelineItem,
@@ -40,10 +44,20 @@ export const LIVE_STALL_THRESHOLD_MS = 30_000;
 export const LIVE_BACKGROUND_SETTLE_DELAY_MS = 3_000;
 
 /**
+ * 本地兜底判定主会话正文/思考静默后转入 `waiting_async` 的防抖阈值（2.5 秒，BUG 0195）。
+ */
+export const LIVE_ASYNC_WAIT_AFTER_TEXT_MS = 2_500;
+
+/**
+ * 本地兜底判定主会话工具完成后转入 `waiting_async` 的防抖阈值（4.0 秒，覆盖常规模型首字延迟，BUG 0195）。
+ */
+export const LIVE_ASYNC_WAIT_AFTER_TOOL_MS = 4_000;
+
+/**
  * 活跃回合的核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 与 `SemanticTailOrb` 动画形态）。
  *
  * @remarks
- * - `design/0052` 细化为 `thinking` / `reading` / `editing` / `running` / `writing` / `approval` / `stalled` / `idle`；
+ * - `design/0052` 与 `BUG 0195` 细化为 `thinking` / `reading` / `editing` / `running` / `writing` / `waiting_async` / `approval` / `stalled` / `idle`；
  * - 保留 `'tool'` 作为向后兼容别名，渲染层自动按 `'running'` 形态呈现。
  */
 export type LiveActivityPhase =
@@ -52,10 +66,23 @@ export type LiveActivityPhase =
   | 'editing'
   | 'running'
   | 'writing'
+  | 'waiting_async'
   | 'tool'
   | 'approval'
   | 'stalled'
   | 'idle';
+
+/**
+ * `waiting_async` 阶段下向 UI 暴露的精简等待物摘要与直达目标。
+ */
+export interface LiveAsyncWaitInfo {
+  readonly subagentCount: number;
+  readonly scheduleCount: number;
+  readonly commandCount: number;
+  readonly primarySubagentId?: string;
+  readonly primaryTaskId?: string;
+  readonly primaryTitle?: string;
+}
 
 /**
  * 推导 {@link LiveActivitySnapshot} 所需的只读输入上下文。
@@ -67,6 +94,18 @@ export interface DeriveLiveActivityInput {
   readonly pendingApprovals: readonly PendingApproval__Output[];
   /** 最近一次收到实时帧或心跳的本地接收时间戳（Unix 毫秒）。 */
   readonly lastFrameReceivedUnixMs?: number;
+  /** 最近一次父主线（非子代理/非心跳）活动时间戳（Unix 毫秒，BUG 0195）。 */
+  readonly lastMainActivityUnixMs?: number;
+  /** 最近一次父主线活动类别（BUG 0195）。 */
+  readonly lastMainActivityKind?: 'thinking' | 'text' | 'tool_running' | 'tool_completed' | 'other';
+  /** 本活跃回合是否已派发或观测到阻断型异步等待物（BUG 0195）。 */
+  readonly turnDispatchedAsyncWaiter?: boolean;
+  /** Daemon 权威前景静默阶段（优先采信，BUG 0195）。 */
+  readonly foregroundPhase?: SessionForegroundPhase__Output | string | null;
+  /** Daemon 权威异步等待物汇总（`foregroundPhase === WAITING_ASYNC` 时下发，BUG 0195）。 */
+  readonly asyncWait?: SessionAsyncWaitSummary__Output | null;
+  /** 当前会话外部子代理实况列表（供旧 Daemon 兼容兜底与快捷跳转，BUG 0195）。 */
+  readonly externalSubagents?: readonly ExternalSubagentState[];
   /** 当前回合最近上报的真实 Token 用量（消费 `view.latestTurnUsage`，无数据时省略）。 */
   readonly latestTurnUsage?: SessionUsageSummary | null;
   /** 可选当前会话引擎实时运行态（用于乐观发送后后台唤醒期间展示「正在连接智能体」）。 */
@@ -83,9 +122,9 @@ export interface DeriveLiveActivityInput {
 export interface LiveActivitySnapshot {
   /** 当前主工作阶段（驱动矢量状态动画与语义色调）。 */
   readonly phase: LiveActivityPhase;
-  /** 面向人类阅读的简洁阶段标签（如「正在思考」「正在读取」「正在编辑」「正在执行」「正在生成回复」「后台运行中」「等待确认」「响应偏慢」「已就绪」）。 */
+  /** 面向人类阅读的简洁阶段标签（如「正在思考」「正在读取」「正在编辑」「正在执行」「正在生成回复」「等待后台完成」「后台运行中」「等待确认」「响应偏慢」「已就绪」）。 */
   readonly stageLabel: string;
-  /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示、后台运行摘要或停滞提醒）。 */
+  /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示、后台异步等待摘要或停滞提醒）。 */
   readonly detail: string;
   /** 本轮累计已用时间（非负整秒）。 */
   readonly elapsedSec: number;
@@ -101,6 +140,10 @@ export interface LiveActivitySnapshot {
   readonly isRunning: boolean;
   /** 是否已达到或超过 30 秒无新帧的停滞阈值。 */
   readonly isStalled: boolean;
+  /** 是否处于「主会话静默、等待子代理/定时任务/本轮异步命令」态（`BUG 0195`）。 */
+  readonly isWaitingAsync?: boolean;
+  /** `waiting_async` 态下的活跃异步等待物摘要与直达锚点。 */
+  readonly asyncWaitInfo?: LiveAsyncWaitInfo;
   /** 是否命中「正文已输出 + 同步工具已清空 + 仅剩活跃后台命令」保守运行态（`design/0081`）。 */
   readonly isBackgroundRunning?: boolean;
   /** 当前回合关联的活跃后台命令任务集合（供输入舱顶沿与尾部状态行提供直停与查看日志入口）。 */
@@ -160,6 +203,7 @@ function filterActiveBackgroundCommands(
   const out: BackgroundTaskSummary__Output[] = [];
   for (const task of tasks) {
     if (!task || task.status !== 'TASK_STATUS_RUNNING') continue;
+    if ((task.kind || '').trim().toLowerCase() === 'daemon') continue;
     const category = inferTaskCategory(task);
     if (
       category === 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND' ||
@@ -170,6 +214,92 @@ function filterActiveBackgroundCommands(
     }
   }
   return out;
+}
+
+function filterActiveNonDurableSchedules(
+  tasks: readonly BackgroundTaskSummary__Output[] | undefined,
+): BackgroundTaskSummary__Output[] {
+  if (!tasks || tasks.length === 0) return [];
+  const out: BackgroundTaskSummary__Output[] = [];
+  for (const task of tasks) {
+    if (!task) continue;
+    const category = inferTaskCategory(task);
+    if (category !== 'TASK_CATEGORY_SCHEDULE_OR_TIMER') continue;
+    if (task.scheduleMeta?.durable) continue;
+    if (task.status === 'TASK_STATUS_SCHEDULED' || task.status === 'TASK_STATUS_RUNNING') {
+      out.push(task);
+    }
+  }
+  return out;
+}
+
+function filterRunningExternalSubagents(
+  subagents: readonly ExternalSubagentState[] | undefined,
+): ExternalSubagentState[] {
+  if (!subagents || subagents.length === 0) return [];
+  const out: ExternalSubagentState[] = [];
+  for (const sub of subagents) {
+    const st = (sub.state || '').trim().toLowerCase();
+    if (st === 'running' || st === 'requires_action') {
+      out.push(sub);
+    }
+  }
+  return out;
+}
+
+function buildWaitingAsyncPresentation(info: LiveAsyncWaitInfo): {
+  readonly stageLabel: string;
+  readonly detail: string;
+} {
+  const title = info.primaryTitle?.trim() || '';
+  if (info.subagentCount > 0) {
+    return {
+      stageLabel: tChat('heartbeat.waitingSubagent'),
+      detail:
+        info.subagentCount > 1
+          ? tChat('heartbeat.waitingSubagentMultiple', {
+              count: info.subagentCount,
+              title: title || tChat('subagent.defaultRole'),
+            })
+          : title
+            ? tChat('heartbeat.waitingSubagentSingle', { title })
+            : tChat('heartbeat.waitingSubagentDefault'),
+    };
+  }
+  if (info.scheduleCount > 0) {
+    return {
+      stageLabel: tChat('heartbeat.waitingSchedule'),
+      detail:
+        info.scheduleCount > 1
+          ? tChat('heartbeat.waitingScheduleMultiple', {
+              count: info.scheduleCount,
+              title: title || tChat('heartbeat.waitingScheduleFallbackTitle'),
+            })
+          : title
+            ? tChat('heartbeat.waitingScheduleSingle', { title })
+            : tChat('heartbeat.waitingScheduleDefault'),
+    };
+  }
+  return {
+    stageLabel: tChat('heartbeat.waitingAsync'),
+    detail:
+      info.commandCount > 1
+        ? tChat('heartbeat.waitingCommandMultiple', {
+            count: info.commandCount,
+            title: title || tChat('heartbeat.running'),
+          })
+        : title
+          ? tChat('heartbeat.waitingCommandSingle', { title })
+          : tChat('heartbeat.waitingAsyncDefault'),
+  };
+}
+
+function isAsyncWaitDispatchTool(item: ToolCallTimelineItem | undefined): boolean {
+  if (!item) return false;
+  if (item.activity.verb === 'subagent' || item.activity.verb === 'subsession') return true;
+  if (isAsyncSubagentSpawnTool(item.toolName, item.inputJson)) return true;
+  const norm = item.toolName.trim().toLowerCase();
+  return norm === 'schedule' || norm.endsWith('__schedule') || norm === 'manage_schedule';
 }
 
 function formatBackgroundRunningDetail(
@@ -201,12 +331,20 @@ export function deriveLiveActivitySnapshot(
     activeTurn,
     pendingApprovals,
     lastFrameReceivedUnixMs,
+    lastMainActivityUnixMs,
+    lastMainActivityKind,
+    turnDispatchedAsyncWaiter,
+    foregroundPhase,
+    asyncWait,
+    externalSubagents,
     latestTurnUsage,
     harnessState,
     activeBackgroundTasks,
   } = input;
   const turnTotalTokens = resolveTurnTotalTokens(latestTurnUsage);
   const runningBgCmds = filterActiveBackgroundCommands(activeBackgroundTasks);
+  const activeSchedules = filterActiveNonDurableSchedules(activeBackgroundTasks);
+  const runningSubagents = filterRunningExternalSubagents(externalSubagents);
 
   if (!activeTurn || activeTurn.status !== 'running') {
     if (pendingApprovals.length > 0) {
@@ -254,6 +392,16 @@ export function deriveLiveActivitySnapshot(
       : startedAt;
   const lastFrameAgeMs = Math.max(0, nowMs - baselineFrameMs);
   const lastFrameAgeSec = Math.floor(lastFrameAgeMs / 1000);
+
+  // 父主线独立静默时长：严禁被子代理输出、后台日志或心跳帧刷新（BUG 0195）。
+  const baselineMainMs =
+    typeof lastMainActivityUnixMs === 'number' &&
+    Number.isFinite(lastMainActivityUnixMs) &&
+    lastMainActivityUnixMs > 0
+      ? lastMainActivityUnixMs
+      : baselineFrameMs;
+  const mainSilenceMs = Math.max(0, nowMs - baselineMainMs);
+  const mainSilenceSec = Math.floor(mainSilenceMs / 1000);
 
   const toolItems: ToolCallTimelineItem[] = [];
   let runningTool: ToolCallTimelineItem | null = null;
@@ -306,50 +454,23 @@ export function deriveLiveActivitySnapshot(
   const isActivelyWriting =
     hasAssistantText && (!latestItem || latestItem.kind === 'assistant');
 
-  // 1.5 保守安全态（design/0081）：正文已出 + 无同步运行中工具 + 末尾为正文 + 存在活跃后台命令且静默 >= 3s。
-  // 绝不伪造 TurnSettled，仅向用户诚实呈现「后台运行中」并提供直停/查看日志脱困入口，同时抑制 30s 红色停滞误报。
-  if (
-    isActivelyWriting &&
-    !runningTool &&
-    runningBgCmds.length > 0 &&
-    lastFrameAgeMs >= LIVE_BACKGROUND_SETTLE_DELAY_MS
-  ) {
-    return {
-      phase: 'running',
-      stageLabel: tChat('heartbeat.backgroundRunning'),
-      detail: formatBackgroundRunningDetail(runningBgCmds),
-      elapsedSec,
-      lastFrameAgeSec,
-      completedSteps,
-      totalSteps,
-      ...usageField,
-      isRunning: true,
-      isStalled: false,
-      isBackgroundRunning: true,
-      activeBackgroundTasks: runningBgCmds,
-    };
-  }
-
-  // 2. 超过 30 秒未收到任何事件或心跳帧 -> 诚实提醒响应偏慢（长耗时后台命令明确存活时不误报红警）
-  const hasRunningToolBackedByBg = Boolean(runningTool && runningBgCmds.length > 0);
-  if (lastFrameAgeMs >= LIVE_STALL_THRESHOLD_MS && !hasRunningToolBackedByBg) {
-    return {
-      phase: 'stalled',
-      stageLabel: tChat('heartbeat.stalled'),
-      detail: tChat('heartbeat.stalledDetail', { seconds: lastFrameAgeSec }),
-      elapsedSec,
-      lastFrameAgeSec,
-      completedSteps,
-      totalSteps,
-      ...usageField,
-      isRunning: true,
-      isStalled: true,
-      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
-    };
-  }
-
-  // 3. 正在执行具体工具调用（按动词细化 reading / editing / running）
+  // 2. 正在执行具体父主线同步工具调用（按动词细化 reading / editing / running）
   if (runningTool) {
+    const hasRunningToolBackedByBg = runningBgCmds.length > 0;
+    if (mainSilenceMs >= LIVE_STALL_THRESHOLD_MS && !hasRunningToolBackedByBg) {
+      return {
+        phase: 'stalled',
+        stageLabel: tChat('heartbeat.stalled'),
+        detail: tChat('heartbeat.stalledDetail', { seconds: mainSilenceSec }),
+        elapsedSec,
+        lastFrameAgeSec: mainSilenceSec,
+        completedSteps,
+        totalSteps,
+        ...usageField,
+        isRunning: true,
+        isStalled: true,
+      };
+    }
     const mapped = deriveToolPhaseAndStage(runningTool.activity.verb);
     const localizedVerb = resolveLocalizedVerbLabel(
       runningTool.activity.verb,
@@ -376,7 +497,159 @@ export function deriveLiveActivitySnapshot(
     };
   }
 
-  // 4. 正在流式输出正文或推理思考
+  // 3. Daemon 权威前景静默态 WAITING_ASYNC（BUG 0195）：
+  // 主会话已完成阶段性发言或派发且无挂起审批/同步工具，正等待子代理、非持久定时任务或本轮异步命令完成，
+  // 免疫 30s 红色停滞误报，以沉静等待态呈现并暴露快捷定位入口。
+  const normalizedFgPhase = String(foregroundPhase ?? '').trim();
+  const isAuthoritativeWaitingAsync =
+    normalizedFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' || normalizedFgPhase === '4';
+  if (isAuthoritativeWaitingAsync) {
+    const info: LiveAsyncWaitInfo = {
+      subagentCount: asyncWait?.activeSubagentCount ?? runningSubagents.length,
+      scheduleCount: asyncWait?.activeScheduleCount ?? activeSchedules.length,
+      commandCount: asyncWait?.activeCommandCount ?? runningBgCmds.length,
+      ...(asyncWait?.primarySubagentId
+        ? { primarySubagentId: asyncWait.primarySubagentId }
+        : runningSubagents[0]?.subagentId
+          ? { primarySubagentId: runningSubagents[0].subagentId }
+          : {}),
+      ...(asyncWait?.primaryTaskId
+        ? { primaryTaskId: asyncWait.primaryTaskId }
+        : activeSchedules[0]?.taskId
+          ? { primaryTaskId: activeSchedules[0].taskId }
+          : runningBgCmds[0]?.taskId
+            ? { primaryTaskId: runningBgCmds[0].taskId }
+            : {}),
+      ...(asyncWait?.primaryTitle
+        ? { primaryTitle: asyncWait.primaryTitle }
+        : runningSubagents[0]?.title
+          ? { primaryTitle: runningSubagents[0].title }
+          : activeSchedules[0]?.title
+            ? { primaryTitle: activeSchedules[0].title }
+            : runningBgCmds[0]?.title
+              ? { primaryTitle: runningBgCmds[0].title }
+              : {}),
+    };
+    const presentation = buildWaitingAsyncPresentation(info);
+    return {
+      phase: 'waiting_async',
+      stageLabel: presentation.stageLabel,
+      detail: presentation.detail,
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+      isWaitingAsync: true,
+      asyncWaitInfo: info,
+      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
+    };
+  }
+
+  // 3.5 旧版 Daemon 兼容本地兜底 WAITING_ASYNC（仅在 foregroundPhase 缺省时生效）：
+  // 存在运行中外部子代理或非持久定时任务，且主会话按 2.5s(正文/思考) / 4.0s(工具完成) 静默防抖已稳定。
+  const hasServerForegroundPhase =
+    normalizedFgPhase !== '' &&
+    normalizedFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' &&
+    normalizedFgPhase !== '0';
+  const hasLocalSubOrScheduleWaiter =
+    runningSubagents.length > 0 || activeSchedules.length > 0;
+  if (!hasServerForegroundPhase && hasLocalSubOrScheduleWaiter && turnDispatchedAsyncWaiter !== false) {
+    const latestCompletedTool =
+      latestItem?.kind === 'tool_call' && latestItem.status === 'completed'
+        ? latestItem
+        : undefined;
+    const afterTextOrThinking =
+      lastMainActivityKind === 'text' ||
+      lastMainActivityKind === 'thinking' ||
+      (!lastMainActivityKind && isActivelyWriting);
+    const afterTool =
+      lastMainActivityKind === 'tool_completed' ||
+      (!lastMainActivityKind && isAsyncWaitDispatchTool(latestCompletedTool));
+    const requiredQuiesceMs = afterTextOrThinking
+      ? LIVE_ASYNC_WAIT_AFTER_TEXT_MS
+      : afterTool
+        ? LIVE_ASYNC_WAIT_AFTER_TOOL_MS
+        : Number.POSITIVE_INFINITY;
+    if (mainSilenceMs >= requiredQuiesceMs) {
+      const info: LiveAsyncWaitInfo = {
+        subagentCount: runningSubagents.length,
+        scheduleCount: activeSchedules.length,
+        commandCount: runningBgCmds.length,
+        ...(runningSubagents[0]?.subagentId
+          ? { primarySubagentId: runningSubagents[0].subagentId }
+          : {}),
+        ...(!runningSubagents[0] && activeSchedules[0]?.taskId
+          ? { primaryTaskId: activeSchedules[0].taskId }
+          : {}),
+        ...(runningSubagents[0]?.title
+          ? { primaryTitle: runningSubagents[0].title }
+          : activeSchedules[0]?.title
+            ? { primaryTitle: activeSchedules[0].title }
+            : {}),
+      };
+      const presentation = buildWaitingAsyncPresentation(info);
+      return {
+        phase: 'waiting_async',
+        stageLabel: presentation.stageLabel,
+        detail: presentation.detail,
+        elapsedSec,
+        lastFrameAgeSec,
+        completedSteps,
+        totalSteps,
+        ...usageField,
+        isRunning: true,
+        isStalled: false,
+        isWaitingAsync: true,
+        asyncWaitInfo: info,
+        ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
+      };
+    }
+  }
+
+  // 4. 保守安全态（design/0081）：正文已出 + 无同步运行中工具 + 末尾为正文 + 存在活跃非守护后台命令且静默 >= 3s。
+  // 绝不伪造 TurnSettled，仅向用户诚实呈现「后台运行中」并提供直停/查看日志脱困入口，同时抑制 30s 红色停滞误报。
+  if (
+    isActivelyWriting &&
+    runningBgCmds.length > 0 &&
+    mainSilenceMs >= LIVE_BACKGROUND_SETTLE_DELAY_MS
+  ) {
+    return {
+      phase: 'running',
+      stageLabel: tChat('heartbeat.backgroundRunning'),
+      detail: formatBackgroundRunningDetail(runningBgCmds),
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+      isBackgroundRunning: true,
+      activeBackgroundTasks: runningBgCmds,
+    };
+  }
+
+  // 5. 超过 30 秒未收到父主线新进展 -> 诚实提醒响应偏慢
+  if (mainSilenceMs >= LIVE_STALL_THRESHOLD_MS) {
+    return {
+      phase: 'stalled',
+      stageLabel: tChat('heartbeat.stalled'),
+      detail: tChat('heartbeat.stalledDetail', { seconds: mainSilenceSec }),
+      elapsedSec,
+      lastFrameAgeSec: mainSilenceSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: true,
+      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
+    };
+  }
+
+  // 6. 正在流式输出正文或推理思考
   if (isActivelyWriting) {
     return {
       phase: 'writing',

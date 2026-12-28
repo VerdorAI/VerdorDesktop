@@ -105,6 +105,9 @@ function makeRuntimeState(overrides: Partial<SessionRuntimeState__Output> = {}):
     queue: null, approvalExecutions: [], turnEndArchivePending: false,
     turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_UNSPECIFIED',
     promptSuggestion: '', promptSuggestionTurnId: '',
+    foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    asyncWait: null,
+    lastMainActivityUnixMs: '0',
     ...overrides,
   };
 }
