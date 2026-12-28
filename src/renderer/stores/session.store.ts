@@ -279,6 +279,7 @@ function syncSessionSummaryInBuckets(
 /**
  * 同时更新顶层 `sessions`（若当前 `viewScope` 包含该会话）与 `sessionsByNode` 对应分桶；
  * 即使单节点 `viewScope` 过滤导致 `prevSessions.findIndex(...) === -1`，后台节点分桶也绝不漏更。
+ * 无变更时零数组分配、O(1) 定位目标节点分桶，彻底消除流式期全节点 `.map()` 扫描（P1-03）。
  */
 function patchSessionSummaryInTopAndBuckets(
   prevSessions: SessionSummary__Output[],
@@ -303,18 +304,58 @@ function patchSessionSummaryInTopAndBuckets(
       topUpdated = candidate;
     }
   }
+
   const hint = (nodeIdHint ?? '').trim();
   const hasHintBucket = Boolean(hint && hint !== 'default' && prevByNode[hint]);
-  const nextSessionsByNode = mapSessionsInBuckets(prevByNode, (item, nid) => {
-    if (item.sessionId !== sessionId) return item;
-    if (hasHintBucket && nid !== hint) return item;
-    if (topUpdated && item === topOriginal) {
-      return topUpdated;
+  if (hasHintBucket) {
+    const bucket = prevByNode[hint]!;
+    const bucketIdx = bucket.findIndex((item) => item.sessionId === sessionId);
+    if (bucketIdx < 0) {
+      return { nextSessions, nextSessionsByNode: prevByNode };
     }
-    const candidate = computeNext(item);
-    return candidate ?? item;
-  });
-  return { nextSessions, nextSessionsByNode };
+    const existing = bucket[bucketIdx]!;
+    if (existing === topOriginal) {
+      if (!topUpdated) {
+        return { nextSessions, nextSessionsByNode: prevByNode };
+      }
+      const nextBucket = bucket.slice();
+      nextBucket[bucketIdx] = topUpdated;
+      return {
+        nextSessions,
+        nextSessionsByNode: { ...prevByNode, [hint]: nextBucket },
+      };
+    }
+    const candidate = computeNext(existing);
+    if (!candidate || candidate === existing) {
+      return { nextSessions, nextSessionsByNode: prevByNode };
+    }
+    const nextBucket = bucket.slice();
+    nextBucket[bucketIdx] = candidate;
+    return {
+      nextSessions,
+      nextSessionsByNode: { ...prevByNode, [hint]: nextBucket },
+    };
+  }
+
+  let nextByNode: Record<string, SessionSummary__Output[]> | null = null;
+  for (const [nid, list] of Object.entries(prevByNode)) {
+    const idx = list.findIndex((item) => item.sessionId === sessionId);
+    if (idx < 0) continue;
+    const existing = list[idx]!;
+    const candidate =
+      existing === topOriginal ? topUpdated : computeNext(existing);
+    if (!candidate || candidate === existing) continue;
+    if (!nextByNode) {
+      nextByNode = { ...prevByNode };
+    }
+    const nextList = list.slice();
+    nextList[idx] = candidate;
+    nextByNode[nid] = nextList;
+  }
+  return {
+    nextSessions,
+    nextSessionsByNode: nextByNode ?? prevByNode,
+  };
 }
 
 function isFocusedTagNode(targetNodeId: string): boolean {
@@ -4834,8 +4875,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      // 仅当会话低频摘要字段（turnStatus / undoCount / redoCount / 落定态 latestSeq）或收到 continuationCommitted 换段确认时
-      // 才重建 sessions / sessionsByNode 引用；流式运行期不因单调推进的 latestSeq 克隆列表，避免触发侧栏高频重渲与同步写盘（BUG 0087 / BUG 0189）。
+      // 合并摘要与 waitingForDecision 判定为单次零分配补丁调用，流式纯文本增量零克隆、零全节点遍历（BUG 0087 / BUG 0189 / P1-03）。
+      const nextWaitingForDecision = isViewWaitingForDecision(nextView, activeId);
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        activeId,
+        nextWaitingForDecision,
+      );
       const hasContinuationCommitted = relevant.some(
         (frame) => frame.event === 'continuationCommitted',
       );
@@ -4846,41 +4892,42 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         nextView.activeTurn?.status === 'running' ||
         authoritativeTurnStatus === 'TURN_STATUS_RUNNING';
       const activeNodeHint = prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[activeId];
-      let nextSessions = prev.sessions;
-      let nextSessionsByNode = prev.sessionsByNode;
-      if (nextView.session) {
-        const target = nextView.session;
-        const hasCommittedUserFrame = relevant.some(
-          (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
-        );
-        const patched = patchSessionSummaryInTopAndBuckets(
-          prev.sessions,
-          prev.sessionsByNode,
-          target.sessionId,
-          activeNodeHint,
-          (cur) => {
-            if (hasContinuationCommitted) {
-              return {
-                ...cur,
-                providerId: target.providerId,
-                harnessKind: target.harnessKind,
-                harnessCapabilities: target.harnessCapabilities,
-                modelProvider: target.modelProvider,
-                modelId: target.modelId,
-                configOptions: target.configOptions,
-                activeSegmentId: target.activeSegmentId,
-                segmentCount: target.segmentCount,
-                pendingContinuationId: target.pendingContinuationId,
-                continuationState: target.continuationState,
-                externalSessionId: target.externalSessionId || cur.externalSessionId,
-                activeTurnId: target.activeTurnId,
-                turnStatus: target.turnStatus,
-                latestSeq: target.latestSeq,
-                undoCount: target.undoCount,
-                redoCount: target.redoCount,
-                updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
-              };
-            }
+      const target = nextView.session;
+      const hasCommittedUserFrame = target
+        ? relevant.some(
+            (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
+          )
+        : false;
+      const patched = patchSessionSummaryInTopAndBuckets(
+        prev.sessions,
+        prev.sessionsByNode,
+        target ? target.sessionId : activeId,
+        activeNodeHint,
+        (cur) => {
+          if (target && hasContinuationCommitted) {
+            return {
+              ...cur,
+              providerId: target.providerId,
+              harnessKind: target.harnessKind,
+              harnessCapabilities: target.harnessCapabilities,
+              modelProvider: target.modelProvider,
+              modelId: target.modelId,
+              configOptions: target.configOptions,
+              activeSegmentId: target.activeSegmentId,
+              segmentCount: target.segmentCount,
+              pendingContinuationId: target.pendingContinuationId,
+              continuationState: target.continuationState,
+              externalSessionId: target.externalSessionId || cur.externalSessionId,
+              activeTurnId: target.activeTurnId,
+              turnStatus: target.turnStatus,
+              latestSeq: target.latestSeq,
+              undoCount: target.undoCount,
+              redoCount: target.redoCount,
+              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+              waitingForDecision: nextWaitingForDecision,
+            };
+          }
+          if (target) {
             const effectiveTurnStatus = resolveAuthoritativeTurnStatus(
               nextView.turnStatus,
               target.turnStatus,
@@ -4893,12 +4940,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               ? target.updatedUnixMs || cur.updatedUnixMs
               : cur.updatedUnixMs;
             const shouldSyncLatestSeq = !isNowStreaming && cur.latestSeq !== effectiveLatestSeq;
+            const waitingChanged = cur.waitingForDecision !== nextWaitingForDecision;
             if (
               shouldSyncLatestSeq ||
               cur.turnStatus !== effectiveTurnStatus ||
               cur.undoCount !== target.undoCount ||
               cur.redoCount !== target.redoCount ||
-              cur.updatedUnixMs !== nextUpdatedUnixMs
+              cur.updatedUnixMs !== nextUpdatedUnixMs ||
+              waitingChanged
             ) {
               return {
                 ...cur,
@@ -4907,36 +4956,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 undoCount: target.undoCount,
                 redoCount: target.redoCount,
                 updatedUnixMs: nextUpdatedUnixMs,
+                waitingForDecision: nextWaitingForDecision,
               };
             }
             return null;
-          },
-        );
-        nextSessions = patched.nextSessions;
-        nextSessionsByNode = patched.nextSessionsByNode;
-      }
-
-      const nextWaitingForDecision = isViewWaitingForDecision(nextView, activeId);
-      const nextDecisionMap = setSessionPendingDecision(
-        prev.pendingDecisionBySession,
-        activeId,
-        nextWaitingForDecision,
+          }
+          return cur.waitingForDecision !== nextWaitingForDecision
+            ? { ...cur, waitingForDecision: nextWaitingForDecision }
+            : null;
+        },
       );
-
-      {
-        const patchedDecision = patchSessionSummaryInTopAndBuckets(
-          nextSessions,
-          nextSessionsByNode,
-          activeId,
-          activeNodeHint,
-          (cur) =>
-            cur.waitingForDecision !== nextWaitingForDecision
-              ? { ...cur, waitingForDecision: nextWaitingForDecision }
-              : null,
-        );
-        nextSessions = patchedDecision.nextSessions;
-        nextSessionsByNode = patchedDecision.nextSessionsByNode;
-      }
+      const nextSessions = patched.nextSessions;
+      const nextSessionsByNode = patched.nextSessionsByNode;
 
       if (!isNowStreaming) {
         const nextSeq = Math.max(

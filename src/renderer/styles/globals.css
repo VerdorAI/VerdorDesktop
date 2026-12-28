@@ -2685,7 +2685,7 @@ html[data-motion='off'] .verdor-live-ticker-in {
   contain: layout style;
 }
 
-[data-large-list='true'] .session-row {
+[data-large-list='true']:not([data-virtualized='true']) .session-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 54px;
 }

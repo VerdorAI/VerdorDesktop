@@ -6,6 +6,7 @@ const JITTER_PX = 3;
 export interface SessionHoverTarget {
   readonly row: HTMLElement;
   readonly sessionId: string;
+  readonly scopedKey?: string;
 }
 
 /** 绑定到实际滚动容器；指针坐标为视口坐标，惯性滚动结束后重新命中而非复用旧行。 */
@@ -73,14 +74,33 @@ export function bindSessionHoverIntent(
     const row = point ? rowAt(doc.elementFromPoint(point.x, point.y)) : rowAt(doc.activeElement);
     // 滚动时主动丢弃旧候选；其余情况必须仍命中最初的同一个行元素。
     if (!row || !row.dataset.hoverSessionId) return;
-    if (candidate && (candidate.row !== row || candidate.sessionId !== row.dataset.hoverSessionId)) return;
+    const hitScopedKey = row.dataset.hoverSessionKey || undefined;
+    if (
+      candidate &&
+      (candidate.row !== row ||
+        candidate.sessionId !== row.dataset.hoverSessionId ||
+        candidate.scopedKey !== hitScopedKey)
+    ) {
+      return;
+    }
     hold();
     active = row;
-    onChange({ row, sessionId: row.dataset.hoverSessionId });
+    onChange({
+      row,
+      sessionId: row.dataset.hoverSessionId,
+      ...(hitScopedKey ? { scopedKey: hitScopedKey } : {}),
+    });
   }
 
   function waitForRest(row: HTMLElement | null) {
-    candidate = row ? { row, sessionId: row.dataset.hoverSessionId! } : null;
+    const hitScopedKey = row?.dataset.hoverSessionKey || undefined;
+    candidate = row
+      ? {
+          row,
+          sessionId: row.dataset.hoverSessionId!,
+          ...(hitScopedKey ? { scopedKey: hitScopedKey } : {}),
+        }
+      : null;
     deadline = performance.now() + DETAIL_OPEN_DELAY_MS;
     // 移动只更新截止时间，不为每次 pointermove 或每一行重建定时器。
     if (restTimer === undefined) restTimer = setTimeout(checkRest, DETAIL_OPEN_DELAY_MS);

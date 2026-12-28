@@ -94,6 +94,10 @@ export interface SidebarSessionRowProps {
   readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
   /** 会话所属节点 ID（纯标量，供多设备混排路由与标识使用，确保 `React.memo` 零重渲）。 */
   readonly nodeId?: string;
+  /** 跨设备稳定复合身份键（`${nodeId}::${sessionId}` 或裸 `sessionId`）。 */
+  readonly scopedKey?: string;
+  /** 虚拟列表预计算顶部偏移（px），配合 `onHoverRowOffset` 实现 O(1) 零 DOM 测量悬停滑板。 */
+  readonly virtualTop?: number;
   /** 会话所属设备的紧凑展示别名（仅多设备混排态下展示）。 */
   readonly deviceAlias?: string;
   /** 会话所属设备的 8 档语义色标识（仅通过 `resolveDeviceColorTone` 映射 CSS 变量）。 */
@@ -118,8 +122,10 @@ export interface SidebarSessionRowProps {
   readonly harnesses?: readonly HarnessInfo__Output[];
   /** 将行间高亮滑板移动至目标 DOM 节点。 */
   readonly onHoverTarget: (target: HTMLElement | null) => void;
-  /** 单击选中会话回调。 */
-  readonly onSelectSession: (session: SessionSummary__Output) => void;
+  /** 可选：基于虚拟列表预计算顶部偏移的 O(1) 悬停滑板定位回调（免 `target.getBoundingClientRect()`）。 */
+  readonly onHoverRowOffset?: (top: number, target: HTMLElement) => void;
+  /** 单击选中会话回调（第二参数为多设备精确归属节点 ID，兼容单参数调用）。 */
+  readonly onSelectSession: (session: SessionSummary__Output, nodeId?: string) => void;
   /** 双击进入行内重命名回调。 */
   readonly onStartInlineRename: (event: React.MouseEvent, session: SessionSummary__Output) => void;
   /** 提交行内重命名回调。 */
@@ -170,6 +176,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   isSavingRename,
   bgBrowserControlState,
   nodeId,
+  scopedKey,
+  virtualTop,
   deviceAlias,
   deviceColorToken,
   showDeviceBadge = false,
@@ -182,6 +190,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   agentLabel: precomputedAgentLabel,
   harnesses,
   onHoverTarget,
+  onHoverRowOffset,
   onSelectSession,
   onStartInlineRename,
   onCommitInlineRename,
@@ -493,17 +502,26 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
     </>
   );
 
+  const resolvedScopedKey = scopedKey || (nodeId ? `${nodeId}::${session.sessionId}` : session.sessionId);
+
   return (
     <div
       data-slot="sidebar-session-row"
       data-session-id={session.sessionId}
+      data-session-key={resolvedScopedKey}
+      data-node-id={nodeId}
       data-status-group={sectionId}
       data-section-index={sectionIndex}
       data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
+      data-hover-session-key={isArchiving || isEditing ? undefined : resolvedScopedKey}
       className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {
         if (!isArchiving && !isEditing) {
-          onHoverTarget(event.currentTarget);
+          if (onHoverRowOffset && virtualTop !== undefined) {
+            onHoverRowOffset(virtualTop, event.currentTarget);
+          } else {
+            onHoverTarget(event.currentTarget);
+          }
         }
       }}
       onContextMenu={(event) => onRowContextMenu(event, session)}
@@ -534,7 +552,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           }
           onClick={(event) => {
             if (event.detail >= 2) return;
-            onSelectSession(session);
+            onSelectSession(session, nodeId);
           }}
           onDoubleClick={(event) => onStartInlineRename(event, session)}
           onFocus={(event) => {

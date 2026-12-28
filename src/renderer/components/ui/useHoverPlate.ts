@@ -47,6 +47,8 @@ export interface HoverPlateHandle {
   readonly plateRef: React.RefObject<HTMLDivElement | null>;
   /** 将高亮滑板平滑移动至指定目标行元素。 */
   readonly moveTo: (target: HTMLElement | null) => void;
+  /** 基于已知虚拟几何坐标直接定位高亮滑板（零 `target.getBoundingClientRect()` 测量）。 */
+  readonly moveToRect: (x: number, y: number, width: number, height: number) => void;
   /** 柔和淡出隐藏高亮滑板。 */
   readonly hide: () => void;
 }
@@ -61,8 +63,8 @@ const SIZE_EPSILON_PX = 0.25;
 const WILL_CHANGE_RELEASE_DELAY_MS = 180;
 /** 滚动停止后允许重新点亮悬停滑板的静默宽限时长（ms）。 */
 const SCROLL_IDLE_RESUME_DELAY_MS = 140;
-/** 判定用户主动物理移动鼠标以提前解除滚动静默的最小位移阈值（px）。 */
-const POINTER_WAKE_DISTANCE_PX = 2;
+/** 判定用户主动物理移动鼠标以提前解除滚动静默的最小位移阈值（px，防触控板滚动时手部微抖反复显隐）。 */
+const POINTER_WAKE_DISTANCE_PX = 6;
 
 /**
  * `[Renderer]` 驱动侧边栏导航、对话列表、文件树与归档列表的丝滑行间滑板 hover 动效。
@@ -73,6 +75,7 @@ export function useHoverPlate({
 }: UseHoverPlateOptions = {}): HoverPlateHandle {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const plateRef = React.useRef<HTMLDivElement | null>(null);
+  const lastPlateNodeRef = React.useRef<HTMLDivElement | null>(null);
   const visibleRef = React.useRef(false);
   const lastWidthRef = React.useRef<number | null>(null);
   const lastHeightRef = React.useRef<number | null>(null);
@@ -83,6 +86,7 @@ export function useHoverPlate({
   const scrollingRef = React.useRef(false);
   const scrollIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSuppressedTargetRef = React.useRef<HTMLElement | null>(null);
+  const lastSuppressedRectRef = React.useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const lastPointerRef = React.useRef<{ x: number; y: number } | null>(null);
   const pauseOnScrollRef = React.useRef(pauseOnScroll);
   pauseOnScrollRef.current = pauseOnScroll;
@@ -121,9 +125,15 @@ export function useHoverPlate({
     cancelRestoreTransition();
     cancelReleaseWillChange();
     lastSuppressedTargetRef.current = null;
+    lastSuppressedRectRef.current = null;
     const plate = plateRef.current;
     visibleRef.current = false;
-    if (!plate) return;
+    if (!plate) {
+      lastPlateNodeRef.current = null;
+      lastWidthRef.current = null;
+      lastHeightRef.current = null;
+      return;
+    }
     if (plate.style.transitionProperty) {
       plate.style.transitionProperty = '';
     }
@@ -136,28 +146,23 @@ export function useHoverPlate({
     }, WILL_CHANGE_RELEASE_DELAY_MS);
   }, [cancelPending, cancelReleaseWillChange, cancelRestoreTransition]);
 
-  const position = React.useCallback(
-    (target: HTMLElement | null) => {
-      const container = containerRef.current;
+  const applyRect = React.useCallback(
+    (x: number, y: number, width: number, height: number) => {
       const plate = plateRef.current;
-      if (!container || !plate || !target) {
+      if (!plate || width <= 0 || height <= 0) {
         hide();
         return;
       }
 
-      const containerRect = container.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      if (targetRect.width <= 0 || targetRect.height <= 0) {
-        hide();
-        return;
+      // 绑定尺寸缓存至当前真实 DOM 实例：空态卸载重建 plate 后重置缓存，杜绝新节点 0×0 隐身（P2-01）。
+      if (lastPlateNodeRef.current !== plate) {
+        lastPlateNodeRef.current = plate;
+        lastWidthRef.current = null;
+        lastHeightRef.current = null;
+        visibleRef.current = false;
       }
 
       cancelReleaseWillChange();
-
-      const x = targetRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
-      const y = targetRect.top - containerRect.top - container.clientTop + container.scrollTop;
-      const width = targetRect.width;
-      const height = targetRect.height;
 
       const applyGeometry = () => {
         if (
@@ -208,6 +213,29 @@ export function useHoverPlate({
     [cancelReleaseWillChange, cancelRestoreTransition, hide],
   );
 
+  const position = React.useCallback(
+    (target: HTMLElement | null) => {
+      const container = containerRef.current;
+      const plate = plateRef.current;
+      if (!container || !plate || !target) {
+        hide();
+        return;
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      if (targetRect.width <= 0 || targetRect.height <= 0) {
+        hide();
+        return;
+      }
+
+      const x = targetRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
+      const y = targetRect.top - containerRect.top - container.clientTop + container.scrollTop;
+      applyRect(x, y, targetRect.width, targetRect.height);
+    },
+    [applyRect, hide],
+  );
+
   const ensureScrollListeners = React.useCallback(() => {
     if (!pauseOnScrollRef.current) return;
     const container = containerRef.current;
@@ -235,22 +263,42 @@ export function useHoverPlate({
         scrollIdleTimerRef.current = null;
         scrollingRef.current = false;
         const suppressed = lastSuppressedTargetRef.current;
+        const suppressedRect = lastSuppressedRectRef.current;
         lastSuppressedTargetRef.current = null;
+        lastSuppressedRectRef.current = null;
         const activeContainer = containerRef.current;
         const pointer = lastPointerRef.current;
         if (
-          !suppressed ||
-          !suppressed.isConnected ||
           !activeContainer ||
-          !activeContainer.contains(suppressed) ||
           !pointer ||
           typeof doc.elementFromPoint !== 'function'
         ) {
           return;
         }
         const hit = doc.elementFromPoint(pointer.x, pointer.y);
-        if (hit && suppressed.contains(hit)) {
-          position(suppressed);
+        if (!hit || !activeContainer.contains(hit)) {
+          return;
+        }
+        if (
+          suppressed &&
+          suppressed.isConnected &&
+          activeContainer.contains(suppressed) &&
+          suppressed.contains(hit)
+        ) {
+          if (suppressedRect) {
+            applyRect(suppressedRect.x, suppressedRect.y, suppressedRect.width, suppressedRect.height);
+          } else {
+            position(suppressed);
+          }
+          return;
+        }
+        // 小幅滚动后指针仍停留在同一行时不会产生新 mouseenter，停稳后按实时命中恢复底板以与详情卡对齐（P2-03）。
+        const hitRow =
+          hit instanceof Element
+            ? hit.closest<HTMLElement>('[data-hover-session-id]')
+            : null;
+        if (hitRow && activeContainer.contains(hitRow)) {
+          position(hitRow);
         }
       }, SCROLL_IDLE_RESUME_DELAY_MS);
     };
@@ -270,7 +318,9 @@ export function useHoverPlate({
       scrollingRef.current = false;
       cancelScrollIdle();
       const suppressed = lastSuppressedTargetRef.current;
+      const suppressedRect = lastSuppressedRectRef.current;
       lastSuppressedTargetRef.current = null;
+      lastSuppressedRectRef.current = null;
       const activeContainer = containerRef.current;
       if (
         suppressed &&
@@ -281,7 +331,22 @@ export function useHoverPlate({
         typeof suppressed.contains === 'function' &&
         suppressed.contains(event.target as Node)
       ) {
-        position(suppressed);
+        if (suppressedRect) {
+          applyRect(suppressedRect.x, suppressedRect.y, suppressedRect.width, suppressedRect.height);
+        } else {
+          position(suppressed);
+        }
+        return;
+      }
+      if (
+        activeContainer &&
+        event.target instanceof Element &&
+        activeContainer.contains(event.target)
+      ) {
+        const hitRow = event.target.closest<HTMLElement>('[data-hover-session-id]');
+        if (hitRow && activeContainer.contains(hitRow)) {
+          position(hitRow);
+        }
       }
     };
 
@@ -295,7 +360,7 @@ export function useHoverPlate({
       scrollingRef.current = false;
       cancelScrollIdle();
     };
-  }, [cancelScrollIdle, hide, position]);
+  }, [applyRect, cancelScrollIdle, hide, position]);
 
   React.useEffect(() => {
     ensureScrollListeners();
@@ -314,6 +379,7 @@ export function useHoverPlate({
       ensureScrollListeners();
       if (pauseOnScrollRef.current && scrollingRef.current) {
         lastSuppressedTargetRef.current = target;
+        lastSuppressedRectRef.current = null;
         return;
       }
       if (!coalesce) return position(target);
@@ -325,6 +391,7 @@ export function useHoverPlate({
         pending.current = null;
         if (pauseOnScrollRef.current && scrollingRef.current) {
           lastSuppressedTargetRef.current = row;
+          lastSuppressedRectRef.current = null;
           return;
         }
         position(row && containerRef.current?.contains(row) ? row : null);
@@ -333,5 +400,17 @@ export function useHoverPlate({
     [coalesce, ensureScrollListeners, position],
   );
 
-  return { containerRef, plateRef, moveTo, hide };
+  const moveToRect = React.useCallback(
+    (x: number, y: number, width: number, height: number) => {
+      ensureScrollListeners();
+      if (pauseOnScrollRef.current && scrollingRef.current) {
+        lastSuppressedRectRef.current = { x, y, width, height };
+        return;
+      }
+      applyRect(x, y, width, height);
+    },
+    [applyRect, ensureScrollListeners],
+  );
+
+  return { containerRef, plateRef, moveTo, moveToRect, hide };
 }

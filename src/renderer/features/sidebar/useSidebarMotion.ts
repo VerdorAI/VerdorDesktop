@@ -1,17 +1,15 @@
 /**
- * `[Renderer]` 侧边栏会话卡片动效编排模块（状态竖线淡出衔接、选中滑板丝绒移位、卡片抽出排队 FLIP）。
+ * `[Renderer]` 侧边栏会话卡片动效编排模块（状态竖线淡出衔接、选中滑板丝绒移位、卡片迁移轻量化 FLIP）。
  *
  * @remarks
- * 严格遵循 `spec/0008`、`spec/0020`（唯一弹簧真源，禁止硬编码 `stiffness` / `damping`）与 `BUG 0167`：
- * - **全命令式 GPU 合成层驱动**：所有位置与选中滑板动画均通过 `motion/react` `animate()` 在
- *   `useLayoutEffect` 中命令式执行，零额外 React 状态重渲染，守住 120Hz 快速交互与长对话流式 0 重渲染底线；
- * - **“抽出卡片 → 排队让位 → 塞入卡槽”三拍物理编排**：
- *   1. 兄弟卡片与分组头 `t = 0` 立即沿 {@link SPRING_VELVET_CARD} 上下顺移让出/补齐空位；
- *   2. 跨组迁移或主动跃迁的主角卡片临时提浮至 `z-[5]`，微微向右抽出 `5px` + 轻抬 `1.024x` + 柔影，
- *      延迟 `35ms` 沿 {@link SPRING_VELVET_DOCK} 稳稳塞入目标卡槽后立刻回收内联样式与合成层；
- *   3. 选中态底板 `sidebar-active-plate` 沿 {@link SPRING_VELVET_CARD} / {@link SPRING_VELVET_DOCK}
- *      丝绒滑向目标会话，切会话、连点打断与跨组跟飞均不断裂；
- * - **完整无障碍与节能降级**：`'reduced'` 档退化为 `<= 120ms` 纯淡入淡出，`'off'` 档或窗口离屏零动画。
+ * 严格遵循 `spec/0008`、`spec/0020`（唯一弹簧真源，禁止硬编码 `stiffness` / `damping`）与虚拟化几何单一真源约束：
+ * - **布局几何单一真源**：拍平虚拟列表场景直接消费 `flatLayout` 产出的全量业务坐标快照（按复合键索引），
+ *   彻底区分「业务重排」与「虚拟滚动挂载」，不再将滚入视窗的老会话误判为 `enter`，且跳过禁用/离屏/滚动期全部 DOM 测量；
+ * - **永不压暗整行、绝不偏离组头**：彻底移除组头独立 FLIP `transform`（消除组头叠压上一卡片的错位）与整行从 `opacity: 0`
+ *   起步的 `enter` / `reduced` 淡入（保证新建与迁移会话全程 100% 清晰可读）；
+ * - **Motion 14.14.0 中断安全回收**：结合元素级代次令牌与同帧 `requestAnimationFrame` 后置清理守卫，
+ *   防止 `ctrl.stop()` 经 `MotionValueState.flush()` 在下一帧把中途采样值写回 DOM 造成半透明或位移永久残留；
+ * - **完整无障碍与节能降级**：`'reduced'` / `'off'` 档或窗口离屏不执行卡片位移，选中滑板按档位平滑退化。
  */
 
 import * as React from 'react';
@@ -19,7 +17,6 @@ import { animate } from 'motion/react';
 import type { StatusSpineTone } from '@/components/ui/status-badge';
 import {
   EASE_OUT_EXPO,
-  REDUCED_FADE_MAX_MS,
   SPRING_VELVET_CARD,
   SPRING_VELVET_DOCK,
   TRANSITION_REDUCED_FADE,
@@ -36,7 +33,7 @@ import type { SidebarStatusGroup, SidebarStatusSection } from './projectTreeHelp
 
 /** 单条侧栏会话卡片的几何位置与分组快照。 */
 export interface SidebarCardLayoutSnapshot {
-  /** 会话 ID。 */
+  /** 会话唯一标识（虚拟模式优先传入 `${nodeId}::${sessionId}` 复合键，兼容旧调用传裸 `sessionId`）。 */
   readonly sessionId: string;
   /** 所属状态分组 ID。 */
   readonly sectionId: SidebarStatusGroup;
@@ -67,6 +64,8 @@ const LIFTED_CARD_PULL_X_PX = 5;
 const LIFTED_CARD_SCALE = 1.024;
 /** 兜底回收定时器时长（毫秒），覆盖物理弹簧自然收敛，防异常情况下遗留内联样式。 */
 const CLEANUP_FALLBACK_MS = 900;
+/** 单次重排允许同时播放位移的卡片上限（超出说明发生大跨度剧变，直接收敛避免掉帧）。 */
+const MAX_SIMULTANEOUS_SHIFT_ROWS = 18;
 
 /** 将侧栏互斥状态指示器映射为对应的 {@link StatusSpineTone} 色阶。 */
 export function indicatorToSpineTone(indicator: SidebarSessionIndicator): StatusSpineTone {
@@ -142,7 +141,6 @@ export function classifySidebarCardMoves(
     const upEntries = entries.filter((e) => e.deltaIndex < 0);
     const downEntries = entries.filter((e) => e.deltaIndex > 0);
     if (upEntries.length === 0 || downEntries.length === 0) {
-      // 单边整体顺移（例如前方新增/移除了卡片）属于排队让位，而非主动抽卡
       continue;
     }
     if (upEntries.length <= downEntries.length) {
@@ -179,6 +177,11 @@ export function classifySidebarCardMoves(
 // 导出侧栏动效编排 Hooks
 // ==============================
 
+interface MotionControlHandle {
+  readonly stop: () => void;
+  readonly cancel?: () => void;
+}
+
 interface ActiveAnimationRecord {
   readonly stop: () => void;
   readonly cleanup: () => void;
@@ -192,21 +195,32 @@ export interface UseSidebarCardChoreographyOptions {
   readonly sections: readonly SidebarStatusSection[];
   /** 折叠分组映射。 */
   readonly collapsedGroups: Readonly<Partial<Record<SidebarStatusGroup, boolean>>>;
-  /** 切节点/搜索/筛选/分组折叠变更键（变更时静默重建坐标基线，不触发重排飞动）。 */
+  /** 切节点/搜索/筛选等上下文切换重置键（变更时静默重建坐标基线，不触发重排飞动）。 */
   readonly resetKey: string;
   /** 解析后的动效档位。 */
   readonly resolvedMotionMode: ResolvedMotionMode;
   /** 窗口是否可见。 */
   readonly isWindowVisible: boolean;
-  /** 是否禁用重排动画（如大列表 `content-visibility: auto` 或侧栏拖拽调宽期）。 */
+  /** 是否禁用重排动画（如侧栏拖拽调宽期）。 */
   readonly disabled: boolean;
   /** 当发生真实重排动画前触发（用于暂时收起悬停滑板避免视觉错位）。 */
   readonly onWillAnimate?: () => void;
+  /**
+   * 可选：由拍平虚拟列表预计算的全量业务卡片坐标快照（按复合键标识）；
+   * 传入时直接以纯数据计算 `deltaY`（零 `getBoundingClientRect` 全量遍历），并彻底隔离虚拟窗口滚动挂载。
+   */
+  readonly virtualCards?: readonly SidebarCardLayoutSnapshot[];
+  /** 可选：与 `virtualCards` 配套的预计算布局排序指纹（避免在 Hook 内重复遍历拼串）。 */
+  readonly layoutOrderKey?: string;
+  /** 可选：滚动容器 Ref，用于在虚拟模式下仅对当前视窗可见范围内的卡片播位移（跳过远距编辑/焦点保活行）。 */
+  readonly scrollElementRef?: React.RefObject<HTMLDivElement | null>;
+  /** 可选：当前是否正在滚动中（滚动期间跳过业务重排动画，保证 120Hz 零干扰）。 */
+  readonly isScrollingRef?: React.RefObject<boolean>;
 }
 
 /** {@link useSidebarCardChoreography} 返回的状态与供选中滑板协同的引用。 */
 export interface SidebarCardChoreographyResult {
-  /** 最近一次布局中处于 `'lifted-move'` 主角迁移态的会话 ID 集合（供选中滑板同步错拍）。 */
+  /** 最近一次布局中处于 `'lifted-move'` 主角迁移态的会话标识集合（供选中滑板同步错拍）。 */
   readonly lastLiftedIdsRef: React.RefObject<ReadonlySet<string>>;
   /** 最近一次布局是否发生过真实卡片位移。 */
   readonly lastHadLayoutMotionRef: React.RefObject<boolean>;
@@ -215,8 +229,45 @@ export interface SidebarCardChoreographyResult {
 const useIsoLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
+function cancelDirectElementWaapi(el: HTMLElement): void {
+  if (typeof el.getAnimations !== 'function') return;
+  try {
+    for (const anim of el.getAnimations()) {
+      anim.cancel();
+    }
+  } catch {
+    // 忽略旧环境或已卸载节点上的 getAnimations 异常
+  }
+}
+
+function clearRowMotionInlineStyles(el: HTMLElement, virtualSlotEl: HTMLElement | null): void {
+  if (virtualSlotEl) {
+    virtualSlotEl.style.zIndex = '';
+  }
+  el.classList.remove('verdor-sidebar-card-lifted');
+  delete el.dataset.cardMoving;
+  el.style.transform = '';
+  el.style.opacity = '';
+  el.style.willChange = '';
+}
+
+function stopMotionControl(ctrl: MotionControlHandle | null): void {
+  if (!ctrl) return;
+  try {
+    // 优先 cancel() 避免 Motion 14.14.0 NativeAnimationExtended.stop() 采样中途值并向下一帧回写；
+    // 若句柄无 cancel（如旧版本或单测桩）则回退 stop()，并由同帧 FIFO rAF 兜底清零。
+    if (typeof ctrl.cancel === 'function') {
+      ctrl.cancel();
+    } else {
+      ctrl.stop();
+    }
+  } catch {
+    // 忽略测试桩或已停止句柄异常
+  }
+}
+
 /**
- * `[Renderer]` 侧栏会话卡片「抽出 → 队列让位 → 塞入」命令式 FLIP 编排器。
+ * `[Renderer]` 侧栏会话卡片「抽出 → 队列让位 → 塞入」轻量化数据驱动 FLIP 编排器。
  */
 export function useSidebarCardChoreography({
   containerRef,
@@ -227,13 +278,63 @@ export function useSidebarCardChoreography({
   isWindowVisible,
   disabled,
   onWillAnimate,
+  virtualCards,
+  layoutOrderKey: externalLayoutOrderKey,
+  scrollElementRef,
+  isScrollingRef,
 }: UseSidebarCardChoreographyOptions): SidebarCardChoreographyResult {
   const prevCardsRef = React.useRef<Map<string, SidebarCardLayoutSnapshot>>(new Map());
-  const prevSectionsRef = React.useRef<Map<SidebarStatusGroup, number>>(new Map());
   const prevResetKeyRef = React.useRef<string | null>(null);
   const activeAnimationsRef = React.useRef<Map<HTMLElement, ActiveAnimationRecord>>(new Map());
+  const elementGenRef = React.useRef<WeakMap<HTMLElement, number>>(new WeakMap());
+  const pendingCleanupRafsRef = React.useRef<Map<HTMLElement, number>>(new Map());
+  const pendingOpacityRafsRef = React.useRef<Map<HTMLElement, number>>(new Map());
   const lastLiftedIdsRef = React.useRef<ReadonlySet<string>>(new Set());
   const lastHadLayoutMotionRef = React.useRef(false);
+
+  const bumpElementGen = React.useCallback((el: HTMLElement): number => {
+    const existingRaf = pendingCleanupRafsRef.current.get(el);
+    if (existingRaf !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(existingRaf);
+      pendingCleanupRafsRef.current.delete(el);
+    }
+    const nextGen = (elementGenRef.current.get(el) ?? 0) + 1;
+    elementGenRef.current.set(el, nextGen);
+    return nextGen;
+  }, []);
+
+  // Motion 14.14.0 在 stop() 中可能向下一帧 frame.render 调度 MotionValueState.flush()；
+  // 通过 FIFO 排在其后的同帧 rAF 再次校验代次并清零内联样式，且为 opacity 维护独立不取消守卫
+  // （即便同帧立刻启动新的纯位移 lifted-move 动画，也不允许残留半透明，P0-01）。
+  const schedulePostFrameStyleClear = React.useCallback(
+    (el: HTMLElement, virtualSlotEl: HTMLElement | null, expectedGen: number) => {
+      if (typeof requestAnimationFrame !== 'function') return;
+      const existingRaf = pendingCleanupRafsRef.current.get(el);
+      if (existingRaf !== undefined && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(existingRaf);
+      }
+      const rafId = requestAnimationFrame(() => {
+        pendingCleanupRafsRef.current.delete(el);
+        if (elementGenRef.current.get(el) !== expectedGen) return;
+        cancelDirectElementWaapi(el);
+        clearRowMotionInlineStyles(el, virtualSlotEl);
+      });
+      pendingCleanupRafsRef.current.set(el, rafId);
+
+      const existingOpacityRaf = pendingOpacityRafsRef.current.get(el);
+      if (existingOpacityRaf !== undefined && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(existingOpacityRaf);
+      }
+      const opacityRafId = requestAnimationFrame(() => {
+        pendingOpacityRafsRef.current.delete(el);
+        if (el.style.opacity) {
+          el.style.opacity = '';
+        }
+      });
+      pendingOpacityRafsRef.current.set(el, opacityRafId);
+    },
+    [],
+  );
 
   const stopAllAnimations = React.useCallback(() => {
     for (const record of activeAnimationsRef.current.values()) {
@@ -243,37 +344,299 @@ export function useSidebarCardChoreography({
     activeAnimationsRef.current.clear();
   }, []);
 
-  React.useEffect(() => () => stopAllAnimations(), [stopAllAnimations]);
+  React.useEffect(
+    () => () => {
+      stopAllAnimations();
+      if (typeof cancelAnimationFrame === 'function') {
+        for (const rafId of pendingCleanupRafsRef.current.values()) {
+          cancelAnimationFrame(rafId);
+        }
+        for (const rafId of pendingOpacityRafsRef.current.values()) {
+          cancelAnimationFrame(rafId);
+        }
+      }
+      pendingCleanupRafsRef.current.clear();
+      pendingOpacityRafsRef.current.clear();
+    },
+    [stopAllAnimations],
+  );
 
-  // 紧凑布局指纹：仅当可见分组/条目顺序变更时触发测量与 FLIP，过滤无关渲染。
+  // 优先复用上游拍平阶段已产出的布局排序指纹，未传时才在 Hook 内派生（兼容历史调用与单测）。
   const layoutOrderKey = React.useMemo(() => {
+    if (externalLayoutOrderKey !== undefined) {
+      return externalLayoutOrderKey;
+    }
     const parts: string[] = [];
     for (const sec of sections) {
       if (collapsedGroups[sec.id]) {
         parts.push(`${sec.id}:collapsed`);
         continue;
       }
-      const ids = sec.items.map((it) => it.session.sessionId).join(',');
+      const ids = sec.items.map((it) => it.scopedKey || it.session.sessionId).join(',');
       parts.push(`${sec.id}:${ids}`);
     }
     return parts.join('|');
-  }, [collapsedGroups, sections]);
+  }, [collapsedGroups, externalLayoutOrderKey, sections]);
 
   useIsoLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
     const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
     const isReset = prevResetKeyRef.current !== resetKey;
     prevResetKeyRef.current = resetKey;
 
-    // 1. 若尚有在途动画，先记录在途节点的当前视觉屏幕坐标，保证连击打断时从半空无缝接力。
+    const prevCards = prevCardsRef.current;
+    const isScrolling = Boolean(isScrollingRef?.current);
+
+    // 路径 A：虚拟列表纯数据模式（唯一几何真源，零无谓 DOM 查询）
+    if (virtualCards !== undefined) {
+      const nextCardMap = new Map<string, SidebarCardLayoutSnapshot>();
+      for (const snap of virtualCards) {
+        nextCardMap.set(snap.sessionId, snap);
+      }
+
+      const canAnimate =
+        !isReset &&
+        !disabled &&
+        !isScrolling &&
+        effectiveMode === 'full' &&
+        prevCards.size > 0 &&
+        virtualCards.length > 0;
+
+      if (!canAnimate) {
+        if (activeAnimationsRef.current.size > 0) {
+          stopAllAnimations();
+        }
+        lastLiftedIdsRef.current = new Set();
+        lastHadLayoutMotionRef.current = false;
+        prevCardsRef.current = nextCardMap;
+        return;
+      }
+
+      const container = containerRef.current;
+      if (!container) {
+        prevCardsRef.current = nextCardMap;
+        return;
+      }
+
+      // 先停止在途动画并清零内联样式，避免双写冲突。
+      if (activeAnimationsRef.current.size > 0) {
+        stopAllAnimations();
+      }
+
+      const plans = classifySidebarCardMoves(prevCards, virtualCards);
+      const movablePlans = plans.filter(
+        (plan) => plan.role === 'lifted-move' || plan.role === 'queue-shift',
+      );
+
+      lastLiftedIdsRef.current = new Set();
+      lastHadLayoutMotionRef.current = false;
+
+      if (movablePlans.length === 0) {
+        prevCardsRef.current = nextCardMap;
+        return;
+      }
+
+      // 仅收集当前真实挂载且处于视窗附近的行（排除 rangeExtractor 远距保活的编辑/焦点行）。
+      const scrollEl = scrollElementRef?.current ?? null;
+      const viewTop = scrollEl ? scrollEl.scrollTop - 80 : -Infinity;
+      const viewBottom =
+        scrollEl && scrollEl.clientHeight > 0
+          ? scrollEl.scrollTop + scrollEl.clientHeight + 80
+          : Infinity;
+
+      const mountedByKey = new Map<string, HTMLElement>();
+      const rowEls = container.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-session-row"][data-session-id]',
+      );
+      rowEls.forEach((rowEl) => {
+        const key = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
+        if (key) mountedByKey.set(key, rowEl);
+      });
+
+      const visibleMovablePlans = movablePlans.filter((plan) => {
+        if (!mountedByKey.has(plan.sessionId)) return false;
+        const snap = nextCardMap.get(plan.sessionId);
+        if (!snap) return false;
+        return snap.top + 54 >= viewTop && snap.top <= viewBottom;
+      });
+
+      if (
+        visibleMovablePlans.length === 0 ||
+        visibleMovablePlans.length > MAX_SIMULTANEOUS_SHIFT_ROWS
+      ) {
+        prevCardsRef.current = nextCardMap;
+        return;
+      }
+
+      const liftedIds = new Set<string>();
+      const shiftTransition = resolveVelvetTransition(effectiveMode, SPRING_VELVET_CARD, {
+        isWindowVisible,
+      });
+      const liftedDockTransition = resolveVelvetTransition(effectiveMode, SPRING_VELVET_DOCK, {
+        delaySec: LIFTED_CARD_DELAY_SEC,
+        isWindowVisible,
+      });
+
+      const registerAnimatedEl = (
+        el: HTMLElement,
+        virtualSlotEl: HTMLElement | null,
+        stopFn: () => void,
+      ) => {
+        const animGen = bumpElementGen(el);
+        let cleaned = false;
+        const safeCleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          const cleanupGen = bumpElementGen(el);
+          cancelDirectElementWaapi(el);
+          clearRowMotionInlineStyles(el, virtualSlotEl);
+          schedulePostFrameStyleClear(el, virtualSlotEl, cleanupGen);
+          if (activeAnimationsRef.current.get(el)?.cleanup === safeCleanup) {
+            activeAnimationsRef.current.delete(el);
+          }
+        };
+        activeAnimationsRef.current.set(el, {
+          stop: () => {
+            if (elementGenRef.current.get(el) === animGen) {
+              stopFn();
+            }
+          },
+          cleanup: safeCleanup,
+        });
+        return safeCleanup;
+      };
+
+      let anyMotion = false;
+      for (const plan of visibleMovablePlans) {
+        const el = mountedByKey.get(plan.sessionId);
+        if (!el) continue;
+
+        if (plan.role === 'lifted-move') {
+          liftedIds.add(plan.sessionId);
+          const rawId = el.dataset.sessionId;
+          if (rawId) liftedIds.add(rawId);
+          anyMotion = true;
+
+          const virtualSlotEl =
+            el.parentElement?.dataset.slot === 'sidebar-virtual-slot'
+              ? el.parentElement
+              : null;
+          if (virtualSlotEl) {
+            virtualSlotEl.style.zIndex = '5';
+          }
+          el.classList.add('verdor-sidebar-card-lifted');
+          el.dataset.cardMoving = 'true';
+          el.style.opacity = '';
+          el.style.willChange = 'transform';
+          el.style.transform = `translate3d(0px, ${plan.deltaY}px, 0)`;
+
+          let ctrl: MotionControlHandle | null = null;
+          const timer = window.setTimeout(() => {
+            stopMotionControl(ctrl);
+            done();
+          }, CLEANUP_FALLBACK_MS);
+          const done = registerAnimatedEl(el, virtualSlotEl, () => {
+            window.clearTimeout(timer);
+            stopMotionControl(ctrl);
+          });
+
+          try {
+            ctrl = animate(
+              el,
+              {
+                y: [plan.deltaY, 0],
+                x: [0, LIFTED_CARD_PULL_X_PX, 0],
+                scale: [1, LIFTED_CARD_SCALE, 1],
+              },
+              {
+                ...liftedDockTransition,
+                x: {
+                  duration: 0.34,
+                  times: [0, 0.34, 1],
+                  ease: EASE_OUT_EXPO,
+                },
+                scale: {
+                  duration: 0.34,
+                  times: [0, 0.34, 1],
+                  ease: EASE_OUT_EXPO,
+                },
+                onComplete: () => {
+                  window.clearTimeout(timer);
+                  done();
+                },
+              },
+            );
+          } catch {
+            window.clearTimeout(timer);
+            done();
+          }
+        } else if (plan.role === 'queue-shift') {
+          anyMotion = true;
+          el.style.opacity = '';
+          el.style.willChange = 'transform';
+          el.style.transform = `translate3d(0px, ${plan.deltaY}px, 0)`;
+
+          let ctrl: MotionControlHandle | null = null;
+          const timer = window.setTimeout(() => {
+            stopMotionControl(ctrl);
+            done();
+          }, CLEANUP_FALLBACK_MS);
+          const done = registerAnimatedEl(el, null, () => {
+            window.clearTimeout(timer);
+            stopMotionControl(ctrl);
+          });
+
+          try {
+            ctrl = animate(
+              el,
+              { y: [plan.deltaY, 0], x: 0, scale: 1 },
+              {
+                ...shiftTransition,
+                onComplete: () => {
+                  window.clearTimeout(timer);
+                  done();
+                },
+              },
+            );
+          } catch {
+            window.clearTimeout(timer);
+            done();
+          }
+        }
+      }
+
+      lastLiftedIdsRef.current = liftedIds;
+      lastHadLayoutMotionRef.current = anyMotion;
+      if (anyMotion) {
+        onWillAnimate?.();
+      }
+      prevCardsRef.current = nextCardMap;
+      return;
+    }
+
+    // 路径 B：兼容非虚拟化调用与既有单测（跳过禁用/非 full 档的无谓 DOM 测量）
+    const container = containerRef.current;
+    if (!container) return;
+
+    if (disabled || effectiveMode !== 'full') {
+      if (activeAnimationsRef.current.size > 0) {
+        stopAllAnimations();
+      }
+      lastLiftedIdsRef.current = new Set();
+      lastHadLayoutMotionRef.current = false;
+      if (isReset) {
+        prevCardsRef.current = new Map();
+      }
+      return;
+    }
+
     const containerRectBefore = container.getBoundingClientRect();
     const interruptedTops = new Map<string, number>();
     if (!isReset && activeAnimationsRef.current.size > 0) {
-      const rowEls = container.querySelectorAll<HTMLElement>('[data-slot="sidebar-session-row"][data-session-id]');
+      const rowEls = container.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-session-row"][data-session-id]',
+      );
       rowEls.forEach((el) => {
-        const sid = el.dataset.sessionId;
+        const sid = el.dataset.sessionKey || el.dataset.sessionId;
         if (sid && activeAnimationsRef.current.has(el)) {
           interruptedTops.set(sid, el.getBoundingClientRect().top - containerRectBefore.top);
         }
@@ -281,30 +644,26 @@ export function useSidebarCardChoreography({
     }
     stopAllAnimations();
 
-    // 2. 测量全部静止新布局坐标（已清除所有在途 transform）。
     const containerRect = container.getBoundingClientRect();
     const rowElementsById = new Map<string, HTMLElement>();
     const nextCards: SidebarCardLayoutSnapshot[] = [];
     const nextCardMap = new Map<string, SidebarCardLayoutSnapshot>();
-    const nextSectionTops = new Map<SidebarStatusGroup, number>();
-    const sectionHeaderEls = new Map<SidebarStatusGroup, HTMLElement>();
 
-    const sectionEls = container.querySelectorAll<HTMLElement>('[data-slot="sidebar-status-section"][data-status-group]');
+    const sectionEls = container.querySelectorAll<HTMLElement>(
+      '[data-slot="sidebar-status-section"][data-status-group]',
+    );
     let foundNestedRows = false;
     sectionEls.forEach((secEl) => {
       const groupId = secEl.dataset.statusGroup as SidebarStatusGroup | undefined;
       if (!groupId) return;
-      const headerEl =
-        secEl.querySelector<HTMLElement>('[data-slot="sidebar-section-header"]') ?? secEl;
-      nextSectionTops.set(groupId, headerEl.getBoundingClientRect().top - containerRect.top);
-      sectionHeaderEls.set(groupId, headerEl);
-
-      const rows = secEl.querySelectorAll<HTMLElement>('[data-slot="sidebar-session-row"][data-session-id]');
+      const rows = secEl.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-session-row"][data-session-id]',
+      );
       if (rows.length > 0) {
         foundNestedRows = true;
       }
       rows.forEach((rowEl, idx) => {
-        const sid = rowEl.dataset.sessionId;
+        const sid = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
         if (!sid) return;
         const top = rowEl.getBoundingClientRect().top - containerRect.top;
         const snap: SidebarCardLayoutSnapshot = {
@@ -319,14 +678,13 @@ export function useSidebarCardChoreography({
       });
     });
 
-    // 拍平虚拟列表模式下，行节点与组头平级挂载在独立虚拟槽位壳内（内层独占 FLIP transform，互不干扰）。
     if (!foundNestedRows) {
       const groupCounters = new Map<SidebarStatusGroup, number>();
       const flatRowEls = container.querySelectorAll<HTMLElement>(
         '[data-slot="sidebar-session-row"][data-session-id]',
       );
       flatRowEls.forEach((rowEl) => {
-        const sid = rowEl.dataset.sessionId;
+        const sid = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
         const groupId = rowEl.dataset.statusGroup as SidebarStatusGroup | undefined;
         if (!sid || !groupId) return;
         const parsedIdx =
@@ -349,20 +707,11 @@ export function useSidebarCardChoreography({
       });
     }
 
-    const prevCards = prevCardsRef.current;
-    const prevSections = prevSectionsRef.current;
-    const shouldAnimate =
-      !isReset &&
-      !disabled &&
-      effectiveMode !== 'off' &&
-      prevCards.size > 0 &&
-      nextCards.length > 0;
-
+    const shouldAnimate = !isReset && prevCards.size > 0 && nextCards.length > 0;
     lastLiftedIdsRef.current = new Set();
     lastHadLayoutMotionRef.current = false;
 
     if (shouldAnimate) {
-      // 将在途打断节点的真实视觉坐标合并进 prevCards，实现丝滑中断续接
       const effectivePrevCards = new Map(prevCards);
       for (const [sid, visualTop] of interruptedTops) {
         const existing = effectivePrevCards.get(sid);
@@ -375,24 +724,6 @@ export function useSidebarCardChoreography({
       const liftedIds = new Set<string>();
       let anyMotion = false;
 
-      const registerAnimatedEl = (
-        el: HTMLElement,
-        stopFn: () => void,
-        cleanupFn: () => void,
-      ) => {
-        let cleaned = false;
-        const safeCleanup = () => {
-          if (cleaned) return;
-          cleaned = true;
-          cleanupFn();
-          if (activeAnimationsRef.current.get(el)?.cleanup === safeCleanup) {
-            activeAnimationsRef.current.delete(el);
-          }
-        };
-        activeAnimationsRef.current.set(el, { stop: stopFn, cleanup: safeCleanup });
-        return safeCleanup;
-      };
-
       const shiftTransition = resolveVelvetTransition(effectiveMode, SPRING_VELVET_CARD, {
         isWindowVisible,
       });
@@ -401,44 +732,45 @@ export function useSidebarCardChoreography({
         isWindowVisible,
       });
 
+      const registerAnimatedEl = (
+        el: HTMLElement,
+        virtualSlotEl: HTMLElement | null,
+        stopFn: () => void,
+      ) => {
+        const animGen = bumpElementGen(el);
+        let cleaned = false;
+        const safeCleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          const cleanupGen = bumpElementGen(el);
+          cancelDirectElementWaapi(el);
+          clearRowMotionInlineStyles(el, virtualSlotEl);
+          schedulePostFrameStyleClear(el, virtualSlotEl, cleanupGen);
+          if (activeAnimationsRef.current.get(el)?.cleanup === safeCleanup) {
+            activeAnimationsRef.current.delete(el);
+          }
+        };
+        activeAnimationsRef.current.set(el, {
+          stop: () => {
+            if (elementGenRef.current.get(el) === animGen) {
+              stopFn();
+            }
+          },
+          cleanup: safeCleanup,
+        });
+        return safeCleanup;
+      };
+
       for (const plan of plans) {
         const el = rowElementsById.get(plan.sessionId);
         if (!el) continue;
 
         if (plan.role === 'lifted-move') {
           liftedIds.add(plan.sessionId);
+          const rawId = el.dataset.sessionId;
+          if (rawId) liftedIds.add(rawId);
           anyMotion = true;
 
-          if (effectiveMode === 'reduced') {
-            el.style.opacity = '0.2';
-            let ctrl: { stop: () => void } | null = null;
-            const timer = window.setTimeout(() => {
-              ctrl?.stop();
-              done();
-            }, REDUCED_FADE_MAX_MS + 60);
-            const done = registerAnimatedEl(
-              el,
-              () => {
-                window.clearTimeout(timer);
-                ctrl?.stop();
-              },
-              () => {
-                window.clearTimeout(timer);
-                el.style.opacity = '';
-              },
-            );
-            try {
-              ctrl = animate(el, { opacity: [0.2, 1] }, {
-                ...TRANSITION_REDUCED_FADE,
-                onComplete: done,
-              });
-            } catch {
-              done();
-            }
-            continue;
-          }
-
-          // Full 档：「抽出 → 让位 → 塞入」单控制柄物理编排（y 走丝绒停靠弹簧，x/scale 走同步轻抽曲线，零竞态清理）
           const virtualSlotEl =
             el.parentElement?.dataset.slot === 'sidebar-virtual-slot'
               ? el.parentElement
@@ -448,31 +780,19 @@ export function useSidebarCardChoreography({
           }
           el.classList.add('verdor-sidebar-card-lifted');
           el.dataset.cardMoving = 'true';
+          el.style.opacity = '';
           el.style.willChange = 'transform';
           el.style.transform = `translate3d(0px, ${plan.deltaY}px, 0)`;
 
-          let ctrl: { stop: () => void } | null = null;
+          let ctrl: MotionControlHandle | null = null;
           const timer = window.setTimeout(() => {
-            ctrl?.stop();
+            stopMotionControl(ctrl);
             done();
           }, CLEANUP_FALLBACK_MS);
-          const done = registerAnimatedEl(
-            el,
-            () => {
-              window.clearTimeout(timer);
-              ctrl?.stop();
-            },
-            () => {
-              window.clearTimeout(timer);
-              if (virtualSlotEl) {
-                virtualSlotEl.style.zIndex = '';
-              }
-              el.classList.remove('verdor-sidebar-card-lifted');
-              delete el.dataset.cardMoving;
-              el.style.transform = '';
-              el.style.willChange = '';
-            },
-          );
+          const done = registerAnimatedEl(el, virtualSlotEl, () => {
+            window.clearTimeout(timer);
+            stopMotionControl(ctrl);
+          });
 
           try {
             ctrl = animate(
@@ -494,36 +814,31 @@ export function useSidebarCardChoreography({
                   times: [0, 0.34, 1],
                   ease: EASE_OUT_EXPO,
                 },
-                onComplete: done,
+                onComplete: () => {
+                  window.clearTimeout(timer);
+                  done();
+                },
               },
             );
           } catch {
+            window.clearTimeout(timer);
             done();
           }
         } else if (plan.role === 'queue-shift') {
           anyMotion = true;
-          if (effectiveMode === 'reduced') continue;
-
+          el.style.opacity = '';
           el.style.willChange = 'transform';
           el.style.transform = `translate3d(0px, ${plan.deltaY}px, 0)`;
 
-          let ctrl: { stop: () => void } | null = null;
+          let ctrl: MotionControlHandle | null = null;
           const timer = window.setTimeout(() => {
-            ctrl?.stop();
+            stopMotionControl(ctrl);
             done();
           }, CLEANUP_FALLBACK_MS);
-          const done = registerAnimatedEl(
-            el,
-            () => {
-              window.clearTimeout(timer);
-              ctrl?.stop();
-            },
-            () => {
-              window.clearTimeout(timer);
-              el.style.transform = '';
-              el.style.willChange = '';
-            },
-          );
+          const done = registerAnimatedEl(el, null, () => {
+            window.clearTimeout(timer);
+            stopMotionControl(ctrl);
+          });
 
           try {
             ctrl = animate(
@@ -531,99 +846,14 @@ export function useSidebarCardChoreography({
               { y: [plan.deltaY, 0], x: 0, scale: 1 },
               {
                 ...shiftTransition,
-                onComplete: done,
+                onComplete: () => {
+                  window.clearTimeout(timer);
+                  done();
+                },
               },
             );
           } catch {
-            done();
-          }
-        } else if (plan.role === 'enter') {
-          anyMotion = true;
-          el.style.opacity = '0';
-          if (effectiveMode === 'full') {
-            el.style.willChange = 'transform, opacity';
-            el.style.transform = 'translate3d(0px, -10px, 0) scale(0.975)';
-          }
-          let ctrl: { stop: () => void } | null = null;
-          const timer = window.setTimeout(() => {
-            ctrl?.stop();
-            done();
-          }, CLEANUP_FALLBACK_MS);
-          const done = registerAnimatedEl(
-            el,
-            () => {
-              window.clearTimeout(timer);
-              ctrl?.stop();
-            },
-            () => {
-              window.clearTimeout(timer);
-              el.style.opacity = '';
-              el.style.transform = '';
-              el.style.willChange = '';
-            },
-          );
-          try {
-            ctrl =
-              effectiveMode === 'reduced'
-                ? animate(el, { opacity: [0, 1] }, { ...TRANSITION_REDUCED_FADE, onComplete: done })
-                : animate(
-                    el,
-                    { opacity: [0, 1], y: [-10, 0], scale: [0.975, 1] },
-                    {
-                      ...resolveVelvetTransition(effectiveMode, SPRING_VELVET_CARD, {
-                        delaySec: 0.03,
-                        isWindowVisible,
-                      }),
-                      onComplete: done,
-                    },
-                  );
-          } catch {
-            done();
-          }
-        }
-      }
-
-      // 分组标题头随上下分组变化同步顺滑跟移，杜绝分组标题生硬跳位
-      if (effectiveMode === 'full') {
-        for (const [groupId, nextTop] of nextSectionTops) {
-          const prevTop = prevSections.get(groupId);
-          if (prevTop === undefined) continue;
-          const deltaY = prevTop - nextTop;
-          if (Math.abs(deltaY) < MOTION_EPSILON_PX) continue;
-          const headerEl = sectionHeaderEls.get(groupId);
-          if (!headerEl) continue;
-
-          anyMotion = true;
-          headerEl.style.willChange = 'transform';
-          headerEl.style.transform = `translate3d(0px, ${deltaY}px, 0)`;
-
-          let ctrl: { stop: () => void } | null = null;
-          const timer = window.setTimeout(() => {
-            ctrl?.stop();
-            done();
-          }, CLEANUP_FALLBACK_MS);
-          const done = registerAnimatedEl(
-            headerEl,
-            () => {
-              window.clearTimeout(timer);
-              ctrl?.stop();
-            },
-            () => {
-              window.clearTimeout(timer);
-              headerEl.style.transform = '';
-              headerEl.style.willChange = '';
-            },
-          );
-          try {
-            ctrl = animate(
-              headerEl,
-              { y: [deltaY, 0], x: 0, scale: 1 },
-              {
-                ...shiftTransition,
-                onComplete: done,
-              },
-            );
-          } catch {
+            window.clearTimeout(timer);
             done();
           }
         }
@@ -637,16 +867,20 @@ export function useSidebarCardChoreography({
     }
 
     prevCardsRef.current = nextCardMap;
-    prevSectionsRef.current = nextSectionTops;
   }, [
+    bumpElementGen,
     containerRef,
     disabled,
+    isScrollingRef,
     isWindowVisible,
     layoutOrderKey,
     onWillAnimate,
     resetKey,
     resolvedMotionMode,
+    schedulePostFrameStyleClear,
+    scrollElementRef,
     stopAllAnimations,
+    virtualCards,
   ]);
 
   return { lastLiftedIdsRef, lastHadLayoutMotionRef };
@@ -658,6 +892,8 @@ export interface UseSidebarActivePlateOptions {
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
   /** 当前选中的活跃会话 ID。 */
   readonly activeSessionId: string | null;
+  /** 可选：当前选中的活跃会话复合身份键（`${nodeId}::${sessionId}`），用于多设备精确协同。 */
+  readonly activeSessionScopedKey?: string | null;
   /** 当前是否处于行内编辑或归档态（为真时隐藏普通选中底板，由行本身专属态承载）。 */
   readonly suppressPlate: boolean;
   /** 驱动位置重算的布局版本键（如分组条目顺序/折叠/筛选变化）。 */
@@ -695,6 +931,7 @@ export interface SidebarActivePlateHandle {
 export function useSidebarActivePlate({
   containerRef,
   activeSessionId,
+  activeSessionScopedKey,
   suppressPlate,
   layoutSignature,
   resetKey,
@@ -711,12 +948,48 @@ export function useSidebarActivePlate({
     null,
   );
   const prevResetKeyRef = React.useRef<string | null>(null);
-  const activeCtrlRef = React.useRef<{ stop: () => void } | null>(null);
+  const activeCtrlRef = React.useRef<MotionControlHandle | null>(null);
+  const plateGenRef = React.useRef(0);
+  const platePostRafRef = React.useRef<number | null>(null);
+
+  const cancelPlatePostRaf = React.useCallback(() => {
+    if (platePostRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(platePostRafRef.current);
+      platePostRafRef.current = null;
+    }
+  }, []);
 
   const stopPlateAnim = React.useCallback(() => {
-    activeCtrlRef.current?.stop();
+    cancelPlatePostRaf();
+    plateGenRef.current += 1;
+    stopMotionControl(activeCtrlRef.current);
     activeCtrlRef.current = null;
-  }, []);
+    if (plateRef.current) {
+      cancelDirectElementWaapi(plateRef.current);
+    }
+  }, [cancelPlatePostRaf]);
+
+  const schedulePlateSettleGuard = React.useCallback(
+    (
+      plate: HTMLDivElement,
+      expectedGen: number,
+      target: { readonly transform?: string; readonly opacity: string },
+    ) => {
+      if (typeof requestAnimationFrame !== 'function') return;
+      cancelPlatePostRaf();
+      platePostRafRef.current = requestAnimationFrame(() => {
+        platePostRafRef.current = null;
+        if (plateGenRef.current !== expectedGen || plateRef.current !== plate) return;
+        cancelDirectElementWaapi(plate);
+        if (target.transform !== undefined) {
+          plate.style.transform = target.transform;
+        }
+        plate.style.opacity = target.opacity;
+        plate.style.willChange = '';
+      });
+    },
+    [cancelPlatePostRaf],
+  );
 
   React.useEffect(() => () => stopPlateAnim(), [stopPlateAnim]);
 
@@ -728,9 +1001,11 @@ export function useSidebarActivePlate({
 
       if (!activeSessionId || suppressPlate) {
         stopPlateAnim();
+        const gen = plateGenRef.current;
         lastGeomRef.current = null;
         plate.style.opacity = '0';
         plate.style.willChange = '';
+        schedulePlateSettleGuard(plate, gen, { opacity: '0' });
         return;
       }
 
@@ -742,14 +1017,17 @@ export function useSidebarActivePlate({
       if (activeItemOffsetTop !== undefined) {
         if (activeItemOffsetTop === null) {
           stopPlateAnim();
+          const gen = plateGenRef.current;
           lastGeomRef.current = null;
           plate.style.opacity = '0';
           plate.style.willChange = '';
+          schedulePlateSettleGuard(plate, gen, { opacity: '0' });
           return;
         }
         nextX = 0;
         nextY = activeItemOffsetTop;
-        nextW = container.clientWidth > 0 ? container.clientWidth : container.getBoundingClientRect().width;
+        nextW =
+          container.clientWidth > 0 ? container.clientWidth : container.getBoundingClientRect().width;
         nextH = activeItemHeight;
       } else {
         let targetBtn: HTMLElement | null = null;
@@ -757,16 +1035,21 @@ export function useSidebarActivePlate({
           '[data-slot="sidebar-session-row"][data-session-id]',
         );
         for (const row of candidateRows) {
-          if (row.dataset.sessionId === activeSessionId) {
+          if (
+            (activeSessionScopedKey && row.dataset.sessionKey === activeSessionScopedKey) ||
+            row.dataset.sessionId === activeSessionId
+          ) {
             targetBtn = row;
             break;
           }
         }
         if (!targetBtn) {
           stopPlateAnim();
+          const gen = plateGenRef.current;
           lastGeomRef.current = null;
           plate.style.opacity = '0';
           plate.style.willChange = '';
+          schedulePlateSettleGuard(plate, gen, { opacity: '0' });
           return;
         }
 
@@ -784,7 +1067,6 @@ export function useSidebarActivePlate({
         nextW = targetBtn.offsetWidth;
         nextH = targetBtn.offsetHeight;
 
-        // jsdom 等无 offsetParent 布局环境回退 getBoundingClientRect
         if (cursor !== container || nextW <= 0 || nextH <= 0) {
           const cRect = container.getBoundingClientRect();
           const tRect = targetBtn.getBoundingClientRect();
@@ -802,40 +1084,34 @@ export function useSidebarActivePlate({
 
       const prevGeom = lastGeomRef.current;
       const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+      const movedEnough =
+        Boolean(prevGeom) &&
+        (Math.abs(prevGeom!.x - nextX) >= MOTION_EPSILON_PX ||
+          Math.abs(prevGeom!.y - nextY) >= MOTION_EPSILON_PX);
       const shouldSpring =
-        animateMove &&
-        Boolean(prevGeom) &&
-        !isDragging &&
-        effectiveMode === 'full' &&
-        (Math.abs(prevGeom!.x - nextX) >= MOTION_EPSILON_PX ||
-          Math.abs(prevGeom!.y - nextY) >= MOTION_EPSILON_PX);
-
+        animateMove && !isDragging && effectiveMode === 'full' && movedEnough;
       const shouldReducedFade =
-        animateMove &&
-        Boolean(prevGeom) &&
-        !isDragging &&
-        effectiveMode === 'reduced' &&
-        (Math.abs(prevGeom!.x - nextX) >= MOTION_EPSILON_PX ||
-          Math.abs(prevGeom!.y - nextY) >= MOTION_EPSILON_PX);
+        animateMove && !isDragging && effectiveMode === 'reduced' && movedEnough;
 
       plate.style.width = `${nextW}px`;
       plate.style.height = `${nextH}px`;
 
+      const targetTransform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+
       if (shouldSpring && prevGeom) {
-        // 读取滑板此刻视觉坐标，连点切会话可从半途无缝折弯跟飞
         const cRect = container.getBoundingClientRect();
         const pRect = plate.getBoundingClientRect();
         const startX = pRect.width > 0 ? pRect.left - cRect.left : prevGeom.x;
         const startY = pRect.height > 0 ? pRect.top - cRect.top : prevGeom.y;
 
         stopPlateAnim();
+        const animGen = plateGenRef.current;
         const isFollowingLiftedCard = Boolean(
-          activeSessionId && lastLiftedIdsRef.current?.has(activeSessionId),
+          (activeSessionScopedKey && lastLiftedIdsRef.current?.has(activeSessionScopedKey)) ||
+            (activeSessionId && lastLiftedIdsRef.current?.has(activeSessionId)),
         );
         if (isFollowingLiftedCard) {
-          // 主角卡片自身处于提浮迁移态（自带独立表面与阴影）时，隐藏底层滑板并直接落位至目标卡槽，
-          // 待卡片临近落槽时柔和显形，彻底杜绝双层底板重影。
-          plate.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+          plate.style.transform = targetTransform;
           plate.style.opacity = '0';
           plate.style.willChange = 'opacity';
           try {
@@ -847,7 +1123,9 @@ export function useSidebarActivePlate({
                 duration: 0.14,
                 ease: EASE_OUT_EXPO,
                 onComplete: () => {
+                  if (plateGenRef.current !== animGen) return;
                   activeCtrlRef.current = null;
+                  plate.style.transform = targetTransform;
                   plate.style.opacity = '1';
                   plate.style.willChange = '';
                 },
@@ -870,20 +1148,23 @@ export function useSidebarActivePlate({
               {
                 ...springTransition,
                 onComplete: () => {
+                  if (plateGenRef.current !== animGen) return;
                   activeCtrlRef.current = null;
                   plate.style.willChange = '';
-                  plate.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+                  plate.style.transform = targetTransform;
+                  plate.style.opacity = '1';
                 },
               },
             );
           } catch {
-            plate.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+            plate.style.transform = targetTransform;
             plate.style.willChange = '';
           }
         }
       } else if (shouldReducedFade) {
         stopPlateAnim();
-        plate.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+        const animGen = plateGenRef.current;
+        plate.style.transform = targetTransform;
         try {
           activeCtrlRef.current = animate(
             plate,
@@ -891,6 +1172,7 @@ export function useSidebarActivePlate({
             {
               ...TRANSITION_REDUCED_FADE,
               onComplete: () => {
+                if (plateGenRef.current !== animGen) return;
                 activeCtrlRef.current = null;
                 plate.style.opacity = '1';
               },
@@ -901,9 +1183,11 @@ export function useSidebarActivePlate({
         }
       } else {
         stopPlateAnim();
-        plate.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+        const gen = plateGenRef.current;
+        plate.style.transform = targetTransform;
         plate.style.opacity = '1';
         plate.style.willChange = '';
+        schedulePlateSettleGuard(plate, gen, { transform: targetTransform, opacity: '1' });
       }
 
       lastGeomRef.current = { x: nextX, y: nextY, width: nextW, height: nextH };
@@ -913,11 +1197,13 @@ export function useSidebarActivePlate({
       activeItemHeight,
       activeItemOffsetTop,
       activeSessionId,
+      activeSessionScopedKey,
       containerRef,
       isDragging,
       isWindowVisible,
       lastLiftedIdsRef,
       resolvedMotionMode,
+      schedulePlateSettleGuard,
       stopPlateAnim,
       suppressPlate,
     ],
@@ -930,7 +1216,6 @@ export function useSidebarActivePlate({
   }, [layoutSignature, resetKey, syncPlatePosition]);
 
   // 仅监听容器宽度变化（侧栏调宽/窗口缩放）瞬时贴合；忽略分组增删导致的垂直高度变化，避免掐断在途弹簧滑移。
-  // 依赖 hasLayoutContent 以覆盖空态 -> 首条会话出现时容器重建后的观察器重绑。
   const hasLayoutContent = Boolean(layoutSignature);
   React.useEffect(() => {
     const container = containerRef.current;

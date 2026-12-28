@@ -411,12 +411,35 @@ describe('TitleBar 顶部对话标题单击编辑与防 macOS 双击放大', () 
 });
 
 function renderSessionRowTree(tree: React.ReactNode, sessionId: string): React.ReactNode {
-  const rowEl = findElement(
+  let rowEl = findElement(
     tree,
     (el) =>
       el.type === SidebarSessionRow &&
       (el.props.session as { sessionId?: string } | undefined)?.sessionId === sessionId,
   );
+  if (!rowEl) {
+    const viewportEl = findElement(
+      tree,
+      (el) =>
+        (el.type as { displayName?: string } | null)?.displayName === 'SidebarVirtualViewport',
+    );
+    if (viewportEl) {
+      const prevBridge = hookBridge.current;
+      const sub = mountHookHarness(
+        hookBridge,
+        viewportEl.type as React.ComponentType<Record<string, unknown>>,
+        viewportEl.props,
+      );
+      rowEl = findElement(
+        sub.getTree(),
+        (el) =>
+          el.type === SidebarSessionRow &&
+          (el.props.session as { sessionId?: string } | undefined)?.sessionId === sessionId,
+      );
+      sub.unmount();
+      hookBridge.current = prevBridge;
+    }
+  }
   if (!rowEl) return null;
   const memoInner = (SidebarSessionRow as unknown as { type: (p: Record<string, unknown>) => React.ReactNode }).type;
   return memoInner(rowEl.props);

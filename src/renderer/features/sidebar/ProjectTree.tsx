@@ -70,8 +70,10 @@ import {
   resolveSpineFadeTone,
   useSidebarActivePlate,
   useSidebarCardChoreography,
+  type SidebarCardLayoutSnapshot,
 } from './useSidebarMotion';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
+import { makeScopedSessionKey } from '@/stores/ui.store';
 
 export {
   buildSidebarStatusSections,
@@ -117,6 +119,36 @@ const VIRTUAL_FALLBACK_RECT = { width: 240, height: 900 } as const;
 const useIsoLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
+/**
+ * 稳定模块级 `observeElementRect` 实现，避免每次渲染重建回调引用干扰虚拟器订阅生命周期（P1-01）。
+ */
+function observeSidebarElementRect(
+  instance: { readonly scrollElement: Element | null },
+  cb: (rect: { readonly width: number; readonly height: number }) => void,
+): (() => void) | void {
+  const element = instance.scrollElement;
+  if (!element) {
+    cb(VIRTUAL_FALLBACK_RECT);
+    return;
+  }
+  const emit = () => {
+    const rect = element.getBoundingClientRect();
+    if (rect.height > 0) {
+      cb({ width: rect.width, height: rect.height });
+    } else {
+      cb({
+        width: rect.width > 0 ? rect.width : VIRTUAL_FALLBACK_RECT.width,
+        height: VIRTUAL_FALLBACK_RECT.height,
+      });
+    }
+  };
+  emit();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(emit);
+  observer.observe(element);
+  return () => observer.disconnect();
+}
+
 /** 拍平后的侧栏虚拟列表项：分组头或恒高 `54px` 会话卡片槽位。 */
 export type FlatSidebarVirtualItem =
   | {
@@ -127,10 +159,14 @@ export type FlatSidebarVirtualItem =
       readonly height: number;
       readonly paddingTopPx: number;
       readonly paddingBottomPx: number;
+      readonly hasApproval: boolean;
+      readonly hasFailed: boolean;
     }
   | {
       readonly kind: 'session';
       readonly key: string;
+      readonly scopedKey: string;
+      readonly nodeId?: string;
       readonly sectionId: SidebarStatusGroup;
       readonly sectionIndex: number;
       readonly item: SidebarStatusSessionItem;
@@ -142,13 +178,21 @@ export type FlatSidebarVirtualItem =
 export interface FlattenedSidebarVirtualLayout {
   readonly rows: readonly FlatSidebarVirtualItem[];
   readonly totalHeight: number;
+  readonly totalVisibleRows: number;
+  /** 仅编码各下标高度映射的结构指纹（组数、展开条数与折叠态），同高重排不变，避免无谓 `virtualizer.measure()`（P1-01）。 */
+  readonly geometrySignature: string;
+  /** 完整业务顺序指纹，供动效编排与选中滑板共用，消除重复拼接（P1-05）。 */
+  readonly orderSignature: string;
+  /** 全量业务卡片坐标快照（按复合身份键索引），供纯数据 FLIP 编排使用（P0-03 / P1-04）。 */
+  readonly virtualCards: readonly SidebarCardLayoutSnapshot[];
+  readonly sessionRowIndexByKey: ReadonlyMap<string, number>;
   readonly sessionRowIndexById: ReadonlyMap<string, number>;
   readonly sessionRowTopByKey: ReadonlyMap<string, number>;
   readonly sessionRowTopById: ReadonlyMap<string, number>;
 }
 
 /**
- * 将分组结构拍平为确定高度的虚拟滚动行序列，精准保留组间 `12px`、头下 `4px`、行间 `2px` 空间栅格（`BUG 0189` R1）。
+ * 将分组结构拍平为确定高度的虚拟滚动行序列，单遍同步产出虚拟坐标、几何指纹与全量业务 FLIP 快照（`BUG 0189` R1 / P1-01 / P1-05）。
  */
 export function flattenSidebarSectionsToVirtualRows(
   sections: readonly SidebarStatusSection[],
@@ -156,10 +200,15 @@ export function flattenSidebarSectionsToVirtualRows(
   nodeIdBySessionId?: Readonly<Record<string, string>>,
 ): FlattenedSidebarVirtualLayout {
   const rows: FlatSidebarVirtualItem[] = [];
+  const virtualCards: SidebarCardLayoutSnapshot[] = [];
+  const sessionRowIndexByKey = new Map<string, number>();
   const sessionRowIndexById = new Map<string, number>();
   const sessionRowTopByKey = new Map<string, number>();
   const sessionRowTopById = new Map<string, number>();
+  const geomParts: string[] = [];
+  const orderParts: string[] = [];
   let runningTop = 0;
+  let totalVisibleRows = 0;
 
   for (let secIdx = 0; secIdx < sections.length; secIdx += 1) {
     const section = sections[secIdx]!;
@@ -168,6 +217,15 @@ export function flattenSidebarSectionsToVirtualRows(
     const paddingBottomPx =
       !isCollapsed && section.items.length > 0 ? SIDEBAR_GROUP_HEADER_GAP_PX : 0;
     const headerHeight = paddingTopPx + SIDEBAR_GROUP_HEADER_HEIGHT_PX + paddingBottomPx;
+    let hasApproval = false;
+    let hasFailed = false;
+    if (section.id === 'attention') {
+      for (const it of section.items) {
+        if (it.indicator === 'approval_needed') hasApproval = true;
+        else if (it.indicator === 'failed') hasFailed = true;
+        if (hasApproval && hasFailed) break;
+      }
+    }
     rows.push({
       kind: 'header',
       key: `header:${section.id}`,
@@ -176,15 +234,27 @@ export function flattenSidebarSectionsToVirtualRows(
       height: headerHeight,
       paddingTopPx,
       paddingBottomPx,
+      hasApproval,
+      hasFailed,
     });
     runningTop += headerHeight;
 
-    if (isCollapsed) continue;
+    if (isCollapsed) {
+      geomParts.push(`${section.id}:c`);
+      orderParts.push(`${section.id}:c`);
+      continue;
+    }
+
+    geomParts.push(`${section.id}:${section.items.length}`);
+    totalVisibleRows += section.items.length;
+    const sectionKeys: string[] = [];
+
     for (let rowIdx = 0; rowIdx < section.items.length; rowIdx += 1) {
       const item = section.items[rowIdx]!;
       const sid = item.session.sessionId;
       const sessionNodeId = item.nodeId || nodeIdBySessionId?.[sid] || '';
-      const scopedKey = sessionNodeId ? `${sessionNodeId}::${sid}` : sid;
+      const scopedKey =
+        item.scopedKey || (sessionNodeId ? makeScopedSessionKey(sessionNodeId, sid) : sid);
       const isLastInSection = rowIdx === section.items.length - 1;
       const rowHeight =
         SIDEBAR_SESSION_ROW_HEIGHT_PX + (isLastInSection ? 0 : SIDEBAR_SESSION_ROW_GAP_PX);
@@ -192,12 +262,22 @@ export function flattenSidebarSectionsToVirtualRows(
       rows.push({
         kind: 'session',
         key: `row:${scopedKey}`,
+        scopedKey,
+        ...(sessionNodeId ? { nodeId: sessionNodeId } : {}),
         sectionId: section.id,
         sectionIndex: rowIdx,
         item,
         top: runningTop,
         height: rowHeight,
       });
+      virtualCards.push({
+        sessionId: scopedKey,
+        sectionId: section.id,
+        index: rowIdx,
+        top: runningTop,
+      });
+      sectionKeys.push(scopedKey);
+      sessionRowIndexByKey.set(scopedKey, flatIndex);
       if (!sessionRowIndexById.has(sid)) {
         sessionRowIndexById.set(sid, flatIndex);
       }
@@ -207,11 +287,17 @@ export function flattenSidebarSectionsToVirtualRows(
       }
       runningTop += rowHeight;
     }
+    orderParts.push(`${section.id}:${sectionKeys.join(',')}`);
   }
 
   return {
     rows,
     totalHeight: runningTop + SIDEBAR_LIST_PADDING_BOTTOM_PX,
+    totalVisibleRows,
+    geometrySignature: geomParts.join('|'),
+    orderSignature: orderParts.join('|'),
+    virtualCards,
+    sessionRowIndexByKey,
     sessionRowIndexById,
     sessionRowTopByKey,
     sessionRowTopById,
@@ -295,6 +381,13 @@ function resolveSessionAgentDisplay(
     agentIconKey: matchedHarness?.iconKey,
     agentLabel: formatAgentDisplayLabel(session.harnessKind, harnesses, sessionProviderId),
   };
+}
+
+function resolveNodeIdFromRowEvent(event: React.MouseEvent): string | undefined {
+  const target = event.currentTarget;
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return undefined;
+  const row = target.closest<HTMLElement>('[data-slot="sidebar-session-row"]');
+  return row?.dataset.nodeId || target.dataset.nodeId || undefined;
 }
 
 export interface ProjectTreeProps {
@@ -405,47 +498,63 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const localDeviceFallbackTitle = t('sidebar.deviceSwitcher.singleLocalTitle');
 
-  // 聚合当前 viewScope 可见的会话清单（包含断网重连中仍保留缓存的远端设备会话）
-  const { sessions, effectiveNodeIdBySessionId } = React.useMemo(() => {
+  // 聚合当前 viewScope 可见的会话清单（保留每条记录真实归属节点，杜绝多设备同 sessionId 覆盖丢失，P0-04）
+  const { sessions, sessionEntries, effectiveNodeIdBySessionId } = React.useMemo(() => {
     const bucketKeys = Object.keys(sessionsByNode);
     if (bucketKeys.length === 0) {
       const map: Record<string, string> = { ...storeNodeIdBySessionId };
+      const entries: Array<{ readonly nodeId?: string; readonly session: SessionSummary__Output }> =
+        [];
       for (const s of topLevelSessions) {
-        if (!map[s.sessionId] && activeNodeId) {
-          map[s.sessionId] = activeNodeId;
+        const nid = map[s.sessionId] || activeNodeId || undefined;
+        if (nid && !map[s.sessionId]) {
+          map[s.sessionId] = nid;
         }
+        entries.push({ ...(nid ? { nodeId: nid } : {}), session: s });
       }
-      return { sessions: topLevelSessions, effectiveNodeIdBySessionId: map };
+      return {
+        sessions: topLevelSessions,
+        sessionEntries: entries,
+        effectiveNodeIdBySessionId: map,
+      };
     }
     const cleanScope = (viewScope || 'all').trim() || 'all';
     const list: SessionSummary__Output[] = [];
+    const entries: Array<{ readonly nodeId: string; readonly session: SessionSummary__Output }> = [];
     const map: Record<string, string> = { ...storeNodeIdBySessionId };
     if (cleanScope !== 'all') {
       for (const s of sessionsByNode[cleanScope] ?? []) {
         list.push(s);
+        entries.push({ nodeId: cleanScope, session: s });
         map[s.sessionId] = cleanScope;
       }
-      return { sessions: list, effectiveNodeIdBySessionId: map };
+      return { sessions: list, sessionEntries: entries, effectiveNodeIdBySessionId: map };
     }
     for (const [nid, bucket] of Object.entries(sessionsByNode)) {
       for (const s of bucket) {
         list.push(s);
-        map[s.sessionId] = nid;
+        entries.push({ nodeId: nid, session: s });
+        if (!map[s.sessionId]) {
+          map[s.sessionId] = nid;
+        }
       }
     }
-    return { sessions: list, effectiveNodeIdBySessionId: map };
+    return { sessions: list, sessionEntries: entries, effectiveNodeIdBySessionId: map };
   }, [activeNodeId, sessionsByNode, storeNodeIdBySessionId, topLevelSessions, viewScope]);
 
-  // 合并多设备虚拟项目缓存，确保全部设备视角下每条远端会话也能正确解析关联项目徽标
-  const mergedProjectsById = React.useMemo(() => {
-    const nodeEntries = Object.values(projectByNode);
-    if (nodeEntries.length === 0) return projectsById;
+  // 按节点隔离虚拟项目缓存（多设备同 projectId 互不覆盖），同时保留扁平回退表兼容单设备路径
+  const { mergedProjectsById, projectsByNodeMap } = React.useMemo(() => {
+    const byNodeMap: Record<string, Readonly<Record<string, ProjectSummary__Output>>> = {};
     const merged: Record<string, ProjectSummary__Output> = {};
-    for (const bucket of nodeEntries) {
+    for (const [nid, bucket] of Object.entries(projectByNode)) {
+      byNodeMap[nid] = bucket.projectsById;
       Object.assign(merged, bucket.projectsById);
     }
     Object.assign(merged, projectsById);
-    return merged;
+    return {
+      mergedProjectsById: Object.keys(projectByNode).length === 0 ? projectsById : merged,
+      projectsByNodeMap: byNodeMap,
+    };
   }, [projectByNode, projectsById]);
 
   const deviceAliasByNodeId = React.useMemo(() => {
@@ -473,7 +582,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const isSessionArchiving = React.useCallback(
     (sid: string, nid?: string): boolean => {
-      if (nid && archiveByNode[nid]?.archivingSessionIds?.[sid]) return true;
+      if (nid && archiveByNode[nid]) {
+        return Boolean(archiveByNode[nid].archivingSessionIds?.[sid]);
+      }
       return Boolean(archivingSessionIds[sid]);
     },
     [archiveByNode, archivingSessionIds],
@@ -500,31 +611,57 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [bgBrowserControlSig],
   );
 
+  // 低频分钟级时钟（仅窗口可见且有会话时对齐整分钟刷新，驱动「刚刚」递进与跨午夜分桶刷新，P2-07）
+  const [clockMinute, setClockMinute] = React.useState(() => Math.floor(Date.now() / 60_000));
+  const hasVisibleSessions = sessions.length > 0;
+  React.useEffect(() => {
+    if (!isWindowVisible || !hasVisibleSessions || typeof window === 'undefined') return;
+    let intervalId: number | null = null;
+    const tick = () => setClockMinute(Math.floor(Date.now() / 60_000));
+    const now = Date.now();
+    const msUntilNextMinute = Math.max(1_000, 60_000 - (now % 60_000));
+    const alignTimer = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60_000);
+    }, msUntilNextMinute);
+    return () => {
+      window.clearTimeout(alignTimer);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, [hasVisibleSessions, isWindowVisible]);
+
   // 合并服务端持久化的 lastReadSeq，保障跨设备/重启后已读位点零回跳
   React.useEffect(() => {
-    if (!sessions.length) return;
+    if (!sessionEntries.length) return;
     const entries: Array<{ sessionId: string; seq: number; nodeId?: string }> = [];
-    for (const session of sessions) {
+    for (const { session, nodeId } of sessionEntries) {
       const remoteSeq = parseLastReadSeq(session);
       if (remoteSeq > 0) {
-        const nid = effectiveNodeIdBySessionId[session.sessionId];
+        const nid = nodeId || effectiveNodeIdBySessionId[session.sessionId];
         entries.push({ sessionId: session.sessionId, seq: remoteSeq, ...(nid ? { nodeId: nid } : {}) });
       }
     }
     if (entries.length > 0) {
       mergeRemoteReadSeqs(entries);
     }
-  }, [effectiveNodeIdBySessionId, mergeRemoteReadSeqs, sessions]);
+  }, [effectiveNodeIdBySessionId, mergeRemoteReadSeqs, sessionEntries]);
 
   // 当前一直处于打开状态的活跃对话默认已读：仅在非流式运行态随摘要最新序号推进刷新已读位点，
   // 彻底阻断流式中间帧高频写盘与 gRPC 风暴，回合落定后单次收口（BUG 0189 R6）。
   React.useEffect(() => {
-    if (!activeSessionId || !sessions.length || syncedActiveTurnRunning) return;
-    const activeSummary = sessions.find((item) => item.sessionId === activeSessionId);
-    if (!activeSummary) return;
-    const latestSeq = parseLatestSeq(activeSummary);
+    if (!activeSessionId || !sessionEntries.length || syncedActiveTurnRunning) return;
+    const activeEntry =
+      (activeSessionKey?.nodeId
+        ? sessionEntries.find(
+            (entry) =>
+              entry.session.sessionId === activeSessionId &&
+              entry.nodeId === activeSessionKey.nodeId,
+          )
+        : undefined) ?? sessionEntries.find((entry) => entry.session.sessionId === activeSessionId);
+    if (!activeEntry) return;
+    const latestSeq = parseLatestSeq(activeEntry.session);
     const activeNid =
-      activeSessionKey?.nodeId || effectiveNodeIdBySessionId[activeSessionId] || undefined;
+      activeSessionKey?.nodeId || activeEntry.nodeId || effectiveNodeIdBySessionId[activeSessionId] || undefined;
     if (latestSeq > getSessionReadSeq(sessionReadSeq, activeNid, activeSessionId)) {
       markSessionRead(activeSessionId, latestSeq, activeNid);
     }
@@ -533,8 +670,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     activeSessionKey?.nodeId,
     effectiveNodeIdBySessionId,
     markSessionRead,
+    sessionEntries,
     sessionReadSeq,
-    sessions,
     syncedActiveTurnRunning,
   ]);
 
@@ -571,7 +708,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     () =>
       buildSidebarStatusSections({
         sessions,
+        sessionEntries,
         activeSessionId,
+        activeSessionKey,
         isActiveTurnRunning: syncedActiveTurnRunning,
         pendingApprovalBySession,
         pendingDecisionBySession,
@@ -579,6 +718,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         pinnedSessionIds,
         localSessionAliases,
         projectsById: mergedProjectsById,
+        projectsByNode: projectsByNodeMap,
         query: sidebarQuery,
         kindFilter: sidebarKindFilter,
         filterRepo: selectedFilterRepo,
@@ -587,9 +727,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         nodeIdBySessionId: effectiveNodeIdBySessionId,
         deviceAliasByNodeId,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- locale 变化时重新派生多语言分组标题与相对时间
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- locale 与 clockMinute 变化时重新派生多语言分组标题与相对时间
     [
       activeSessionId,
+      activeSessionKey,
+      clockMinute,
       deviceAliasByNodeId,
       effectiveNodeIdBySessionId,
       locale,
@@ -598,7 +740,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       pendingApprovalBySession,
       pendingDecisionBySession,
       pinnedSessionIds,
+      projectsByNodeMap,
       selectedFilterRepo,
+      sessionEntries,
       sessionReadSeq,
       sessions,
       sidebarKindFilter,
@@ -643,6 +787,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const [menuOverlayLocked, setMenuOverlayLocked] = React.useState(false);
   const [editingSession, setEditingSession] = React.useState<{
     readonly sessionId: string;
+    readonly scopedKey: string;
     readonly initialTitle: string;
   } | null>(null);
   const [savingRenameSessionId, setSavingRenameSessionId] = React.useState<string | null>(null);
@@ -689,8 +834,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   deferSelectNotifyMsRef.current = deferSelectNotifyMs;
 
   const handleSelectSession = React.useCallback(
-    (session: SessionSummary__Output) => {
+    (session: SessionSummary__Output, explicitNodeId?: string) => {
       const targetNodeId =
+        explicitNodeId ||
         effectiveNodeIdBySessionIdRef.current[session.sessionId] ||
         useSessionStore.getState().getSessionNodeId(session.sessionId) ||
         useConnectionStore.getState().activeNodeId;
@@ -741,6 +887,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, sessionId: string) => {
       event.stopPropagation();
       const targetNodeId =
+        resolveNodeIdFromRowEvent(event) ||
         effectiveNodeIdBySessionIdRef.current[sessionId] ||
         useSessionStore.getState().getSessionNodeId(sessionId) ||
         undefined;
@@ -780,6 +927,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.stopPropagation();
       const targetNodeId =
+        resolveNodeIdFromRowEvent(event) ||
         effectiveNodeIdBySessionIdRef.current[session.sessionId] ||
         useSessionStore.getState().getSessionNodeId(session.sessionId) ||
         undefined;
@@ -835,7 +983,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>, session: SessionSummary__Output) => {
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      const nid =
+        resolveNodeIdFromRowEvent(event) ||
+        effectiveNodeIdBySessionIdRef.current[session.sessionId];
       setContextMenuAnchor({ session, nodeId: nid, x: rect.right + 4, y: rect.top });
     },
     [],
@@ -845,7 +995,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.preventDefault();
       event.stopPropagation();
-      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      const nid =
+        resolveNodeIdFromRowEvent(event) ||
+        effectiveNodeIdBySessionIdRef.current[session.sessionId];
       setContextMenuAnchor({ session, nodeId: nid, x: event.clientX, y: event.clientY });
     },
     [],
@@ -862,13 +1014,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   // 委托式键盘聚焦标记（替代挂在每条 .session-row 上的 :has(:focus-visible)，零高频样式失效开销），
   // 并同步记录聚焦会话 ID 供虚拟器 rangeExtractor 保活，防止滚轮滚动卸载焦点元素。
   const kbFocusedRowRef = React.useRef<HTMLElement | null>(null);
-  const kbFocusedSessionIdRef = React.useRef<string | null>(null);
+  const kbFocusedSessionKeyRef = React.useRef<string | null>(null);
   const clearKbFocusedRow = React.useCallback(() => {
     if (kbFocusedRowRef.current) {
       delete kbFocusedRowRef.current.dataset.kbFocus;
       kbFocusedRowRef.current = null;
     }
-    kbFocusedSessionIdRef.current = null;
+    kbFocusedSessionKeyRef.current = null;
   }, []);
 
   React.useEffect(() => clearKbFocusedRow, [clearKbFocusedRow]);
@@ -888,7 +1040,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         }
         row.dataset.kbFocus = 'true';
         kbFocusedRowRef.current = row;
-        kbFocusedSessionIdRef.current = row.dataset.sessionId ?? null;
+        kbFocusedSessionKeyRef.current = row.dataset.sessionKey || row.dataset.sessionId || null;
       } else {
         clearKbFocusedRow();
       }
@@ -904,7 +1056,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       if (kbFocusedRowRef.current && kbFocusedRowRef.current !== nextRow) {
         delete kbFocusedRowRef.current.dataset.kbFocus;
         kbFocusedRowRef.current = null;
-        kbFocusedSessionIdRef.current = null;
+        kbFocusedSessionKeyRef.current = null;
       }
     },
     [],
@@ -920,13 +1072,23 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       clearSelectNotifyTimer();
       setContextMenuAnchor(null);
       hoverPlate.hide();
-      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      const hasHtmlEl =
+        typeof HTMLElement !== 'undefined' && event.currentTarget instanceof HTMLElement;
+      const rowEl = hasHtmlEl
+        ? (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-slot="sidebar-session-row"]')
+        : null;
+      const btnNodeId = hasHtmlEl ? (event.currentTarget as HTMLElement).dataset.nodeId : undefined;
+      const nid = btnNodeId || effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      const scopedKey =
+        rowEl?.dataset.sessionKey ||
+        (nid ? makeScopedSessionKey(nid, session.sessionId) : session.sessionId);
       const aliases = useUiStore.getState().localSessionAliases;
       const initialTitle =
         getLocalSessionAlias(aliases, nid, session.sessionId) ||
         resolveEditableSessionTitle(session, aliases);
       setEditingSession({
         sessionId: session.sessionId,
+        scopedKey,
         initialTitle,
       });
     },
@@ -955,15 +1117,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [],
   );
 
-  const totalVisibleRows = React.useMemo(() => {
-    let total = 0;
-    for (const sec of sections) {
-      if (!collapsedGroups[sec.id]) total += sec.items.length;
-    }
-    return total;
-  }, [collapsedGroups, sections]);
-
-  const hoverLayerResetKey = React.useMemo(
+  // 分离上下文切换重置键与分组折叠态（P2-05）：切节点/搜索/筛选才执行硬重置，分组折叠保持独立几何演进。
+  const contextResetKey = React.useMemo(
     () =>
       JSON.stringify([
         viewScope,
@@ -971,40 +1126,26 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         selectedFilterRepoId,
         sidebarKindFilter,
         sidebarQuery,
-        collapsedGroups,
       ]),
-    [activeNodeId, collapsedGroups, selectedFilterRepoId, sidebarKindFilter, sidebarQuery, viewScope],
+    [activeNodeId, selectedFilterRepoId, sidebarKindFilter, sidebarQuery, viewScope],
   );
 
-  // 记录上一帧每条会话的状态指示器，供跨分组迁移（如「已完成待查看」->「今天」）时续接左侧竖线平滑淡出。
-  const prevIndicatorBySessionRef = React.useRef<Map<string, SidebarSessionIndicator>>(new Map());
+  // 记录上一帧每条会话的状态指示器（按复合身份键隔离多设备），供跨分组迁移时续接左侧竖线平滑淡出。
+  const prevIndicatorByKeyRef = React.useRef<Map<string, SidebarSessionIndicator>>(new Map());
   React.useEffect(() => {
     const nextMap = new Map<string, SidebarSessionIndicator>();
     for (const sec of sections) {
       for (const item of sec.items) {
-        nextMap.set(item.session.sessionId, item.indicator);
+        const key =
+          item.scopedKey ||
+          (item.nodeId
+            ? makeScopedSessionKey(item.nodeId, item.session.sessionId)
+            : item.session.sessionId);
+        nextMap.set(key, item.indicator);
       }
     }
-    prevIndicatorBySessionRef.current = nextMap;
+    prevIndicatorByKeyRef.current = nextMap;
   }, [sections]);
-
-  const activePlateLayoutSig = React.useMemo(
-    () =>
-      sections
-        .map((sec) =>
-          collapsedGroups[sec.id]
-            ? `${sec.id}:c`
-            : `${sec.id}:${sec.items.map((it) => it.session.sessionId).join(',')}`,
-        )
-        .join('|'),
-    [collapsedGroups, sections],
-  );
-
-  const suppressActivePlate = Boolean(
-    activeSessionId &&
-      (Boolean(archivingSessionIds[activeSessionId]) ||
-        editingSession?.sessionId === activeSessionId),
-  );
 
   const flatLayout = React.useMemo(
     () =>
@@ -1016,114 +1157,103 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [collapsedGroups, effectiveNodeIdBySessionId, sections],
   );
 
+  const activeSessionScopedKey = React.useMemo<string | null>(() => {
+    if (!activeSessionId) return null;
+    if (activeSessionKey?.nodeId) {
+      return makeScopedSessionKey(activeSessionKey.nodeId, activeSessionKey.sessionId);
+    }
+    const inferredNodeId = effectiveNodeIdBySessionId[activeSessionId];
+    return inferredNodeId ? makeScopedSessionKey(inferredNodeId, activeSessionId) : activeSessionId;
+  }, [activeSessionId, activeSessionKey, effectiveNodeIdBySessionId]);
+
   const activeItemOffsetTop = React.useMemo<number | null>(() => {
     if (!activeSessionId) return null;
     if (activeSessionKey?.nodeId) {
       const scoped = flatLayout.sessionRowTopByKey.get(
-        `${activeSessionKey.nodeId}::${activeSessionKey.sessionId}`,
+        makeScopedSessionKey(activeSessionKey.nodeId, activeSessionKey.sessionId),
       );
       if (scoped !== undefined) return scoped;
+      // 多设备分桶模式下严格匹配复合身份，避免误落至其他节点同 ID 会话（P0-04）。
+      if (Object.keys(sessionsByNode).length > 1) {
+        return null;
+      }
     }
     const direct = flatLayout.sessionRowTopById.get(activeSessionId);
     return direct !== undefined ? direct : null;
-  }, [activeSessionId, activeSessionKey, flatLayout]);
+  }, [activeSessionId, activeSessionKey, flatLayout, sessionsByNode]);
 
-  const editingSessionIdRef = React.useRef<string | null>(null);
-  editingSessionIdRef.current = editingSession?.sessionId ?? null;
-  const flatLayoutRef = React.useRef(flatLayout);
-  flatLayoutRef.current = flatLayout;
+  const suppressActivePlate = Boolean(
+    activeSessionId &&
+      (isSessionArchiving(activeSessionId, activeSessionKey?.nodeId) ||
+        (editingSession &&
+          (editingSession.scopedKey === activeSessionScopedKey ||
+            editingSession.sessionId === activeSessionId))),
+  );
 
-  const virtualizer = useVirtualizer({
-    count: flatLayout.rows.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: (index) =>
-      flatLayoutRef.current.rows[index]?.height ??
-      SIDEBAR_SESSION_ROW_HEIGHT_PX + SIDEBAR_SESSION_ROW_GAP_PX,
-    getItemKey: (index) => flatLayoutRef.current.rows[index]?.key ?? index,
-    overscan: 8,
-    paddingEnd: SIDEBAR_LIST_PADDING_BOTTOM_PX,
-    initialRect: VIRTUAL_FALLBACK_RECT,
-    observeElementRect: (instance, cb) => {
-      const element = instance.scrollElement;
-      if (!element) {
-        cb(VIRTUAL_FALLBACK_RECT);
-        return;
-      }
-      const emit = () => {
-        const rect = element.getBoundingClientRect();
-        if (rect.height > 0) {
-          cb({ width: rect.width, height: rect.height });
-        } else {
-          cb({
-            width: rect.width > 0 ? rect.width : VIRTUAL_FALLBACK_RECT.width,
-            height: VIRTUAL_FALLBACK_RECT.height,
-          });
-        }
-      };
-      emit();
-      if (typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(emit);
-      observer.observe(element);
-      return () => observer.disconnect();
+  // 预解析行级设备与智能体标量元数据（脱离滚动热路径，滚动期间 0 次 harnesses.find() / 设备解析，P1-02）。
+  const rowMetaByKey = React.useMemo(() => {
+    const map = new Map<string, PrecomputedSidebarRowMeta>();
+    for (const row of flatLayout.rows) {
+      if (row.kind !== 'session') continue;
+      const sessionNodeId = row.nodeId;
+      const ownerDevice = sessionNodeId ? devicesById[sessionNodeId] : undefined;
+      const deviceAlias = ownerDevice
+        ? resolveDeviceDisplayName(ownerDevice, localDeviceFallbackTitle)
+        : sessionNodeId;
+      const deviceOffline = Boolean(
+        ownerDevice &&
+          (ownerDevice.reconnecting ||
+            ownerDevice.status === 'disconnected' ||
+            ownerDevice.status === 'error'),
+      );
+      const deviceReconnecting = Boolean(ownerDevice?.reconnecting);
+      const rowHarnesses = ownerDevice?.harnesses ?? harnesses;
+      const agentDisplay = resolveSessionAgentDisplay(row.item.session, rowHarnesses);
+      map.set(row.scopedKey, {
+        nodeId: sessionNodeId,
+        deviceAlias,
+        deviceColorToken: ownerDevice?.colorToken,
+        deviceOffline,
+        deviceReconnecting,
+        agentProviderId: agentDisplay.agentProviderId,
+        agentIconKey: agentDisplay.agentIconKey,
+        agentLabel: agentDisplay.agentLabel,
+      });
+    }
+    return map;
+  }, [devicesById, flatLayout.rows, harnesses, localDeviceFallbackTitle]);
+
+  const earlierGroupArchiving = React.useMemo(() => {
+    if (!archiveSupported) return false;
+    const earlierSec = sections.find((sec) => sec.id === 'earlier');
+    if (!earlierSec) return false;
+    return earlierSec.items.some((item) =>
+      isSessionArchiving(item.session.sessionId, item.nodeId),
+    );
+  }, [archiveSupported, isSessionArchiving, sections]);
+
+  const handleArchiveEarlier = React.useCallback(
+    (items: readonly SidebarStatusSessionItem[]) => {
+      void archive(items.map((item) => item.session), true);
     },
-    rangeExtractor: (range) => {
-      const base = defaultRangeExtractor(range);
-      const layout = flatLayoutRef.current;
-      const extraIndices: number[] = [];
-      const editingSid = editingSessionIdRef.current;
-      if (editingSid) {
-        const idx = layout.sessionRowIndexById.get(editingSid);
-        if (idx !== undefined) extraIndices.push(idx);
+    [archive],
+  );
+
+  const handleHoverRowOffset = React.useCallback(
+    (top: number, target: HTMLElement) => {
+      const width = hoverPlate.containerRef.current?.clientWidth ?? 0;
+      if (width > 0) {
+        hoverPlate.moveToRect(0, top, width, SIDEBAR_SESSION_ROW_HEIGHT_PX);
+      } else {
+        hoverPlate.moveTo(target);
       }
-      const kbSid = kbFocusedSessionIdRef.current;
-      if (kbSid) {
-        const idx = layout.sessionRowIndexById.get(kbSid);
-        if (idx !== undefined) extraIndices.push(idx);
-      }
-      if (extraIndices.length === 0) return base;
-      const merged = new Set(base);
-      for (const idx of extraIndices) {
-        if (idx >= 0 && idx < layout.rows.length) merged.add(idx);
-      }
-      return [...merged].sort((a, b) => a - b);
     },
-  });
-
-  // 拍平项高度随分组折叠/尾行变化时刷新纯 JS 估高表（零 DOM 测量，亚毫秒级）。
-  useIsoLayoutEffect(() => {
-    virtualizer.measure();
-  }, [activePlateLayoutSig, virtualizer]);
-
-  const choreography = useSidebarCardChoreography({
-    containerRef: hoverPlate.containerRef,
-    sections,
-    collapsedGroups,
-    resetKey: hoverLayerResetKey,
-    resolvedMotionMode,
-    isWindowVisible,
-    disabled: isSidebarDragging,
-    onWillAnimate: hoverPlate.hide,
-  });
-
-  const activePlate = useSidebarActivePlate({
-    containerRef: hoverPlate.containerRef,
-    activeSessionId,
-    suppressPlate: suppressActivePlate,
-    layoutSignature: activePlateLayoutSig,
-    resetKey: hoverLayerResetKey,
-    resolvedMotionMode,
-    isWindowVisible,
-    isDragging: isSidebarDragging,
-    lastLiftedIdsRef: choreography.lastLiftedIdsRef,
-    activeItemOffsetTop,
-    activeItemHeight: SIDEBAR_SESSION_ROW_HEIGHT_PX,
-  });
+    [hoverPlate],
+  );
 
   React.useEffect(() => {
     hoverPlate.hide();
   }, [collapsedGroups, hoverPlate.hide, sections.length, selectedFilterRepoId, sidebarKindFilter, sidebarQuery]);
-
-  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div
@@ -1172,267 +1302,52 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           )}
         </div>
       ) : (
-        <div
-          ref={hoverPlate.containerRef}
-          data-large-list={totalVisibleRows > LARGE_SESSION_LIST_THRESHOLD ? 'true' : undefined}
-          onMouseLeave={hoverPlate.hide}
-          style={{ height: `${Math.max(virtualizer.getTotalSize(), flatLayout.totalHeight)}px` }}
-          className="relative w-full"
-        >
-          <div
-            ref={hoverPlate.plateRef}
-            data-slot="sidebar-hover-plate"
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,opacity] duration-150 ease-out"
-          />
-          <div
-            ref={activePlate.plateRef}
-            data-slot="sidebar-active-plate"
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 z-[1] rounded-lg border border-border bg-card opacity-0 shadow-xs"
-          />
-          {virtualItems.map((virtualRow) => {
-            const flatRow = flatLayout.rows[virtualRow.index];
-            if (!flatRow) return null;
-
-            if (flatRow.kind === 'header') {
-              const { section, paddingTopPx, paddingBottomPx } = flatRow;
-              const collapsible =
-                section.id === 'attention' ||
-                section.id === 'running' ||
-                section.id === 'completed_unread' ||
-                section.id === 'earlier';
-              const isCollapsed = Boolean(collapsedGroups[section.id]);
-              const hasApproval = section.items.some((i) => i.indicator === 'approval_needed');
-              const hasFailed = section.items.some((i) => i.indicator === 'failed');
-
-              return (
-                <div
-                  key={flatRow.key}
-                  data-index={virtualRow.index}
-                  aria-label={section.label}
-                  data-slot="sidebar-status-section"
-                  data-status-group={section.id}
-                  style={{
-                    transform: `translateY(${flatRow.top}px)`,
-                    paddingTop: paddingTopPx > 0 ? `${paddingTopPx}px` : undefined,
-                    paddingBottom: paddingBottomPx > 0 ? `${paddingBottomPx}px` : undefined,
-                  }}
-                  className="absolute top-0 left-0 right-0 z-[2]"
-                >
-                  <div
-                    data-slot="sidebar-section-header"
-                    className="flex h-[22px] items-center justify-between px-2 text-[11px] font-medium text-muted-foreground select-none"
-                  >
-                    {collapsible ? (
-                      <button
-                        type="button"
-                        onClick={() => toggleGroupCollapsed(section.id)}
-                        className="inline-flex items-center gap-1 text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
-                        aria-expanded={!isCollapsed}
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="size-3" strokeWidth={1.75} />
-                        ) : (
-                          <ChevronDown className="size-3" strokeWidth={1.75} />
-                        )}
-                        <span>{section.label}</span>
-                      </button>
-                    ) : (
-                      <span>{section.label}</span>
-                    )}
-
-                    <div className="flex items-center gap-1.5">
-                      {section.id === 'earlier' && archiveSupported && (() => {
-                        const isGroupArchiving = section.items.some((item) =>
-                          Boolean(archivingSessionIds[item.session.sessionId]),
-                        );
-                        return (
-                          <button
-                            type="button"
-                            data-slot="sidebar-earlier-archive-btn"
-                            disabled={isGroupArchiving}
-                            title={
-                              isGroupArchiving
-                                ? t('sidebar.projectTree.archivingGroup')
-                                : t('sidebar.projectTree.archiveEarlierUnpinned')
-                            }
-                            aria-label={
-                              isGroupArchiving
-                                ? t('sidebar.projectTree.archivingGroup')
-                                : t('sidebar.projectTree.archiveEarlierUnpinned')
-                            }
-                            className="cursor-pointer rounded p-1 hover:bg-sidebar-accent disabled:cursor-wait disabled:opacity-60"
-                            onClick={() => void archive(section.items.map((item) => item.session), true)}
-                          >
-                            {isGroupArchiving ? (
-                              <Loader2 className="size-3.5 animate-spin text-emphasis" strokeWidth={1.75} />
-                            ) : (
-                              <Archive className="size-3.5" strokeWidth={1.75} />
-                            )}
-                          </button>
-                        );
-                      })()}
-                      {section.id === 'completed_unread' ? (
-                        <button
-                          type="button"
-                          data-slot="sidebar-mark-all-read"
-                          onClick={(event) => handleMarkAllUnreadRead(event, section.items)}
-                          className="rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
-                          title={t('sidebar.projectTree.markAllReadTitle')}
-                        >
-                          {t('sidebar.projectTree.markAllRead')}
-                        </button>
-                      ) : null}
-
-                      {section.id === 'attention' ? (
-                        <StatusColorLegendHoverCard scope="attention" counts={statusCounts}>
-                          <span
-                            data-slot="sidebar-status-legend-trigger"
-                            className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
-                          >
-                            <span className="inline-flex items-center gap-1" aria-hidden="true">
-                              {hasApproval ? (
-                                <span className="size-1.5 rounded-full bg-[var(--verdor-amber)]" />
-                              ) : null}
-                              {hasFailed ? (
-                                <span className="size-1.5 rounded-full bg-destructive" />
-                              ) : null}
-                            </span>
-                            <span className="font-mono text-[10.5px] tabular opacity-80">
-                              {section.items.length}
-                            </span>
-                          </span>
-                        </StatusColorLegendHoverCard>
-                      ) : section.id === 'running' ? (
-                        <StatusColorLegendHoverCard scope="running" counts={statusCounts}>
-                          <span
-                            data-slot="sidebar-status-legend-trigger"
-                            className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
-                          >
-                            <span
-                              className="size-1.5 rounded-full bg-primary dot-running"
-                              aria-hidden="true"
-                            />
-                            <span className="font-mono text-[10.5px] tabular opacity-80">
-                              {section.items.length}
-                            </span>
-                          </span>
-                        </StatusColorLegendHoverCard>
-                      ) : section.id === 'completed_unread' ? (
-                        <StatusColorLegendHoverCard scope="unread" counts={statusCounts}>
-                          <span
-                            data-slot="sidebar-status-legend-trigger"
-                            className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
-                          >
-                            <span
-                              className="size-1.5 rounded-full bg-[var(--verdor-done)]"
-                              aria-hidden="true"
-                            />
-                            <span className="font-mono text-[10.5px] tabular opacity-80">
-                              {section.items.length}
-                            </span>
-                          </span>
-                        </StatusColorLegendHoverCard>
-                      ) : (
-                        <span className="font-mono text-[10.5px] tabular opacity-75">
-                          {section.items.length}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-
-            const { item, sectionId, sectionIndex } = flatRow;
-            const sid = item.session.sessionId;
-            const sessionNodeId =
-              item.nodeId || effectiveNodeIdBySessionId[sid] || undefined;
-            const isActive = activeSessionKey
-              ? activeSessionKey.sessionId === sid &&
-                (!sessionNodeId || activeSessionKey.nodeId === sessionNodeId)
-              : sid === activeSessionId;
-            const isArchiving = isSessionArchiving(sid, sessionNodeId);
-            const isEditing = !isArchiving && editingSession?.sessionId === sid;
-            const bgBrowserControlState = !isActive
-              ? (bgBrowserControlBySession.get(sid) ?? null)
-              : null;
-
-            const exitingSpineTone = resolveSpineFadeTone(
-              prevIndicatorBySessionRef.current.get(sid),
-              item.indicator,
-            );
-            const ownerDevice = sessionNodeId ? devicesById[sessionNodeId] : undefined;
-            const deviceAlias = ownerDevice
-              ? resolveDeviceDisplayName(ownerDevice, localDeviceFallbackTitle)
-              : sessionNodeId;
-            const deviceOffline = Boolean(
-              ownerDevice &&
-                (ownerDevice.reconnecting ||
-                  ownerDevice.status === 'disconnected' ||
-                  ownerDevice.status === 'error'),
-            );
-            const deviceReconnecting = Boolean(ownerDevice?.reconnecting);
-            const rowHarnesses = ownerDevice?.harnesses ?? harnesses;
-            const agentDisplay = resolveSessionAgentDisplay(item.session, rowHarnesses);
-
-            return (
-              <div
-                key={flatRow.key}
-                data-index={virtualRow.index}
-                data-slot="sidebar-virtual-slot"
-                style={{ transform: `translateY(${flatRow.top}px)` }}
-                className="absolute top-0 left-0 right-0 z-[2]"
-              >
-                <SidebarSessionRow
-                  session={item.session}
-                  sectionId={sectionId}
-                  sectionIndex={sectionIndex}
-                  displayTitle={item.displayTitle}
-                  indicator={item.indicator}
-                  exitingSpineTone={exitingSpineTone}
-                  useFloatingActivePlate={activePlate.plateReady}
-                  isPinned={item.isPinned}
-                  mountBadgeLabel={item.mountBadge?.label ?? null}
-                  activeSubSessionCount={item.activeSubSessionCount}
-                  relativeTimeLabel={item.relativeTimeLabel}
-                  isActive={isActive}
-                  isArchiving={isArchiving}
-                  isEditing={isEditing}
-                  editingInitialTitle={isEditing && editingSession ? editingSession.initialTitle : ''}
-                  isSavingRename={savingRenameSessionId === sid}
-                  bgBrowserControlState={bgBrowserControlState}
-                  nodeId={sessionNodeId}
-                  deviceAlias={deviceAlias}
-                  deviceColorToken={ownerDevice?.colorToken}
-                  showDeviceBadge={showDeviceBadge}
-                  deviceOffline={deviceOffline}
-                  deviceReconnecting={deviceReconnecting}
-                  hoverCardDisabled={hoverCardDisabled}
-                  agentProviderId={agentDisplay.agentProviderId}
-                  agentIconKey={agentDisplay.agentIconKey}
-                  agentLabel={agentDisplay.agentLabel}
-                  onHoverTarget={hoverPlate.moveTo}
-                  onSelectSession={handleSelectSession}
-                  onStartInlineRename={handleStartInlineRename}
-                  onCommitInlineRename={handleCommitInlineRename}
-                  onCancelInlineRename={handleCancelInlineRename}
-                  onRowContextMenu={handleRowContextMenu}
-                  onQuickMarkRead={handleQuickMarkRead}
-                  onQuickPinToggle={handleQuickPinToggle}
-                  onOpenContextMenuFromButton={handleOpenContextMenuFromButton}
-                  t={t}
-                />
-              </div>
-            );
-          })}
-        </div>
+        <SidebarVirtualViewport
+          listRef={listRef}
+          hoverPlate={hoverPlate}
+          flatLayout={flatLayout}
+          sections={sections}
+          collapsedGroups={collapsedGroups}
+          contextResetKey={contextResetKey}
+          resolvedMotionMode={resolvedMotionMode}
+          isWindowVisible={isWindowVisible}
+          isSidebarDragging={isSidebarDragging}
+          activeSessionId={activeSessionId}
+          activeSessionKey={activeSessionKey}
+          activeSessionScopedKey={activeSessionScopedKey}
+          activeItemOffsetTop={activeItemOffsetTop}
+          suppressActivePlate={suppressActivePlate}
+          editingSession={editingSession}
+          savingRenameSessionId={savingRenameSessionId}
+          kbFocusedSessionKeyRef={kbFocusedSessionKeyRef}
+          prevIndicatorByKeyRef={prevIndicatorByKeyRef}
+          rowMetaByKey={rowMetaByKey}
+          bgBrowserControlBySession={bgBrowserControlBySession}
+          showDeviceBadge={showDeviceBadge}
+          hoverCardDisabled={hoverCardDisabled}
+          archiveSupported={archiveSupported}
+          earlierGroupArchiving={earlierGroupArchiving}
+          statusCounts={statusCounts}
+          isSessionArchiving={isSessionArchiving}
+          toggleGroupCollapsed={toggleGroupCollapsed}
+          onArchiveEarlier={handleArchiveEarlier}
+          onMarkAllUnreadRead={handleMarkAllUnreadRead}
+          onHoverRowOffset={handleHoverRowOffset}
+          onSelectSession={handleSelectSession}
+          onStartInlineRename={handleStartInlineRename}
+          onCommitInlineRename={handleCommitInlineRename}
+          onCancelInlineRename={handleCancelInlineRename}
+          onRowContextMenu={handleRowContextMenu}
+          onQuickMarkRead={handleQuickMarkRead}
+          onQuickPinToggle={handleQuickPinToggle}
+          onOpenContextMenuFromButton={handleOpenContextMenuFromButton}
+          t={t}
+        />
       )}
 
       {!hoverCardDisabled && sections.length > 0 ? (
         <SessionHoverLayer
-          key={hoverLayerResetKey}
+          key={contextResetKey}
           listRef={listRef}
           sections={sections}
         />
@@ -1446,3 +1361,476 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   );
 };
 ProjectTree.displayName = 'ProjectTree';
+
+// ==============================
+// 私有隔离虚拟视窗组件（将滚动期 flushSync 重渲严格限制在可见窗口内，P1-01 / P1-02）
+// ==============================
+
+interface PrecomputedSidebarRowMeta {
+  readonly nodeId?: string;
+  readonly deviceAlias?: string;
+  readonly deviceColorToken?: import('@shared/types/index').DeviceColorId;
+  readonly deviceOffline: boolean;
+  readonly deviceReconnecting: boolean;
+  readonly agentProviderId?: string;
+  readonly agentIconKey?: string;
+  readonly agentLabel: string;
+}
+
+interface SidebarVirtualViewportProps {
+  readonly listRef: React.RefObject<HTMLDivElement | null>;
+  readonly hoverPlate: ReturnType<typeof useHoverPlate>;
+  readonly flatLayout: FlattenedSidebarVirtualLayout;
+  readonly sections: readonly SidebarStatusSection[];
+  readonly collapsedGroups: Readonly<Partial<Record<SidebarStatusGroup, boolean>>>;
+  readonly contextResetKey: string;
+  readonly resolvedMotionMode: ReturnType<typeof useUiStore.getState>['resolvedMotionMode'];
+  readonly isWindowVisible: boolean;
+  readonly isSidebarDragging: boolean;
+  readonly activeSessionId: string | null;
+  readonly activeSessionKey: { readonly nodeId: string; readonly sessionId: string } | null;
+  readonly activeSessionScopedKey: string | null;
+  readonly activeItemOffsetTop: number | null;
+  readonly suppressActivePlate: boolean;
+  readonly editingSession: {
+    readonly sessionId: string;
+    readonly scopedKey: string;
+    readonly initialTitle: string;
+  } | null;
+  readonly savingRenameSessionId: string | null;
+  readonly kbFocusedSessionKeyRef: React.RefObject<string | null>;
+  readonly prevIndicatorByKeyRef: React.RefObject<Map<string, SidebarSessionIndicator>>;
+  readonly rowMetaByKey: ReadonlyMap<string, PrecomputedSidebarRowMeta>;
+  readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
+  readonly showDeviceBadge: boolean;
+  readonly hoverCardDisabled: boolean;
+  readonly archiveSupported: boolean;
+  readonly earlierGroupArchiving: boolean;
+  readonly statusCounts: {
+    readonly approval: number;
+    readonly running: number;
+    readonly failed: number;
+    readonly unread: number;
+  };
+  readonly isSessionArchiving: (sid: string, nid?: string) => boolean;
+  readonly toggleGroupCollapsed: (groupId: SidebarStatusGroup) => void;
+  readonly onArchiveEarlier: (items: readonly SidebarStatusSessionItem[]) => void;
+  readonly onMarkAllUnreadRead: (
+    event: React.MouseEvent,
+    items: readonly SidebarStatusSessionItem[],
+  ) => void;
+  readonly onHoverRowOffset: (top: number, target: HTMLElement) => void;
+  readonly onSelectSession: (session: SessionSummary__Output, nodeId?: string) => void;
+  readonly onStartInlineRename: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  readonly onCommitInlineRename: (
+    sessionId: string,
+    initialTitle: string,
+    nextTitle: string,
+  ) => Promise<void>;
+  readonly onCancelInlineRename: () => void;
+  readonly onRowContextMenu: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  readonly onQuickMarkRead: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  readonly onQuickPinToggle: (event: React.MouseEvent, sessionId: string) => void;
+  readonly onOpenContextMenuFromButton: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    session: SessionSummary__Output,
+  ) => void;
+  readonly t: (key: string, options?: Record<string, unknown>) => string;
+}
+
+const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
+  listRef,
+  hoverPlate,
+  flatLayout,
+  sections,
+  collapsedGroups,
+  contextResetKey,
+  resolvedMotionMode,
+  isWindowVisible,
+  isSidebarDragging,
+  activeSessionId,
+  activeSessionKey,
+  activeSessionScopedKey,
+  activeItemOffsetTop,
+  suppressActivePlate,
+  editingSession,
+  savingRenameSessionId,
+  kbFocusedSessionKeyRef,
+  prevIndicatorByKeyRef,
+  rowMetaByKey,
+  bgBrowserControlBySession,
+  showDeviceBadge,
+  hoverCardDisabled,
+  archiveSupported,
+  earlierGroupArchiving,
+  statusCounts,
+  isSessionArchiving,
+  toggleGroupCollapsed,
+  onArchiveEarlier,
+  onMarkAllUnreadRead,
+  onHoverRowOffset,
+  onSelectSession,
+  onStartInlineRename,
+  onCommitInlineRename,
+  onCancelInlineRename,
+  onRowContextMenu,
+  onQuickMarkRead,
+  onQuickPinToggle,
+  onOpenContextMenuFromButton,
+  t,
+}: SidebarVirtualViewportProps) {
+  const flatLayoutRef = React.useRef(flatLayout);
+  flatLayoutRef.current = flatLayout;
+  const editingKeyRef = React.useRef<string | null>(null);
+  editingKeyRef.current = editingSession?.scopedKey ?? editingSession?.sessionId ?? null;
+  const isScrollingRef = React.useRef(false);
+
+  // 全部虚拟器回调严格保持引用稳定，阻断 @tanstack/virtual-core getMeasurementOptions 滚动期反复缓存失效（P1-01）。
+  const getScrollElement = React.useCallback(() => listRef.current, [listRef]);
+  const estimateSize = React.useCallback(
+    (index: number) =>
+      flatLayoutRef.current.rows[index]?.height ??
+      SIDEBAR_SESSION_ROW_HEIGHT_PX + SIDEBAR_SESSION_ROW_GAP_PX,
+    [],
+  );
+  const getItemKey = React.useCallback(
+    (index: number) => flatLayoutRef.current.rows[index]?.key ?? index,
+    [],
+  );
+  const rangeExtractor = React.useCallback(
+    (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+      const base = defaultRangeExtractor(range);
+      const layout = flatLayoutRef.current;
+      const extraIndices: number[] = [];
+      const editingKey = editingKeyRef.current;
+      if (editingKey) {
+        const idx =
+          layout.sessionRowIndexByKey.get(editingKey) ??
+          layout.sessionRowIndexById.get(editingKey);
+        if (idx !== undefined) extraIndices.push(idx);
+      }
+      const kbKey = kbFocusedSessionKeyRef.current;
+      if (kbKey) {
+        const idx =
+          layout.sessionRowIndexByKey.get(kbKey) ?? layout.sessionRowIndexById.get(kbKey);
+        if (idx !== undefined) extraIndices.push(idx);
+      }
+      if (extraIndices.length === 0) return base;
+      const merged = new Set(base);
+      for (const idx of extraIndices) {
+        if (idx >= 0 && idx < layout.rows.length) merged.add(idx);
+      }
+      return [...merged].sort((a, b) => a - b);
+    },
+    [kbFocusedSessionKeyRef],
+  );
+
+  const virtualizer = useVirtualizer({
+    count: flatLayout.rows.length,
+    getScrollElement,
+    estimateSize,
+    getItemKey,
+    overscan: 8,
+    paddingEnd: SIDEBAR_LIST_PADDING_BOTTOM_PX,
+    initialRect: VIRTUAL_FALLBACK_RECT,
+    observeElementRect: observeSidebarElementRect,
+    rangeExtractor,
+  });
+
+  isScrollingRef.current = virtualizer.isScrolling;
+
+  // 仅当各下标高度分布（geometrySignature）真实变化时才刷新估高表，同高卡片换序或纯滚动 0 次触发（P1-01）。
+  const prevGeomSigRef = React.useRef<string | null>(null);
+  useIsoLayoutEffect(() => {
+    if (prevGeomSigRef.current === null) {
+      prevGeomSigRef.current = flatLayout.geometrySignature;
+      return;
+    }
+    if (prevGeomSigRef.current !== flatLayout.geometrySignature) {
+      prevGeomSigRef.current = flatLayout.geometrySignature;
+      virtualizer.measure();
+    }
+  }, [flatLayout.geometrySignature, virtualizer]);
+
+  const choreography = useSidebarCardChoreography({
+    containerRef: hoverPlate.containerRef,
+    sections,
+    collapsedGroups,
+    resetKey: contextResetKey,
+    resolvedMotionMode,
+    isWindowVisible,
+    disabled: isSidebarDragging,
+    onWillAnimate: hoverPlate.hide,
+    virtualCards: flatLayout.virtualCards,
+    layoutOrderKey: flatLayout.orderSignature,
+    scrollElementRef: listRef,
+    isScrollingRef,
+  });
+
+  const activePlate = useSidebarActivePlate({
+    containerRef: hoverPlate.containerRef,
+    activeSessionId,
+    activeSessionScopedKey,
+    suppressPlate: suppressActivePlate,
+    layoutSignature: flatLayout.orderSignature,
+    resetKey: contextResetKey,
+    resolvedMotionMode,
+    isWindowVisible,
+    isDragging: isSidebarDragging,
+    lastLiftedIdsRef: choreography.lastLiftedIdsRef,
+    activeItemOffsetTop,
+    activeItemHeight: SIDEBAR_SESSION_ROW_HEIGHT_PX,
+  });
+
+  const virtualItems = virtualizer.getVirtualItems();
+
+  return (
+    <div
+      ref={hoverPlate.containerRef}
+      data-virtualized="true"
+      data-large-list={flatLayout.totalVisibleRows > LARGE_SESSION_LIST_THRESHOLD ? 'true' : undefined}
+      onMouseLeave={hoverPlate.hide}
+      style={{ height: `${Math.max(virtualizer.getTotalSize(), flatLayout.totalHeight)}px` }}
+      className="relative w-full"
+    >
+      <div
+        ref={hoverPlate.plateRef}
+        data-slot="sidebar-hover-plate"
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,opacity] duration-150 ease-out"
+      />
+      <div
+        ref={activePlate.plateRef}
+        data-slot="sidebar-active-plate"
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 z-[1] rounded-lg border border-border bg-card opacity-0 shadow-xs"
+      />
+      {virtualItems.map((virtualRow) => {
+        const flatRow = flatLayout.rows[virtualRow.index];
+        if (!flatRow) return null;
+
+        if (flatRow.kind === 'header') {
+          const { section, paddingTopPx, paddingBottomPx, hasApproval, hasFailed } = flatRow;
+          const collapsible =
+            section.id === 'attention' ||
+            section.id === 'running' ||
+            section.id === 'completed_unread' ||
+            section.id === 'earlier';
+          const isCollapsed = Boolean(collapsedGroups[section.id]);
+
+          return (
+            <div
+              key={flatRow.key}
+              data-index={virtualRow.index}
+              aria-label={section.label}
+              data-slot="sidebar-status-section"
+              data-status-group={section.id}
+              onMouseEnter={hoverPlate.hide}
+              style={{
+                transform: `translateY(${flatRow.top}px)`,
+                paddingTop: paddingTopPx > 0 ? `${paddingTopPx}px` : undefined,
+                paddingBottom: paddingBottomPx > 0 ? `${paddingBottomPx}px` : undefined,
+              }}
+              className="absolute top-0 left-0 right-0 z-[2]"
+            >
+              <div
+                data-slot="sidebar-section-header"
+                className="flex h-[22px] items-center justify-between px-2 text-[11px] font-medium text-muted-foreground select-none"
+              >
+                {collapsible ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapsed(section.id)}
+                    className="inline-flex items-center gap-1 text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+                    aria-expanded={!isCollapsed}
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="size-3" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronDown className="size-3" strokeWidth={1.75} />
+                    )}
+                    <span>{section.label}</span>
+                  </button>
+                ) : (
+                  <span>{section.label}</span>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  {section.id === 'earlier' && archiveSupported ? (
+                    <button
+                      type="button"
+                      data-slot="sidebar-earlier-archive-btn"
+                      disabled={earlierGroupArchiving}
+                      title={
+                        earlierGroupArchiving
+                          ? t('sidebar.projectTree.archivingGroup')
+                          : t('sidebar.projectTree.archiveEarlierUnpinned')
+                      }
+                      aria-label={
+                        earlierGroupArchiving
+                          ? t('sidebar.projectTree.archivingGroup')
+                          : t('sidebar.projectTree.archiveEarlierUnpinned')
+                      }
+                      className="cursor-pointer rounded p-1 hover:bg-sidebar-accent disabled:cursor-wait disabled:opacity-60"
+                      onClick={() => onArchiveEarlier(section.items)}
+                    >
+                      {earlierGroupArchiving ? (
+                        <Loader2 className="size-3.5 animate-spin text-emphasis" strokeWidth={1.75} />
+                      ) : (
+                        <Archive className="size-3.5" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  ) : null}
+                  {section.id === 'completed_unread' ? (
+                    <button
+                      type="button"
+                      data-slot="sidebar-mark-all-read"
+                      onClick={(event) => onMarkAllUnreadRead(event, section.items)}
+                      className="rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
+                      title={t('sidebar.projectTree.markAllReadTitle')}
+                    >
+                      {t('sidebar.projectTree.markAllRead')}
+                    </button>
+                  ) : null}
+
+                  {section.id === 'attention' ? (
+                    <StatusColorLegendHoverCard scope="attention" counts={statusCounts}>
+                      <span
+                        data-slot="sidebar-status-legend-trigger"
+                        className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                      >
+                        <span className="inline-flex items-center gap-1" aria-hidden="true">
+                          {hasApproval ? (
+                            <span className="size-1.5 rounded-full bg-[var(--verdor-amber)]" />
+                          ) : null}
+                          {hasFailed ? (
+                            <span className="size-1.5 rounded-full bg-destructive" />
+                          ) : null}
+                        </span>
+                        <span className="font-mono text-[10.5px] tabular opacity-80">
+                          {section.items.length}
+                        </span>
+                      </span>
+                    </StatusColorLegendHoverCard>
+                  ) : section.id === 'running' ? (
+                    <StatusColorLegendHoverCard scope="running" counts={statusCounts}>
+                      <span
+                        data-slot="sidebar-status-legend-trigger"
+                        className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                      >
+                        <span
+                          className="size-1.5 rounded-full bg-primary dot-running"
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono text-[10.5px] tabular opacity-80">
+                          {section.items.length}
+                        </span>
+                      </span>
+                    </StatusColorLegendHoverCard>
+                  ) : section.id === 'completed_unread' ? (
+                    <StatusColorLegendHoverCard scope="unread" counts={statusCounts}>
+                      <span
+                        data-slot="sidebar-status-legend-trigger"
+                        className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                      >
+                        <span
+                          className="size-1.5 rounded-full bg-[var(--verdor-done)]"
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono text-[10.5px] tabular opacity-80">
+                          {section.items.length}
+                        </span>
+                      </span>
+                    </StatusColorLegendHoverCard>
+                  ) : (
+                    <span className="font-mono text-[10.5px] tabular opacity-75">
+                      {section.items.length}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        const { item, sectionId, sectionIndex, scopedKey } = flatRow;
+        const sid = item.session.sessionId;
+        const meta = rowMetaByKey.get(scopedKey);
+        const sessionNodeId = meta?.nodeId ?? flatRow.nodeId;
+        const isActive = activeSessionKey
+          ? activeSessionKey.sessionId === sid &&
+            (!sessionNodeId || activeSessionKey.nodeId === sessionNodeId)
+          : sid === activeSessionId;
+        const isArchiving = isSessionArchiving(sid, sessionNodeId);
+        const isEditing =
+          !isArchiving &&
+          Boolean(
+            editingSession &&
+              (editingSession.scopedKey === scopedKey ||
+                (!sessionNodeId && editingSession.sessionId === sid)),
+          );
+        const bgBrowserControlState = !isActive
+          ? (bgBrowserControlBySession.get(sid) ?? null)
+          : null;
+        const exitingSpineTone = resolveSpineFadeTone(
+          prevIndicatorByKeyRef.current?.get(scopedKey),
+          item.indicator,
+        );
+
+        return (
+          <div
+            key={flatRow.key}
+            data-index={virtualRow.index}
+            data-slot="sidebar-virtual-slot"
+            style={{ transform: `translateY(${flatRow.top}px)` }}
+            className="absolute top-0 left-0 right-0 z-[2]"
+          >
+            <SidebarSessionRow
+              session={item.session}
+              sectionId={sectionId}
+              sectionIndex={sectionIndex}
+              scopedKey={scopedKey}
+              virtualTop={flatRow.top}
+              displayTitle={item.displayTitle}
+              indicator={item.indicator}
+              exitingSpineTone={exitingSpineTone}
+              useFloatingActivePlate={activePlate.plateReady}
+              isPinned={item.isPinned}
+              mountBadgeLabel={item.mountBadge?.label ?? null}
+              activeSubSessionCount={item.activeSubSessionCount}
+              relativeTimeLabel={item.relativeTimeLabel}
+              isActive={isActive}
+              isArchiving={isArchiving}
+              isEditing={isEditing}
+              editingInitialTitle={isEditing && editingSession ? editingSession.initialTitle : ''}
+              isSavingRename={savingRenameSessionId === sid}
+              bgBrowserControlState={bgBrowserControlState}
+              nodeId={sessionNodeId}
+              deviceAlias={meta?.deviceAlias}
+              deviceColorToken={meta?.deviceColorToken}
+              showDeviceBadge={showDeviceBadge}
+              deviceOffline={meta?.deviceOffline ?? false}
+              deviceReconnecting={meta?.deviceReconnecting ?? false}
+              hoverCardDisabled={hoverCardDisabled}
+              agentProviderId={meta?.agentProviderId}
+              agentIconKey={meta?.agentIconKey}
+              agentLabel={meta?.agentLabel}
+              onHoverTarget={hoverPlate.moveTo}
+              onHoverRowOffset={onHoverRowOffset}
+              onSelectSession={onSelectSession}
+              onStartInlineRename={onStartInlineRename}
+              onCommitInlineRename={onCommitInlineRename}
+              onCancelInlineRename={onCancelInlineRename}
+              onRowContextMenu={onRowContextMenu}
+              onQuickMarkRead={onQuickMarkRead}
+              onQuickPinToggle={onQuickPinToggle}
+              onOpenContextMenuFromButton={onOpenContextMenuFromButton}
+              t={t}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+SidebarVirtualViewport.displayName = 'SidebarVirtualViewport';

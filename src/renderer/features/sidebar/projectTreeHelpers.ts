@@ -56,6 +56,8 @@ export interface SidebarStatusSessionItem {
   readonly session: SessionSummary__Output;
   /** 归属节点 ID（多设备混排时用于精准路由与复合偏好查表）。 */
   readonly nodeId?: string;
+  /** 跨设备稳定复合身份键（有节点时为 `${nodeId}::${sessionId}`，否则退化为 `sessionId`）。 */
+  readonly scopedKey?: string;
   /** 经「本地别名 ＞ 原始标题 ＞ 新对话」解析的展示标题。 */
   readonly displayTitle: string;
   /** 互斥优先级状态指示器（`approval_needed > running > failed > unread > idle`）。 */
@@ -90,8 +92,15 @@ export interface SidebarStatusSection {
 export interface BuildSidebarStatusSectionsOptions {
   /** 全量会话摘要列表。 */
   readonly sessions: readonly SessionSummary__Output[];
+  /** 可选：已绑定精确节点身份的会话条目列表（多设备混排优先使用，避免裸 `sessionId` 碰撞）。 */
+  readonly sessionEntries?: ReadonlyArray<{
+    readonly nodeId?: string;
+    readonly session: SessionSummary__Output;
+  }>;
   /** 当前活跃会话 ID。 */
   readonly activeSessionId: string | null;
+  /** 可选：当前活跃会话复合身份键（多设备混排时精确匹配同 ID 归属节点）。 */
+  readonly activeSessionKey?: { readonly nodeId: string; readonly sessionId: string } | null;
   /** 当前活跃会话是否正在流式运行。 */
   readonly isActiveTurnRunning?: boolean;
   /** 各会话待审批数量映射表。 */
@@ -106,6 +115,10 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly localSessionAliases?: Readonly<Record<string, string>>;
   /** 虚拟项目详情缓存表。 */
   readonly projectsById?: Readonly<Record<string, ProjectSummary__Output>>;
+  /** 可选：按节点分桶的虚拟项目详情缓存表（多设备混排时隔离各节点项目 ID）。 */
+  readonly projectsByNode?: Readonly<
+    Record<string, Readonly<Record<string, ProjectSummary__Output>>>
+  >;
   /** 搜索过滤词（匹配标题、项目、标签名与模型短名）。 */
   readonly query?: string;
   /** 对话类型筛选（`all` 全部 / `free` 自由对话 / `project` 项目）。 */
@@ -246,7 +259,11 @@ export function resolveSessionTimeBucket(
     nowDate.getDate(),
   ).getTime();
   if (tsMs >= startOfToday) return 'today';
-  const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+  const sevenDaysAgo = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate() - 6,
+  ).getTime();
   if (tsMs >= sevenDaysAgo) return 'week';
   return 'earlier';
 }
@@ -618,7 +635,9 @@ export function buildSidebarStatusSections(
 ): SidebarStatusSection[] {
   const {
     sessions,
+    sessionEntries,
     activeSessionId,
+    activeSessionKey = null,
     isActiveTurnRunning = false,
     pendingApprovalBySession = {},
     pendingDecisionBySession = {},
@@ -626,6 +645,7 @@ export function buildSidebarStatusSections(
     pinnedSessionIds = [],
     localSessionAliases = {},
     projectsById = {},
+    projectsByNode,
     query = '',
     kindFilter = 'all',
     filterRepo = null,
@@ -647,12 +667,26 @@ export function buildSidebarStatusSections(
     earlier: [],
   };
 
-  for (const session of sessions) {
+  const resolvedEntries =
+    sessionEntries ??
+    sessions.map((session) => ({
+      session,
+      nodeId: nodeIdBySessionId[session.sessionId] || undefined,
+    }));
+
+  for (const entry of resolvedEntries) {
+    const { session } = entry;
     if (isSubSessionSummary(session)) {
       continue;
     }
 
-    const mountBadge = formatSessionMountBadge(session, projectsById);
+    const sessionNodeId = entry.nodeId || nodeIdBySessionId[session.sessionId] || undefined;
+    const scopedKey = sessionNodeId
+      ? makeScopedSessionKey(sessionNodeId, session.sessionId)
+      : session.sessionId;
+    const nodeProjectsById =
+      (sessionNodeId ? projectsByNode?.[sessionNodeId] : undefined) ?? projectsById;
+    const mountBadge = formatSessionMountBadge(session, nodeProjectsById);
     const hasProject = mountBadge !== null;
 
     if (kindFilter === 'free' && hasProject) {
@@ -661,13 +695,12 @@ export function buildSidebarStatusSections(
     if (kindFilter === 'project' && !hasProject) {
       continue;
     }
-    if (!matchesRepoFilter(session, filterRepo, projectsById)) {
+    if (!matchesRepoFilter(session, filterRepo, nodeProjectsById)) {
       continue;
     }
 
-    const sessionNodeId = nodeIdBySessionId[session.sessionId] || undefined;
     const displayTitle = resolveSessionDisplayTitle(session, localSessionAliases, sessionNodeId);
-    const mounts = resolveSessionMounts(session, projectsById);
+    const mounts = resolveSessionMounts(session, nodeProjectsById);
     const modelLabel = formatCompactModelLabel(session.modelId, session.modelProvider);
     const deviceAliasForSearch = sessionNodeId ? (deviceAliasByNodeId[sessionNodeId] ?? '') : '';
 
@@ -687,6 +720,11 @@ export function buildSidebarStatusSections(
       if (!matched) continue;
     }
 
+    const isActiveMatch = activeSessionKey
+      ? activeSessionKey.sessionId === session.sessionId &&
+        (!sessionNodeId || activeSessionKey.nodeId === sessionNodeId)
+      : session.sessionId === activeSessionId;
+
     const children = subSessionsByParentId[session.sessionId] ?? [];
     const activeSubSessionCount = children.filter((child) => isSubSessionActive(child)).length;
     const subWaitingApprovalCount = children.filter(
@@ -694,11 +732,10 @@ export function buildSidebarStatusSections(
         (child.subsessionState || '').trim().toLowerCase() === 'waiting_approval' ||
         (pendingApprovalBySession[child.sessionId] ?? 0) > 0,
     ).length;
-    const snapshotSubApprovalCount =
-      session.sessionId === activeSessionId
-        ? activeSessionPendingApprovals.filter((approval) => Boolean(approval.originSessionId))
-            .length
-        : 0;
+    const snapshotSubApprovalCount = isActiveMatch
+      ? activeSessionPendingApprovals.filter((approval) => Boolean(approval.originSessionId))
+          .length
+      : 0;
     const hasSubSessionWaitingApproval =
       subWaitingApprovalCount > 0 || snapshotSubApprovalCount > 0;
     const effectivePendingApprovalCount = Math.max(
@@ -709,7 +746,7 @@ export function buildSidebarStatusSections(
 
     const isStreaming =
       session.turnStatus === 'TURN_STATUS_RUNNING' ||
-      (session.sessionId === activeSessionId && isActiveTurnRunning);
+      (isActiveMatch && isActiveTurnRunning);
     const isFailed = session.turnStatus === 'TURN_STATUS_FAILED';
     const effectiveReadSeq = Math.max(
       getSessionReadSeq(sessionReadSeq, sessionNodeId, session.sessionId),
@@ -721,7 +758,7 @@ export function buildSidebarStatusSections(
     );
     const indicator = deriveSidebarSessionIndicator({
       sessionId: session.sessionId,
-      activeSessionId,
+      activeSessionId: isActiveMatch ? session.sessionId : null,
       pendingApprovalCount: effectivePendingApprovalCount,
       pendingDecisionCount: effectivePendingDecisionCount,
       isStreaming,
@@ -740,6 +777,7 @@ export function buildSidebarStatusSections(
     buckets[group].push({
       session,
       ...(sessionNodeId ? { nodeId: sessionNodeId } : {}),
+      scopedKey,
       displayTitle,
       indicator,
       group,
@@ -752,16 +790,28 @@ export function buildSidebarStatusSections(
     });
   }
 
-  // 1. 已置顶：按 pinnedSessionIds 顺序固定排列，其余（仅服务端置顶）按更新时间倒序
-  const orderedPinned = sortSessionsWithPins(
-    buckets.pinned.map((item) => item.session),
-    pinnedSessionIds,
-    nodeIdBySessionId,
-  );
-  const pinnedMap = new Map(buckets.pinned.map((item) => [item.session.sessionId, item]));
-  buckets.pinned = orderedPinned
-    .map((s) => pinnedMap.get(s.sessionId))
-    .filter((item): item is SidebarStatusSessionItem => Boolean(item));
+  // 1. 已置顶：按 pinnedSessionIds 顺序固定排列（优先按复合身份匹配，防跨节点同 ID 碰撞），其余按更新时间倒序
+  const pinRank = new Map<string, number>();
+  pinnedSessionIds.forEach((rawKey, index) => {
+    if (!pinRank.has(rawKey)) pinRank.set(rawKey, index);
+    const parsed = parseScopedSessionKey(rawKey);
+    if (parsed.sessionId && !pinRank.has(parsed.sessionId)) {
+      pinRank.set(parsed.sessionId, index);
+    }
+  });
+  buckets.pinned.sort((a, b) => {
+    const rankA =
+      (a.scopedKey ? pinRank.get(a.scopedKey) : undefined) ??
+      pinRank.get(a.session.sessionId);
+    const rankB =
+      (b.scopedKey ? pinRank.get(b.scopedKey) : undefined) ??
+      pinRank.get(b.session.sessionId);
+    const hasA = rankA !== undefined;
+    const hasB = rankB !== undefined;
+    if (hasA !== hasB) return hasA ? -1 : 1;
+    if (hasA && hasB && rankA !== rankB) return rankA - rankB;
+    return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
+  });
 
   // 2. 需处理：按 待审批/待决策 > 已失败，同级按名称确定性 hash 排序（避免随时间戳跳动）
   buckets.attention.sort((a, b) => {

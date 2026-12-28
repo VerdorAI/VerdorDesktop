@@ -167,27 +167,27 @@ export const SessionDetailHoverCard: React.FC<
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const projectByNode = useProjectStore((s) => s.byNode);
-  const sessions = useSessionStore((s) => s.sessions);
   const storeSessionNodeId = useSessionStore((s) =>
-    session?.sessionId ? s.nodeIdBySessionId[session.sessionId] : undefined,
+    !propNodeId && session?.sessionId ? s.nodeIdBySessionId[session.sessionId] : undefined,
   );
-  const devices = useConnectionStore((s) => s.devices);
-  const devicesById = useConnectionStore((s) => s.devicesById);
-
   const effectiveNodeId = propNodeId || storeSessionNodeId || '';
-  const ownerDevice = effectiveNodeId ? devicesById[effectiveNodeId] ?? null : null;
-  const showDeviceInfo = Boolean(session && devices.length > 1 && ownerDevice);
-  const effectiveProjectsById =
-    (effectiveNodeId ? projectByNode[effectiveNodeId]?.projectsById : undefined) ?? projectsById;
-
-  const forkedFromTitle = React.useMemo(() => {
-    const sourceId = (session?.forkedFromSessionId || '').trim();
-    if (!sourceId) return '';
-    const parent = sessions.find((item) => item.sessionId === sourceId);
-    return parent?.title?.trim() || sourceId;
-  }, [session?.forkedFromSessionId, sessions]);
+  const effectiveProjectsById = useProjectStore((s) =>
+    (effectiveNodeId ? s.byNode[effectiveNodeId]?.projectsById : undefined) ?? s.projectsById,
+  );
+  const forkedSourceId = (session?.forkedFromSessionId || '').trim();
+  const forkedFromTitle = useSessionStore((s) => {
+    if (!forkedSourceId) return '';
+    const bucket = effectiveNodeId ? s.sessionsByNode[effectiveNodeId] : undefined;
+    const parent =
+      bucket?.find((item) => item.sessionId === forkedSourceId) ??
+      s.sessions.find((item) => item.sessionId === forkedSourceId);
+    return parent?.title?.trim() || forkedSourceId;
+  });
+  const hasMultipleDevices = useConnectionStore((s) => s.devices.length > 1);
+  const ownerDevice = useConnectionStore((s) =>
+    effectiveNodeId ? s.devicesById[effectiveNodeId] ?? null : null,
+  );
+  const showDeviceInfo = Boolean(session && hasMultipleDevices && ownerDevice);
 
   const isBlocked = Boolean(disabled || editSessionModalId);
 
@@ -574,19 +574,34 @@ export function SessionHoverLayer({ listRef, sections }: {
   }, [listRef]);
 
   React.useLayoutEffect(() => {
-    if (target && (!listRef.current?.contains(target.row) || target.row.dataset.hoverSessionId !== target.sessionId)) {
+    if (!target) return;
+    const rowMissing =
+      !listRef.current?.contains(target.row) ||
+      target.row.dataset.hoverSessionId !== target.sessionId ||
+      (target.scopedKey && target.row.dataset.hoverSessionKey !== target.scopedKey);
+    if (rowMissing) {
       intent.current?.reset();
     }
-  });
+  }, [listRef, sections, target]);
 
   if (!target || !intent.current) return null;
   for (const section of sections) {
-    const item = section.items.find(({ session }) => session.sessionId === target.sessionId);
+    const item =
+      (target.scopedKey
+        ? section.items.find(
+            (candidate) =>
+              (candidate.scopedKey ||
+                (candidate.nodeId
+                  ? `${candidate.nodeId}::${candidate.session.sessionId}`
+                  : candidate.session.sessionId)) === target.scopedKey,
+          )
+        : undefined) ??
+      section.items.find(({ session }) => session.sessionId === target.sessionId);
     if (item) {
       const { hold, leave, reset } = intent.current;
       return (
         <SessionDetailHoverCard
-          key={target.sessionId}
+          key={target.scopedKey || target.sessionId}
           session={item.session}
           nodeId={item.nodeId}
           displayTitle={item.displayTitle}
