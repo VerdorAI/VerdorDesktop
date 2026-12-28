@@ -17,6 +17,8 @@ import {
   type ExternalPluginInspectionDto,
   type GetPluginSecretStatusInput,
   type GetPluginSecretStatusResult,
+  type GetPluginViewInput,
+  type GetPluginViewResult,
   type ImportSkillInput,
   type ImportSkillResult,
   type InspectExternalPluginInput,
@@ -24,6 +26,8 @@ import {
   type InstallExternalPluginResult,
   type InstallMarketItemInput,
   type InstallMarketItemResult,
+  type InvokePluginActionInput,
+  type InvokePluginActionResult,
   type LocalSkillCandidateDto,
   type MarketInspectionDto,
   type MarketListingDetailDto,
@@ -281,6 +285,10 @@ export interface MarketStoreState {
     req: GetPluginSecretStatusInput,
   ) => Promise<GetPluginSecretStatusResult>;
   setTargetPluginSecrets: (req: SetPluginSecretsInput) => Promise<SetPluginSecretsResult>;
+  getTargetPluginView: (req: GetPluginViewInput) => Promise<GetPluginViewResult | null>;
+  invokeTargetPluginAction: (
+    req: InvokePluginActionInput,
+  ) => Promise<InvokePluginActionResult | null>;
   scanTargetLocalExternalPlugins: (
     req?: ScanLocalExternalPluginsInput,
   ) => Promise<ScanLocalExternalPluginsResult>;
@@ -1440,6 +1448,30 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         throw new Error('当前连接的设备服务暂不支持扩展凭据配置');
       }
       return client.setPluginSecrets(req);
+    },
+
+    getTargetPluginView: async (req) => {
+      const state = get();
+      const client =
+        !state.targetNodeId && useConnectionStore.getState().devices.length === 0
+          ? getVerdorClient()
+          : getScopedMarketClient(resolveNodeKey(state));
+      if (typeof client.getPluginView !== 'function') {
+        return null;
+      }
+      return client.getPluginView(req);
+    },
+
+    invokeTargetPluginAction: async (req) => {
+      const state = get();
+      const client =
+        !state.targetNodeId && useConnectionStore.getState().devices.length === 0
+          ? getVerdorClient()
+          : getScopedMarketClient(resolveNodeKey(state));
+      if (typeof client.invokePluginAction !== 'function') {
+        return null;
+      }
+      return client.invokePluginAction(req);
     },
 
     scanTargetLocalExternalPlugins: async (req) => {

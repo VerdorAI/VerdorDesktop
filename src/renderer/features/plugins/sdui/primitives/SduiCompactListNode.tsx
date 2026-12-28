@@ -30,6 +30,7 @@ import {
 } from '@/components/label-drag';
 import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
@@ -181,7 +182,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
 }) => {
   const { pluginId } = useSduiHostContext();
   const hoverPlate = useHoverPlate();
-  const { data: sliceData, loading, errorReason } = useSduiDataSlice<unknown>(
+  const { data: sliceData, loading, errorReason, errorDetail } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
   );
@@ -238,6 +239,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     hoverPlate.hide();
   }, [hoverPlate.hide, filteredItems.length, query, secondaryVal]);
 
+  const { t } = useAppTranslation('rightSide');
   const rawRowKey = props.rowKey ?? props.row_key;
   const rowKey = typeof rawRowKey === 'string' && rawRowKey.trim() ? rawRowKey.trim() : 'id';
   const selectedKey =
@@ -249,8 +251,9 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     typeof props.emptyText === 'string' && props.emptyText
       ? props.emptyText
       : query
-        ? '没有匹配的条目'
-        : '暂无条目';
+        ? t('sdui.compactList.emptyFiltered')
+        : t('sdui.compactList.empty');
+  const showSliceError = Boolean(errorReason && allItems.length === 0);
 
   return (
     <div
@@ -274,8 +277,21 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
             <div className="h-9 w-full rounded-md bg-muted/30 animate-pulse" />
           </div>
         ) : (
-          <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
-            {errorReason ? '列表加载失败，请点击右上角刷新重试' : emptyText}
+          <div className="space-y-2 px-2.5 py-6 text-center text-[12px] text-muted-foreground">
+            <div>{showSliceError ? t('sdui.compactList.loadFailed') : emptyText}</div>
+            {showSliceError && errorDetail ? (
+              <details
+                data-slot="sdui-slice-error-detail"
+                className="mx-auto max-w-full rounded-md border border-border/70 bg-muted/35 px-2.5 py-1.5 text-left text-[11px]"
+              >
+                <summary className="cursor-pointer text-muted-foreground tx-fast hover:text-foreground">
+                  {t('sdui.compactList.viewTechDetail')}
+                </summary>
+                <pre className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[10.5px] leading-relaxed text-muted-foreground select-text">
+                  {errorDetail}
+                </pre>
+              </details>
+            ) : null}
           </div>
         )
       ) : (

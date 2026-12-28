@@ -9,14 +9,66 @@
 
 import * as React from 'react';
 import { KeyRound, Loader2 } from 'lucide-react';
-import type { PluginInfoDto, PluginSecretKeyStatusDto } from '@shared/types/index';
+import type {
+  PluginInfoDto,
+  PluginSecretKeyStatusDto,
+  PluginViewDocumentDto,
+  PluginViewNodeDto,
+} from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { SduiDeviceAuthCardNode } from '@/features/plugins/sdui/primitives/SduiDeviceAuthCardNode';
+import type { SduiActionContext } from '@/features/plugins/sdui/sduiStyles';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useMarketStore } from '@/stores/market.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
 import { extractPluginSecretKeys, formatPluginSecretKeyLabel } from './marketHelpers';
+
+// ==============================
+// 私有声明式认证卡解析与脱敏辅助
+// ==============================
+
+function findDeviceAuthCardNode(node: PluginViewNodeDto | null | undefined): PluginViewNodeDto | null {
+  if (!node) return null;
+  if (node.kind === 'device_auth_card') return node;
+  if (!Array.isArray(node.children)) return null;
+  for (const child of node.children) {
+    const found = findDeviceAuthCardNode(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+function parseJsonRecordSafe(raw: string | undefined): Record<string, unknown> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatSecretAuthMethodLabel(
+  t: (key: string, params?: Record<string, unknown>) => string,
+  authMethod: string | undefined,
+): string {
+  switch ((authMethod ?? '').trim().toLowerCase()) {
+    case 'oauth_device':
+    case 'oauth_pkce':
+      return t('market.secrets.methodOAuth');
+    case 'gh_cli':
+      return t('market.secrets.methodGhCli');
+    case 'pat':
+      return t('market.secrets.methodPat');
+    default:
+      return '';
+  }
+}
 
 // ==============================
 // 导出属性契约与组件实现
@@ -41,10 +93,39 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
   const targetNodeId = useMarketStore((s) => s.targetNodeId);
   const getPluginSecretStatus = useMarketStore((s) => s.getTargetPluginSecretStatus);
   const setPluginSecrets = useMarketStore((s) => s.setTargetPluginSecrets);
+  const getTargetPluginView = useMarketStore((s) => s.getTargetPluginView);
+  const invokeTargetPluginAction = useMarketStore((s) => s.invokeTargetPluginAction);
+  const pluginRefreshNonce = usePluginStore((s) => {
+    if (targetNodeId && targetNodeId !== s.activeNodeId) {
+      return s.byNode[targetNodeId]?.refreshNonceByPlugin[plugin.pluginId] ?? 0;
+    }
+    return s.refreshNonceByPlugin[plugin.pluginId] ?? 0;
+  });
 
   const declaredKeys = React.useMemo(
     () => extractPluginSecretKeys(plugin.permissions),
     [plugin.permissions],
+  );
+  const supportsDeviceAuthCard = React.useMemo(
+    () =>
+      Boolean(
+        plugin.enabled &&
+          plugin.trusted &&
+          Array.isArray(plugin.abilitiesProvides) &&
+          plugin.abilitiesProvides.includes('ui.sdui@v1') &&
+          Array.isArray(plugin.abilitiesUses) &&
+          plugin.abilitiesUses.includes('host.auth@v1') &&
+          typeof getTargetPluginView === 'function' &&
+          typeof invokeTargetPluginAction === 'function',
+      ),
+    [
+      getTargetPluginView,
+      invokeTargetPluginAction,
+      plugin.abilitiesProvides,
+      plugin.abilitiesUses,
+      plugin.enabled,
+      plugin.trusted,
+    ],
   );
 
   const [statusByKey, setStatusByKey] = React.useState<
@@ -55,12 +136,44 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
   const [unimplemented, setUnimplemented] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  const [authCardNode, setAuthCardNode] = React.useState<PluginViewNodeDto | null>(null);
+  const [authCardState, setAuthCardState] = React.useState<Record<string, unknown>>({});
 
   const effectiveWorkspaceRoot = plugin.workspaceRoot || workspaceRoot;
-  const targetKey = `${targetNodeId ?? ''}:${plugin.pluginId}:${plugin.workspaceRoot}`;
+  const targetKey = `${targetNodeId ?? ''}:${plugin.pluginId}:${effectiveWorkspaceRoot}`;
   const mountedRef = React.useRef(true);
   const activeTargetRef = React.useRef(targetKey);
   activeTargetRef.current = targetKey;
+  const prevTargetKeyRef = React.useRef<string | null>(null);
+  const actionSeqRef = React.useRef(0);
+
+  const applyViewDocument = React.useCallback((doc: PluginViewDocumentDto | null | undefined) => {
+    const found = findDeviceAuthCardNode(doc?.root);
+    setAuthCardNode(found);
+    if (doc?.stateJson) {
+      setAuthCardState(parseJsonRecordSafe(doc.stateJson));
+    }
+  }, []);
+
+  const refreshSecretStatuses = React.useCallback(async () => {
+    if (declaredKeys.length === 0) return;
+    const expectedTarget = activeTargetRef.current;
+    try {
+      const res = await getPluginSecretStatus({
+        pluginId: plugin.pluginId,
+        workspaceRoot: effectiveWorkspaceRoot,
+      });
+      if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
+      setUnimplemented(Boolean(res.unimplemented));
+      const next: Record<string, PluginSecretKeyStatusDto> = {};
+      for (const item of res.keys) {
+        if (item.key) next[item.key] = item;
+      }
+      setStatusByKey(next);
+    } catch {
+      // 刷新凭据状态失败时保留当前视图，不覆盖用户交互
+    }
+  }, [declaredKeys.length, effectiveWorkspaceRoot, getPluginSecretStatus, plugin.pluginId]);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -70,10 +183,17 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
   }, []);
 
   React.useEffect(() => {
-    setDraftValues({});
-    setLoadError(null);
-    setUnimplemented(false);
-    setBusyKey(null);
+    const isTargetSwitch = prevTargetKeyRef.current !== targetKey;
+    prevTargetKeyRef.current = targetKey;
+    if (isTargetSwitch) {
+      setDraftValues({});
+      setLoadError(null);
+      setUnimplemented(false);
+      setBusyKey(null);
+      setAuthCardNode(null);
+      setAuthCardState({});
+      actionSeqRef.current += 1;
+    }
     if (declaredKeys.length === 0) {
       setStatusByKey({});
       setLoading(false);
@@ -82,7 +202,9 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
 
     let cancelled = false;
     const expectedTarget = activeTargetRef.current;
-    setLoading(true);
+    if (isTargetSwitch) {
+      setLoading(true);
+    }
     void getPluginSecretStatus({
       pluginId: plugin.pluginId,
       workspaceRoot: effectiveWorkspaceRoot,
@@ -101,15 +223,124 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
         setLoadError(presentError(err, t('market.secrets.loadError')).message);
       })
       .finally(() => {
-        if (!cancelled && mountedRef.current && activeTargetRef.current === expectedTarget) {
+        if (
+          isTargetSwitch &&
+          !cancelled &&
+          mountedRef.current &&
+          activeTargetRef.current === expectedTarget
+        ) {
           setLoading(false);
         }
       });
 
+    if (supportsDeviceAuthCard) {
+      void getTargetPluginView({
+        pluginId: plugin.pluginId,
+        workspaceRoot: effectiveWorkspaceRoot,
+        viewId: 'main',
+        slot: 'compact',
+      })
+        .then((viewRes) => {
+          if (cancelled || !mountedRef.current || activeTargetRef.current !== expectedTarget) return;
+          if (viewRes?.document) {
+            applyViewDocument(viewRes.document);
+          }
+        })
+        .catch(() => {
+          // 视图未就绪时优雅退化为纯凭据表单
+        });
+    } else if (isTargetSwitch) {
+      setAuthCardNode(null);
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [declaredKeys, effectiveWorkspaceRoot, getPluginSecretStatus, plugin.pluginId, targetNodeId]);
+  }, [
+    applyViewDocument,
+    declaredKeys,
+    effectiveWorkspaceRoot,
+    getPluginSecretStatus,
+    getTargetPluginView,
+    plugin.pluginId,
+    pluginRefreshNonce,
+    supportsDeviceAuthCard,
+    targetKey,
+    targetNodeId,
+  ]);
+
+  const handleAuthCardAction = React.useCallback(
+    async (action: SduiActionContext): Promise<boolean> => {
+      if (action.actionKind === 'open_link') {
+        const parsed = parseJsonRecordSafe(action.payloadJson);
+        if (typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
+          window.open(parsed.url, '_blank', 'noopener,noreferrer');
+        }
+        return true;
+      }
+      if (!supportsDeviceAuthCard || !action.actionId) {
+        return false;
+      }
+      const expectedTarget = activeTargetRef.current;
+      const seq = ++actionSeqRef.current;
+      try {
+        const res = await invokeTargetPluginAction({
+          pluginId: plugin.pluginId,
+          workspaceRoot: effectiveWorkspaceRoot,
+          viewId: 'main',
+          actionId: action.actionId,
+          payloadJson: action.payloadJson ?? '{}',
+          stateJson: JSON.stringify(authCardState),
+        });
+        if (
+          !mountedRef.current ||
+          activeTargetRef.current !== expectedTarget ||
+          actionSeqRef.current !== seq
+        ) {
+          return false;
+        }
+        if (res?.updatedDocument) {
+          applyViewDocument(res.updatedDocument);
+        }
+        if (res && !res.ok && res.errorMessage) {
+          setLoadError(res.errorMessage);
+          pushToast(res.errorMessage, 'error');
+          return false;
+        }
+        setLoadError(null);
+        await refreshSecretStatuses();
+        return Boolean(res?.ok);
+      } catch (err) {
+        if (
+          !mountedRef.current ||
+          activeTargetRef.current !== expectedTarget ||
+          actionSeqRef.current !== seq
+        ) {
+          return false;
+        }
+        const msg = presentError(err, t('market.secrets.authActionFailed')).message;
+        setLoadError(msg);
+        pushToast(msg, 'error');
+        return false;
+      }
+    },
+    [
+      applyViewDocument,
+      authCardState,
+      effectiveWorkspaceRoot,
+      invokeTargetPluginAction,
+      plugin.pluginId,
+      pushToast,
+      refreshSecretStatuses,
+      supportsDeviceAuthCard,
+      t,
+    ],
+  );
+
+  const authCardProps = React.useMemo(
+    () => parseJsonRecordSafe(authCardNode?.propsJson),
+    [authCardNode?.propsJson],
+  );
 
   if (declaredKeys.length === 0) return null;
 
@@ -140,6 +371,20 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       // 写入成功后立即清空前端明文输入态，绝不滞留内存与输入框。
       setDraftValues((prev) => ({ ...prev, [secretKey]: '' }));
       pushToast(t('market.secrets.savedToast', { label: formatPluginSecretKeyLabel(secretKey) }));
+      if (supportsDeviceAuthCard) {
+        void getTargetPluginView({
+          pluginId: plugin.pluginId,
+          workspaceRoot: effectiveWorkspaceRoot,
+          viewId: 'main',
+          slot: 'compact',
+        })
+          .then((v) => {
+            if (mountedRef.current && activeTargetRef.current === expectedTarget && v?.document) {
+              applyViewDocument(v.document);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
       const msg = presentError(err, t('market.secrets.saveError')).message;
@@ -167,6 +412,20 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       applyReturnedStatuses(res.keys);
       setDraftValues((prev) => ({ ...prev, [secretKey]: '' }));
       pushToast(t('market.secrets.clearedToast', { label: formatPluginSecretKeyLabel(secretKey) }));
+      if (supportsDeviceAuthCard) {
+        void getTargetPluginView({
+          pluginId: plugin.pluginId,
+          workspaceRoot: effectiveWorkspaceRoot,
+          viewId: 'main',
+          slot: 'compact',
+        })
+          .then((v) => {
+            if (mountedRef.current && activeTargetRef.current === expectedTarget && v?.document) {
+              applyViewDocument(v.document);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
       const msg = presentError(err, t('market.secrets.clearError')).message;
@@ -210,12 +469,34 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
+          {authCardNode ? (
+            <div data-slot="plugin-market-auth-card">
+              <SduiDeviceAuthCardNode
+                node={authCardNode}
+                props={authCardProps}
+                state={authCardState}
+                onStateChange={(k, v) =>
+                  setAuthCardState((prev) => ({
+                    ...prev,
+                    [k]: v,
+                  }))
+                }
+                onAction={handleAuthCardAction}
+              />
+            </div>
+          ) : null}
           {declaredKeys.map((secretKey) => {
             const status = statusByKey[secretKey];
             const configured = Boolean(status?.configured);
             const value = draftValues[secretKey] ?? '';
             const isBusy = busyKey === secretKey;
             const friendlyLabel = formatPluginSecretKeyLabel(secretKey);
+            const methodLabel = formatSecretAuthMethodLabel(t, status?.authMethod);
+            const accountLogin = status?.accountLogin?.trim() ?? '';
+            const ghCliDetected =
+              !configured &&
+              status?.authMethod?.trim().toLowerCase() === 'gh_cli_available' &&
+              accountLogin;
 
             return (
               <div
@@ -224,26 +505,41 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                 data-secret-key={secretKey}
                 className="space-y-1.5 rounded-md bg-card/80 p-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor={`plugin-secret-${plugin.pluginId}-${secretKey}`}
                     className="truncate text-[12px] font-medium text-foreground"
                   >
                     {friendlyLabel}
                   </label>
-                  <span
-                    data-slot="plugin-secret-status"
-                    data-configured={configured ? 'true' : 'false'}
-                    className={cn(
-                      'shrink-0 rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
-                      configured
-                        ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
-                        : 'border-border bg-secondary text-muted-foreground',
-                    )}
-                  >
-                    {configured ? t('market.secrets.configured') : t('market.secrets.unconfigured')}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {configured && methodLabel ? (
+                      <span
+                        data-slot="plugin-secret-auth-method"
+                        className="shrink-0 rounded-sm border border-border bg-secondary/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                      >
+                        {accountLogin ? `${methodLabel} · @${accountLogin}` : methodLabel}
+                      </span>
+                    ) : null}
+                    <span
+                      data-slot="plugin-secret-status"
+                      data-configured={configured ? 'true' : 'false'}
+                      className={cn(
+                        'shrink-0 rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
+                        configured
+                          ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
+                          : 'border-border bg-secondary text-muted-foreground',
+                      )}
+                    >
+                      {configured ? t('market.secrets.configured') : t('market.secrets.unconfigured')}
+                    </span>
+                  </div>
                 </div>
+                {ghCliDetected ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t('market.secrets.ghCliDetected', { login: accountLogin })}
+                  </p>
+                ) : null}
 
                 <div className="flex items-center gap-1.5">
                   <input

@@ -106,6 +106,8 @@ export interface SduiDataSliceState<T> {
   readonly loading: boolean;
   /** 结构化错误原因码（失败时返回）。 */
   readonly errorReason?: string;
+  /** 可选脱敏后的 L3 技术诊断详情（来自服务端 `errorMetadata.detail`）。 */
+  readonly errorDetail?: string;
   /** 主动强制刷新当前数据切片。 */
   readonly reload: () => void;
 }
@@ -172,6 +174,7 @@ export function useSduiDataSlice<T = unknown>(
   );
   const [loading, setLoading] = React.useState<boolean>(false);
   const [errorReason, setErrorReason] = React.useState<string | undefined>(undefined);
+  const [errorDetail, setErrorDetail] = React.useState<string | undefined>(undefined);
   const [reloadTick, setReloadTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -182,6 +185,7 @@ export function useSduiDataSlice<T = unknown>(
       setPayloadJson('');
       setLoading(false);
       setErrorReason(undefined);
+      setErrorDetail(undefined);
       return;
     }
 
@@ -193,6 +197,7 @@ export function useSduiDataSlice<T = unknown>(
     let cancelled = false;
     setLoading(!syncEntry?.payloadJson && !refreshBumped);
     setErrorReason(undefined);
+    setErrorDetail(undefined);
 
     void usePluginStore
       .getState()
@@ -208,6 +213,8 @@ export function useSduiDataSlice<T = unknown>(
         if (cancelled) return;
         if (res.errorReason) {
           setErrorReason(res.errorReason);
+          const detail = res.errorMetadata?.detail?.trim();
+          setErrorDetail(detail || undefined);
         }
         const latestPayload =
           res.payloadJson || sharedPluginDataSliceCache.get(sliceCacheKey)?.payloadJson || '';
@@ -215,9 +222,11 @@ export function useSduiDataSlice<T = unknown>(
           setPayloadJson(latestPayload);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setErrorReason('INTERNAL_ERROR');
+          const msg = err instanceof Error ? err.message.trim() : '';
+          setErrorDetail(msg || undefined);
         }
       })
       .finally(() => {
@@ -245,5 +254,5 @@ export function useSduiDataSlice<T = unknown>(
     setReloadTick((n) => n + 1);
   }, []);
 
-  return { data, loading, errorReason, reload };
+  return { data, loading, errorReason, errorDetail, reload };
 }

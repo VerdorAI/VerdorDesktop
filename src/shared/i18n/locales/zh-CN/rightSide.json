@@ -1289,5 +1289,13 @@
       "quoteToChatBtn": "引用至对话",
       "submitReviewBtn": "提交审批"
     }
+  },
+  "sdui": {
+    "compactList": {
+      "empty": "暂无条目",
+      "emptyFiltered": "没有匹配的条目",
+      "loadFailed": "列表加载失败，请点击右上角刷新重试",
+      "viewTechDetail": "查看技术详情"
+    }
   }
 }
