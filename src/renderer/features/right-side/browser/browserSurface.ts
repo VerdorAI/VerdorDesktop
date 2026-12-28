@@ -229,23 +229,45 @@ export function connectBrowserSurface({
     const revision = ++entry.visibilityRevision;
     const needsReveal = entry.hidden !== false;
 
-    const showPromise =
+    const showPromise: Promise<BrowserOccludedResult | void> =
       needsReveal && typeof bridge.revealSurface === 'function'
         ? (() => {
             entry.hidden = false;
             return bridge.revealSurface(surfaceKey, bounds);
           })()
         : bridge.syncBounds(surfaceKey, bounds).then(async () => {
-            if (disposed || occluded || revision !== entry.visibilityRevision) return;
+            if (disposed || occluded || revision !== entry.visibilityRevision) return undefined;
             if (entry.hidden !== false) {
               entry.hidden = false;
-              await bridge.setOccluded(surfaceKey, false);
+              return bridge.setOccluded(surfaceKey, false);
             }
+            return undefined;
           });
 
     void showPromise
-      .then(async () => {
+      .then(async (result) => {
         if (disposed || occluded || revision !== entry.visibilityRevision) return;
+        // BUG 0201 / BUG 0163: 若目标原生视图已在隐藏期间被主进程 10 分钟空闲回收或 16 槽容量驱逐，
+        // 清除失效保活标记并自动回退按当前标签 URL 重新加载，彻底杜绝永久白屏。
+        if (result && typeof result === 'object' && result.surfaceMissing === true) {
+          preservedSurfaces.delete(surfaceKey);
+          const tab = readState().pane.tabs.find((item) => item.surfaceKey === surfaceKey);
+          const recoverUrl = tab ? normalizeAllowedBrowserUrl(tab.url) : null;
+          if (recoverUrl) {
+            entry.hasSurface = true;
+            entry.hidden = false;
+            entry.boundsSent = key;
+            entry.navigationToken = tab?.navigationRequest?.token;
+            preservedSurfaces.set(surfaceKey, entry.navigationToken);
+            navigateSurface(surfaceKey, entry, recoverUrl, bounds);
+          } else {
+            entry.hasSurface = false;
+            entry.hidden = undefined;
+            entry.boundsSent = undefined;
+          }
+          applySurfaceSnapshot(surfaceKey, null);
+          return;
+        }
         if (needsReveal) {
           await waitForAnimationFrames(2);
         }
@@ -385,6 +407,28 @@ export function connectBrowserSurface({
     store.applyNavigationState(entry.pendingNavigation ? { ...state, url: '' } : state);
   });
 
+  const unsubscribeDisposed = bridge.onSurfaceDisposed?.((event) => {
+    preservedSurfaces.delete(event.paneKey);
+    if (disposed) return;
+    const parsed = parseBrowserSurfaceKey(event.paneKey);
+    if (parsed.paneKey !== paneKey) return;
+    const entry = entries.get(event.paneKey);
+    if (entry) {
+      entry.visibilityRevision += 1;
+      entry.hasSurface = false;
+      entry.hidden = undefined;
+      entry.boundsSent = undefined;
+      entry.navigationToken = undefined;
+      entry.pendingDeferredHide = false;
+      entry.pendingNavigation = undefined;
+    }
+    const { pane } = readState();
+    const activeTab = pane.tabs.find((tab) => tab.id === pane.activeTabId);
+    if (!occluded && activeTab?.surfaceKey === event.paneKey) {
+      refresh();
+    }
+  });
+
   const unsubscribeStore = useBrowserStore.subscribe((state, previous) => {
     if (
       state.activeSessionId !== previous.activeSessionId ||
@@ -406,6 +450,7 @@ export function connectBrowserSurface({
       if (disposed) return;
       disposed = true;
       unsubscribeNavigation();
+      unsubscribeDisposed?.();
       unsubscribeStore();
       releaseAll(Boolean(options?.preserveLiveTabs));
     },

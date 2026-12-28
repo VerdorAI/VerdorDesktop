@@ -419,6 +419,8 @@ export class ElectronIpcAdapter implements VerdorClient {
           : () => Promise.resolve(),
       disposeView: raw.disposeView.bind(raw),
       onNavigationState: raw.onNavigationState.bind(raw),
+      onSurfaceDisposed:
+        typeof raw.onSurfaceDisposed === 'function' ? raw.onSurfaceDisposed.bind(raw) : undefined,
       onOpenLinkInTab:
         typeof raw.onOpenLinkInTab === 'function' ? raw.onOpenLinkInTab.bind(raw) : undefined,
       setActiveSession: (sessionId) =>

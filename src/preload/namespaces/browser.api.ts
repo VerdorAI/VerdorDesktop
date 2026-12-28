@@ -33,6 +33,7 @@ export const browserApi: DesktopBrowserBridge = {
     ipcRenderer.invoke(IPC_INVOKE.browserSyncSessionTabs, sessionId, tabs),
   disposeView: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserDisposeView, paneKey),
   onNavigationState: (cb) => subscribeIpcEvent(IPC_EVENTS.browserNavigationState, cb),
+  onSurfaceDisposed: (cb) => subscribeIpcEvent(IPC_EVENTS.browserSurfaceDisposed, cb),
   exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),
   clearLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserClearLegacyCookies),
   onCookiesChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserCookiesChanged, () => cb()),

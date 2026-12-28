@@ -221,6 +221,81 @@ export function writeJsonAtomically(filePath: string, payload: unknown): void {
 }
 
 /**
+ * `[Main]` 异步原子写入配置项。
+ *
+ * @internal
+ */
+export interface WriteJsonAtomicallyAsyncOptions {
+  /** 跳过同步 `ensurePrivateDir`（当调用方已完成私有目录一次性校验时，避免高频热路径阻塞主进程事件循环）。 */
+  readonly skipEnsureDir?: boolean;
+  /**
+   * 在 `rename` 提交前执行的代次守卫回调；返回 `false` 时放弃覆盖目标文件并删除临时文件，
+   * 彻底消除异步写盘反向覆写较新同步落盘的竞态。
+   */
+  readonly shouldCommit?: () => boolean;
+}
+
+/**
+ * `[Main]` 通过异步文件 I/O 执行同目录随机临时文件 + `0600` 权限 + `fs.promises.rename` 原子写入，
+ * 避免高频偏好更新阻塞 Electron 主进程事件循环（`BUG 0198`）。
+ *
+ * @internal
+ * @param filePath - 目标落盘文件路径
+ * @param payload - 待序列化的 JSON 数据对象
+ * @param preSerialized - 可选的预序列化 JSON 字符串，避免重复 `JSON.stringify`
+ * @param options - 可选目录校验跳过与代次守卫配置
+ * @returns 实际完成原子 `rename` 提交返回 `true`；因代次过期主动放弃返回 `false`
+ */
+export async function writeJsonAtomicallyAsync(
+  filePath: string,
+  payload: unknown,
+  preSerialized?: string,
+  options?: WriteJsonAtomicallyAsyncOptions,
+): Promise<boolean> {
+  if (options?.shouldCommit && !options.shouldCommit()) {
+    return false;
+  }
+  const dir = path.dirname(filePath);
+  if (!options?.skipEnsureDir) {
+    ensurePrivateDir(dir);
+  }
+  try {
+    const targetStat = await fs.promises.lstat(filePath);
+    if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+      throw new Error(`Refusing to overwrite symlink or non-regular file: ${filePath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+  const tmpPath = path.join(
+    dir,
+    `.verdor-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+  );
+  const serialized = preSerialized ?? `${JSON.stringify(payload, null, 2)}\n`;
+  try {
+    await fs.promises.writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+    if (process.platform !== 'win32') {
+      await fs.promises.chmod(tmpPath, 0o600);
+    }
+    if (options?.shouldCommit && !options.shouldCommit()) {
+      await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+      return false;
+    }
+    await fs.promises.rename(tmpPath, filePath);
+    return true;
+  } catch (err) {
+    try {
+      await fs.promises.rm(tmpPath, { force: true });
+    } catch {
+      // 忽略清理临时文件时的次生异常，保留原始写入错误
+    }
+    throw err;
+  }
+}
+
+/**
  * `[Main]` 严格按非密 UI 白名单字段清洗与回退 {@link DesktopPreferences} 对象。
  *
  * @remarks

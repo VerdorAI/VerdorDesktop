@@ -716,6 +716,8 @@ export const IPC_EVENTS = {
   browserElementAnnotated: 'verdor:event:browser-element-annotated',
   /** 内嵌原生浏览器内鼠标中键或新标签打开链接时由主进程推送至渲染层的建页事件。 */
   browserOpenLinkInTab: 'verdor:event:browser-open-link-in-tab',
+  /** 内嵌原生浏览器表面因空闲超时、容量 LRU 驱逐或显式销毁被回收时由主进程广播的失效通知。 */
+  browserSurfaceDisposed: 'verdor:event:browser-surface-disposed',
   /** 桌面与外部服务联合更新状态变化推送事件。 */
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */

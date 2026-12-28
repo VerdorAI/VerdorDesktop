@@ -64,7 +64,7 @@ export function registerConnectionIpc(
   ipcMain.handle(IPC_INVOKE.profilesDelete, (_evt, id: string) => store.deleteProfile(id));
   ipcMain.handle(IPC_INVOKE.preferencesGet, () => store.loadPreferences());
   ipcMain.handle(IPC_INVOKE.preferencesUpdate, (_evt, patch: Partial<DesktopPreferences>) => {
-    const updated = store.updatePreferences(patch);
+    const updated = store.updatePreferencesAsync(patch);
     options?.onPreferencesUpdated?.();
     return updated;
   });

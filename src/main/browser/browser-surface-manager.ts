@@ -25,6 +25,7 @@ import {
   type BrowserOccludedOptions,
   type BrowserOccludedResult,
   type BrowserOpenLinkInTabEvent,
+  type BrowserSurfaceDisposedEvent,
   type BrowserSurfaceKey,
   type BrowserViewportBounds,
   type DaemonBrowserCookieEntry,
@@ -145,6 +146,10 @@ export interface BrowserSurfaceManagerHooks {
 }
 
 const MAX_BROWSER_SURFACES = 16;
+/** 隐藏且无活跃 AI 任务的浏览器表面空闲超时销毁阈值（10 分钟，BUG 0201）。 */
+const IDLE_HIDDEN_SURFACE_TTL_MS = 10 * 60_000;
+/** 后台空闲表面定期巡检周期（60 秒，BUG 0201）。 */
+const IDLE_HIDDEN_SURFACE_SWEEP_MS = 60_000;
 const DEFAULT_OFFSCREEN_VIEWPORT_WIDTH = 1280;
 const DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT = 800;
 const MAX_FAVICON_FETCH_BYTES = 64 * 1024;
@@ -163,6 +168,7 @@ export class BrowserSurfaceManager {
   private activeSessionSafeKey: string | null = null;
   private offscreenHost: OffscreenSurfaceHost | null = null;
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
   private proxyManager: ProxyManager | null = null;
   private readonly registeredProxyPartitions = new Map<string, () => void>();
@@ -176,9 +182,11 @@ export class BrowserSurfaceManager {
     private readonly onCookiesChanged?: () => void,
     hooks?: BrowserSurfaceManagerHooks,
     private readonly onOpenLinkInTab?: (event: BrowserOpenLinkInTabEvent) => void,
+    private readonly onSurfaceDisposed?: (event: BrowserSurfaceDisposedEvent) => void,
   ) {
     if (hooks) this.hooks = hooks;
     this.installCookieChangeWatcher();
+    this.startIdleSurfaceSweeper();
   }
 
   /** 动态挂载自动化控制器的生命周期与租约钩子。 */
@@ -371,6 +379,10 @@ export class BrowserSurfaceManager {
       return;
     }
     surface.desiredDofMode = mode;
+    // 用户手动打开的主窗口标签页切入 AI 接管/待命模式时显式关闭后台节流，保障自动化指令零卡顿。
+    if (mode !== 'idle') {
+      this.setSurfaceBackgroundThrottling(surface, false);
+    }
     this.syncEffectiveDofOverlay(paneKey, surface);
   }
 
@@ -462,6 +474,8 @@ export class BrowserSurfaceManager {
       this.cleanupDestroyedSurface(key, surface);
       return;
     }
+    // 隐藏瞬间刷新活跃时间戳，确保用户切离后至少享有完整的 10 分钟隐藏保活宽限（BUG 0201 / 0163）。
+    surface.lastActiveAt = Date.now();
     this.clearPendingFreeze(surface);
     this.occludedPanes.add(key);
     this.setSurfaceDofMode(key, 'idle');
@@ -475,7 +489,33 @@ export class BrowserSurfaceManager {
       this.attachViewToOffscreenHost(surface, surface.bounds);
     } else if (surface.hostKind === 'main') {
       surface.view.setVisible(false);
+      this.setSurfaceBackgroundThrottling(surface, true);
     }
+  }
+
+  /**
+   * 回收隐藏/非活跃且无 AI 任务占用的超期空闲浏览器表面，释放对应的 Chromium Helper 进程与 GPU 纹理（BUG 0201）。
+   *
+   * @returns 本轮回收的表面数量
+   */
+  public evictIdleHiddenSurfaces(
+    nowMs = Date.now(),
+    ttlMs = IDLE_HIDDEN_SURFACE_TTL_MS,
+  ): number {
+    const staleKeys: BrowserSurfaceKey[] = [];
+    for (const [key, surface] of this.surfaces.entries()) {
+      if (this.isSurfaceControlledOrBusy(key, surface)) continue;
+      const hiddenOrInactive =
+        this.occludedPanes.has(key) || !this.isSurfaceBelongingToActiveSession(key, surface);
+      if (!hiddenOrInactive) continue;
+      if (nowMs - surface.lastActiveAt >= ttlMs) {
+        staleKeys.push(key);
+      }
+    }
+    for (const key of staleKeys) {
+      this.disposeView(key, 'lru');
+    }
+    return staleKeys.length;
   }
 
   /**
@@ -675,7 +715,11 @@ export class BrowserSurfaceManager {
     }
 
     if (!occluded) {
-      if (surface && !this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
+      if (!surface || surface.view.webContents.isDestroyed()) {
+        this.occludedPanes.delete(paneKey);
+        return { surfaceMissing: true };
+      }
+      if (!this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
         // 拒绝将非当前活跃会话的表面恢复到前台主窗口或点亮其景深光幕。
         this.clearPendingFreeze(surface);
         this.occludedPanes.add(paneKey);
@@ -683,21 +727,20 @@ export class BrowserSurfaceManager {
         return {};
       }
       this.occludedPanes.delete(paneKey);
-      if (surface && !surface.view.webContents.isDestroyed()) {
-        this.touchSurface(paneKey, surface);
-        this.clearPendingFreeze(surface);
-        surface.snapshot = undefined;
-        if (options?.bounds) {
-          surface.bounds = computeInsetBrowserBounds(options.bounds, options.bounds.insetPx ?? 8);
-        }
-        if (surface.hostKind === 'offscreen') {
-          this.attachViewToMainWindow(surface);
-        }
-        if (!surface.view.webContents.isDestroyed()) {
-          if (surface.bounds) surface.view.setBounds(surface.bounds);
-          surface.view.setVisible(true);
-          this.syncEffectiveDofOverlay(paneKey, surface);
-        }
+      this.touchSurface(paneKey, surface);
+      this.clearPendingFreeze(surface);
+      surface.snapshot = undefined;
+      if (options?.bounds) {
+        surface.bounds = computeInsetBrowserBounds(options.bounds, options.bounds.insetPx ?? 8);
+      }
+      if (surface.hostKind === 'offscreen') {
+        this.attachViewToMainWindow(surface);
+      }
+      if (!surface.view.webContents.isDestroyed()) {
+        if (surface.bounds) surface.view.setBounds(surface.bounds);
+        surface.view.setVisible(true);
+        this.setSurfaceBackgroundThrottling(surface, false);
+        this.syncEffectiveDofOverlay(paneKey, surface);
       }
       return {};
     }
@@ -705,6 +748,8 @@ export class BrowserSurfaceManager {
     this.occludedPanes.add(paneKey);
     this.dofOverlays.setOccluded(paneKey, true);
     if (!surface || surface.view.webContents.isDestroyed()) return {};
+    // 隐藏瞬间刷新活跃时间戳，确保折叠/遮挡后享有完整 10 分钟隐藏宽限（BUG 0201 / 0163）。
+    surface.lastActiveAt = Date.now();
     if (surface.hostKind === 'offscreen') {
       // 离屏宿主内视图需保持 view.setVisible(true) 以维持 Chromium 合成帧产出，绝不切 false。
       this.clearPendingFreeze(surface);
@@ -728,6 +773,7 @@ export class BrowserSurfaceManager {
             surface.pendingFreezeTimer = undefined;
             surface.pendingFreezeToken = undefined;
             surface.view.setVisible(false);
+            this.applyHiddenThrottlingIfIdle(paneKey, surface);
           }
         }, BrowserSurfaceManager.DEFERRED_HIDE_TIMEOUT_MS);
 
@@ -751,6 +797,7 @@ export class BrowserSurfaceManager {
               this.clearPendingFreeze(surface);
               if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
                 surface.view.setVisible(false);
+                this.applyHiddenThrottlingIfIdle(paneKey, surface);
               }
               return {};
             }
@@ -765,6 +812,7 @@ export class BrowserSurfaceManager {
               this.clearPendingFreeze(surface);
               if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
                 surface.view.setVisible(false);
+                this.applyHiddenThrottlingIfIdle(paneKey, surface);
               }
             }
             return {};
@@ -779,19 +827,40 @@ export class BrowserSurfaceManager {
           ),
           BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
           tMain('notifications:shell.browserErrors.captureTimeout'),
-        ).then(
-          (image) => encodeCapturedSnapshot(image),
-          () => ({}),
-        );
+        )
+          .then(
+            (image) => encodeCapturedSnapshot(image),
+            () => ({}),
+          )
+          .finally(() => {
+            if (
+              this.surfaces.get(paneKey) === surface &&
+              this.occludedPanes.has(paneKey) &&
+              surface.hostKind === 'main' &&
+              !surface.view.webContents.isDestroyed()
+            ) {
+              this.applyHiddenThrottlingIfIdle(paneKey, surface);
+            }
+          });
         if (!surface.view.webContents.isDestroyed()) {
           surface.view.setVisible(false);
         }
       }
     } else if (!deferHide) {
-      // 若调用方要求立即隐藏且此前处于待落屏延迟隐藏态，立刻兑现隐藏。
+      // 若调用方要求立即隐藏且此前处于待落屏延迟隐藏态，立刻兑现隐藏并在快照结束后按需开启节流。
       this.clearPendingFreeze(surface);
       if (!surface.view.webContents.isDestroyed()) {
         surface.view.setVisible(false);
+        void surface.snapshot.finally(() => {
+          if (
+            this.surfaces.get(paneKey) === surface &&
+            this.occludedPanes.has(paneKey) &&
+            surface.hostKind === 'main' &&
+            !surface.view.webContents.isDestroyed()
+          ) {
+            this.applyHiddenThrottlingIfIdle(paneKey, surface);
+          }
+        });
       }
     }
 
@@ -818,17 +887,19 @@ export class BrowserSurfaceManager {
     }
     this.clearPendingFreeze(surface);
     surface.view.setVisible(false);
+    this.applyHiddenThrottlingIfIdle(paneKey, surface);
   }
 
   /**
    * 单跳原子同步最新视口边界并恢复原生 `WebContentsView` 可见（合并 `syncBounds` 与 `setOccluded(false)`）。
+   * 若目标表面已被主进程空闲或容量驱逐，返回 `{ surfaceMissing: true }` 提示渲染层重新加载。
    */
   public async revealSurface(
     paneKey: BrowserSurfaceKey,
     bounds: BrowserViewportBounds,
-  ): Promise<void> {
+  ): Promise<BrowserOccludedResult> {
     validateBounds(bounds);
-    await this.setOccluded(paneKey, false, { bounds });
+    return this.setOccluded(paneKey, false, { bounds });
   }
 
   /** 移除表面视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
@@ -845,6 +916,7 @@ export class BrowserSurfaceManager {
     this.clearPendingFreeze(surface);
     this.surfaces.delete(paneKey);
     this.hooks.onSurfaceDisposed?.(paneKey, reason);
+    this.onSurfaceDisposed?.({ paneKey, reason });
     try {
       if (surface.hostKind === 'offscreen') {
         if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
@@ -881,9 +953,44 @@ export class BrowserSurfaceManager {
       clearTimeout(this.cookieChangeTimer);
       this.cookieChangeTimer = null;
     }
+    if (this.idleSweepTimer !== null) {
+      clearInterval(this.idleSweepTimer);
+      this.idleSweepTimer = null;
+    }
     this.disposeCookieWatcher?.();
     this.disposeCookieWatcher = null;
     this.clearRegisteredProxyPartitions();
+  }
+
+  private startIdleSurfaceSweeper(): void {
+    const timer = setInterval(() => {
+      this.evictIdleHiddenSurfaces();
+    }, IDLE_HIDDEN_SURFACE_SWEEP_MS);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.idleSweepTimer = timer;
+  }
+
+  private isSurfaceControlledOrBusy(paneKey: BrowserSurfaceKey, surface: BrowserSurface): boolean {
+    return Boolean(
+      this.hooks.isSurfaceBusy?.(paneKey) ||
+        this.hooks.isSurfaceControlled?.(paneKey) ||
+        surface.desiredDofMode !== 'idle',
+    );
+  }
+
+  private setSurfaceBackgroundThrottling(surface: BrowserSurface, throttled: boolean): void {
+    const contents = surface.view.webContents;
+    if (!contents.isDestroyed() && typeof contents.setBackgroundThrottling === 'function') {
+      contents.setBackgroundThrottling(throttled);
+    }
+  }
+
+  private applyHiddenThrottlingIfIdle(paneKey: BrowserSurfaceKey, surface: BrowserSurface): void {
+    if (!this.isSurfaceControlledOrBusy(paneKey, surface)) {
+      this.setSurfaceBackgroundThrottling(surface, true);
+    }
   }
 
   private installCookieChangeWatcher(): void {
@@ -987,6 +1094,7 @@ export class BrowserSurfaceManager {
     this.occludedPanes.delete(paneKey);
     this.dofOverlays.dispose(paneKey);
     this.hooks.onSurfaceDisposed?.(paneKey, reason);
+    this.onSurfaceDisposed?.({ paneKey, reason });
     try {
       if (surface.hostKind === 'offscreen') {
         if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
@@ -1018,6 +1126,7 @@ export class BrowserSurfaceManager {
   }
 
   private touchSurface(paneKey: BrowserSurfaceKey, surface: BrowserSurface): void {
+    surface.lastActiveAt = Date.now();
     this.surfaces.delete(paneKey);
     this.surfaces.set(paneKey, surface);
   }
@@ -1260,6 +1369,7 @@ export class BrowserSurfaceManager {
       ownerSessionSafeKey: options?.ownerSessionSafeKey ?? parsedSessionKey,
       isolatedSessionId: options?.isolatedSessionId,
       desiredDofMode: 'idle',
+      lastActiveAt: Date.now(),
       bounds: initialBounds,
       consoleIssues: [],
       faviconFetchSeq: 0,
@@ -1482,6 +1592,7 @@ interface BrowserSurface {
   ownerSessionSafeKey: string | null;
   isolatedSessionId?: string;
   desiredDofMode: InwardDofOverlayMode;
+  lastActiveAt: number;
   readonly consoleIssues: BrowserConsoleIssue[];
   disposeMenu: () => void;
   bounds?: BrowserViewportBounds;

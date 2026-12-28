@@ -125,16 +125,15 @@ if (runtimeCtx.electronUserDataOverride) {
   app.setPath('userData', runtimeCtx.electronUserDataOverride);
 }
 
-// 3. 在 app.whenReady() 之前单次合并注册进程内特权协议（verdor-plugin:// + verdor-artifact://）、Windows AUMID 与 Chromium 后台节流关闭开关
+// 3. 在 app.whenReady() 之前单次合并注册进程内特权协议（verdor-plugin:// + verdor-artifact://）与 Windows AUMID
 if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
   app.setAppUserModelId('dev.verdor.desktop');
 }
 registerVerdorPrivilegedSchemes();
 
-// 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// BUG 0201: 不再在进程级全局禁用 Chromium 后台节流（原开关会穿透覆盖所有隐藏的内置浏览器页签、
+// 插件 OOPIF 与浮层窗口，导致后台网页 100% 空转）；改为仅在主窗口（WindowManager）与活跃 AI 受控表面
+// （BrowserSurfaceManager）按 WebContents 粒度显式设置 backgroundThrottling=false，严守 BUG 0025。
 
 // 保留主窗口管理器引用，供单实例二次拉起（second-instance）与 macOS open-url 回调聚焦窗口
 let windowManager: WindowManager | null = null;
@@ -254,6 +253,7 @@ if (hasSingleInstanceLock) {
       () => broadcastToWindows(IPC_EVENTS.browserCookiesChanged, undefined),
       undefined,
       (event) => broadcastToWindows(IPC_EVENTS.browserOpenLinkInTab, event),
+      (event) => broadcastToWindows(IPC_EVENTS.browserSurfaceDisposed, event),
     );
     browserSurfaces.attachProxyManager(connectionManager.getProxyManager());
     const browserAutomation = new BrowserAutomationController({

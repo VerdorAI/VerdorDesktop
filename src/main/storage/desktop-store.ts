@@ -30,6 +30,7 @@ import {
   sanitizePreferences,
   VALID_REMOTE_TRANSPORTS,
   writeJsonAtomically,
+  writeJsonAtomicallyAsync,
 } from './store-sanitize';
 
 // ==============================
@@ -68,6 +69,16 @@ export interface WindowBoundsState {
  */
 export class DesktopStore {
   private readonly paths: ResolvedVerdorPaths;
+  private cachedPreferences: DesktopPreferences | null = null;
+  private cachedPreferencesJson: string | null = null;
+  private lastWrittenPreferencesJson: string | null = null;
+  private pendingAsyncPreferences: DesktopPreferences | null = null;
+  private pendingAsyncSerialized: string | null = null;
+  private pendingAsyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private asyncWriteChain: Promise<void> = Promise.resolve();
+  private privateDirsReady = false;
+  // 单调递增写盘代次：任何同步落盘或更新一轮异步写盘都会推进代次，确保过期异步落盘在 rename 前主动弃写防反向覆盖。
+  private writeGen = 0;
 
   /**
    * 构造桌面端持久化存储实例。
@@ -118,6 +129,9 @@ export class DesktopStore {
    * @returns 经过严格白名单校验的 {@link DesktopPreferences}
    */
   public loadPreferences(): DesktopPreferences {
+    if (this.cachedPreferences) {
+      return { ...this.cachedPreferences };
+    }
     const defaults = this.createDefaultPreferences();
 
     try {
@@ -125,13 +139,16 @@ export class DesktopStore {
       const parsed = JSON.parse(raw) as Partial<DesktopPreferences>;
       const merged = sanitizePreferences(parsed ?? {}, defaults);
       if (!parsed || typeof parsed.clientId !== 'string' || !parsed.clientId.trim()) {
-        this.savePreferences(merged);
+        return this.savePreferences(merged);
       }
-      return merged;
+      const serialized = `${JSON.stringify(merged, null, 2)}\n`;
+      this.cachedPreferences = merged;
+      this.cachedPreferencesJson = serialized;
+      this.lastWrittenPreferencesJson = serialized;
+      return { ...merged };
     } catch {
       // 首次启动或偏好损坏时：生成并持久化稳定的 clientId 到 preferences.json
-      this.savePreferences(defaults);
-      return defaults;
+      return this.savePreferences(defaults);
     }
   }
 
@@ -142,22 +159,40 @@ export class DesktopStore {
    * @returns 实际写入磁盘的清洗后偏好副本
    */
   public savePreferences(prefs: DesktopPreferences): DesktopPreferences {
+    this.cancelPendingAsyncTimer();
     const defaults = this.createDefaultPreferences();
     // 严格仅保留白名单内的非密 UI 偏好字段
     const sanitized = sanitizePreferences(prefs, defaults);
-    ensurePrivateDir(this.paths.verdorRootDir);
-    ensurePrivateDir(this.paths.desktopDir);
+    const serialized = `${JSON.stringify(sanitized, null, 2)}\n`;
+    this.writeGen += 1;
+    this.cachedPreferences = sanitized;
+    this.cachedPreferencesJson = serialized;
+    this.pendingAsyncPreferences = null;
+    this.pendingAsyncSerialized = null;
+    if (this.lastWrittenPreferencesJson === serialized) {
+      return { ...sanitized };
+    }
+    this.ensurePrivateDirsOnce();
     writeJsonAtomically(this.paths.desktopPreferencesFile, sanitized);
-    return sanitized;
+    this.lastWrittenPreferencesJson = serialized;
+    return { ...sanitized };
   }
 
-  /**
-   * 增量合并并保存桌面端偏好补丁，同时锁定既有的稳定 `clientId` 不被篡改。
-   *
-   * @param patch - 需要局部更新的偏好字段集合
-   * @returns 合并并清洗后落盘的完整 {@link DesktopPreferences}
-   */
-  public updatePreferences(patch: Partial<DesktopPreferences>): DesktopPreferences {
+  private ensurePrivateDirsOnce(): void {
+    if (this.privateDirsReady) return;
+    ensurePrivateDir(this.paths.verdorRootDir);
+    ensurePrivateDir(this.paths.desktopDir);
+    this.privateDirsReady = true;
+  }
+
+  private cancelPendingAsyncTimer(): void {
+    if (this.pendingAsyncTimer !== null) {
+      clearTimeout(this.pendingAsyncTimer);
+      this.pendingAsyncTimer = null;
+    }
+  }
+
+  private mergePreferencesPatch(patch: Partial<DesktopPreferences>): DesktopPreferences {
     const current = this.loadPreferences();
     const merged: DesktopPreferences = {
       ...current,
@@ -277,7 +312,117 @@ export class DesktopStore {
         current.pluginWindows,
       );
     }
-    return this.savePreferences(merged);
+    return merged;
+  }
+
+  /**
+   * 增量合并并同步保存桌面端偏好补丁，同时锁定既有的稳定 `clientId` 不被篡改。
+   *
+   * @param patch - 需要局部更新的偏好字段集合
+   * @returns 合并并清洗后落盘的完整 {@link DesktopPreferences}
+   */
+  public updatePreferences(patch: Partial<DesktopPreferences>): DesktopPreferences {
+    return this.savePreferences(this.mergePreferencesPatch(patch));
+  }
+
+  /**
+   * 增量合并偏好补丁并经由内存缓存 + 防抖异步原子写盘落库，避免 IPC 高频调用阻塞主进程事件循环（`BUG 0198`）。
+   *
+   * @remarks
+   * 通过单调递增 `writeGen` 代次守卫确保：若异步写盘在途期间发生了同步 `savePreferences`/`updatePreferences`
+   * 或更新一轮偏好写入，过期异步写入会在 `rename` 前主动删除临时文件放弃提交，绝不反向覆盖磁盘新状态。
+   *
+   * @param patch - 需要局部更新的偏好字段集合
+   * @param debounceMs - 尾缘合并防抖时长（毫秒，默认 `150ms`）
+   * @returns 合并并清洗后的最新 {@link DesktopPreferences} 浅拷贝（内存态即时生效）
+   */
+  public updatePreferencesAsync(
+    patch: Partial<DesktopPreferences>,
+    debounceMs = 150,
+  ): DesktopPreferences {
+    const defaults = this.createDefaultPreferences();
+    const sanitized = sanitizePreferences(this.mergePreferencesPatch(patch), defaults);
+    const serialized = `${JSON.stringify(sanitized, null, 2)}\n`;
+    const prevCachedJson = this.cachedPreferencesJson;
+    this.cachedPreferences = sanitized;
+    this.cachedPreferencesJson = serialized;
+    if (
+      serialized === this.lastWrittenPreferencesJson &&
+      this.pendingAsyncPreferences === null &&
+      serialized === prevCachedJson
+    ) {
+      return { ...sanitized };
+    }
+    const gen = ++this.writeGen;
+    this.pendingAsyncPreferences = sanitized;
+    this.pendingAsyncSerialized = serialized;
+
+    this.cancelPendingAsyncTimer();
+    const flushAsync = () => {
+      this.pendingAsyncTimer = null;
+      const targetPrefs = this.pendingAsyncPreferences;
+      const targetSerialized = this.pendingAsyncSerialized;
+      this.pendingAsyncPreferences = null;
+      this.pendingAsyncSerialized = null;
+      if (!targetPrefs || !targetSerialized || gen !== this.writeGen) return;
+      if (targetSerialized === this.lastWrittenPreferencesJson) {
+        return;
+      }
+      this.asyncWriteChain = this.asyncWriteChain
+        .then(async () => {
+          if (gen !== this.writeGen) return;
+          this.ensurePrivateDirsOnce();
+          const committed = await writeJsonAtomicallyAsync(
+            this.paths.desktopPreferencesFile,
+            targetPrefs,
+            targetSerialized,
+            {
+              skipEnsureDir: this.privateDirsReady,
+              shouldCommit: () => gen === this.writeGen,
+            },
+          );
+          if (committed && gen === this.writeGen) {
+            this.lastWrittenPreferencesJson = targetSerialized;
+          }
+        })
+        .catch(() => {
+          // 异步写盘失败时不污染串行链，下次更新或退出 flush 继续兜底落盘
+        });
+    };
+
+    if (debounceMs <= 0) {
+      flushAsync();
+    } else {
+      this.pendingAsyncTimer = setTimeout(flushAsync, debounceMs);
+      this.pendingAsyncTimer.unref?.();
+    }
+    return { ...sanitized };
+  }
+
+  /**
+   * 立即同步冲刷所有尚未确认落盘的偏好更新（涵盖待触发防抖与在途异步写盘），
+   * 用于 Electron `before-quit` 关机保底与测试确定性验证。
+   */
+  public flushPendingPreferencesSync(): void {
+    this.cancelPendingAsyncTimer();
+    const targetPrefs = this.pendingAsyncPreferences ?? this.cachedPreferences;
+    const targetSerialized = this.pendingAsyncSerialized ?? this.cachedPreferencesJson;
+    this.pendingAsyncPreferences = null;
+    this.pendingAsyncSerialized = null;
+    if (!targetPrefs || !targetSerialized || targetSerialized === this.lastWrittenPreferencesJson) {
+      return;
+    }
+    this.writeGen += 1;
+    this.ensurePrivateDirsOnce();
+    writeJsonAtomically(this.paths.desktopPreferencesFile, targetPrefs);
+    this.lastWrittenPreferencesJson = targetSerialized;
+  }
+
+  /**
+   * 等待当前串行链上所有在途的异步偏好写盘任务结束（供 `before-quit` 优雅退出收尾使用）。
+   */
+  public waitForAsyncPreferencesWrite(): Promise<void> {
+    return this.asyncWriteChain;
   }
 
   /**

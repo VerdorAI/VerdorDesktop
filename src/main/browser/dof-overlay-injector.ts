@@ -74,6 +74,7 @@ interface BaseOverlaySlot<TContext> {
   cursorPos: { x: number; y: number } | null;
   pendingScripts: string[];
   readyWaiters: Array<(ready: boolean) => void>;
+  idleDestroyTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface DofOverlayHostAdapter<K extends string, TContext> {
@@ -93,6 +94,8 @@ interface DofOverlayHostAdapter<K extends string, TContext> {
 }
 
 const DEFAULT_OVERLAY_CORNER_RADIUS_PX = 8;
+/** 透明景深浮层进入 idle 后保留短暂复用宽限，超时立即销毁释放渲染进程与合成表面（BUG 0201）。 */
+const OVERLAY_IDLE_DESTROY_GRACE_MS = 15_000;
 
 function markOverlayAuxiliaryWindow(overlay: BrowserWindow): void {
   try {
@@ -148,6 +151,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
         cursorPos: null,
         pendingScripts: [],
         readyWaiters: [],
+        idleDestroyTimer: null,
       };
       this.slots.set(key, slot);
     } else {
@@ -303,6 +307,10 @@ class BaseDofOverlayManager<K extends string, TContext> {
   }
 
   public destroySlotWindow(slot: BaseOverlaySlot<TContext>): void {
+    if (slot.idleDestroyTimer !== null) {
+      clearTimeout(slot.idleDestroyTimer);
+      slot.idleDestroyTimer = null;
+    }
     slot.creating = false;
     slot.ready = false;
     slot.lastAppliedMode = null;
@@ -342,9 +350,34 @@ class BaseDofOverlayManager<K extends string, TContext> {
     if (!shouldShow) {
       this.resolveReadyWaiters(slot, false);
       if (slot.window && !slot.window.isDestroyed()) {
+        // 隐藏期间先暂停内部无限循环 WAAPI 呼吸动效、波浪 rAF、提示定时器并隐藏虚拟指针，再隐藏窗口（BUG 0201）。
+        if (slot.ready && slot.lastAppliedMode !== null) {
+          slot.lastAppliedMode = null;
+          void slot.window.webContents
+            .executeJavaScript('window.__verdorPauseDof && window.__verdorPauseDof();')
+            .catch(() => {});
+        }
         if (slot.window.isVisible()) slot.window.hide();
+        // 进入 idle 后排期宽限销毁，超时彻底回收独立透明 BrowserWindow 进程。
+        if (slot.mode === 'idle' && slot.idleDestroyTimer === null) {
+          const timer = setTimeout(() => {
+            slot.idleDestroyTimer = null;
+            if (slot.mode === 'idle') {
+              this.destroySlotWindow(slot);
+            }
+          }, OVERLAY_IDLE_DESTROY_GRACE_MS);
+          if (typeof timer.unref === 'function') {
+            timer.unref();
+          }
+          slot.idleDestroyTimer = timer;
+        }
       }
       return;
+    }
+
+    if (slot.idleDestroyTimer !== null) {
+      clearTimeout(slot.idleDestroyTimer);
+      slot.idleDestroyTimer = null;
     }
 
     if (!slot.window || slot.window.isDestroyed()) {
@@ -1544,6 +1577,24 @@ const OVERLAY_SCRIPT = `
         );
       } else {
         glow.style.opacity = '0.96';
+      }
+    };
+
+    window.__verdorPauseDof = () => {
+      if (currentBreathAnim) {
+        try { currentBreathAnim.cancel(); } catch {}
+        currentBreathAnim = null;
+      }
+      if (waveRafId !== null) {
+        cancelAnimationFrame(waveRafId);
+        waveRafId = null;
+      }
+      if (takeoverHintTimer !== null) {
+        clearTimeout(takeoverHintTimer);
+        takeoverHintTimer = null;
+      }
+      if (typeof window.__verdorHideCursor === 'function') {
+        try { window.__verdorHideCursor(); } catch {}
       }
     };
 

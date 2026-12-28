@@ -254,6 +254,11 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
         // 忽略注销异常
       }
       try {
+        deps.connectionManager.getStore().flushPendingPreferencesSync();
+      } catch {
+        // 忽略偏好冲刷异常，保持同步放行
+      }
+      try {
         deps.trayManager?.dispose();
       } catch {
         // 忽略托盘释放异常
@@ -268,8 +273,11 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     } catch {
       // 退出期间继续回收 IPC、托盘与连接资源。
     }
+    let pluginWindowsDisposePromise: Promise<void> = Promise.resolve();
     try {
-      void deps.disposePluginWindows?.();
+      pluginWindowsDisposePromise = Promise.resolve(deps.disposePluginWindows?.()).catch(() => {
+        // 退出期间忽略插件独立窗口异步落盘的非致命异常
+      });
     } catch {
       // 退出期间忽略插件独立窗口同步落盘的非致命异常
     }
@@ -288,6 +296,19 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     }
 
     void Promise.all([
+      pluginWindowsDisposePromise.finally(async () => {
+        const store = deps.connectionManager.getStore();
+        try {
+          store.flushPendingPreferencesSync();
+        } catch {
+          // 退出期间忽略偏好冲刷异常，确保继续回收连接资源
+        }
+        try {
+          await store.waitForAsyncPreferencesWrite();
+        } catch {
+          // 忽略在途异步写盘异常
+        }
+      }),
       Promise.resolve(deps.disposeComputerUse?.()).catch(() => {}),
       Promise.resolve(deps.disposeNotifications?.()).catch(() => {}),
       deps.connectionManager.shutdown().catch(() => {

@@ -219,6 +219,18 @@ export interface BrowserOccludedResult {
   readonly snapshotMimeType?: 'image/jpeg' | 'image/png';
   /** 两阶段双缓冲冻结（`deferHide: true`）签发的单调递增令牌，供渲染层回执隐藏时校验防竞态。 */
   readonly freezeToken?: number;
+  /** 解除遮挡（`occluded === false` / `revealSurface`）时目标原生视图已被空闲驱逐或销毁（`BUG 0201 / 0163`），渲染层应按需回退重新导航加载。 */
+  readonly surfaceMissing?: boolean;
+}
+
+/**
+ * 原生内嵌浏览器表面被销毁或驱逐时由主进程广播至渲染层的事件载荷。
+ */
+export interface BrowserSurfaceDisposedEvent {
+  /** 被销毁或驱逐的表面键。 */
+  readonly paneKey: BrowserSurfaceKey;
+  /** 销毁原因（如 `'lru'` 10 分钟空闲或 16 槽容量驱逐、`'session_disposed'` 或 `'manual'`）。 */
+  readonly reason: 'manual' | 'lru' | 'session_disposed';
 }
 
 // ==============================

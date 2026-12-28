@@ -14,6 +14,7 @@ import type {
   BrowserOccludedResult,
   BrowserOpenLinkInTabEvent,
   BrowserSessionTabSummary,
+  BrowserSurfaceDisposedEvent,
   BrowserSurfaceKey,
   BrowserTabControlAction,
   BrowserTabMaterializeEvent,
@@ -70,8 +71,12 @@ export interface DesktopBrowserBridge {
 
   /**
    * 单跳原子同步最新视口边界并恢复原生 `WebContentsView` 可见（合并 `syncBounds` + `setOccluded(false)`）。
+   * 若目标表面已被主进程空闲/LRU 回收，返回 `{ surfaceMissing: true }` 提示渲染层按需重载。
    */
-  revealSurface?(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): Promise<void>;
+  revealSurface?(
+    paneKey: BrowserSurfaceKey,
+    bounds: BrowserViewportBounds,
+  ): Promise<BrowserOccludedResult | void>;
 
   /**
    * 同步同进程透明子窗口 Portal（`verdor-overlay-portal`）相对主窗口客户区的矩形边界并以非激活态展示。
@@ -103,6 +108,9 @@ export interface DesktopBrowserBridge {
 
   /** 订阅主进程广播的浏览器导航与控制台报错状态快照，返回幂等注销函数。 */
   onNavigationState(cb: (state: BrowserNavigationState) => void): () => void;
+
+  /** 订阅主进程原生浏览器表面被驱逐/销毁通知，供渲染层同步失效保活索引防切回白屏（`BUG 0201 / 0163`）。 */
+  onSurfaceDisposed?(cb: (event: BrowserSurfaceDisposedEvent) => void): () => void;
 
   /** 导出 Electron `persist:verdor-preview` 分区全部 HTTP/HTTPS Cookie，供实时同步至 Daemon 统一 Cookie Store。 */
   exportLegacyCookies?(): Promise<DaemonBrowserCookieEntry[]>;

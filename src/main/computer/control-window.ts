@@ -157,6 +157,9 @@ export function buildComputerControlWindowI18n(): ComputerControlWindowI18n {
   };
 }
 
+/** Computer Use 独立控制浮窗隐藏后的空闲销毁宽限（30 秒，BUG 0201）。 */
+const CONTROL_WINDOW_IDLE_DESTROY_GRACE_MS = 30_000;
+
 /**
  * `[Main]` 管理独立、非激活态常驻顶层的电脑控制浮窗。
  */
@@ -170,6 +173,7 @@ export class ComputerControlWindowManager {
   private latestState: ComputerControlWindowState = DEFAULT_CONTROL_WINDOW_STATE;
   private ipcRegistered = false;
   private disposed = false;
+  private idleDestroyTimer: ReturnType<typeof setTimeout> | null = null;
 
   public constructor(private readonly callbacks: ComputerControlWindowCallbacks = {}) {}
 
@@ -201,9 +205,12 @@ export class ComputerControlWindowManager {
         if (this.win.isVisible()) {
           this.win.hide();
         }
+        this.scheduleIdleWindowDestroy();
       }
       return;
     }
+
+    this.clearIdleWindowDestroyTimer();
 
     if (typeof BrowserWindow !== 'function') {
       return;
@@ -266,12 +273,38 @@ export class ComputerControlWindowManager {
   /** 销毁独立控制浮窗并清理所有 IPC 监听器。 */
   public destroy(): void {
     this.disposed = true;
+    this.clearIdleWindowDestroyTimer();
     this.unregisterIpcListeners();
+    this.destroyWindowOnly();
+    this.latestState = DEFAULT_CONTROL_WINDOW_STATE;
+  }
+
+  private clearIdleWindowDestroyTimer(): void {
+    if (this.idleDestroyTimer !== null) {
+      clearTimeout(this.idleDestroyTimer);
+      this.idleDestroyTimer = null;
+    }
+  }
+
+  private scheduleIdleWindowDestroy(): void {
+    if (this.idleDestroyTimer !== null) return;
+    const timer = setTimeout(() => {
+      this.idleDestroyTimer = null;
+      if (!this.disposed && !this.latestState.visible) {
+        this.destroyWindowOnly();
+      }
+    }, CONTROL_WINDOW_IDLE_DESTROY_GRACE_MS);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.idleDestroyTimer = timer;
+  }
+
+  private destroyWindowOnly(): void {
     this.ready = false;
     this.creating = false;
     this.focused = false;
     this.currentFocusable = false;
-    this.latestState = DEFAULT_CONTROL_WINDOW_STATE;
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy();
     }

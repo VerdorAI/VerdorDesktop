@@ -206,6 +206,51 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
     expect(reducedHtml).toContain('data-ambient-drifting="false"');
     expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-ambient');
     expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-drifting');
+
+    // BUG 0201 / BUG 0195: 静息态（idle）与前景等待异步后台任务（WAITING_ASYNC）均收敛为静态柔光层，
+    // 零 120Hz 全屏重绘，避免持续击穿上方 backdrop-filter 毛玻璃产生数百 MB GPU IOSurface。
+    useUiStore.setState({ resolvedMotionMode: 'full', renderFrameRateMode: 'native' });
+    useSessionStore.setState({
+      activeSessionId: 'sess-idle',
+      sendingCommand: false,
+      activeBootstrapHeader: null,
+      view: {
+        ...useSessionStore.getState().view,
+        turnStatus: 'TURN_STATUS_IDLE',
+      },
+    });
+    const idleHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <WorkbenchAmbientCanvas />
+      </LazyMotion>,
+    );
+    expect(idleHtml).toContain('data-ambient-phase="idle"');
+    expect(idleHtml).toContain('data-ambient-wave="false"');
+    expect(idleHtml).toContain('data-ambient-drifting="false"');
+    expect(idleHtml).not.toContain('verdor-ambient-orb-primary-ambient');
+
+    useSessionStore.setState({
+      activeSessionId: 'sess-waiting-async',
+      sendingCommand: false,
+      activeBootstrapHeader: null,
+      view: {
+        ...useSessionStore.getState().view,
+        turnStatus: 'TURN_STATUS_RUNNING',
+        runtimeState: {
+          ...useSessionStore.getState().view.runtimeState,
+          foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+        } as ReturnType<typeof useSessionStore.getState>['view']['runtimeState'],
+      },
+    });
+    const waitingAsyncHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <WorkbenchAmbientCanvas />
+      </LazyMotion>,
+    );
+    expect(waitingAsyncHtml).toContain('data-ambient-phase="idle"');
+    expect(waitingAsyncHtml).toContain('data-ambient-wave="false"');
+    expect(waitingAsyncHtml).toContain('data-ambient-drifting="false"');
+    expect(waitingAsyncHtml).not.toContain('verdor-ambient-orb-primary-ambient');
   });
 
   it('ambientBackgroundMode 三档切换：动态光影、静态柔光与完全关闭在工作台、启卷屏和输入舱生效', () => {

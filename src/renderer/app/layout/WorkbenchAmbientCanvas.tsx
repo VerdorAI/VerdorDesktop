@@ -415,11 +415,11 @@ const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = 
   }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, isWaitingAsync, effectiveMotionMode]);
 
   const hasActiveSession = Boolean(activeSessionId);
-  // 标准动效 + 原生高刷 + 窗口可见时：
-  // - 中层常驻工作台轻澜（16s / 21s 互质波浪持续柔和流淌）；
-  // - 内层在对话启动/流式输出期无缝叠加 11s / 15s 大跨度交错涌浪（对齐 0061 原型）；
+  // 标准动效 + 原生高刷 + 窗口可见时（BUG 0105 / BUG 0201 / BUG 0195）：
+  // - 静息态（idle，含前景等待异步后台任务 WAITING_ASYNC）收敛为静态柔光锚点，零 120Hz 无限波浪重绘，避免持续击穿上方 backdrop-filter 毛玻璃产生数百 MB IOSurface；
+  // - 对话启动 / 流式输出 / 收尾沉降期启用中层 16s/21s 轻澜，并在 starting/streaming 期叠加内层 11s/15s 交错涌浪；
   // - 均衡节能 / 减弱 / 关闭 / 窗口不可见时全部停帧零消耗。
-  const isAmbientWaveActive = allowStreamingDrift;
+  const isAmbientWaveActive = allowStreamingDrift && phase !== 'idle';
   const isDrifting = allowStreamingDrift && (phase === 'starting' || phase === 'streaming');
 
   const primaryMotion = React.useMemo(
