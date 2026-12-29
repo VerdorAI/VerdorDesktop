@@ -446,12 +446,12 @@ export interface TerminalStoreState {
     replay?: boolean,
     nodeId?: string,
   ) => () => void;
-  /** 切换指定 Agent 后台任务的键盘介入解锁状态。 */
-  setAgentInputUnlocked: (taskId: string, unlocked: boolean) => void;
-  /** 切换指定终端任务的暂停滚屏标志。 */
-  toggleScrollPaused: (taskId: string) => void;
-  /** 开关指定终端任务的 `⌘F` 搜索栏状态。 */
-  setSearchOpen: (taskId: string, open: boolean) => void;
+  /** 切换指定 Agent 后台任务的键盘介入解锁状态（支持跨节点定向路由）。 */
+  setAgentInputUnlocked: (taskId: string, unlocked: boolean, nodeId?: string) => void;
+  /** 切换指定终端任务的暂停滚屏标志（支持跨节点定向路由）。 */
+  toggleScrollPaused: (taskId: string, nodeId?: string) => void;
+  /** 开关指定终端任务的 `⌘F` 搜索栏状态（支持跨节点定向路由）。 */
+  setSearchOpen: (taskId: string, open: boolean, nodeId?: string) => void;
   /** 将顶层字段原子切换投影至目标节点分桶（无损保留其他节点状态）。 */
   projectNode: (nodeId: string) => void;
   /** 单节点断连时仅清理该节点的任务分桶、流监听与输出缓冲（保留其他在线节点）。 */
@@ -545,10 +545,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   hydrateSessionTasks: (sessionId, sessionTasks, explicitNodeId) => {
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
-    const deduped = dedupeTaskList(sessionTasks.map((t) => normalizeBackgroundTaskSummary(t)));
     const rawNode = (explicitNodeId ?? '').trim();
     const targetNodeId =
       rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    const deduped = dedupeTaskList(sessionTasks.map((t) => normalizeBackgroundTaskSummary(t)))
+      .filter((task) => !isTaskRecentlyDeleted(targetNodeId, task.taskId));
     for (const task of deduped) {
       recordTaskMutationSeq(targetNodeId, task.taskId);
       if (isTaskStatusTerminal(task.status)) {
@@ -578,6 +579,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const rawNode = (explicitNodeId ?? '').trim();
     const targetNodeId =
       rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    if (isTaskRecentlyDeleted(targetNodeId, normalized.taskId)) return;
     recordTaskMutationSeq(targetNodeId, normalized.taskId);
     if (isTaskStatusTerminal(normalized.status)) {
       clearWatch(makeTerminalTaskKey(targetNodeId, normalized.taskId));
@@ -606,6 +608,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const rawNode = (explicitNodeId ?? '').trim();
     const targetNodeId =
       rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    if (isTaskRecentlyDeleted(targetNodeId, taskId)) return;
     if (isTaskStatusTerminal(parsed.status)) {
       clearWatch(makeTerminalTaskKey(targetNodeId, taskId));
       if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', taskId));
@@ -754,6 +757,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
           }
 
           for (const task of activeTasks) {
+            if (isTaskRecentlyDeleted(targetNodeId, task.taskId)) continue;
             const sid = task.sessionId.trim();
             const prevList = nextSessionBuckets[sid] ?? [];
             const idx = prevList.findIndex((item) => item.taskId === task.taskId);
@@ -845,7 +849,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       ) {
         return readTerminalNodeBucket(get(), targetNodeId).sessionTasksBySessionId[trimmed] ?? [];
       }
-      const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
+      const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)))
+        .filter((task) => !isTaskRecentlyDeleted(targetNodeId, task.taskId));
       get().hydrateSessionTasks(trimmed, normalized, targetNodeId);
       return normalized;
     } catch {
@@ -866,7 +871,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       if (gen !== workspaceFetchGen || revision !== taskListRevision || !isSameTerminalNode(get().activeNodeId, targetNodeId)) {
         return get().tasks;
       }
-      const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
+      const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)))
+        .filter((task) => !isTaskRecentlyDeleted(targetNodeId, task.taskId));
       set((prev) => {
         const received = new Set(normalized.map((item) => item.taskId));
         const nextTasks = prev.tasks.filter(
@@ -902,7 +908,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       const revision = taskListRevision;
       const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks(query);
       if (revision !== taskListRevision || !isSameTerminalNode(get().activeNodeId, targetNodeId)) return get().tasks;
-      const tasks = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
+      const tasks = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)))
+        .filter((task) => !isTaskRecentlyDeleted(targetNodeId, task.taskId));
       set((prev) => {
         const matchesQuery = (task: BackgroundTaskSummary__Output) =>
           (!query.scope || query.scope === 'TASK_SCOPE_UNSPECIFIED' || task.scope === query.scope) &&
@@ -1253,6 +1260,15 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const res = await client.deleteBackgroundTaskHistory(taskId);
     outputOffsets.delete(taskKey);
     outputBuffers.delete(taskKey);
+    // 递增列表代次并写入短时删除墓碑，彻底阻止在途 listBackgroundTasks 或延迟 NoticeFrame 将刚删除任务复活回列表。
+    taskListRevision++;
+    workspaceFetchGen++;
+    sessionFetchGenByNode.set(targetNodeId, (sessionFetchGenByNode.get(targetNodeId) ?? 0) + 1);
+    activeSessionTasksFetchGenByNode.set(
+      targetNodeId,
+      (activeSessionTasksFetchGenByNode.get(targetNodeId) ?? 0) + 1,
+    );
+    markTaskRecentlyDeleted(targetNodeId, taskId);
 
     set((prev) =>
       applyTerminalNodePatch(prev, targetNodeId, (bucket) =>
@@ -1293,6 +1309,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const task = normalizeBackgroundTaskSummary(rawTask);
     if (terminalGeneration !== generation || !isSameTerminalNode(get().activeNodeId, targetNodeId)) return task;
     useWorkspaceStore.getState().rememberCanonicalRoot(req.workspaceRoot, task.workspaceRoot);
+    clearTaskRecentlyDeleted(targetNodeId, task.taskId);
     taskListRevision++;
     set((prev) => ({
       tasks: prev.tasks.some(({ taskId }) => taskId === task.taskId) ? prev.tasks : [...prev.tasks, task],
@@ -1882,25 +1899,40 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     };
   },
 
-  setAgentInputUnlocked: (taskId, unlocked) => {
-    set((prev) => ({
-      unlockedAgentTaskIds: { ...prev.unlockedAgentTaskIds, [taskId]: unlocked },
-    }));
+  setAgentInputUnlocked: (taskId, unlocked, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => ({
+        unlockedAgentTaskIds: { ...bucket.unlockedAgentTaskIds, [taskId]: unlocked },
+      })),
+    );
   },
 
-  toggleScrollPaused: (taskId) => {
-    set((prev) => ({
-      scrollPausedTaskIds: {
-        ...prev.scrollPausedTaskIds,
-        [taskId]: !prev.scrollPausedTaskIds[taskId],
-      },
-    }));
+  toggleScrollPaused: (taskId, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => ({
+        scrollPausedTaskIds: {
+          ...bucket.scrollPausedTaskIds,
+          [taskId]: !bucket.scrollPausedTaskIds[taskId],
+        },
+      })),
+    );
   },
 
-  setSearchOpen: (taskId, open) => {
-    set((prev) => ({
-      searchOpenByTaskId: { ...prev.searchOpenByTaskId, [taskId]: open },
-    }));
+  setSearchOpen: (taskId, open, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => ({
+        searchOpenByTaskId: { ...bucket.searchOpenByTaskId, [taskId]: open },
+      })),
+    );
   },
 
   projectNode: (nodeId) => {
@@ -1962,6 +1994,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     for (const key of [...lastMutationSeqByTaskKey.keys()]) {
       if (key.startsWith(prefix)) lastMutationSeqByTaskKey.delete(key);
     }
+    for (const key of [...recentlyDeletedTaskExpiry.keys()]) {
+      if (key.startsWith(prefix)) recentlyDeletedTaskExpiry.delete(key);
+    }
     sessionFetchGenByNode.delete(clean);
     activeSessionTasksFetchGenByNode.delete(clean);
     set((prev) => {
@@ -1984,6 +2019,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     sessionFetchGenByNode.clear();
     activeSessionTasksFetchGenByNode.clear();
     lastMutationSeqByTaskKey.clear();
+    recentlyDeletedTaskExpiry.clear();
     for (const watch of [...watches.values()]) {
       void get().releaseWatchTask(watch.taskId, watch.nodeId);
     }
@@ -2033,6 +2069,40 @@ let localTaskMutationSeq = 0;
 const sessionFetchGenByNode = new Map<string, number>();
 const activeSessionTasksFetchGenByNode = new Map<string, number>();
 const lastMutationSeqByTaskKey = new Map<string, number>();
+const DELETED_TASK_TOMBSTONE_TTL_MS = 5_000;
+const recentlyDeletedTaskExpiry = new Map<string, number>();
+
+function markTaskRecentlyDeleted(nodeId: string, taskId: string): void {
+  if (!taskId) return;
+  const expiresAt = Date.now() + DELETED_TASK_TOMBSTONE_TTL_MS;
+  recentlyDeletedTaskExpiry.set(makeTerminalTaskKey(nodeId, taskId), expiresAt);
+  if (nodeId !== 'default') {
+    recentlyDeletedTaskExpiry.set(makeTerminalTaskKey('default', taskId), expiresAt);
+  }
+}
+
+function clearTaskRecentlyDeleted(nodeId: string, taskId: string): void {
+  if (!taskId) return;
+  recentlyDeletedTaskExpiry.delete(makeTerminalTaskKey(nodeId, taskId));
+  recentlyDeletedTaskExpiry.delete(makeTerminalTaskKey('default', taskId));
+}
+
+function isTaskRecentlyDeleted(nodeId: string, taskId: string): boolean {
+  if (!taskId || recentlyDeletedTaskExpiry.size === 0) return false;
+  const now = Date.now();
+  const checkKey = (key: string): boolean => {
+    const expiry = recentlyDeletedTaskExpiry.get(key);
+    if (expiry === undefined) return false;
+    if (expiry <= now) {
+      recentlyDeletedTaskExpiry.delete(key);
+      return false;
+    }
+    return true;
+  };
+  if (checkKey(makeTerminalTaskKey(nodeId, taskId))) return true;
+  if (nodeId !== 'default' && checkKey(makeTerminalTaskKey('default', taskId))) return true;
+  return false;
+}
 
 function recordTaskMutationSeq(nodeId: string, taskId: string): number {
   const next = ++localTaskMutationSeq;

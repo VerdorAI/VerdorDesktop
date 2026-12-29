@@ -6,46 +6,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('zustand', async () => {
   const actual = await vi.importActual<typeof import('zustand')>('zustand');
   const createLive: typeof actual.create = ((initializer?: unknown) => {
-    if (typeof initializer !== 'function') {
-      return (innerInitializer: unknown) => createLive(innerInitializer as never);
-    }
+    if (typeof initializer !== 'function') return (inner: unknown) => createLive(inner as never);
     const store = actual.create(initializer as never);
-    const useLiveStore = (selector?: (state: unknown) => unknown) => {
-      const state = store.getState();
-      return selector ? selector(state) : state;
-    };
-    return Object.assign(useLiveStore, store);
+    return Object.assign((s?: (st: unknown) => unknown) => (s ? s(store.getState()) : store.getState()), store);
   }) as typeof actual.create;
-  return {
-    ...actual,
-    create: createLive,
-  };
+  return { ...actual, create: createLive };
 });
 
+import { normalizeBackgroundTaskSummary, type BackgroundTaskSummary__Output } from '@shared/types/index';
 import {
-  normalizeBackgroundTaskSummary,
-  type BackgroundTaskSummary__Output,
-} from '@shared/types/index';
-import {
-  buildBrowserTabLabelDragDescriptor,
-  hasActiveDropZoneOfKind,
-  isFileOrFolderDragPayload,
-  registerLabelDropZone,
-  resetLabelDragManagerForTests,
-  shouldAutoCollapseOverlaySheetOnDrag,
+  buildBrowserTabLabelDragDescriptor, hasActiveDropZoneOfKind, isFileOrFolderDragPayload,
+  registerLabelDropZone, resetLabelDragManagerForTests, shouldAutoCollapseOverlaySheetOnDrag,
   type ActiveLabelDragSession,
 } from '@/components/label-drag';
-import {
-  buildInlineRefToken,
-  markupToPlainPrompt,
-  resolveInlineChipPresentation,
-} from '@/features/composer/composerTriggers';
+import { buildInlineRefToken, markupToPlainPrompt, resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
 import { BrowserControlPill } from '@/features/right-side/browser/BrowserControlPill';
-import {
-  computeVerticalInsertIndex,
-  extractDroppedBrowserUrl,
-  isNoopTabReorder,
-} from '@/features/right-side/browser/browserTabDnd';
+import { computeVerticalInsertIndex, extractDroppedBrowserUrl, isNoopTabReorder } from '@/features/right-side/browser/browserTabDnd';
 import { selectRunningTerminalOpenPorts } from '@/features/right-side/browser/terminalOpenPorts';
 import { RightSideBrowserTab } from '@/features/right-side/RightSideBrowserTab';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -54,23 +30,14 @@ import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
-function makeTask(
-  overrides: Partial<BackgroundTaskSummary__Output> & { taskId: string },
-): BackgroundTaskSummary__Output {
+function makeTask(overrides: Partial<BackgroundTaskSummary__Output> & { taskId: string }): BackgroundTaskSummary__Output {
   return normalizeBackgroundTaskSummary({
-    taskId: overrides.taskId,
-    scope: overrides.scope ?? 'TASK_SCOPE_WORKSPACE',
-    sessionId: overrides.sessionId ?? '',
-    workspaceRoot: overrides.workspaceRoot ?? '/workspace/verdor',
-    command: overrides.command ?? 'pnpm dev',
-    title: overrides.title ?? 'pnpm dev',
-    status: overrides.status ?? 'TASK_STATUS_RUNNING',
-    exitCode: overrides.exitCode ?? 0,
-    createdUnixMs: '1000',
-    updatedUnixMs: overrides.updatedUnixMs ?? '2000',
-    finishedUnixMs: '0',
-    detectedLocalUrl: overrides.detectedLocalUrl ?? '',
-    kind: overrides.kind ?? 'pty',
+    taskId: overrides.taskId, scope: overrides.scope ?? 'TASK_SCOPE_WORKSPACE',
+    sessionId: overrides.sessionId ?? '', workspaceRoot: overrides.workspaceRoot ?? '/workspace/verdor',
+    command: overrides.command ?? 'pnpm dev', title: overrides.title ?? 'pnpm dev',
+    status: overrides.status ?? 'TASK_STATUS_RUNNING', exitCode: overrides.exitCode ?? 0,
+    createdUnixMs: '1000', updatedUnixMs: overrides.updatedUnixMs ?? '2000', finishedUnixMs: '0',
+    detectedLocalUrl: overrides.detectedLocalUrl ?? '', kind: overrides.kind ?? 'pty',
   });
 }
 
@@ -79,11 +46,7 @@ afterEach(() => {
   useBrowserStore.getState().reset();
   useUiStore.getState().reset();
   useWorkspaceStore.getState().setWorkspaceRoot('');
-  useTerminalStore.setState({
-    tasks: [],
-    sessionTasksBySessionId: {},
-    detectedLocalUrls: {},
-  });
+  useTerminalStore.setState({ tasks: [], sessionTasksBySessionId: {}, detectedLocalUrls: {} });
   useSessionStore.setState({ activeSessionId: null });
 });
 
@@ -131,10 +94,15 @@ describe('右侧浏览器单行垂直标签、悬浮控制条与实时终端开�
     expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
     expect(html).toContain('data-slot="right-browser-tab-ai-dot"');
 
-    // 3. 右侧标签栏顶栏具备收起图标轨按钮与收起网页 >> 按钮，+ 新建按钮在列表下方，且具备 Sidebar 同款滑板与 label-drag 可拖拽标签
+    // 3. 右侧标签栏顶栏具备收起图标轨按钮与收起网页 >> 按钮，+ 新建按钮在列表下方，且具备 Sidebar 同款滑板、Diff 同款滑入关闭、全出血零内框与 label-drag 可拖拽标签
     expect(html).toContain('data-slot="right-browser-rail-toggle"');
     expect(html).toContain('data-slot="right-browser-collapse-sheet"');
     expect(html).toContain('data-slot="right-browser-tab-hover-plate"');
+    expect(html).toContain('data-slot="right-browser-close-tab-reveal"');
+    expect(html).toContain('grid-cols-[0fr]');
+    expect(html).toContain('data-slot="browser-depth-frame"');
+    expect(html).toContain('p-1');
+    expect(html).toContain('border-0 rounded-lg');
     expect(html).toContain('data-label-draggable="true"');
     expect(html).toContain('data-slot="right-browser-new-tab"');
     const tabIndex = html.indexOf('data-slot="right-browser-tab-item"');
@@ -361,77 +329,42 @@ describe('右侧浏览器单行垂直标签、悬浮控制条与实时终端开�
     });
 
     // 1. 悬停在右侧标签轨投放区内：保持覆盖式浏览器 Sheet 展开以便纵向排序
-    expect(
-      shouldAutoCollapseOverlaySheetOnDrag({
-        isOverlaySheet: true,
-        dragSession: makeDragSession(validDesc, { x: 1120, y: 220 }, 'browser-tab-list-pane-0'),
-        hasActiveEditorDropZone: false,
-        isHoveredOnEditorZone: false,
-        sheetRect,
-      }),
-    ).toBe(false);
+    expect(shouldAutoCollapseOverlaySheetOnDrag({
+      isOverlaySheet: true, dragSession: makeDragSession(validDesc, { x: 1120, y: 220 }, 'browser-tab-list-pane-0'),
+      hasActiveEditorDropZone: false, isHoveredOnEditorZone: false, sheetRect,
+    })).toBe(false);
 
     // 2. 携带有效 URL 向左拖出 260px 标签轨（朝向对话区）：立即自动收起覆盖式 Sheet 露出对话区
-    expect(
-      shouldAutoCollapseOverlaySheetOnDrag({
-        isOverlaySheet: true,
-        dragSession: makeDragSession(validDesc, { x: 860, y: 220 }, null),
-        hasActiveEditorDropZone: false,
-        isHoveredOnEditorZone: false,
-        sheetRect,
-      }),
-    ).toBe(true);
+    expect(shouldAutoCollapseOverlaySheetOnDrag({
+      isOverlaySheet: true, dragSession: makeDragSession(validDesc, { x: 860, y: 220 }, null),
+      hasActiveEditorDropZone: false, isHoveredOnEditorZone: false, sheetRect,
+    })).toBe(true);
 
     // 3. 50px 紧凑图标轨向左离开 64px 即可自动收起 Sheet，不必拖满 260px
     const compactDesc = buildBrowserTabLabelDragDescriptor({
-      sourceId: 'browser-tab:0:tab-compact',
-      paneKey: 'pane-0',
-      tabId: 'tab-compact',
-      url: 'https://github.com/verdor/app',
-      title: 'Verdor App',
-      compactRail: true,
+      sourceId: 'browser-tab:0:tab-compact', paneKey: 'pane-0', tabId: 'tab-compact',
+      url: 'https://github.com/verdor/app', title: 'Verdor App', compactRail: true,
     });
-    expect(
-      shouldAutoCollapseOverlaySheetOnDrag({
-        isOverlaySheet: true,
-        dragSession: makeDragSession(compactDesc, { x: 1150, y: 220 }, null),
-        hasActiveEditorDropZone: false,
-        isHoveredOnEditorZone: false,
-        sheetRect,
-      }),
-    ).toBe(true);
+    expect(shouldAutoCollapseOverlaySheetOnDrag({
+      isOverlaySheet: true, dragSession: makeDragSession(compactDesc, { x: 1150, y: 220 }, null),
+      hasActiveEditorDropZone: false, isHoveredOnEditorZone: false, sheetRect,
+    })).toBe(true);
 
     // 4. 空白新标签页即便拖出右轨也不收起 Sheet（对话区不接收无 URL 的空白页）
-    expect(
-      shouldAutoCollapseOverlaySheetOnDrag({
-        isOverlaySheet: true,
-        dragSession: makeDragSession(blankDesc, { x: 500, y: 220 }, null),
-        hasActiveEditorDropZone: false,
-        isHoveredOnEditorZone: false,
-        sheetRect,
-      }),
-    ).toBe(false);
+    expect(shouldAutoCollapseOverlaySheetOnDrag({
+      isOverlaySheet: true, dragSession: makeDragSession(blankDesc, { x: 500, y: 220 }, null),
+      hasActiveEditorDropZone: false, isHoveredOnEditorZone: false, sheetRect,
+    })).toBe(false);
 
     // 5. 校验 browser-tab-list 与 composer 投放区准入隔离
-    const fakeEl = {
-      isConnected: true,
-      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
-    } as unknown as HTMLElement;
+    const fakeEl = { isConnected: true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) } as unknown as HTMLElement;
     const unregList = registerLabelDropZone({
-      id: 'browser-tab-list-pane-0',
-      kind: 'browser-tab-list',
-      priority: 30,
-      getElement: () => fakeEl,
-      accepts: (p) => p.browserTab?.paneKey === 'pane-0',
-      onDrop: () => true,
+      id: 'browser-tab-list-pane-0', kind: 'browser-tab-list', priority: 30,
+      getElement: () => fakeEl, accepts: (p) => p.browserTab?.paneKey === 'pane-0', onDrop: () => true,
     });
     const unregComposer = registerLabelDropZone({
-      id: 'composer-drop-zone-test',
-      kind: 'composer',
-      priority: 0,
-      getElement: () => fakeEl,
-      accepts: (p) => !p.browserTab || /^https?:\/\//i.test(p.targetKey),
-      onDrop: () => true,
+      id: 'composer-drop-zone-test', kind: 'composer', priority: 0,
+      getElement: () => fakeEl, accepts: (p) => !p.browserTab || /^https?:\/\//i.test(p.targetKey), onDrop: () => true,
     });
 
     expect(hasActiveDropZoneOfKind('browser-tab-list', validDesc.chipPayload)).toBe(true);

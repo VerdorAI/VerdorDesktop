@@ -212,7 +212,9 @@ export function BoardTerminalRow({
         slot="board-terminal-open-btn"
         onOpen={() => {
           useTerminalStore.getState().setActiveTask(item.taskId);
-          useUiStore.getState().openModuleInPane(paneIdx, 'terminal');
+          const ui = useUiStore.getState();
+          ui.openModuleInPane(paneIdx, 'terminal');
+          ui.selectItemForSheet(paneIdx, item.taskId);
         }}
         actions={
           hasActions ? (

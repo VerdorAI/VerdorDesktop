@@ -236,9 +236,16 @@ describe('RSide 全模块异步刷新与按需懒保活契约', () => {
     });
 
     const term = mountHookHarness(bridge, RightSideTerminalTab, { paneIdx: 0, visible: true });
-    // 首帧：0 个 XtermViewport 被同步实例化，展示轻量加载态
-    expect(collectElements(term.getTree(), (el) => el.type === XtermViewport)).toHaveLength(0);
-    expect(findElement(term.getTree(), (el) => el.type === SheetContentLoading)).not.toBeNull();
+    // 合上态（sheetOpen: false）纯列表页：即使经过 rAF 也绝不提前挂载任何隐藏 XtermViewport
+    activeRaf.flushNextFrame();
+    expect(collectElements(term.rerender(), (el) => el.type === XtermViewport)).toHaveLength(0);
+    expect(findElement(term.getTree(), (el) => el.type === SheetContentLoading)).toBeNull();
+
+    // 选中 t-1 展开 Sheet：首帧 0 个 XtermViewport 被同步实例化，展示轻量加载态
+    useUiStore.getState().selectItemForSheet(0, 't-1');
+    const expandedFrame0 = term.rerender();
+    expect(collectElements(expandedFrame0, (el) => el.type === XtermViewport)).toHaveLength(0);
+    expect(findElement(expandedFrame0, (el) => el.type === SheetContentLoading)).not.toBeNull();
 
     // 下一帧：仅挂载当前选中的 t-1，未查看的 t-2 / t-3 不创建 Xterm 实例
     activeRaf.flushNextFrame();
@@ -247,6 +254,7 @@ describe('RSide 全模块异步刷新与按需懒保活契约', () => {
 
     // 切换到 t-3：首帧 t-1 保活隐藏且展示 t-3 占位，下一帧挂载 t-3 并同时保留 t-1
     useTerminalStore.getState().setActiveTask('t-3');
+    useUiStore.getState().selectItemForSheet(0, 't-3');
     const switchFrame0 = term.rerender();
     expect(collectElements(switchFrame0, (el) => el.type === XtermViewport)).toHaveLength(1);
     expect(findElement(switchFrame0, (el) => el.type === SheetContentLoading)).not.toBeNull();

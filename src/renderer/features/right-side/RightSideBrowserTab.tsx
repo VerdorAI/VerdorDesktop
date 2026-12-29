@@ -51,7 +51,7 @@ import {
   type BrowserTabRecord,
 } from '@/stores/browser.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useTerminalStore } from '@/stores/terminal.store';
+import { selectMergedTasksForContext, useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { BrowserControlPill } from './browser/BrowserControlPill';
@@ -801,8 +801,8 @@ export const RightSideBrowserTab: React.FC<{
           ) : null}
         </form>
 
-        {/* 网页视口宿主区（满高铺满 + 四层光学景深边框 + 底部居中悬浮纯图标控制条） */}
-        <BrowserDepthFrame mode={depthMode}>
+        {/* 网页视口宿主区（无内边框 p-1 同心呼吸边 + rounded-lg 同心圆角 + 受控贴边微光 + 底部居中悬浮纯图标控制条） */}
+        <BrowserDepthFrame mode={depthMode} suppressDomGlow={nativeViewportLive}>
           <div
             ref={hostRef}
             data-slot="right-browser-viewport-host"
@@ -872,7 +872,26 @@ export const RightSideBrowserTab: React.FC<{
                   </button>
                   <button
                     type="button"
-                    onClick={() => useUiStore.getState().openModuleInPane(paneIdx, 'terminal')}
+                    onClick={() => {
+                      const ui = useUiStore.getState();
+                      ui.openModuleInPane(paneIdx, 'terminal');
+                      const termState = useTerminalStore.getState();
+                      const workspaceRoot = useWorkspaceStore.getState().workspaceRoot;
+                      const merged = selectMergedTasksForContext(
+                        termState,
+                        activeSessionId,
+                        workspaceRoot,
+                      );
+                      const targetTaskId =
+                        (termState.activeTaskId &&
+                        merged.some((item) => item.taskId === termState.activeTaskId)
+                          ? termState.activeTaskId
+                          : merged[0]?.taskId) ?? null;
+                      if (targetTaskId) {
+                        termState.setActiveTask(targetTaskId);
+                        ui.selectItemForSheet(paneIdx, targetTaskId);
+                      }
+                    }}
                     className={recoveryButton}
                   >
                     {t('browser.viewTerminal')}
@@ -1086,7 +1105,7 @@ export const RightSideBrowserTab: React.FC<{
             </div>
 
             {/* 紧凑 50px 图标轨主区：Sidebar 同款滑板 + 34×34 rounded-lg 图标瓷砖 + 下方 + 按钮 */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
+            <div className="verdor-floating-scrollbar min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
               <div
                 ref={tabHoverPlate.containerRef}
                 onMouseLeave={tabHoverPlate.hide}
@@ -1268,7 +1287,7 @@ export const RightSideBrowserTab: React.FC<{
             </div>
 
             {/* 单行 Chrome 风格垂直标签列表（Sidebar 同款 Hover 滑板 + 拖拽排序/链接拖入指示线）+ 下方全宽 + 按钮 */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+            <div className="verdor-floating-scrollbar min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
               {sessionScopedTabs.length === 0 ? (
                 <div
                   data-slot="right-browser-list-empty"
@@ -1381,7 +1400,7 @@ export const RightSideBrowserTab: React.FC<{
                             }}
                             tabIndex={0}
                             className={cn(
-                              'group relative z-[1] flex h-[34px] items-center gap-2 rounded-md px-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              'group relative z-[1] flex h-[34px] items-center rounded-md px-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               isSelected && showBrowserView
                                 ? 'bg-accent text-foreground font-medium'
                                 : isSelected
@@ -1390,12 +1409,14 @@ export const RightSideBrowserTab: React.FC<{
                               activeBrowserDragTabId === tab.id && 'opacity-45',
                             )}
                           >
-                            <BrowserTabFavicon
-                              faviconUrl={faviconSrc}
-                              isLoading={tabLoading}
-                              controlState={tab.controlState}
-                              size="sm"
-                            />
+                            <span className="mr-2 flex shrink-0 items-center">
+                              <BrowserTabFavicon
+                                faviconUrl={faviconSrc}
+                                isLoading={tabLoading}
+                                controlState={tab.controlState}
+                                size="sm"
+                              />
+                            </span>
 
                             <span className="min-w-0 flex-1 truncate text-[12.5px] leading-none">
                               {displayTitle}
@@ -1404,27 +1425,30 @@ export const RightSideBrowserTab: React.FC<{
                             {tabIssues > 0 ? (
                               <span
                                 title={t('browser.tabIssuesTitle', { count: tabIssues })}
-                                className="shrink-0 rounded-sm bg-destructive/15 px-1 py-0.5 text-[10px] font-medium leading-none tabular-nums text-destructive"
+                                className="ml-1.5 shrink-0 rounded-sm bg-destructive/15 px-1 py-0.5 text-[10px] font-medium leading-none tabular-nums text-destructive"
                               >
                                 {tabIssues}
                               </span>
                             ) : null}
 
-                            <button
-                              type="button"
-                              aria-label={t('browser.closeTabAria', { title: displayTitle })}
-                              title={t('browser.closeTabTitle')}
-                              data-slot="right-browser-close-tab"
-                              onClick={(event) => handleCloseTab(event, tab.id)}
-                              className={cn(
-                                'flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/70 hover:text-foreground focus-visible:opacity-100',
-                                isSelected
-                                  ? 'opacity-75 group-hover:opacity-100'
-                                  : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
-                              )}
+                            <div
+                              data-slot="right-browser-close-tab-reveal"
+                              className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:grid-cols-[1fr] group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto has-[:focus-visible]:grid-cols-[1fr] has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto"
                             >
-                              <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                            </button>
+                              <div className="flex min-w-0 items-center overflow-hidden pl-1.5 translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-visible:translate-x-0 has-[:focus-visible]:translate-x-0">
+                                <button
+                                  type="button"
+                                  aria-label={t('browser.closeTabAria', { title: displayTitle })}
+                                  title={t('browser.closeTabTitle')}
+                                  data-slot="right-browser-close-tab"
+                                  onPointerDown={(event) => event.stopPropagation()}
+                                  onClick={(event) => handleCloseTab(event, tab.id)}
+                                  className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/70 hover:text-foreground"
+                                >
+                                  <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
                           </div>
                           {showBottomDrop && dropIndicator ? (
                             <BrowserTabDropIndicator

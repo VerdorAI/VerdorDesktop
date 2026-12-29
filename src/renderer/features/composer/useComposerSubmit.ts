@@ -520,6 +520,7 @@ export function useComposerSubmit({
       pushToast(tComposer('submit.pluginMentionFailed'), 'warning');
       return 'skipped';
     }
+    const hasCodeQuotes = sessionScopedQuotes.some((q) => q.kind === 'code');
     const hasBrowserAnnotations = sessionScopedQuotes.some((q) => q.kind === 'browser_annotation');
     const hasReadyPluginMentions = sessionScopedQuotes.some(
       (q) => q.kind === 'plugin_mention' && q.status === 'ready',
@@ -527,7 +528,12 @@ export function useComposerSubmit({
     const hasReviewQuotes = sessionScopedQuotes.some((q) => isReviewCommentsQuote(q));
     // H08：文字、外部附件与当前会话引用均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
     if (
-      (!plainText && !hasExternalFiles && !hasBrowserAnnotations && !hasReadyPluginMentions && !hasReviewQuotes) ||
+      (!plainText &&
+        !hasExternalFiles &&
+        !hasCodeQuotes &&
+        !hasBrowserAnnotations &&
+        !hasReadyPluginMentions &&
+        !hasReviewQuotes) ||
       sendingCommand ||
       submittingLockRef.current
     ) {

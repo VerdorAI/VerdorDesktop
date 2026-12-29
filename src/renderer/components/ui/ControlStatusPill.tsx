@@ -19,7 +19,9 @@ export type ControlStatusPillTone =
   | 'agent_standby'
   | 'paused_by_human'
   | 'paused_by_devtools'
-  | 'annotating';
+  | 'annotating'
+  | 'neutral'
+  | 'destructive';
 
 /** 状态胶囊右侧渲染的单枚交互动作描述。 */
 export interface ControlStatusPillAction {
@@ -80,9 +82,9 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
   className,
 }) => {
   const isAgent = tone === 'agent_controlled';
-  const isStandby = tone === 'agent_standby';
+  const isStandby = tone === 'agent_standby' || tone === 'neutral';
   const isHuman = tone === 'paused_by_human';
-  const isDevTools = tone === 'paused_by_devtools';
+  const isDevTools = tone === 'paused_by_devtools' || tone === 'destructive';
   const isAnnotating = tone === 'annotating';
   const compactIconMode = iconOnlyActions || (actions.length > 0 && actions.every((a) => a.iconOnly));
 

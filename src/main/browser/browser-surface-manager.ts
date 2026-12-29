@@ -160,6 +160,8 @@ const MAX_FAVICON_SVG_BYTES = 32 * 1024;
 const MAX_FAVICON_DATA_URL_CHARS = 16 * 1024;
 const FAVICON_FETCH_TIMEOUT_MS = 4_000;
 const MAX_FAVICON_CACHE_ENTRIES = 128;
+/** 与渲染层 `BrowserDepthFrame`（`p-1` + `rounded-lg`）及外层 `RightSideCard`（`rounded-xl`）同心对齐的默认圆角半径（像素）。 */
+const DEFAULT_BROWSER_CORNER_RADIUS_PX = 8;
 
 /** [Main] 托管主窗口内嵌浏览器多标签预览表面及其 Chromium 导航、折叠保活、遮挡与资源生命周期。 */
 export class BrowserSurfaceManager {
@@ -337,6 +339,9 @@ export class BrowserSurfaceManager {
         if (bounds) {
           validateBounds(bounds);
           existing.bounds = computeInsetBrowserBounds(bounds, bounds.insetPx ?? 0);
+          if (bounds.cornerRadiusPx !== undefined) {
+            this.applySurfaceBorderRadius(existing, bounds.cornerRadiusPx);
+          }
         }
         this.attachViewToOffscreenHost(existing, existing.bounds);
       } else if (bounds) {
@@ -576,6 +581,9 @@ export class BrowserSurfaceManager {
         if (bounds) {
           validateBounds(bounds);
           existing.bounds = computeInsetBrowserBounds(bounds, bounds.insetPx ?? 0);
+          if (bounds.cornerRadiusPx !== undefined) {
+            this.applySurfaceBorderRadius(existing, bounds.cornerRadiusPx);
+          }
         }
         this.attachViewToOffscreenHost(existing, existing.bounds);
       } else if (bounds) {
@@ -679,6 +687,13 @@ export class BrowserSurfaceManager {
 
     const insetPx = bounds.insetPx ?? 8;
     surface.bounds = computeInsetBrowserBounds(bounds, insetPx);
+    if (bounds.cornerRadiusPx !== undefined) {
+      this.applySurfaceBorderRadius(surface, bounds.cornerRadiusPx);
+    }
+    const dofBounds: BrowserViewportBounds = {
+      ...surface.bounds,
+      cornerRadiusPx: surface.cornerRadiusPx,
+    };
     if (!this.occludedPanes.has(paneKey)) {
       if (surface.hostKind === 'offscreen') {
         if (this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
@@ -691,7 +706,7 @@ export class BrowserSurfaceManager {
       }
       surface.view.setBounds(surface.bounds);
     }
-    this.dofOverlays.syncBounds(paneKey, surface.bounds);
+    this.dofOverlays.syncBounds(paneKey, dofBounds);
   }
 
   /**
@@ -735,6 +750,9 @@ export class BrowserSurfaceManager {
       surface.snapshot = undefined;
       if (options?.bounds) {
         surface.bounds = computeInsetBrowserBounds(options.bounds, options.bounds.insetPx ?? 8);
+        if (options.bounds.cornerRadiusPx !== undefined) {
+          this.applySurfaceBorderRadius(surface, options.bounds.cornerRadiusPx);
+        }
       }
       if (surface.hostKind === 'offscreen') {
         this.attachViewToMainWindow(surface);
@@ -1175,7 +1193,31 @@ export class BrowserSurfaceManager {
       this.dofOverlays.dispose(paneKey);
       return;
     }
-    this.dofOverlays.setMode(paneKey, surface.window, desired, surface.bounds, false, surface.view.webContents);
+    this.dofOverlays.setMode(
+      paneKey,
+      surface.window,
+      desired,
+      surface.bounds,
+      false,
+      surface.view.webContents,
+      surface.cornerRadiusPx,
+    );
+  }
+
+  private applySurfaceBorderRadius(
+    surface: BrowserSurface,
+    nextRadius: number,
+    force = false,
+  ): void {
+    const normalized = Math.max(0, Math.min(48, Math.round(nextRadius)));
+    if (!force && surface.cornerRadiusPx === normalized) return;
+    surface.cornerRadiusPx = normalized;
+    const viewWithRadius = surface.view as WebContentsView & {
+      setBorderRadius?: (radius: number) => void;
+    };
+    if (typeof viewWithRadius.setBorderRadius === 'function') {
+      viewWithRadius.setBorderRadius(normalized);
+    }
   }
 
   private ensureOffscreenHost(): OffscreenSurfaceHost | null {
@@ -1239,6 +1281,7 @@ export class BrowserSurfaceManager {
       targetWindow.contentView.addChildView(surface.view);
       surface.window = targetWindow;
       surface.hostKind = 'main';
+      this.applySurfaceBorderRadius(surface, surface.cornerRadiusPx, true);
       this.disposeOffscreenHostIfUnused();
       return;
     }
@@ -1248,6 +1291,7 @@ export class BrowserSurfaceManager {
       }
       targetWindow.contentView.addChildView(surface.view);
       surface.window = targetWindow;
+      this.applySurfaceBorderRadius(surface, surface.cornerRadiusPx, true);
     }
   }
 
@@ -1343,19 +1387,20 @@ export class BrowserSurfaceManager {
       ...(hiddenOffscreen ? { backgroundThrottling: false } : {}),
     };
     this.registerPartitionWithProxyManager(partition);
+    if (options?.initialBounds) {
+      validateBounds(options.initialBounds);
+    }
     const view = this.host.createView({ webPreferences });
-    // 与渲染层 rounded-lg（8px）圆角容器精确对齐，避免原生视图直角刺破边框与内向景深光幕。
+    const initialCornerRadius = options?.initialBounds?.cornerRadiusPx ?? DEFAULT_BROWSER_CORNER_RADIUS_PX;
+    // 默认 8px 同心圆角对齐 BrowserDepthFrame（p-1 + rounded-lg），同时支持经 cornerRadiusPx（0..48）动态覆盖。
     const viewWithRadius = view as WebContentsView & { setBorderRadius?: (radius: number) => void };
     if (typeof viewWithRadius.setBorderRadius === 'function') {
-      viewWithRadius.setBorderRadius(8);
+      viewWithRadius.setBorderRadius(initialCornerRadius);
     }
     const contents = view.webContents;
     const parsedSessionKey = parseBrowserSurfaceKey(paneKey)?.sessionKey ?? null;
     const initialBounds = options?.initialBounds
-      ? (() => {
-          validateBounds(options.initialBounds);
-          return computeInsetBrowserBounds(options.initialBounds, options.initialBounds.insetPx ?? 0);
-        })()
+      ? computeInsetBrowserBounds(options.initialBounds, options.initialBounds.insetPx ?? 0)
       : hiddenOffscreen
         ? {
             x: 0,
@@ -1372,6 +1417,7 @@ export class BrowserSurfaceManager {
       ownerSessionSafeKey: options?.ownerSessionSafeKey ?? parsedSessionKey,
       isolatedSessionId: options?.isolatedSessionId,
       desiredDofMode: 'idle',
+      cornerRadiusPx: initialCornerRadius,
       lastActiveAt: Date.now(),
       bounds: initialBounds,
       consoleIssues: [],
@@ -1520,6 +1566,8 @@ export class BrowserSurfaceManager {
     } else if (window && !window.isDestroyed()) {
       view.setVisible(!this.occludedPanes.has(paneKey));
       window.contentView.addChildView(view);
+      // 挂载至主窗口 contentView 后强制重申一次圆角（避免 macOS AppKit 在挂载前丢失 cornerRadius）。
+      this.applySurfaceBorderRadius(surface, surface.cornerRadiusPx, true);
     }
     return surface;
   }
@@ -1595,6 +1643,7 @@ interface BrowserSurface {
   ownerSessionSafeKey: string | null;
   isolatedSessionId?: string;
   desiredDofMode: InwardDofOverlayMode;
+  cornerRadiusPx: number;
   lastActiveAt: number;
   readonly consoleIssues: BrowserConsoleIssue[];
   disposeMenu: () => void;
@@ -1678,6 +1727,14 @@ function validateBounds(bounds: BrowserViewportBounds): void {
     (!Number.isSafeInteger(bounds.insetPx) || bounds.insetPx < 0 || bounds.insetPx > 32)
   ) {
     throw new Error(tMain('notifications:shell.browserErrors.invalidInsetPx'));
+  }
+  if (
+    bounds.cornerRadiusPx !== undefined &&
+    (!Number.isSafeInteger(bounds.cornerRadiusPx) ||
+      bounds.cornerRadiusPx < 0 ||
+      bounds.cornerRadiusPx > 48)
+  ) {
+    throw new Error(tMain('notifications:shell.browserErrors.invalidBounds'));
   }
 }
 

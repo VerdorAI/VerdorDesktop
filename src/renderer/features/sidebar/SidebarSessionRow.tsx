@@ -957,14 +957,16 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         </button>
       )}
 
-      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载 1px 暗线绕边流光（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
+      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载等速绕边暗线与柔光泛光层（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
       {showBackgroundOrbit ? (
         <span
           data-slot="session-bg-orbit"
           data-active={isActive ? 'true' : undefined}
           aria-hidden="true"
           className="verdor-sidebar-bg-orbit"
-        />
+        >
+          <span className="verdor-sidebar-bg-orbit-ring" />
+        </span>
       ) : null}
 
       {/* Hover / 键盘聚焦 / 菜单展开态右上角快捷操作按钮组（滚动期虚拟列表内严格 0 挂载，BUG 0191） */}

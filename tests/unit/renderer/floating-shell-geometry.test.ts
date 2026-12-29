@@ -214,8 +214,10 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
 
-    // 切换至可选大屏模块（terminal）默认回落紧凑视图，点击展开大屏后可按需开启 Sheet
+    // 切换至支持大屏的终端模块（sheet-on-select，1:1 对齐浏览器）：沿用既有 Sheet 展开态，收起后点选条目再展开
     store.openModuleInPane(1, 'terminal');
+    expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
+    store.collapsePaneSheet(1);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
     store.selectItemForSheet(1, 'pty-term-1');
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);

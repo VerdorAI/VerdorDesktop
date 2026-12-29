@@ -902,7 +902,7 @@ export function buildPromptWithQuotes(
       }
       if (
         q.filePath &&
-        !/^https?:\/\//i.test(q.filePath) &&
+        !/^[a-z][a-z0-9+.-]*:\/\//i.test(q.filePath.trim()) &&
         !/^(?:[A-Za-z0-9._-]+:)?art_[0-9A-HJKMNP-TV-Z]{6,}$/i.test(q.filePath.trim())
       ) {
         merged.add(q.filePath);

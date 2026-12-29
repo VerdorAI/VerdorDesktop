@@ -1778,7 +1778,9 @@ function RegisteredTerminalAction({
       onClick={(event) => {
         event.stopPropagation();
         useTerminalStore.getState().setActiveTask(taskId);
-        useUiStore.getState().openModuleInPane(0, 'terminal');
+        const ui = useUiStore.getState();
+        ui.openModuleInPane(0, 'terminal');
+        ui.selectItemForSheet(0, taskId);
       }}
       className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
     >

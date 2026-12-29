@@ -23,7 +23,7 @@ export const VERDOR_XTERM_THEMES = {
   moon: {
     dark: {
       background: '#121419', foreground: '#E6E7EA', cursor: '#A3B8DA', cursorAccent: '#121419',
-      selectionBackground: '#A3B8DA33',
+      selectionBackground: '#A3B8DA33', overviewRulerBorder: '#00000000',
       black: '#181A20', red: '#E46C6C', green: '#7FB59A', yellow: '#D4AF6E',
       blue: '#8FA8D4', magenta: '#C4A3D6', cyan: '#7FBFD4', white: '#E6E7EA',
       brightBlack: '#7B7F89', brightRed: '#F09A9A', brightGreen: '#A2CDB7', brightYellow: '#E8C98F',
@@ -31,7 +31,7 @@ export const VERDOR_XTERM_THEMES = {
     },
     light: {
       background: '#F6F5F1', foreground: '#1D1E22', cursor: '#2D4A6B', cursorAccent: '#F6F5F1',
-      selectionBackground: '#2D4A6B29',
+      selectionBackground: '#2D4A6B29', overviewRulerBorder: '#00000000',
       black: '#1D1E22', red: '#AE3A3A', green: '#3E6E55', yellow: '#7F5A20',
       blue: '#2D4A6B', magenta: '#6A4F7C', cyan: '#2F6378', white: '#75767C',
       brightBlack: '#5D5E64', brightRed: '#9C3030', brightGreen: '#355F49', brightYellow: '#6E4E1B',
@@ -41,7 +41,7 @@ export const VERDOR_XTERM_THEMES = {
   qinqi: {
     dark: {
       background: '#141413', foreground: '#EAE8E3', cursor: '#D4CFC4', cursorAccent: '#141413',
-      selectionBackground: '#86A6D633',
+      selectionBackground: '#86A6D633', overviewRulerBorder: '#00000000',
       black: '#1B1B19', red: '#E26A7A', green: '#8DB89C', yellow: '#D9A24D',
       blue: '#86A6D6', magenta: '#C4A3D6', cyan: '#7FBFD4', white: '#EAE8E3',
       brightBlack: '#7C7A74', brightRed: '#F0A5AF', brightGreen: '#AED0BA', brightYellow: '#EBC07E',
@@ -49,7 +49,7 @@ export const VERDOR_XTERM_THEMES = {
     },
     light: {
       background: '#F7F6F3', foreground: '#1C1B19', cursor: '#23211E', cursorAccent: '#F7F6F3',
-      selectionBackground: '#23211E24',
+      selectionBackground: '#23211E24', overviewRulerBorder: '#00000000',
       black: '#1C1B19', red: '#A3303F', green: '#3E6E55', yellow: '#855712',
       blue: '#3C6194', magenta: '#6A4F7C', cyan: '#2F6378', white: '#73716B',
       brightBlack: '#5F5D58', brightRed: '#93293A', brightGreen: '#355F49', brightYellow: '#74490F',

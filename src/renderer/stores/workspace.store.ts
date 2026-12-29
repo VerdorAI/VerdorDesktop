@@ -3001,14 +3001,41 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     enqueueComposerQuote: (quote) => {
-      const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      let resolvedId = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const resolvedSessionId = (
         quote.sourceSessionId !== undefined
           ? quote.sourceSessionId
           : resolveActiveWorkspaceSessionId()
       ).trim();
-      let inserted = false;
+      const isTerminalOrScheduleQuote =
+        quote.kind === 'code' &&
+        typeof quote.filePath === 'string' &&
+        /^(?:terminal|schedule):\/\//i.test(quote.filePath.trim());
+      let mutated = false;
       set((prev) => {
+        // 同一会话反复引用/拖入同一终端或定时调度时，原地刷新为最新日志快照与行号区间（防静默丢弃或重复堆叠，Q-13）
+        if (isTerminalOrScheduleQuote) {
+          const existingIndex = prev.composerQuotes.findIndex(
+            (item) =>
+              (item.sourceSessionId ?? '').trim() === resolvedSessionId &&
+              item.kind === 'code' &&
+              item.filePath === quote.filePath,
+          );
+          if (existingIndex >= 0) {
+            const existing = prev.composerQuotes[existingIndex]!;
+            resolvedId = existing.id;
+            mutated = true;
+            const nextQuotes = [...prev.composerQuotes];
+            nextQuotes[existingIndex] = {
+              ...existing,
+              ...quote,
+              id: existing.id,
+              sourceSessionId: resolvedSessionId,
+            } as ComposerQuote;
+            return { composerQuotes: nextQuotes };
+          }
+        }
+
         const exists = prev.composerQuotes.some((item) => {
           if ((item.sourceSessionId ?? '').trim() !== resolvedSessionId) {
             return false;
@@ -3049,18 +3076,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           );
         });
         if (exists) return prev;
-        inserted = true;
+        mutated = true;
         return {
           composerQuotes: [
             ...prev.composerQuotes,
-            { ...quote, id, sourceSessionId: resolvedSessionId } as ComposerQuote,
+            { ...quote, id: resolvedId, sourceSessionId: resolvedSessionId } as ComposerQuote,
           ],
         };
       });
-      if (inserted) {
+      if (mutated) {
         syncWorkspaceDraftPayloadForSessions(get(), [resolvedSessionId]);
       }
-      return id;
+      return resolvedId;
     },
 
     updateComposerQuote: (id, patch) => {

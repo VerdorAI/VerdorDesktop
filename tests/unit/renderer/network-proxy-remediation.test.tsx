@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +71,7 @@ import {
   buildTerminalEffectiveProxySignature,
   RightSideTerminalTab,
 } from '@/features/right-side/RightSideTerminalTab';
+import { XtermViewport, type XtermViewportProps } from '@/features/terminal/XtermViewport';
 import {
   ExportLogsDialog,
   NetworkProxySection,
@@ -348,8 +350,10 @@ describe('Carbon audit remediation · renderer proxy, AppRootLayout & terminal s
     tab.rerender({ paneIdx: 0, visible: true });
     tab.rerender({ paneIdx: 0, visible: true });
     expect(bySlot(tab.getTree(), 'terminal-proxy-stale-notice')).toBeNull();
+    const xtermBefore = findElement(tab.getTree(), (el) => el.type === XtermViewport);
+    expect(xtermBefore?.props.proxyStale).toBe(false);
 
-    // 2. 实际变更影响终端的代理端口：展示温和重开提示
+    // 2. 实际变更影响终端的代理端口：经 XtermViewport 单一 5 级底部胶囊仲裁展示温和重开提示（无外层重复胶囊）
     useConnectionStore.setState((prev) => ({
       ...prev,
       configSummaryByNode: {
@@ -363,7 +367,26 @@ describe('Carbon audit remediation · renderer proxy, AppRootLayout & terminal s
     }));
     tab.rerender({ paneIdx: 0, visible: true });
     tab.rerender({ paneIdx: 0, visible: true });
-    expect(bySlot(tab.getTree(), 'terminal-proxy-stale-notice')).not.toBeNull();
+    expect(bySlot(tab.getTree(), 'terminal-proxy-stale-notice')).toBeNull();
+    const xtermAfter = findElement(tab.getTree(), (el) => el.type === XtermViewport);
+    expect(xtermAfter?.props.proxyStale).toBe(true);
+    const savedBridge = hookBridge.current;
+    hookBridge.current = null;
+    try {
+      const xtermProps = xtermAfter!.props as unknown as XtermViewportProps;
+      // 未持有视口时由更高优先级的认领胶囊独占底部，绝不叠出双层胶囊（Q-04）
+      const unownedHtml = renderToStaticMarkup(React.createElement(XtermViewport, { ...xtermProps, visible: true }));
+      expect(unownedHtml).toContain('data-slot="terminal-viewport-claim-pill"');
+      expect(unownedHtml).not.toContain('data-slot="terminal-proxy-stale-notice"');
+
+      // 当前客户端持有视口后，由 XtermViewport 第 5 级单一仲裁呈现代理变更提醒
+      useConnectionStore.setState((prev) => ({ ...prev, connection: { ...prev.connection, clientId: 'client-local-1' } }));
+      useTerminalStore.setState((prev) => ({ ...prev, viewportOwners: { ...prev.viewportOwners, 'pty-1': 'client-local-1' } }));
+      const ownedHtml = renderToStaticMarkup(React.createElement(XtermViewport, { ...xtermProps, visible: true }));
+      expect(ownedHtml).toContain('data-slot="terminal-proxy-stale-notice"');
+    } finally {
+      hookBridge.current = savedBridge;
+    }
     tab.unmount();
   });
 });

@@ -9,7 +9,7 @@
 
 import * as React from 'react';
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
-import type { BrowserViewportBounds } from '@shared/types/browser';
+import type { BrowserViewportBounds, BrowserViewportPreset } from '@shared/types/browser';
 import { warmElectronOverlayPortal } from '@/lib/electronOverlayPortal';
 import {
   DEFAULT_BROWSER_SESSION_ID,
@@ -100,16 +100,19 @@ export function useBrowserOcclusion(
       isExpandingRef.current
       || forceOccludedRef.current
       || isPaneOccluded(useUiStore.getState(), paneIdx, inlineDetailRef.current);
-    const readRect = () => {
+    const readPresetAndRect = () => {
       const rect = host.getBoundingClientRect();
       const { preset } = useBrowserStore.getState().byPane[paneKey];
-      return computeBrowserPresetRect(rect, preset);
+      return { preset, rect: computeBrowserPresetRect(rect, preset) };
     };
     const surface = bridge && connectBrowserSurface({
       paneKey,
       bridge,
       initiallyOccluded: readOcclusion(),
-      getBounds: () => toNativeBounds(readRect()),
+      getBounds: () => {
+        const { preset, rect } = readPresetAndRect();
+        return toNativeBounds(rect, preset);
+      },
     });
 
     const syncActiveViewportRegistry = (occluded: boolean, nativeBounds: BrowserViewportBounds | null) => {
@@ -155,8 +158,8 @@ export function useBrowserOcclusion(
         return true;
       });
       if (matched.length === 0) return;
-      const rect = readRect();
-      const bounds = toNativeBounds(rect);
+      const { preset, rect } = readPresetAndRect();
+      const bounds = toNativeBounds(rect, preset);
       if (!bounds) return;
       for (const pending of matched) {
         useBrowserStore.getState().clearPendingMaterialize(pending.requestId);
@@ -172,8 +175,8 @@ export function useBrowserOcclusion(
         syncActiveViewportRegistry(true, null);
         return;
       }
-      const rect = readRect();
-      const nativeBounds = toNativeBounds(rect);
+      const { preset, rect } = readPresetAndRect();
+      const nativeBounds = toNativeBounds(rect, preset);
       const width = nativeBounds?.width ?? Math.round(rect.width);
       const height = nativeBounds?.height ?? Math.round(rect.height);
       setViewport((current) => current?.width === width && current.height === height
@@ -260,7 +263,13 @@ export function useBrowserOcclusion(
 // 私有像素对齐坐标换算辅助
 // ==============================
 
-function toNativeBounds(rect: BrowserViewportBounds): BrowserViewportBounds | null {
+/** 与 `BrowserDepthFrame`（`p-1` / `4px` + `rounded-lg` / `8px`）及外层 `RightSideCard`（`rounded-xl` / `12px`）严格同心的原生圆角半径。 */
+const CONCENTRIC_BROWSER_CORNER_RADIUS_PX = 8;
+
+function toNativeBounds(
+  rect: BrowserViewportBounds,
+  _preset: BrowserViewportPreset,
+): BrowserViewportBounds | null {
   const x = Math.round(rect.x);
   const y = Math.round(rect.y);
   const right = Math.round(rect.x + rect.width);
@@ -268,12 +277,15 @@ function toNativeBounds(rect: BrowserViewportBounds): BrowserViewportBounds | nu
   if (right <= x || bottom <= y || x < 0 || y < 0
     || right > window.innerWidth || bottom > window.innerHeight) return null;
 
-  // 渲染层外框（BrowserDepthFrame）已精确测量内槽边界，直接传 insetPx: 0 消除双重缩进耦合。
+  // 渲染层外框（BrowserDepthFrame）已提供 p-1（4px）无内边框同心呼吸边，直接传 insetPx: 0 避免双重缩进；
+  // fill 与 mobile_390 统一使用 8px 同心圆角（12px 外卡 - 1px 边框 - 4px 呼吸边 ≈ 8px），
+  // 彻底消灭 Electron 45 单值 setBorderRadius 下的左下角直角刺穿与四角缺口。
   return {
     x,
     y,
     width: right - x,
     height: bottom - y,
     insetPx: 0,
+    cornerRadiusPx: CONCENTRIC_BROWSER_CORNER_RADIUS_PX,
   };
 }

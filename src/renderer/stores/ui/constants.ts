@@ -189,9 +189,9 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   {
     id: 'terminal',
     label: '终端',
-    description: '工作区交互终端与智能体后台，支持按需展开大屏视图',
+    description: '工作区交互终端、智能体后台与定时任务，支持单行垂直列表与大屏视口',
     lucideIcon: 'square-terminal',
-    policy: 'sheet-optional',
+    policy: 'sheet-on-select',
     postDesign: false,
   },
   {

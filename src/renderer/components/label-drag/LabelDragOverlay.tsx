@@ -23,6 +23,7 @@ import {
   CircleCheck,
   CircleDot,
   CircleSlash,
+  Clock,
   FileCode2,
   FileDiff,
   FileText,
@@ -42,7 +43,11 @@ import {
   MinusCircle,
   Play,
   Puzzle,
+  Radar,
+  Repeat,
   Sparkles,
+  SquareTerminal,
+  Terminal,
   XCircle,
 } from 'lucide-react';
 import {
@@ -174,6 +179,16 @@ function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
       return <Hash className={cls} strokeWidth={1.8} />;
     case 'sparkles':
       return <Sparkles className={cls} strokeWidth={1.8} />;
+    case 'square-terminal':
+      return <SquareTerminal className={cls} strokeWidth={1.8} />;
+    case 'terminal':
+      return <Terminal className={cls} strokeWidth={1.8} />;
+    case 'radar':
+      return <Radar className={cls} strokeWidth={1.8} />;
+    case 'clock':
+      return <Clock className={cls} strokeWidth={1.8} />;
+    case 'repeat':
+      return <Repeat className={cls} strokeWidth={1.8} />;
     default:
       return <Link2 className={cls} strokeWidth={1.8} />;
   }

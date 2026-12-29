@@ -69,6 +69,8 @@ export interface KeepAliveOptions {
   canWriteInput?: boolean;
   /** 任务能力是否允许向后端同步终端尺寸。 */
   canResizeViewport?: boolean;
+  /** 是否允许此视口实例向后端上报 `ResizePty`（双分栏同看同一任务时由副分栏关闭以防尺寸震荡）。 @defaultValue true */
+  allowRemoteResize?: boolean;
   /** 是否属于强只读任务（`!canWriteInput && !canResizeViewport`）。 */
   isReadOnly?: boolean;
   /** 任务物理分类（用于区分真实 PTY 与非 PTY 管道/观测日志的 `convertEol` 策略）。 */
@@ -416,6 +418,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       cursorBlink: initial.canInput,
       disableStdin: !initial.canInput,
       scrollOnUserInput: !initial.paused,
+      overviewRuler: { width: 10 },
       theme: resolveXtermTheme(initial.palette ?? DEFAULT_COLOR_PALETTE, initial.theme, initial.canInput),
     });
     const fit = new FitAddon();
@@ -797,11 +800,12 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     let lastSent: string | undefined;
 
     const synchronizeSize = () => {
-      // 只读与不可调尺寸任务仅做本地 fit 折行，严禁调用 resizeTask / ResizePty
+      // 只读、不可调尺寸或双分栏从属副视口仅做本地 fit 折行，严禁调用 resizeTask / ResizePty
       if (
         disposed ||
         current.current.isReadOnly ||
         !current.current.canResizeViewport ||
+        current.current.allowRemoteResize === false ||
         !current.current.canAttach ||
         !current.current.ownsViewport
       ) {

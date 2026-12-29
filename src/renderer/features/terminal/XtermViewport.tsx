@@ -7,7 +7,15 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, History, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  History,
+  MessageSquareQuote,
+  Play,
+  Plus,
+  X,
+} from 'lucide-react';
 import {
   inferTaskCategory,
   inferTaskLogFormat,
@@ -16,9 +24,13 @@ import {
   type BackgroundTaskSummary__Output,
   type TaskCapabilities__Output,
 } from '@shared/types/index';
-import { Button } from '@/components/ui/button';
+import {
+  ControlStatusPill,
+  type ControlStatusPillAction,
+} from '@/components/ui/ControlStatusPill';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -49,6 +61,8 @@ export interface XtermViewportProps {
   nodeId?: string;
   /** 槽位当前是否处于可见状态；为 `false` 时以 `display: none` 离屏保活并释放独占 WebGL 上下文。 */
   visible: boolean;
+  /** 是否允许此视口向后端上报 `ResizePty`（上下分栏同看同一任务时由副分栏传 `false` 防止震荡）。 @defaultValue true */
+  allowRemoteResize?: boolean;
   /** 当前网络连接与上下文是否允许附着实时输出流或拉取日志。 */
   canAttach: boolean;
   /** 可选预解析的任务能力位图；省略时按 `resolveTaskCapabilities(task, sessionWritable)` 派生。 */
@@ -65,6 +79,16 @@ export interface XtermViewportProps {
   loadingEarlier?: boolean;
   /** 可选显式覆写日志是否已按单任务上限滚动截断。 */
   logTruncated?: boolean;
+  /** 网络代理配置已变更且当前用户终端尚未继承最新配置（`design/0089`）。 */
+  proxyStale?: boolean;
+  /** 点击代理变更悬浮胶囊「新建终端」时的回调。 */
+  onCreateTerminal?: () => void;
+  /** 点击代理变更悬浮胶囊「忽略」时的回调。 */
+  onDismissProxyStale?: () => void;
+  /** 异常退出悬浮胶囊中点击「引用报错日志」的回调。 */
+  onQuoteOutput?: () => void;
+  /** 终态悬浮胶囊中点击「移除记录」的回调。 */
+  onRemoveRecord?: () => void;
   /** 挂载与卸载命令式句柄 {@link XtermViewportHandle} 时的注册回调。 */
   onMountHandle?: (taskId: string, handle: XtermViewportHandle | null) => void;
 }
@@ -78,6 +102,7 @@ export function XtermViewport({
   task,
   nodeId,
   visible,
+  allowRemoteResize = true,
   canAttach,
   capabilities: capabilitiesProp,
   sourceLabel = '',
@@ -86,9 +111,15 @@ export function XtermViewport({
   hasMoreBefore: hasMoreBeforeProp,
   loadingEarlier: loadingEarlierProp,
   logTruncated: logTruncatedProp,
+  proxyStale = false,
+  onCreateTerminal,
+  onDismissProxyStale,
+  onQuoteOutput,
+  onRemoveRecord,
   onMountHandle,
 }: XtermViewportProps) {
-  const { t } = useAppTranslation('rightSide');
+  const { t } = useAppTranslation(['rightSide', 'common']);
+  const { t: tSettings } = useAppTranslation('settings');
   const { taskId } = task;
   const cleanNodeId = (nodeId ?? '').trim();
   const focusedOrActiveConnNode = useConnectionStore(
@@ -189,6 +220,7 @@ export function XtermViewport({
     canInput,
     canWriteInput: capabilities.canWriteInput,
     canResizeViewport: capabilities.canResizeViewport,
+    allowRemoteResize,
     isReadOnly,
     taskCategory: category,
     taskStatus: task.status,
@@ -251,7 +283,7 @@ export function XtermViewport({
   };
 
   const closeSearch = () => {
-    useTerminalStore.getState().setSearchOpen(taskId, false);
+    useTerminalStore.getState().setSearchOpen(taskId, false, cleanNodeId || undefined);
     terminal.clearSearch();
     terminal.focus();
   };
@@ -262,25 +294,50 @@ export function XtermViewport({
     (historyState?.chunks.length ?? 0) === 0 &&
     !terminal.hasOutput();
 
-  return (
-    <div
-      data-terminal-task={taskId}
-      data-readonly={isReadOnly ? 'true' : 'false'}
-      className="relative h-full min-h-0 flex-col"
-      style={{
-        display: visible ? 'flex' : 'none',
-        background: VERDOR_XTERM_THEMES[palette][theme].background,
-      }}
-      onKeyDown={(event) => {
-        if (!searchOpen || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        closeSearch();
-      }}
-    >
-      {(isReadOnly || (canAttach && running)) ? (
+  const isFailedExit =
+    task.status === 'TASK_STATUS_FAILED' ||
+    (task.status === 'TASK_STATUS_EXITED' && task.hasExitCode && task.exitCode !== 0);
+  const isAbnormalNonRunning =
+    !running &&
+    (isFailedExit ||
+      task.status === 'TASK_STATUS_CANCELLED' ||
+      task.status === 'TASK_STATUS_KILLED' ||
+      task.status === 'TASK_STATUS_UNKNOWN');
+  const showInteractiveClaimPill =
+    canAttach && running && !isReadOnly && (!ownsViewport || agent);
+
+  // 严格优先级仲裁：同屏底部至多浮现 1 条 ControlStatusPill（design/0012 v2）
+  const edgeGlowTone: 'amber' | 'primary' | 'destructive' | null =
+    error || isFailedExit
+      ? 'destructive'
+      : showInteractiveClaimPill && !ownsViewport
+        ? 'amber'
+        : showInteractiveClaimPill && agent
+          ? 'primary'
+          : null;
+
+  const renderBottomControlPill = () => {
+    if (error) {
+      return (
+        <ControlStatusPill
+          dataSlot="terminal-input-error-pill"
+          tone="destructive"
+          statusText={presentError(error).message}
+          iconOnlyActions
+          actions={[
+            {
+              id: 'dismiss-input-error',
+              label: t('terminal.xterm.dismissInputError'),
+              icon: <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+              onClick: () => setError(''),
+            },
+          ]}
+        />
+      );
+    }
+
+    if (showInteractiveClaimPill) {
+      return (
         <ViewportClaimBar
           taskId={taskId}
           nodeId={cleanNodeId || undefined}
@@ -294,80 +351,202 @@ export function XtermViewport({
           statusReason={task.statusReason}
           logTruncated={effectiveLogTruncated}
         />
-      ) : null}
+      );
+    }
 
-      {hasMoreBefore ? (
-        <div
-          data-slot="terminal-load-earlier"
-          className="flex shrink-0 items-center justify-center border-b border-border/70 bg-muted/35 px-2.5 py-0.5 select-none"
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={loadingEarlier}
-            onClick={handleLoadEarlier}
-            className="h-6 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            <History className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              {loadingEarlier
-                ? t('terminal.tab.loadingEarlierLogs')
-                : t('terminal.tab.loadEarlierLogs')}
-            </span>
-          </Button>
-        </div>
-      ) : effectiveLogTruncated ? (
-        <p
-          data-slot="terminal-log-truncated"
-          className="shrink-0 border-b border-border/70 bg-muted/35 px-2.5 py-1 text-[11px] text-muted-foreground select-none"
-        >
-          {t('terminal.tab.logTruncatedNotice')}
-        </p>
-      ) : null}
+    if (isAbnormalNonRunning) {
+      const actions: ControlStatusPillAction[] = [];
+      if (isFailedExit && onQuoteOutput) {
+        actions.push({
+          id: 'quote-error-log',
+          dataSlot: 'terminal-pill-quote-error',
+          label: t('terminal.tab.quoteLog'),
+          variant: 'primary',
+          icon: <MessageSquareQuote className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+          onClick: onQuoteOutput,
+        });
+      }
+      if (onRemoveRecord && isHistorical && !task.scheduleMeta?.automationId?.trim()) {
+        actions.push({
+          id: 'remove-record',
+          dataSlot: 'terminal-pill-remove-record',
+          label: t('terminal.tab.removeRecord'),
+          icon: <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+          onClick: onRemoveRecord,
+        });
+      }
+      return (
+        <ControlStatusPill
+          dataSlot="terminal-status-banner"
+          tone={isFailedExit ? 'destructive' : 'neutral'}
+          statusText={formatXtermNonRunningBanner(task, t)}
+          iconOnlyActions
+          actions={actions}
+        />
+      );
+    }
 
-      {!running ? (
-        <p
-          data-slot="terminal-status-banner"
-          className="shrink-0 border-b border-border bg-muted px-2.5 py-1 text-xs text-muted-foreground select-none"
-        >
-          {formatXtermNonRunningBanner(task, t)}
-        </p>
-      ) : null}
+    if (paused) {
+      return (
+        <ControlStatusPill
+          dataSlot="terminal-scroll-paused-pill"
+          tone="neutral"
+          statusText={t('terminal.tab.scrollPausedStatus')}
+          iconOnlyActions
+          actions={[
+            {
+              id: 'resume-follow',
+              dataSlot: 'terminal-pill-resume-follow',
+              label: t('terminal.tab.resumeFollow'),
+              variant: 'primary',
+              icon: <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+              onClick: () =>
+                useTerminalStore.getState().toggleScrollPaused(taskId, cleanNodeId || undefined),
+            },
+          ]}
+        />
+      );
+    }
 
-      {error ? (
-        <div role="alert" className="flex items-center gap-2 bg-muted px-2 text-xs text-destructive select-none">
-          <span className="min-w-0 flex-1 select-text">{presentError(error).message}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('terminal.xterm.dismissInputError')}
-            onClick={() => setError('')}
-          >
-            <X />
-          </Button>
-        </div>
-      ) : null}
+    if (proxyStale) {
+      const actions: ControlStatusPillAction[] = [];
+      if (onCreateTerminal) {
+        actions.push({
+          id: 'new-terminal-proxy',
+          label: t('terminal.tab.newUserTerminal'),
+          variant: 'primary',
+          icon: <Plus className="size-3.5" strokeWidth={1.85} aria-hidden="true" />,
+          onClick: onCreateTerminal,
+        });
+      }
+      if (onDismissProxyStale) {
+        actions.push({
+          id: 'dismiss-proxy-stale',
+          dataSlot: 'terminal-proxy-stale-dismiss',
+          label: t('common:actions.close', { defaultValue: 'Close' }),
+          icon: <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+          onClick: onDismissProxyStale,
+        });
+      }
+      return (
+        <ControlStatusPill
+          dataSlot="terminal-proxy-stale-notice"
+          tone="agent_controlled"
+          pulseDot={false}
+          statusText={tSettings('sections.proxy.terminalStaleNotice')}
+          iconOnlyActions
+          actions={actions}
+        />
+      );
+    }
 
+    return null;
+  };
+
+  const bottomControlPill = renderBottomControlPill();
+
+  const searchNavButtonClass =
+    'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+
+  return (
+    <div
+      data-terminal-task={taskId}
+      data-readonly={isReadOnly ? 'true' : 'false'}
+      data-edge-glow={edgeGlowTone ?? 'none'}
+      className={cn(
+        'relative h-full min-h-0 flex-col overflow-hidden',
+        edgeGlowTone === 'amber' &&
+          'shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--verdor-amber)_42%,transparent)]',
+        edgeGlowTone === 'primary' &&
+          'shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--emphasis)_38%,transparent)]',
+        edgeGlowTone === 'destructive' &&
+          'shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--destructive)_42%,transparent)]',
+      )}
+      style={{
+        display: visible ? 'flex' : 'none',
+        background: VERDOR_XTERM_THEMES[palette][theme].background,
+      }}
+      onKeyDown={(event) => {
+        if (!searchOpen || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        closeSearch();
+      }}
+    >
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div ref={terminal.host} className="min-h-0 flex-1 overflow-hidden p-1.5 select-text" />
+        {/* 内边距收敛在外层包装盒，保证 terminal.host 零 padding，避免 @xterm/addon-fit 按 border-box 错算列数侵入滚动条槽 */}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 overflow-hidden pl-3 pr-1 pt-2.5',
+            bottomControlPill ? 'pb-12' : 'pb-2.5',
+            (hasMoreBefore || effectiveLogTruncated) && 'pt-10',
+          )}
+        >
+          <div
+            ref={terminal.host}
+            data-slot="terminal-xterm-host"
+            className="min-h-0 min-w-0 flex-1 overflow-hidden select-text"
+          />
+        </div>
+
+        {/* 顶部居中轻量毛玻璃「加载更早日志」微胶囊（零占固定横幅行高；⌘F 打开时顺滑下移防重叠） */}
+        {hasMoreBefore ? (
+          <div
+            data-slot="terminal-load-earlier"
+            className={cn(
+              'pointer-events-none absolute inset-x-3 z-[var(--z-local-float)] flex justify-center select-none',
+              searchOpen ? 'top-12' : 'top-2.5',
+            )}
+          >
+            <button
+              type="button"
+              disabled={loadingEarlier}
+              onClick={handleLoadEarlier}
+              className="pointer-events-auto inline-flex h-[26px] items-center gap-1.5 rounded-lg border border-border/80 bg-card/90 px-2.5 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur-md tx-fast cursor-pointer hover:border-emphasis/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              <History className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {loadingEarlier
+                  ? t('terminal.tab.loadingEarlierLogs')
+                  : t('terminal.tab.loadEarlierLogs')}
+              </span>
+            </button>
+          </div>
+        ) : effectiveLogTruncated ? (
+          <div
+            data-slot="terminal-log-truncated"
+            className={cn(
+              'pointer-events-none absolute inset-x-3 z-[var(--z-local-float)] flex justify-center select-none',
+              searchOpen ? 'top-12' : 'top-2.5',
+            )}
+          >
+            <span className="inline-flex h-[24px] items-center rounded-lg border border-border/70 bg-card/85 px-2.5 text-[10.5px] text-muted-foreground backdrop-blur-md">
+              {t('terminal.tab.logTruncatedNotice')}
+            </span>
+          </div>
+        ) : null}
+
         {showEmptyHistoryNotice ? (
           <div
             data-slot="terminal-empty-history"
             className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-foreground select-none"
           >
-            <span className="rounded-md border border-border/70 bg-card/85 px-3 py-1.5">
+            <span className="rounded-lg border border-border/70 bg-card/85 px-3 py-1.5 backdrop-blur-sm">
               {task.statusReason === 'log_evicted'
                 ? t('terminal.tab.logEvictedNotice')
                 : t('terminal.tab.noHistoryLogs')}
             </span>
           </div>
         ) : null}
+
+        {/* 右上角 ⌘F 毛玻璃悬浮查找胶囊（全套 22–24px + 13–14px 轻图标） */}
         {searchOpen ? (
           <div
             role="search"
             aria-label={t('terminal.xterm.searchRegionAria')}
-            className="absolute right-1 top-1 z-[2] flex max-w-[calc(100%_-_0.5rem)] flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-sm select-none"
+            className="popover-glass absolute right-2.5 top-2.5 z-[var(--z-local-float)] flex max-w-[calc(100%_-_1.25rem)] items-center gap-0.5 rounded-lg p-1 text-card-foreground select-none"
           >
             <input
               ref={searchInput}
@@ -375,7 +554,7 @@ export function XtermViewport({
               aria-label={t('terminal.xterm.searchInputAria')}
               placeholder={t('terminal.xterm.searchPlaceholder')}
               value={query}
-              className="h-7 w-24 min-w-12 flex-1 rounded-md bg-muted px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              className="h-6 w-32 min-w-14 flex-1 rounded-md bg-transparent px-2 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none select-text"
               onChange={(event) => {
                 setQuery(event.target.value);
                 find(event.target.value, 'next', caseSensitive, regex, true);
@@ -387,13 +566,12 @@ export function XtermViewport({
               }}
             />
             {searchMessage ? (
-              <span role="status" className="px-1 text-[11px] text-muted-foreground">
+              <span role="status" className="px-1 text-[10.5px] text-muted-foreground whitespace-nowrap">
                 {searchMessage}
               </span>
             ) : null}
-            <Button
-              size="icon-sm"
-              variant={caseSensitive ? 'secondary' : 'ghost'}
+            <button
+              type="button"
               aria-label={t('terminal.xterm.caseSensitive')}
               title={t('terminal.xterm.caseSensitive')}
               aria-pressed={caseSensitive}
@@ -401,12 +579,17 @@ export function XtermViewport({
                 setCaseSensitive(!caseSensitive);
                 find(query, 'next', !caseSensitive, regex, true);
               }}
+              className={cn(
+                'inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-md px-1 font-mono text-[10.5px] font-medium tx-fast cursor-pointer',
+                caseSensitive
+                  ? 'bg-emphasis/15 text-emphasis'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
             >
               Aa
-            </Button>
-            <Button
-              size="icon-sm"
-              variant={regex ? 'secondary' : 'ghost'}
+            </button>
+            <button
+              type="button"
               aria-label={t('terminal.xterm.regex')}
               title={t('terminal.xterm.regex')}
               aria-pressed={regex}
@@ -414,36 +597,49 @@ export function XtermViewport({
                 setRegex(!regex);
                 find(query, 'next', caseSensitive, !regex, true);
               }}
+              className={cn(
+                'inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-md px-1 font-mono text-[10.5px] font-medium tx-fast cursor-pointer',
+                regex
+                  ? 'bg-emphasis/15 text-emphasis'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
             >
               .*
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
+            </button>
+            <button
+              type="button"
               aria-label={t('terminal.xterm.prevMatch')}
               title={t('terminal.xterm.prevMatch')}
               onClick={() => find(query, 'prev')}
+              className={searchNavButtonClass}
             >
-              <ChevronUp />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
+              <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               aria-label={t('terminal.xterm.nextMatch')}
               title={t('terminal.xterm.nextMatch')}
               onClick={() => find(query, 'next')}
+              className={searchNavButtonClass}
             >
-              <ChevronDown />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
+              <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               aria-label={t('terminal.xterm.closeSearch')}
               title={t('terminal.xterm.closeSearch')}
               onClick={closeSearch}
+              className={searchNavButtonClass}
             >
-              <X />
-            </Button>
+              <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
+        {/* 底部居中悬浮毛玻璃 ControlStatusPill */}
+        {bottomControlPill ? (
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[var(--z-local-float)] flex justify-center">
+            <div className="pointer-events-auto max-w-full">{bottomControlPill}</div>
           </div>
         ) : null}
       </div>

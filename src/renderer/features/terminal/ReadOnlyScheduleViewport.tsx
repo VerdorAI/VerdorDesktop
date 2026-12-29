@@ -10,7 +10,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   ExternalLink,
-  Lock,
   MessageSquareQuote,
   Pause,
   Play,
@@ -24,7 +23,6 @@ import {
   type BackgroundTaskSummary__Output,
   type TaskTimelineEvent__Output,
 } from '@shared/types/index';
-import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
@@ -177,11 +175,15 @@ export function ReadOnlyScheduleViewport({
   );
   const meta = task.scheduleMeta;
   const automationId = meta?.automationId?.trim() || '';
-  const linkedSchedule = useAutomationStore((state) =>
-    automationId
-      ? state.schedules.find((item) => item.scheduleId === automationId)
-      : undefined,
-  );
+  const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+  const linkedSchedule = useAutomationStore((state) => {
+    if (!automationId) return undefined;
+    const nodeSchedules = lockedNodeId ? state.byNode[lockedNodeId]?.schedules : undefined;
+    return (
+      nodeSchedules?.find((item) => item.scheduleId === automationId) ??
+      state.schedules.find((item) => item.scheduleId === automationId)
+    );
+  });
   const isActive = isTaskStatusActive(task.status);
   const hasLinkedSchedule = Boolean(linkedSchedule);
   const nextFireMs = Number(meta?.nextFireUnixMs || 0);
@@ -192,13 +194,15 @@ export function ReadOnlyScheduleViewport({
 
   useEffect(() => {
     if (!connected || !task.taskId) return;
-    void useTerminalStore.getState().loadTaskHistory(task.taskId);
-  }, [connected, task.taskId]);
+    void useTerminalStore
+      .getState()
+      .loadTaskHistory(task.taskId, lockedNodeId ? { nodeId: lockedNodeId } : undefined);
+  }, [connected, lockedNodeId, task.taskId]);
 
   useEffect(() => {
     if (!connected || !automationId || hasLinkedSchedule) return;
-    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
-    const client = getScopedScheduleClient(lockedNodeId);
+    const targetNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+    const client = getScopedScheduleClient(targetNodeId);
     const api = typeof client.getAutomation === 'function' ? client : client.automation;
     if (!api || typeof api.getAutomation !== 'function') return;
     let cancelled = false;
@@ -208,11 +212,13 @@ export function ReadOnlyScheduleViewport({
         if (cancelled || !raw) return;
         const schedule = normalizeAutomationSchedule(raw);
         if (!schedule.scheduleId) return;
-        const alreadyPresent = useAutomationStore
-          .getState()
-          .schedules.some((item) => item.scheduleId === schedule.scheduleId);
+        const autoState = useAutomationStore.getState();
+        const pool = targetNodeId
+          ? (autoState.byNode[targetNodeId]?.schedules ?? autoState.schedules)
+          : autoState.schedules;
+        const alreadyPresent = pool.some((item) => item.scheduleId === schedule.scheduleId);
         if (!alreadyPresent) {
-          useAutomationStore.getState().upsertSchedule(schedule);
+          autoState.upsertSchedule(schedule, targetNodeId);
         }
       })
       .catch(() => {});
@@ -241,32 +247,41 @@ export function ReadOnlyScheduleViewport({
       normalizedStatusReason === 'schedule_paused' ||
       task.status === 'TASK_STATUS_CANCELLED';
 
-  const refreshAfterAutomationMutation = async () => {
+  const refreshAfterAutomationMutation = async (targetNodeId?: string) => {
     const targetSessionId = task.sessionId || sessionId;
     if (targetSessionId) {
-      await useTerminalStore.getState().refreshSessionTasks(targetSessionId);
+      await useTerminalStore.getState().refreshSessionTasks(targetSessionId, targetNodeId);
     }
-    await useTerminalStore.getState().loadTaskHistory(task.taskId, { force: true });
+    await useTerminalStore.getState().loadTaskHistory(task.taskId, {
+      force: true,
+      ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+    });
   };
 
   const resolveAutomationSchedule = async (
-    lockedNodeId?: string,
+    targetNodeId?: string,
   ): Promise<AutomationScheduleDto | null> => {
+    const autoState = useAutomationStore.getState();
     const existing =
       linkedSchedule ??
       (automationId
-        ? useAutomationStore.getState().schedules.find((item) => item.scheduleId === automationId)
+        ? ((targetNodeId
+            ? autoState.byNode[targetNodeId]?.schedules.find(
+                (item) => item.scheduleId === automationId,
+              )
+            : undefined) ??
+          autoState.schedules.find((item) => item.scheduleId === automationId))
         : undefined);
     if (existing) return existing;
     if (!automationId) return null;
-    const client = getScopedScheduleClient(lockedNodeId);
+    const client = getScopedScheduleClient(targetNodeId);
     const api = typeof client.getAutomation === 'function' ? client : client.automation;
     if (api && typeof api.getAutomation === 'function') {
       const raw = await api.getAutomation(automationId);
       if (!raw) return null;
       const schedule = normalizeAutomationSchedule(raw);
       if (schedule.scheduleId) {
-        useAutomationStore.getState().upsertSchedule(schedule);
+        useAutomationStore.getState().upsertSchedule(schedule, targetNodeId);
       }
       return schedule;
     }
@@ -275,15 +290,15 @@ export function ReadOnlyScheduleViewport({
 
   const handleToggleAutomation = async () => {
     if (!automationId || automationBusy) return;
-    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+    const targetNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
     setAutomationBusy(true);
     try {
-      const schedule = await resolveAutomationSchedule(lockedNodeId);
+      const schedule = await resolveAutomationSchedule(targetNodeId);
       if (!schedule) {
         throw new Error(t('terminal.schedule.automationActionFailed'));
       }
-      await useAutomationStore.getState().toggleEnabled(schedule, !schedule.enabled);
-      await refreshAfterAutomationMutation();
+      await useAutomationStore.getState().toggleEnabled(schedule, !schedule.enabled, targetNodeId);
+      await refreshAfterAutomationMutation(targetNodeId);
     } catch (cause) {
       const detail = presentError(cause).message;
       useUiStore
@@ -301,14 +316,14 @@ export function ReadOnlyScheduleViewport({
 
   const handleRunAutomationNow = async () => {
     if (!automationId || automationBusy) return;
-    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+    const targetNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
     setAutomationBusy(true);
     try {
-      const schedule = await resolveAutomationSchedule(lockedNodeId);
+      const schedule = await resolveAutomationSchedule(targetNodeId);
       if (schedule) {
-        await useAutomationStore.getState().runNow(schedule);
+        await useAutomationStore.getState().runNow(schedule, targetNodeId);
       } else {
-        const client = getScopedScheduleClient(lockedNodeId);
+        const client = getScopedScheduleClient(targetNodeId);
         const api = typeof client.runAutomation === 'function' ? client : client.automation;
         if (!api || typeof api.runAutomation !== 'function') {
           throw new Error(t('terminal.schedule.automationActionFailed'));
@@ -318,7 +333,7 @@ export function ReadOnlyScheduleViewport({
           requestId: generateRunRequestId(),
         });
       }
-      await refreshAfterAutomationMutation();
+      await refreshAfterAutomationMutation(targetNodeId);
     } catch (cause) {
       const detail = presentError(cause).message;
       useUiStore
@@ -375,53 +390,41 @@ export function ReadOnlyScheduleViewport({
       data-slot="readonly-schedule-viewport"
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background select-none"
     >
-      {/* 顶沿静默只读说明栏 */}
-      <div
-        data-slot="schedule-readonly-banner"
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-[11.5px] text-muted-foreground"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Lock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">{t('terminal.schedule.readOnlyHint')}</span>
-        </div>
-        <StatusMicroBadge tone={resolveTaskStatusTone(task)}>
-          {formatTaskStatusLabel(task, t)}
-        </StatusMicroBadge>
-      </div>
-
-      {/* 主体滚动区：调度摘要卡片 + 执行与触发记录时间线 */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-        <section
-          data-slot="schedule-meta-card"
-          className="space-y-3 rounded-xl border border-border bg-card p-3 text-card-foreground"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                {meta?.recurring ? (
-                  <Repeat className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Clock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-foreground select-text">
-                  {task.title || task.command || t('terminal.tab.schedulesAndTimers')}
+      {/* 无框书斋质感全出血主画布（零多层嵌套边框套娃，仅以 2% 柔底阶梯与留白分层） */}
+      <div className="verdor-floating-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 pb-14">
+        <section data-slot="schedule-meta-card" className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--verdor-lapis)]">
+                  {meta?.recurring ? (
+                    <Repeat className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{ruleKindLabel}</span>
                 </div>
-                <div className="text-[11px] text-muted-foreground">{ruleKindLabel}</div>
+                <StatusMicroBadge
+                  tone={isAutomationPaused ? 'amber' : resolveTaskStatusTone(task)}
+                >
+                  {isAutomationPaused
+                    ? t('board.terminals.reasonPaused')
+                    : formatTaskStatusLabel(task, t)}
+                </StatusMicroBadge>
               </div>
+              <h2 className="truncate text-[15px] font-semibold tracking-tight text-foreground select-text">
+                {task.title || task.command || t('terminal.tab.schedulesAndTimers')}
+              </h2>
             </div>
 
             {automationId ? (
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   data-slot="schedule-automation-toggle"
                   disabled={!connected || automationBusy}
                   onClick={() => void handleToggleAutomation()}
-                  className="h-7 gap-1 px-2 text-[11.5px]"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {isAutomationPaused ? (
                     <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -433,32 +436,30 @@ export function ReadOnlyScheduleViewport({
                       ? t('terminal.schedule.resumeAutomation')
                       : t('terminal.schedule.pauseAutomation')}
                   </span>
-                </Button>
-                <Button
+                </button>
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   data-slot="schedule-automation-run"
                   disabled={!connected || automationBusy}
                   onClick={() => void handleRunAutomationNow()}
-                  className="h-7 gap-1 px-2 text-[11.5px]"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
                   <span>{t('terminal.schedule.runAutomationNow')}</span>
-                </Button>
+                </button>
               </div>
             ) : null}
           </div>
 
           <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="rounded-lg bg-muted/45 px-2.5 py-2">
+            <div className="rounded-lg bg-muted/45 px-3 py-2.5">
               <dt className="text-[10.5px] font-medium text-muted-foreground">
                 {t('terminal.schedule.ruleLabel')}
               </dt>
-              <dd className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-foreground select-text">
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground select-text">
                 <span>{ruleKindLabel}</span>
                 {meta?.expression ? (
-                  <code className="rounded-sm bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  <code className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                     {meta.expression}
                   </code>
                 ) : null}
@@ -466,11 +467,11 @@ export function ReadOnlyScheduleViewport({
             </div>
 
             {hasValidNextFire ? (
-              <div className="rounded-lg bg-muted/45 px-2.5 py-2">
+              <div className="rounded-lg bg-muted/45 px-3 py-2.5">
                 <dt className="text-[10.5px] font-medium text-muted-foreground">
                   {t('terminal.schedule.nextFireLabel')}
                 </dt>
-                <dd className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-foreground tabular-nums select-text">
+                <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground tabular-nums select-text">
                   <span>{formatTimestamp(nextFireMs, locale)}</span>
                   {countdownLabel ? (
                     <StatusMicroBadge tone="lapis">{countdownLabel}</StatusMicroBadge>
@@ -479,20 +480,20 @@ export function ReadOnlyScheduleViewport({
               </div>
             ) : null}
 
-            <div className="rounded-lg bg-muted/45 px-2.5 py-2">
+            <div className="rounded-lg bg-muted/45 px-3 py-2.5">
               <dt className="text-[10.5px] font-medium text-muted-foreground">
                 {t('terminal.schedule.fireCountLabel')}
               </dt>
-              <dd className="mt-0.5 text-[12px] text-foreground tabular-nums select-text">
+              <dd className="mt-1 text-[12.5px] text-foreground tabular-nums select-text">
                 {fireCountText}
               </dd>
             </div>
 
-            <div className="rounded-lg bg-muted/45 px-2.5 py-2">
+            <div className="rounded-lg bg-muted/45 px-3 py-2.5">
               <dt className="text-[10.5px] font-medium text-muted-foreground">
                 {t('terminal.schedule.persistenceLabel')}
               </dt>
-              <dd className="mt-0.5 text-[12px] text-foreground select-text">
+              <dd className="mt-1 text-[12.5px] text-foreground select-text">
                 {meta?.durable
                   ? t('terminal.schedule.durableValue')
                   : t('terminal.schedule.sessionOnlyValue')}
@@ -500,11 +501,11 @@ export function ReadOnlyScheduleViewport({
             </div>
 
             {meta?.timezone ? (
-              <div className="rounded-lg bg-muted/45 px-2.5 py-2 sm:col-span-2">
+              <div className="rounded-lg bg-muted/45 px-3 py-2.5 sm:col-span-2">
                 <dt className="text-[10.5px] font-medium text-muted-foreground">
                   {t('terminal.schedule.timezoneLabel')}
                 </dt>
-                <dd className="mt-0.5 font-mono text-[11.5px] text-foreground select-text">
+                <dd className="mt-1 font-mono text-[11.5px] text-foreground select-text">
                   {meta.timezone}
                 </dd>
               </div>
@@ -512,34 +513,31 @@ export function ReadOnlyScheduleViewport({
           </dl>
 
           {meta?.promptSummary ? (
-            <div className="rounded-lg bg-muted/45 px-2.5 py-2">
-              <div className="text-[10.5px] font-medium text-muted-foreground">
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] font-medium text-muted-foreground">
                 {t('terminal.schedule.promptLabel')}
               </div>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground select-text">
+              <p className="rounded-lg bg-muted/45 px-3 py-2.5 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-foreground select-text">
                 {meta.promptSummary}
               </p>
             </div>
           ) : null}
 
           {task.command ? (
-            <div className="rounded-lg bg-muted/45 px-2.5 py-2">
-              <div className="text-[10.5px] font-medium text-muted-foreground">
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] font-medium text-muted-foreground">
                 {t('terminal.schedule.commandLabel')}
               </div>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11.5px] text-foreground select-text">
+              <pre className="overflow-x-auto rounded-lg bg-muted/45 px-3 py-2.5 whitespace-pre-wrap break-all font-mono text-[11.5px] text-foreground select-text">
                 {task.command}
               </pre>
             </div>
           ) : null}
         </section>
 
-        <section
-          data-slot="schedule-timeline-section"
-          className="space-y-2 rounded-xl border border-border bg-card p-3 text-card-foreground"
-        >
+        <section data-slot="schedule-timeline-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[12px] font-medium text-foreground">
+            <h3 className="text-[11.5px] font-medium text-muted-foreground">
               {t('terminal.schedule.timelineTitle')}
             </h3>
             <StatusMicroBadge tone="muted" className="tabular-nums">
@@ -550,53 +548,53 @@ export function ReadOnlyScheduleViewport({
           {orderedEvents.length === 0 ? (
             <div
               data-slot="schedule-timeline-empty"
-              className="rounded-lg bg-muted/45 px-3 py-5 text-center text-[11.5px] text-muted-foreground"
+              className="rounded-lg bg-muted/45 px-3 py-6 text-center text-[11.5px] text-muted-foreground"
             >
               {t('terminal.schedule.timelineEmpty')}
             </div>
           ) : (
-            <ol className="space-y-2" role="list">
+            <ol className="space-y-1 border-l-[1.5px] border-border pl-3" role="list">
               {orderedEvents.map((event, index) => {
                 const timeText = formatTimestamp(event.timestampUnixMs, locale);
                 return (
                   <li
                     key={event.eventId || `${event.timestampUnixMs}-${index}`}
                     data-slot="schedule-timeline-event"
-                    className="rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
+                    className="group relative flex items-start justify-between gap-3 rounded-md px-2.5 py-2 tx-fast hover:bg-muted/45"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'size-1.5 shrink-0 rounded-full',
-                            resolveEventDotClass(event.kind),
-                          )}
-                        />
-                        <span className="text-[12px] font-medium text-foreground select-text">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'absolute -left-[16px] top-[14px] size-[7px] rounded-full ring-[3px] ring-background',
+                        resolveEventDotClass(event.kind),
+                      )}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-[12.5px] font-medium text-foreground select-text">
                           {event.summary}
                         </span>
+                        {timeText ? (
+                          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/80 tabular-nums">
+                            {timeText}
+                          </span>
+                        ) : null}
                       </div>
-                      {timeText ? (
-                        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                          {timeText}
-                        </span>
+
+                      {event.detail ? (
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-muted-foreground select-text">
+                          {event.detail}
+                        </p>
                       ) : null}
                     </div>
 
-                    {event.detail ? (
-                      <p className="mt-1 whitespace-pre-wrap break-words pl-3.5 text-[11.5px] leading-relaxed text-muted-foreground select-text">
-                        {event.detail}
-                      </p>
-                    ) : null}
-
-                    <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 tx-fast group-hover:opacity-100 group-focus-within:opacity-100">
                       {event.linkedSessionId ? (
-                        <Button
+                        <button
                           type="button"
-                          variant="ghost"
-                          size="sm"
                           data-slot="schedule-open-linked-session"
+                          aria-label={t('terminal.schedule.openLinkedSession')}
+                          title={t('terminal.schedule.openLinkedSession')}
                           onClick={() => {
                             const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
                             if (lockedNodeId) {
@@ -607,23 +605,21 @@ export function ReadOnlyScheduleViewport({
                               void useSessionStore.getState().selectSession(event.linkedSessionId);
                             }
                           }}
-                          className="h-6 gap-1 px-2 text-[11px] text-emphasis hover:text-emphasis"
+                          className="inline-flex size-6 items-center justify-center rounded-md text-emphasis tx-fast cursor-pointer hover:bg-accent"
                         >
-                          <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                          <span>{t('terminal.schedule.openLinkedSession')}</span>
-                        </Button>
+                          <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
                       ) : null}
-                      <Button
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="sm"
                         data-slot="schedule-quote-event"
+                        aria-label={t('terminal.schedule.quoteEvent')}
+                        title={t('terminal.schedule.quoteEvent')}
                         onClick={() => handleQuoteEvent(event, index)}
-                        className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                       >
-                        <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        <span>{t('terminal.schedule.quoteEvent')}</span>
-                      </Button>
+                        <MessageSquareQuote className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
                     </div>
                   </li>
                 );

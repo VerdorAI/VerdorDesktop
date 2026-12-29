@@ -7,7 +7,7 @@
  * @packageDocumentation
  */
 
-import type { InlineLabelPresentation } from '@shared/types/index';
+import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
 import {
   EXTERNAL_WORKSPACE_ROOT,
   useWorkspaceStore,
@@ -278,6 +278,100 @@ export function buildBrowserTabLabelDragDescriptor(
 }
 
 /**
+ * 构造右侧终端/后台任务拖拽源描述符的输入参数（`design/0012`）。
+ */
+export interface BuildTerminalTaskLabelDragParams {
+  /** 唯一拖拽源实例 ID（供原位列表项淡化占位判断）。 */
+  readonly sourceId: string;
+  /** 所属右侧分栏键（`'pane-0' | 'pane-1'`）。 */
+  readonly paneKey: 'pane-0' | 'pane-1';
+  /** 目标任务 ID。 */
+  readonly taskId: string;
+  /** 所属排序子分组。 */
+  readonly groupKey: 'user' | 'agent-active' | 'agent-history' | 'schedule';
+  /** 面向用户的可读标题。 */
+  readonly title: string;
+  /** 可选分类图标键（`'square-terminal' | 'radar' | 'clock' | 'repeat'`）。 */
+  readonly leadingIcon: 'square-terminal' | 'radar' | 'clock' | 'repeat';
+  /** 可选端口或副标后缀（如 `':5173'`）。 */
+  readonly refSuffix?: string;
+  /** 可选附带的末尾输出摘要（拖入对话输入舱时直接引用）。 */
+  readonly snippet?: string;
+  /** 可选总行数（用于构造引用行号区间）。 */
+  readonly totalLines?: number;
+  /** 是否属于定时/调度任务（用于投递至输入舱时写入 `schedule://` 协议）。 */
+  readonly isSchedule?: boolean;
+  /** 引用成功后的本地化提示文案。 */
+  readonly quotedToast?: string;
+  /** 当前是否处于 50px 紧凑图标轨。 */
+  readonly compactRail?: boolean;
+}
+
+/**
+ * `buildTerminalTaskLabelDragDescriptor` 的返回结构，可直接解构透传给 `startPendingLabelDrag`。
+ */
+export interface TerminalTaskLabelDragDescriptor {
+  readonly sourceId: string;
+  readonly presentation: InlineLabelPresentation;
+  readonly chipPayload: DraggableLabelChipPayload;
+  readonly compact: boolean;
+}
+
+/**
+ * 将右侧终端或后台任务项封装为物理 Label 拖拽源快照，同时承载同组纵向排序与对话区日志引用语义。
+ */
+export function buildTerminalTaskLabelDragDescriptor(
+  params: BuildTerminalTaskLabelDragParams,
+): TerminalTaskLabelDragDescriptor {
+  const collapsed = params.title.replace(/\s+/g, ' ').trim() || '终端';
+  const displayName =
+    collapsed.length > MAX_BROWSER_TAB_DRAG_LABEL_LEN
+      ? `${collapsed.slice(0, MAX_BROWSER_TAB_DRAG_LABEL_LEN - 1)}…`
+      : collapsed;
+  const tone: InlineLabelTone =
+    params.groupKey === 'schedule'
+      ? 'plugin-indigo'
+      : params.groupKey === 'user'
+        ? 'link'
+        : 'session';
+  const targetKey = params.isSchedule
+    ? `schedule://${params.taskId}`
+    : `terminal://${params.taskId}`;
+
+  const presentation: InlineLabelPresentation = {
+    kind: 'plugin',
+    leadingIcon: params.leadingIcon,
+    displayName: params.refSuffix ? `${displayName} ${params.refSuffix}` : displayName,
+    trailing: null,
+    tone,
+    targetKey,
+  };
+
+  const chipPayload: DraggableLabelChipPayload = {
+    targetKey,
+    displayName,
+    terminalTask: {
+      paneKey: params.paneKey,
+      taskId: params.taskId,
+      groupKey: params.groupKey,
+      title: displayName,
+      snippet: params.snippet,
+      totalLines: params.totalLines,
+      isSchedule: Boolean(params.isSchedule),
+      quotedToast: params.quotedToast,
+      compactRail: Boolean(params.compactRail),
+    },
+  };
+
+  return {
+    sourceId: params.sourceId,
+    presentation,
+    chipPayload,
+    compact: true,
+  };
+}
+
+/**
  * 判断物理拖拽载荷是否携带本地文件或目录路径（供代码/Markdown 编辑器投放区准入过滤）。
  */
 export function isFileOrFolderDragPayload(payload: DraggableLabelChipPayload): boolean {
@@ -347,6 +441,22 @@ export function shouldAutoCollapseOverlaySheetOnDrag(params: {
         const railWidth = dragSession.source.chipPayload.browserTab.compactRail ? 64 : 260;
         const tabRailLeft = sheetRect.left + sheetRect.width - railWidth;
         if (dragSession.pointer.x >= tabRailLeft) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    // 终端/后台任务标签拖拽：指针仍在右侧终端栏内时保持展开以支持同组纵向排序；
+    // 一旦向左滑出右栏朝向主对话输入舱，立即自动收起覆盖式 Sheet 露出底部输入舱。
+    if (dragSession.source.chipPayload.terminalTask) {
+      if (dragSession.hoveredZoneId?.startsWith('terminal-task-list-')) {
+        return false;
+      }
+      if (sheetRect) {
+        const railWidth = dragSession.source.chipPayload.terminalTask.compactRail ? 64 : 260;
+        const termRailLeft = sheetRect.left + sheetRect.width - railWidth;
+        if (dragSession.pointer.x >= termRailLeft) {
           return false;
         }
       }

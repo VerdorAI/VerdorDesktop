@@ -334,7 +334,18 @@
       "readOnlyFollowAria": "Read-only follow",
       "stopTask": "Stop {{title}}",
       "sheetFooterOverlay": "Stays running in the right panel after collapsing",
-      "sheetFooterInline": "Stays running in background when switching tabs"
+      "sheetFooterInline": "Stays running in background when switching tabs",
+      "scrollPausedStatus": "Auto-scroll paused",
+      "removeRecord": "Remove record",
+      "stopAndRemove": "Stop and remove",
+      "closeTerminal": "Close terminal",
+      "closeTerminalAria": "Close terminal {{title}}",
+      "collapseRail": "Collapse terminal rail (icons only)",
+      "expandRail": "Expand terminal rail",
+      "completedGroupCount": "Completed · {{count}}",
+      "emptyHintWithRoot": "Create a workspace terminal, or let the agent run background tasks and schedules here.",
+      "localPortsTitle": "Local preview ports",
+      "openPortTitle": "Open {{url}} in built-in browser"
     },
     "schedule": {
       "readOnlyHint": "Read-only schedule details · View run timeline and quote to chat.",

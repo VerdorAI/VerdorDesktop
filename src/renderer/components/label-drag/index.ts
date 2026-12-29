@@ -26,6 +26,7 @@ export {
   OVERLAY_SHEET_LEFT_ESCAPE_MARGIN_PX,
   buildBrowserTabLabelDragDescriptor,
   buildFileLabelDragDescriptor,
+  buildTerminalTaskLabelDragDescriptor,
   getDragFileBasename,
   isDraggableImageFilePath,
   isFileOrFolderDragPayload,
@@ -35,7 +36,9 @@ export {
   type BrowserTabLabelDragDescriptor,
   type BuildBrowserTabLabelDragParams,
   type BuildFileLabelDragParams,
+  type BuildTerminalTaskLabelDragParams,
   type FileLabelDragDescriptor,
+  type TerminalTaskLabelDragDescriptor,
 } from './fileDragAdapter';
 export {
   computeRelativeOrAbsoluteDropPath,

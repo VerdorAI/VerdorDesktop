@@ -612,8 +612,10 @@ export class NativeDofOverlayManager {
     bounds: BrowserViewportBounds | undefined,
     occluded: boolean,
     contents?: Electron.WebContents,
+    cornerRadiusPx?: number,
   ): void {
     const existing = this.core.getSlot(paneKey);
+    const resolvedRadius = cornerRadiusPx ?? bounds?.cornerRadiusPx ?? DEFAULT_OVERLAY_CORNER_RADIUS_PX;
     if (this.useEmbedded) {
       if (!contents || contents.isDestroyed() || mode === 'idle') {
         this.dispose(paneKey);
@@ -624,7 +626,7 @@ export class NativeDofOverlayManager {
         this.dispose(paneKey);
         embedded = new EmbeddedDofOverlay(contents);
       }
-      this.core.setSlotState(paneKey, { parent, bounds, embedded }, mode, occluded);
+      this.core.setSlotState(paneKey, { parent, bounds, embedded }, mode, occluded, resolvedRadius);
       return;
     }
     if (existing && existing.context.parent !== parent) {
@@ -635,7 +637,7 @@ export class NativeDofOverlayManager {
       parent,
       bounds: bounds ?? existing?.context.bounds,
     };
-    this.core.setSlotState(paneKey, nextContext, mode, occluded, DEFAULT_OVERLAY_CORNER_RADIUS_PX);
+    this.core.setSlotState(paneKey, nextContext, mode, occluded, resolvedRadius);
   }
 
   /** 判断指定表面当前是否具备原生可见覆盖层（用于区分实机视觉节律与无头单测模式）。 */
@@ -697,6 +699,9 @@ export class NativeDofOverlayManager {
     const slot = this.core.getSlot(paneKey);
     if (!slot) return;
     slot.context.bounds = bounds;
+    if (bounds.cornerRadiusPx !== undefined) {
+      slot.cornerRadius = normalizeCornerRadiusPx(bounds.cornerRadiusPx);
+    }
     this.core.syncSlot(paneKey, slot);
   }
 

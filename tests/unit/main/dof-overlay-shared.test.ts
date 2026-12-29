@@ -188,7 +188,12 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
     expect(OVERLAY_SHELL_HTML).toContain('window.__verdorSetCornerRadius');
     expect(OVERLAY_SHELL_HTML).toContain('--verdor-overlay-radius: 8px');
     expect(externalWin.webContents.executeJavaScript.mock.calls.some(([s]) => String(s).includes('__verdorSetCornerRadius(12)'))).toBe(true);
+    // 默认与无内边框同心呼吸边（p-1 + rounded-lg）对齐使用 8px 圆角，且支持经 cornerRadiusPx 动态覆盖为 0px / 12px
     expect(browserWin.webContents.executeJavaScript.mock.calls.some(([s]) => String(s).includes('__verdorSetCornerRadius(8)'))).toBe(true);
+    nativeMgr.syncBounds('pane-0', { x: 10, y: 20, width: 600, height: 400, insetPx: 0, cornerRadiusPx: 0 });
+    expect(browserWin.webContents.executeJavaScript.mock.calls.some(([s]) => String(s).includes('__verdorSetCornerRadius(0)'))).toBe(true);
+    nativeMgr.syncBounds('pane-0', { x: 10, y: 20, width: 390, height: 600, insetPx: 0, cornerRadiusPx: 8 });
+    expect(browserWin.webContents.executeJavaScript.mock.calls.at(-1)?.[0]).toContain('__verdorSetCornerRadius(8)');
 
     expect(externalWin.options.parent).toBeUndefined();
     expect(externalWin.setParentWindow).not.toHaveBeenCalled();

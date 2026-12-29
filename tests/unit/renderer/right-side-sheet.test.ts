@@ -182,7 +182,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
   });
 
-  it('preserves open Sheet when switching across Sheet-capable tabs (git/files/browser/plugin), auto-collapses locked-compact (board), and keeps terminal sheet-optional', () => {
+  it('preserves open Sheet when switching across Sheet-capable tabs (git/files/browser/terminal/plugin) and auto-collapses locked-compact (board)', () => {
     const store = useUiStore.getState();
 
     // 1. 已打开 Sheet 时切入锁定紧凑模块（board）：必须立即收缩并禁止重开
@@ -199,11 +199,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
 
-    // 1b. 已打开 Sheet 时切入可选大屏模块（terminal）：默认回落紧凑态，显式展开后开启 Sheet
-    store.openModuleInPane(0, 'git');
-    store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
-    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
-
+    // 1b. 终端升级为与浏览器一致的 sheet-on-select：合上态切入保持合上列表，展开态切入保持大屏视口不串文件路径
     store.openModuleInPane(0, 'terminal');
     expect(useUiStore.getState().panes[0].activeTab).toBe('terminal');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
@@ -215,7 +211,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     store.collapsePaneSheet(0);
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
 
-    // 1c. 从已展开的 Sheet（如 git）关闭标签后回落至相邻的 terminal 时，terminal 同样默认收起 Sheet 保持紧凑直览
+    // 1c. 从已展开的 Sheet（如 git）切向或回落至 terminal（同为 sheet-on-select）保持展开且清空文件路径
     store.closeTabInPane(0, 'files');
     store.closeTabInPane(0, 'board');
     store.openModuleInPane(0, 'terminal');
@@ -224,7 +220,8 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     store.closeTabInPane(0, 'git');
     expect(useUiStore.getState().panes[0].activeTab).toBe('terminal');
-    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
 
     // 2. 已打开 Sheet 时在支持 Sheet 的模块间切换：保持 Sheet 展开不收缩
     // 2a. git <-> files（共享工作区文件路径域）：保留 sheetOpen 且沿用 selectedItemPath

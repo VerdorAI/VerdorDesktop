@@ -238,7 +238,7 @@ export function connectBrowserSurface({
   }
 
   function showSurfaceAt(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, bounds: BrowserViewportBounds) {
-    const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
+    const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height},${bounds.cornerRadiusPx ?? 8}`;
     if (entry.boundsSent === key && entry.hidden === false) return;
     entry.boundsSent = key;
     entry.pendingDeferredHide = false;

@@ -7,7 +7,7 @@
  */
 
 import { useState } from 'react';
-import { Hand, Lock } from 'lucide-react';
+import { Hand, Lock, Unlock, X } from 'lucide-react';
 import {
   inferTaskCategory,
   resolveEffectiveSessionControlMode,
@@ -15,7 +15,10 @@ import {
   type SessionSummary__Output,
   type TaskCapabilities__Output,
 } from '@shared/types/index';
-import { Button } from '@/components/ui/button';
+import {
+  ControlStatusPill,
+  type ControlStatusPillAction,
+} from '@/components/ui/ControlStatusPill';
 import type { StatusMicroBadgeProps } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
@@ -185,6 +188,11 @@ export function resolveTaskStatusTone(
       return 'primary';
     case 'TASK_STATUS_SCHEDULED':
       return 'lapis';
+    case 'TASK_STATUS_CANCELLED': {
+      const reason = (task.statusReason || '').trim().toLowerCase();
+      if (reason === 'paused' || reason === 'schedule_paused') return 'amber';
+      return 'muted';
+    }
     case 'TASK_STATUS_FAILED':
       return 'destructive';
     case 'TASK_STATUS_UNKNOWN':
@@ -205,6 +213,11 @@ export function resolveTaskStatusDotClass(task: BackgroundTaskSummary__Output): 
       return 'bg-primary';
     case 'TASK_STATUS_SCHEDULED':
       return 'bg-[var(--verdor-lapis)]';
+    case 'TASK_STATUS_CANCELLED': {
+      const reason = (task.statusReason || '').trim().toLowerCase();
+      if (reason === 'paused' || reason === 'schedule_paused') return 'bg-[var(--verdor-amber)]';
+      return 'bg-muted-foreground/45';
+    }
     case 'TASK_STATUS_FAILED':
       return 'bg-destructive';
     case 'TASK_STATUS_UNKNOWN':
@@ -321,11 +334,12 @@ export interface ViewportClaimBarProps {
 }
 
 /**
- * 展示视口归属、Agent 介入状态或强只读说明横幅。
+ * 底部居中悬浮毛玻璃视口归属与介入控制胶囊（复用 `ControlStatusPill`，零挤占终端纵向行数）。
  *
  * @remarks
- * 当任务不具备写入与尺寸控制能力（`!canWriteInput && !canResizeViewport`）时，
- * 严格隐藏全部接管与解锁交互按钮，仅渲染静默只读说明栏。
+ * 严格承接 `design/0012` v2 与 `design/0081` 三层只读硬门禁：
+ * - 外部只读异步任务、历史只读日志（`!canWriteInput && !canResizeViewport`）不渲染顶部灰条，也绝不暴露任何接管/解锁按钮；
+ * - 仅在存在多端视口冲突或智能体可交互 PTY 介入切换时，于视口底部居中浮出浏览器同款 8px/6px 光学毛玻璃纯图标控制条。
  */
 export function ViewportClaimBar({
   taskId,
@@ -335,36 +349,14 @@ export function ViewportClaimBar({
   unlocked,
   dimensions,
   capabilities = DEFAULT_INTERACTIVE_CAPABILITIES,
-  sourceLabel = '',
-  isHistorical = false,
-  statusReason,
 }: ViewportClaimBarProps) {
-  const { t } = useAppTranslation('rightSide');
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const isReadOnly = !capabilities.canWriteInput && !capabilities.canResizeViewport;
   if (isReadOnly) {
-    const resolvedAgent = sourceLabel.trim() || t('board.terminals.agentFallback');
-    const bannerText = isHistorical
-      ? t('terminal.tab.readOnlyHistoryBanner')
-      : t('terminal.tab.readOnlyBanner', { agent: resolvedAgent });
-    const showEvictedNotice = isHistorical && statusReason === 'log_evicted';
-
-    return (
-      <div
-        data-slot="terminal-readonly-banner"
-        className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-muted/50 px-2.5 py-1 text-[11.5px] text-muted-foreground select-none"
-      >
-        <Lock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">{bannerText}</span>
-        {showEvictedNotice ? (
-          <span className="shrink-0 text-[11px] text-muted-foreground/85">
-            {t('terminal.tab.logEvictedNotice')}
-          </span>
-        ) : null}
-      </div>
-    );
+    return null;
   }
 
   if (ownsViewport && !agent) return null;
@@ -383,58 +375,86 @@ export function ViewportClaimBar({
     }
   };
 
+  if (error && !ownsViewport) {
+    return (
+      <ControlStatusPill
+        dataSlot="terminal-claim-error-pill"
+        tone="destructive"
+        statusText={presentError(error).message}
+        iconOnlyActions
+        actions={[
+          {
+            id: 'dismiss-claim-error',
+            label: t('common:actions.close', { defaultValue: 'Close' }),
+            icon: <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+            onClick: () => setError(''),
+          },
+        ]}
+      />
+    );
+  }
+
+  if (!ownsViewport) {
+    const actions: ControlStatusPillAction[] = capabilities.canResizeViewport
+      ? [
+          {
+            id: 'claim-viewport',
+            dataSlot: 'terminal-claim-viewport-btn',
+            label: t('terminal.viewportClaim.takeControl'),
+            variant: 'primary',
+            disabled: busy,
+            icon: <Hand className="size-3.5" strokeWidth={1.75} aria-hidden="true" />,
+            onClick: () => void claim(),
+          },
+        ]
+      : [];
+    return (
+      <ControlStatusPill
+        dataSlot="terminal-viewport-claim-pill"
+        tone="paused_by_human"
+        statusText={
+          agent && !unlocked
+            ? t('terminal.viewportClaim.agentReadOnly')
+            : t('terminal.viewportClaim.readOnly')
+        }
+        iconOnlyActions
+        actions={actions}
+      />
+    );
+  }
+
+  const actions: ControlStatusPillAction[] = capabilities.canWriteInput
+    ? [
+        {
+          id: 'toggle-agent-unlock',
+          dataSlot: 'terminal-agent-unlock-btn',
+          label: unlocked
+            ? t('terminal.viewportClaim.restoreReadOnly')
+            : t('terminal.viewportClaim.interveneInput'),
+          variant: unlocked ? 'default' : 'primary',
+          icon: unlocked ? (
+            <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Unlock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          ),
+          onClick: () =>
+            useTerminalStore.getState().setAgentInputUnlocked(taskId, !unlocked, nodeId),
+        },
+      ]
+    : [];
+
   return (
-    <div className="shrink-0 space-y-1 border-b border-border bg-muted/60 px-2 py-1 text-xs text-muted-foreground select-none">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {!ownsViewport ? (
-          <>
-            <Lock className="size-3 shrink-0" aria-hidden="true" />
-            <span>
-              {agent && !unlocked
-                ? t('terminal.viewportClaim.agentReadOnly')
-                : t('terminal.viewportClaim.readOnly')}
-            </span>
-            {capabilities.canResizeViewport ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-6 px-2 text-xs"
-                onClick={() => void claim()}
-                disabled={busy}
-              >
-                <Hand className="size-3" aria-hidden="true" /> {t('terminal.viewportClaim.takeControl')}
-              </Button>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <Lock className="size-3 shrink-0" aria-hidden="true" />
-            <span>
-              {unlocked
-                ? t('terminal.viewportClaim.agentUnlocked')
-                : t('terminal.viewportClaim.agentReadOnly')}
-            </span>
-            {capabilities.canWriteInput ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-6 px-2 text-xs"
-                aria-pressed={unlocked}
-                onClick={() => useTerminalStore.getState().setAgentInputUnlocked(taskId, !unlocked)}
-              >
-                {unlocked
-                  ? t('terminal.viewportClaim.restoreReadOnly')
-                  : t('terminal.viewportClaim.interveneInput')}
-              </Button>
-            ) : null}
-          </>
-        )}
-      </div>
-      {error && !ownsViewport ? (
-        <p role="alert" className="text-destructive">
-          {presentError(error).message}
-        </p>
-      ) : null}
-    </div>
+    <ControlStatusPill
+      dataSlot="terminal-agent-lock-pill"
+      tone="agent_controlled"
+      pulseDot={!unlocked}
+      statusText={
+        unlocked
+          ? t('terminal.viewportClaim.agentUnlocked')
+          : t('terminal.viewportClaim.agentReadOnly')
+      }
+      iconOnlyActions
+      actions={actions}
+    />
   );
 }

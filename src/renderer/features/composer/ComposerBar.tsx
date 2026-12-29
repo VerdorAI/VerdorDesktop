@@ -3133,7 +3133,7 @@ const DraftComposer = React.memo(function DraftComposer({
     kind: 'composer',
     priority: 0,
     elementRef: floatingCardRef,
-    disabled: isDisconnected || isContinuationSending,
+    disabled: isDisconnected || isContinuationSending || externalSubmitting || nodeReconnecting,
     accepts: (payload, source) => {
       if (source?.discard?.originContainerId === composerDropZoneId) {
         return false;
@@ -3141,6 +3141,53 @@ const DraftComposer = React.memo(function DraftComposer({
       return !payload.browserTab || /^https?:\/\//i.test(payload.targetKey);
     },
     onDrop: (payload, point) => {
+      if (payload.terminalTask) {
+        const { taskId, title, snippet, totalLines, isSchedule } = payload.terminalTask;
+        const cleanSnippet = (snippet ?? '').trim();
+        const text = cleanSnippet || title;
+        const lineCount = text.split('\n').length;
+        const endLine = Math.max(1, totalLines ?? lineCount);
+        const startLine = Math.max(1, endLine - lineCount + 1);
+        const targetSessionId = effectiveSessionId ?? '';
+        const filePath = isSchedule ? `schedule://${taskId}` : `terminal://${taskId}`;
+        const quoteId = useWorkspaceStore.getState().enqueueComposerQuote({
+          filePath,
+          startLine,
+          endLine,
+          snippet: text,
+          label: title,
+          kind: 'code',
+          sourceSessionId: targetSessionId,
+        });
+        if (!cleanSnippet && !isSchedule) {
+          void useTerminalStore
+            .getState()
+            .loadTaskHistory(taskId)
+            .then((history) => {
+              if (!history?.chunks?.length) return;
+              const decoder = new TextDecoder('utf-8');
+              const raw = history.chunks.map((c) => decoder.decode(c.data, { stream: true })).join('') + decoder.decode();
+              // eslint-disable-next-line no-control-regex
+              const stripped = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n');
+              const lines = stripped.split('\n').filter((line, idx, arr) => idx < arr.length - 1 || line.length > 0);
+              const tail = lines.slice(-40).join('\n').trim();
+              if (!tail) return;
+              const end = Math.max(1, lines.length);
+              const start = Math.max(1, end - tail.split('\n').length + 1);
+              useWorkspaceStore.getState().updateComposerQuote(quoteId, {
+                snippet: tail,
+                startLine: start,
+                endLine: end,
+              });
+            })
+            .catch(() => {});
+        }
+        useUiStore.getState().pushToast(
+          payload.terminalTask.quotedToast || title,
+          'info',
+        );
+        return true;
+      }
       if (!editorRef.current) return false;
       if (payload.pluginMeta) {
         chipLabelCacheRef.current.set(payload.targetKey, payload.pluginMeta);
@@ -3176,6 +3223,7 @@ const DraftComposer = React.memo(function DraftComposer({
     externalFiles.length > 0 ||
     visibleComposerQuotes.some(
       (q) =>
+        q.kind === 'code' ||
         q.kind === 'browser_annotation' ||
         (q.kind === 'plugin_mention' && q.status === 'ready') ||
         isReviewCommentsQuote(q),

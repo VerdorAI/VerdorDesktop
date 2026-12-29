@@ -146,7 +146,7 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', (
       expect(boardMeta?.lucideIcon).toBe('activity');
       const terminalMeta = RIGHT_SIDE_MODULES.find((m) => m.id === 'terminal');
       expect(terminalMeta?.label).toBe('终端');
-      expect(terminalMeta?.policy).toBe('sheet-optional');
+      expect(terminalMeta?.policy).toBe('sheet-on-select');
 
       const boardSvg = renderToStaticMarkup(
         React.createElement(RightModuleIcon, { moduleId: 'board' }),
@@ -181,7 +181,8 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', (
       expect(html).toContain('变更');
       expect(html).toContain('文件');
       expect(html).toContain('看板');
-      expect(html).toContain('可选大屏');
+      expect(html).toContain('终端');
+      expect(html).toContain('可展详情');
       expect(html).not.toContain('data-slot="right-launchpad-extensions"');
 
       // register=false 的插件禁止暴露在启动台

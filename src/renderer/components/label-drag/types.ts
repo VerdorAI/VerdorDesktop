@@ -44,6 +44,18 @@ export interface DraggableLabelChipPayload {
     readonly url: string;
     readonly compactRail?: boolean;
   };
+  /** 可选：右侧终端/后台任务拖拽元信息（同时支撑同组纵向排序与拖入对话输入舱引用，`design/0012`）。 */
+  readonly terminalTask?: {
+    readonly paneKey: 'pane-0' | 'pane-1';
+    readonly taskId: string;
+    readonly groupKey: 'user' | 'agent-active' | 'agent-history' | 'schedule';
+    readonly title: string;
+    readonly snippet?: string;
+    readonly totalLines?: number;
+    readonly isSchedule?: boolean;
+    readonly quotedToast?: string;
+    readonly compactRail?: boolean;
+  };
   /** 可选插件扩展视觉元信息。 */
   readonly pluginMeta?: {
     readonly tone?: InlineLabelTone;
@@ -206,6 +218,7 @@ export type LabelDropZoneKind =
   | 'editor'
   | 'git-stage'
   | 'browser-tab-list'
+  | 'terminal-task-list'
   | 'board-status'
   | 'trash'
   | 'custom';

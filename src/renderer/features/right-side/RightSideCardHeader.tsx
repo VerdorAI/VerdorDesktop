@@ -34,7 +34,7 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useTerminalStore } from '@/stores/terminal.store';
+import { selectMergedTasksForContext, useTerminalStore } from '@/stores/terminal.store';
 import {
   getRightSideModuleMeta,
   useUiStore,
@@ -294,10 +294,29 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     return s.artifactsById[pane.selectedItemPath]?.title ?? '';
   });
   const terminalTasks = useTerminalStore((s) => s.tasks);
+  const terminalSessionTasks = useTerminalStore((s) => s.sessionTasksBySessionId);
   const terminalActiveTaskId = useTerminalStore((s) => s.activeTaskId);
-  const activeTerminalTask = isTerminalTabActive
-    ? terminalTasks.find((t) => t.taskId === terminalActiveTaskId) ?? terminalTasks[0] ?? null
-    : null;
+  const activeSessionIdForTerminal = useSessionStore((s) => s.activeSessionId);
+  const activeFilesRootForTerminal = useWorkspaceStore((s) => s.workspaceRoot);
+  const activeTerminalTask = React.useMemo(() => {
+    if (!isTerminalTabActive) return null;
+    const merged = selectMergedTasksForContext(
+      { tasks: terminalTasks, sessionTasksBySessionId: terminalSessionTasks },
+      activeSessionIdForTerminal,
+      activeFilesRootForTerminal,
+    );
+    const targetId = pane.selectedItemPath || terminalActiveTaskId;
+    if (!targetId) return null;
+    return merged.find((t) => t.taskId === targetId) ?? null;
+  }, [
+    activeFilesRootForTerminal,
+    activeSessionIdForTerminal,
+    isTerminalTabActive,
+    pane.selectedItemPath,
+    terminalActiveTaskId,
+    terminalSessionTasks,
+    terminalTasks,
+  ]);
   const activeFileTab = !activePluginSlot && effectiveActiveTab === 'files' && pane.selectedItemPath
     ? visibleFileTabs.find(
         (tab) =>
@@ -367,10 +386,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !isHistorySplitActive &&
     !activePluginSlot &&
     effectiveActiveTab !== 'artifacts' &&
+    effectiveActiveTab !== 'terminal' &&
+    effectiveActiveTab !== 'browser' &&
     (isOverlaySheet ||
-      (inlineDetail &&
-        ((effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
-          (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
+      (inlineDetail && effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)));
   const activeLabelDrag = useActiveLabelDrag();
   const boardTabRef = React.useRef<HTMLDivElement | null>(null);
   const [isBoardTabPluginDragHover, setIsBoardTabPluginDragHover] = React.useState(false);
@@ -716,7 +735,13 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               </button>
             ) : null}
 
-            {!isMobileViewport && isOverlaySheet && !isFilePreviewMaximized ? (
+            {!isMobileViewport &&
+            isOverlaySheet &&
+            !isFilePreviewMaximized &&
+            !(
+              !activePluginSlot &&
+              (effectiveActiveTab === 'terminal' || effectiveActiveTab === 'browser')
+            ) ? (
               <button
                 type="button"
                 onClick={() => collapsePaneSheet(paneIdx)}

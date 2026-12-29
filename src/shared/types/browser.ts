@@ -130,6 +130,8 @@ export interface BrowserViewportBounds {
   readonly height: number;
   /** 可选内缩像素；省略时沿用默认 8px，由外层景深框架自行测量内槽时传 `0`。 */
   readonly insetPx?: number;
+  /** 可选原生圆角半径（像素，0..48）；省略时默认 `8`（与无内边框 `p-1` + `rounded-lg` 同心视口对齐）。 */
+  readonly cornerRadiusPx?: number;
 }
 
 /**

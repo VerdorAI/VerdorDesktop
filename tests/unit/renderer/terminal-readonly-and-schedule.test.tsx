@@ -2,22 +2,14 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import {
-  normalizeBackgroundTaskSummary,
-  type BackgroundTaskSummary__Output,
-  type SendSessionCommandInput,
-  type SerializedBackgroundTaskHistory,
-} from '@shared/types/index';
+import { normalizeBackgroundTaskSummary, type BackgroundTaskSummary__Output, type SendSessionCommandInput, type SerializedBackgroundTaskHistory } from '@shared/types/index';
 import { findElement, mountHookHarness, type HookDispatcher } from './helpers/settings-test-harness';
 
 const bridge = vi.hoisted(() => ({ current: null as HookDispatcher | null }));
 const xtermSpies = vi.hoisted(() => ({
   created: [] as Array<{
     options: Record<string, unknown>;
-    writes: string[];
-    resets: number;
-    scrolls: number[];
-    onDataCalls: number;
+    writes: string[]; resets: number; scrolls: number[]; onDataCalls: number;
     onDataHandlers: Array<(data: string) => void>;
     buffer: { active: { type: string; baseY: number; viewportY: number; cursorY: number; length: number } };
   }>,
@@ -53,9 +45,7 @@ vi.mock('zustand', async (importOriginal) => {
 vi.mock('@xterm/xterm', () => {
   class FakeTerminal {
     options: Record<string, unknown>;
-    cols = 100;
-    rows = 30;
-    unicode = { activeVersion: '6' };
+    cols = 100; rows = 30; unicode = { activeVersion: '6' };
     buffer = { active: { type: 'normal', baseY: 120, viewportY: 20, cursorY: 0, length: 150, getLine: () => null } };
     private record: (typeof xtermSpies.created)[number];
     constructor(opts: Record<string, unknown>) {
@@ -63,9 +53,7 @@ vi.mock('@xterm/xterm', () => {
       this.record = { options: this.options, writes: [], resets: 0, scrolls: [], onDataCalls: 0, onDataHandlers: [], buffer: this.buffer };
       xtermSpies.created.push(this.record);
     }
-    loadAddon() {}
-    open() {}
-    attachCustomKeyEventHandler() {}
+    loadAddon() {} open() {} attachCustomKeyEventHandler() {}
     onData(cb: (data: string) => void) { this.record.onDataCalls += 1; this.record.onDataHandlers.push(cb); return { dispose: () => {} }; }
     write(data: Uint8Array | string, cb?: () => void) {
       this.record.writes.push(typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -74,11 +62,7 @@ vi.mock('@xterm/xterm', () => {
     }
     reset() { this.record.resets += 1; this.buffer.active.baseY = 0; this.buffer.active.viewportY = 0; }
     scrollToLine(line: number) { this.record.scrolls.push(line); this.buffer.active.viewportY = line; }
-    scrollToBottom() {}
-    clearSelection() {}
-    clear() {}
-    focus() {}
-    dispose() {}
+    scrollToBottom() {} clearSelection() {} clear() {} focus() {} dispose() {}
   }
   return { Terminal: FakeTerminal };
 });
@@ -115,10 +99,7 @@ function collectElements(
   out: Array<React.ReactElement<Record<string, unknown>>> = [],
 ): Array<React.ReactElement<Record<string, unknown>>> {
   if (!node || typeof node !== 'object') return out;
-  if (Array.isArray(node)) {
-    for (const child of node) collectElements(child, predicate, out);
-    return out;
-  }
+  if (Array.isArray(node)) { for (const child of node) collectElements(child, predicate, out); return out; }
   const el = node as React.ReactElement<Record<string, unknown>>;
   if (predicate(el)) out.push(el);
   collectElements(el.props?.children as React.ReactNode, predicate, out);
@@ -126,9 +107,7 @@ function collectElements(
 }
 
 function setupConnectedContext(sessionId = 'sess-1', workspaceRoot = '/repo') {
-  useConnectionStore.setState({
-    connection: { ...useConnectionStore.getState().connection, status: 'connected', clientId: 'desktop-1' },
-  });
+  useConnectionStore.setState({ connection: { ...useConnectionStore.getState().connection, status: 'connected', clientId: 'desktop-1' } });
   useSessionStore.setState({ activeSessionId: sessionId });
   useWorkspaceStore.setState({ workspaceRoot });
   useUiStore.getState().openModuleInPane(0, 'terminal');
@@ -165,9 +144,10 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
     useTerminalStore.getState().setActiveTask('ext-codex-1');
     useUiStore.getState().selectItemForSheet(0, 'ext-codex-1');
 
-    // Codex 外部任务无协议原生单任务直停：隐藏直停按钮，展示「让智能体停止」
+    // Codex 外部任务无协议原生单任务直停：隐藏直停按钮，展示「让智能体停止」（顶栏轻锁标替代旧灰横幅）
     const codexHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
-    expect(codexHtml).toContain('data-slot="terminal-readonly-banner"');
+    expect(codexHtml).toContain('data-slot="terminal-toolbar-readonly"');
+    expect(codexHtml).not.toContain('data-slot="terminal-readonly-banner"');
     expect(codexHtml).toContain('Codex');
     for (const forbidden of ['介入输入', '接管控制权', '恢复只读', 'Agent 输入已解锁', 'ACP']) {
       expect(codexHtml).not.toContain(forbidden);
@@ -183,7 +163,7 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
     useTerminalStore.getState().setActiveTask('ext-claude-1');
     const claudeHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
     expect(claudeHtml).toContain('Claude Code');
-    expect(claudeHtml).toContain('data-slot="terminal-readonly-banner"');
+    expect(claudeHtml).toContain('data-slot="terminal-toolbar-readonly"');
     expect(claudeHtml).toContain('data-slot="terminal-toolbar-stop"');
     expect(claudeHtml).not.toContain('data-slot="terminal-ask-agent-stop"');
     expect(claudeHtml).not.toContain('介入输入');
@@ -192,14 +172,14 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
     useTerminalStore.getState().setActiveTask('acp-1');
     const acpHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
     expect(acpHtml).toContain('data-slot="terminal-toolbar-stop"');
-    expect(acpHtml).toContain('data-slot="terminal-readonly-banner"');
+    expect(acpHtml).toContain('data-slot="terminal-toolbar-readonly"');
     expect(acpHtml).not.toContain('data-slot="terminal-ask-agent-stop"');
     expect(acpHtml).not.toContain('介入输入');
     expect(acpHtml).not.toContain('接管控制权');
     expect(acpHtml).not.toContain('ACP');
   });
 
-  it('2. 紧凑态升级为无头三组选择器（零原生 <select>），展示三组分组与 Lock 只读标志', () => {
+  it('2. 合上态呈现无框三组单行垂直列表（零原生 <select>），展示三组分组、Lock 只读标志与 Diff 滑入动作', () => {
     setupConnectedContext();
     const userTask = makeTask({
       taskId: 'u-1', sessionId: '', scope: 'TASK_SCOPE_WORKSPACE',
@@ -217,15 +197,15 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
 
     const compactHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
     expect(compactHtml).not.toContain('<select');
-    expect(compactHtml).toContain('data-slot="right-terminal-selector"');
-    expect(compactHtml).toContain('aria-label="选择终端"');
+    expect(compactHtml).toContain('data-slot="right-terminal-list"');
+    expect(compactHtml).toContain('data-slot="terminal-row-actions-reveal"');
     expect(compactHtml).toContain('aria-label="只读"');
 
     const harness = mountHookHarness(bridge, RightSideTerminalTab, { paneIdx: 0, visible: true });
-    const groupEls = collectElements(harness.getTree(), (el) => el.props?.['data-slot'] === 'right-terminal-selector-group');
+    const groupEls = collectElements(harness.getTree(), (el) => el.props?.['data-slot'] === 'right-terminal-list-group');
     expect(groupEls.map((el) => el.props['data-group'])).toEqual(['user', 'agent', 'schedule']);
-    const optionEls = collectElements(harness.getTree(), (el) => el.props?.['data-slot'] === 'right-terminal-selector-option');
-    expect(optionEls.map((el) => el.props['data-task-id'])).toEqual(['u-1', 'e-1', 's-1']);
+    const itemEls = collectElements(harness.getTree(), (el) => el.props?.['data-slot'] === 'right-terminal-session-item');
+    expect(itemEls.map((el) => el.props['data-task-id'])).toEqual(['u-1', 'e-1', 's-1']);
     harness.unmount();
   });
 
