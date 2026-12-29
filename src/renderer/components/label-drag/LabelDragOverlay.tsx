@@ -19,6 +19,7 @@ import {
   useVelocity,
 } from 'motion/react';
 import {
+  CheckCircle2,
   CircleCheck,
   CircleDot,
   CircleSlash,
@@ -36,9 +37,13 @@ import {
   Image as ImageIcon,
   Layers,
   Link2,
+  Loader2,
   MessageSquare,
+  MinusCircle,
+  Play,
   Puzzle,
   Sparkles,
+  XCircle,
 } from 'lucide-react';
 import {
   splitTrailingPluginRefSuffix,
@@ -137,9 +142,27 @@ function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
       return <CircleDot className={cls} strokeWidth={1.9} />;
     case 'circle-check':
     case 'circlecheck':
-    case 'check-circle-2':
     case 'issue-closed':
       return <CircleCheck className={cls} strokeWidth={1.9} />;
+    case 'check-circle-2':
+    case 'action-success':
+    case 'action-pass':
+      return <CheckCircle2 className={cls} strokeWidth={1.9} />;
+    case 'x-circle':
+    case 'action-failure':
+    case 'action-fail':
+      return <XCircle className={cls} strokeWidth={1.9} />;
+    case 'loader-2':
+    case 'action-running':
+    case 'action-queued':
+    case 'action-pending':
+      return <Loader2 className={cn(cls, 'verdor-inline-label__spin')} strokeWidth={1.9} />;
+    case 'minus-circle':
+    case 'action-cancelled':
+    case 'action-skipped':
+      return <MinusCircle className={cls} strokeWidth={1.9} />;
+    case 'play':
+      return <Play className={cls} strokeWidth={1.9} />;
     case 'circle-slash':
     case 'circleslash':
     case 'issue-not-planned':

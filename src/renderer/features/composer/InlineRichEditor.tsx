@@ -190,6 +190,16 @@ const ISSUE_CLOSED_SVG =
   '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
 const ISSUE_NOT_PLANNED_SVG =
   '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="9" x2="15" y1="15" y2="9"/></svg>';
+const ACTION_SUCCESS_SVG =
+  '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
+const ACTION_FAILURE_SVG =
+  '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>';
+const ACTION_RUNNING_SVG =
+  '<svg viewBox="0 0 24 24" class="size-3 shrink-0 verdor-inline-label__spin" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+const ACTION_CANCELLED_SVG =
+  '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg>';
+const ACTION_PLAY_SVG =
+  '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
 
 const CHIP_SVG_MAP: Readonly<Record<string, string>> = Object.freeze({
   file: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/></svg>',
@@ -214,7 +224,20 @@ const CHIP_SVG_MAP: Readonly<Record<string, string>> = Object.freeze({
   'circle-dot': ISSUE_OPEN_SVG,
   'issue-closed': ISSUE_CLOSED_SVG,
   'circle-check': ISSUE_CLOSED_SVG,
-  'check-circle-2': ISSUE_CLOSED_SVG,
+  'check-circle-2': ACTION_SUCCESS_SVG,
+  'action-success': ACTION_SUCCESS_SVG,
+  'action-pass': ACTION_SUCCESS_SVG,
+  'x-circle': ACTION_FAILURE_SVG,
+  'action-failure': ACTION_FAILURE_SVG,
+  'action-fail': ACTION_FAILURE_SVG,
+  'loader-2': ACTION_RUNNING_SVG,
+  'action-running': ACTION_RUNNING_SVG,
+  'action-queued': ACTION_RUNNING_SVG,
+  'action-pending': ACTION_RUNNING_SVG,
+  'minus-circle': ACTION_CANCELLED_SVG,
+  'action-cancelled': ACTION_CANCELLED_SVG,
+  'action-skipped': ACTION_CANCELLED_SVG,
+  play: ACTION_PLAY_SVG,
   'issue-not-planned': ISSUE_NOT_PLANNED_SVG,
   'circle-slash': ISSUE_NOT_PLANNED_SVG,
   layers: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>',

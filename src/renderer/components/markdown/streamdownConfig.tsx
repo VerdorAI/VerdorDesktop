@@ -300,6 +300,9 @@ export function createHeadingIdAllocator(headings: readonly TocHeading[]): Headi
 // 导出行内引用芯片与动态组件映射工厂
 // ==============================
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 /**
  * 渲染 `{{ref:...}}` 芯片为可悬停的 {@link InlineLabel} + {@link LinkHoverCard}。
  */
@@ -424,15 +427,31 @@ export function InlineRefChipLink({
     [presentation.displayName, presentation.targetKey],
   );
 
+  const committedNonPluginKeyRef = React.useRef<string | null>(null);
+  const isPluginRoute = resolved.route.kind === 'plugin';
+
+  useIsomorphicLayoutEffect(() => {
+    if (!isPluginRoute) {
+      committedNonPluginKeyRef.current = trimmedKey;
+    } else if (
+      committedNonPluginKeyRef.current &&
+      committedNonPluginKeyRef.current !== trimmedKey
+    ) {
+      committedNonPluginKeyRef.current = null;
+    }
+  }, [isPluginRoute, trimmedKey]);
+
   if (resolved.route.kind === 'plugin') {
+    const upgradedFromNonPlugin = committedNonPluginKeyRef.current === trimmedKey;
     return (
       <SmartThreadLink
         href={resolved.route.href}
         pluginLinkRules={pluginLinkRules}
         baseDir={baseDir}
         workspaceRoot={workspaceRoot}
-        style={style}
-        data-sd-animate={sdAnimate}
+        style={upgradedFromNonPlugin ? undefined : style}
+        data-sd-animate={upgradedFromNonPlugin ? undefined : sdAnimate}
+        morphOnMount={upgradedFromNonPlugin}
       >
         {displayName?.trim() || resolved.route.href}
       </SmartThreadLink>
@@ -536,6 +555,27 @@ function MarkdownInlineCode({
     [bareRefNumber, effectiveRules, storePlugins, storePluginsEnabled],
   );
 
+  // 仅当同一完整文本曾因插件规则尚未就绪而提交为普通 `<code>` 时，后续升格才启用 `morphOnMount`；
+  // 正常流式逐字生长期间（规则已就绪且文本不断变化）保留 `streamBlurPlugin` 的 `--sd-delay` 波浪揭示。
+  const committedMissingRulesTextRef = React.useRef<string | null>(null);
+  const isWaitingPluginRules =
+    !isBlockCode &&
+    Boolean(plainText) &&
+    !shorthandMatch &&
+    !(bareRefNumber !== null && Boolean(bareRefPluginId)) &&
+    (effectiveRules.length === 0 || (bareRefNumber !== null && !bareRefPluginId));
+
+  useIsomorphicLayoutEffect(() => {
+    if (isWaitingPluginRules) {
+      committedMissingRulesTextRef.current = plainText;
+    } else if (
+      committedMissingRulesTextRef.current &&
+      committedMissingRulesTextRef.current !== plainText
+    ) {
+      committedMissingRulesTextRef.current = null;
+    }
+  }, [isWaitingPluginRules, plainText]);
+
   if (isBlockCode) {
     return (
       <code className={className} style={style} {...rest}>
@@ -545,14 +585,16 @@ function MarkdownInlineCode({
   }
 
   if (shorthandMatch) {
+    const upgradedFromPlainCode = committedMissingRulesTextRef.current === plainText;
     return (
       <SmartThreadLink
         href={shorthandMatch.href}
         pluginLinkRules={effectiveRules}
         baseDir={baseDir}
         workspaceRoot={workspaceRoot}
-        style={style}
-        data-sd-animate={sdAnimate}
+        style={upgradedFromPlainCode ? undefined : style}
+        data-sd-animate={upgradedFromPlainCode ? undefined : sdAnimate}
+        morphOnMount={upgradedFromPlainCode}
       >
         {shorthandMatch.displayText}
       </SmartThreadLink>
@@ -560,6 +602,7 @@ function MarkdownInlineCode({
   }
 
   if (bareRefNumber !== null && bareRefPluginId) {
+    const upgradedFromPlainCode = committedMissingRulesTextRef.current === plainText;
     return (
       <BareRepoRefChip
         number={bareRefNumber}
@@ -568,8 +611,9 @@ function MarkdownInlineCode({
         baseDir={baseDir}
         workspaceRoot={workspaceRoot}
         className={className}
-        style={style}
-        data-sd-animate={sdAnimate}
+        style={upgradedFromPlainCode ? undefined : style}
+        data-sd-animate={upgradedFromPlainCode ? undefined : sdAnimate}
+        morphOnMount={upgradedFromPlainCode}
       >
         {children}
       </BareRepoRefChip>

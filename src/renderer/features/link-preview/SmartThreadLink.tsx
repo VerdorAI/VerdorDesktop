@@ -97,11 +97,16 @@ export interface SmartThreadLinkProps
   readonly workspaceRoot?: string;
   /** 流式高斯模糊揭示标记（由 `streamBlurPlugin` 挂载并透传至触发器）。 */
   readonly 'data-sd-animate'?: boolean | string;
+  /** 由普通行内代码或非插件引用异步识别升格挂载时，首帧采用高斯模糊柔焦过渡而不直接闪现。 */
+  readonly morphOnMount?: boolean;
 }
 
 // ==============================
 // 私有文本提取与已解析链接渲染分支
 // ==============================
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 function extractPlainChildrenText(children: React.ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') {
@@ -125,6 +130,15 @@ function isPlainTextChildren(children: React.ReactNode): boolean {
   }
   if (Array.isArray(children)) {
     return children.every(isPlainTextChildren);
+  }
+  // 放行 streamBlurPlugin 为超 48 字符裸 URL 生成的 `<span data-sd-animate>` 流式分段包裹，
+  // 防止长 GitHub URL 在流式期裸露完整原始串后再突然折叠为语义胶囊。
+  if (
+    React.isValidElement<{ children?: React.ReactNode; 'data-sd-animate'?: unknown }>(children) &&
+    children.type === 'span' &&
+    children.props['data-sd-animate'] !== undefined
+  ) {
+    return isPlainTextChildren(children.props.children);
   }
   return false;
 }
@@ -254,6 +268,7 @@ export interface ResolvedSmartThreadLinkProps {
   readonly style?: React.CSSProperties;
   readonly 'data-sd-animate'?: boolean | string;
   readonly morphFromIncomplete?: boolean;
+  readonly morphOnMount?: boolean;
   readonly title?: string;
   readonly onClick?: React.MouseEventHandler<HTMLAnchorElement>;
   readonly labelOverride?: Partial<InlineLabelPresentation> | null;
@@ -285,6 +300,7 @@ export function ResolvedSmartThreadLink({
   style,
   'data-sd-animate': sdAnimate,
   morphFromIncomplete = false,
+  morphOnMount = false,
   title,
   onClick,
   labelOverride,
@@ -563,6 +579,24 @@ export function ResolvedSmartThreadLink({
       }),
     [route, labelOverride, resolvedSource],
   );
+  // 仅在提交后按 normalizedUrl 记录是否曾以普通下划线外链渲染，规避渲染期 ref 写副作用与换链串态。
+  const committedExternalBaselineUrlRef = React.useRef<string | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    if (useExternalUnderlineBaseline) {
+      committedExternalBaselineUrlRef.current = route.normalizedUrl;
+    } else if (
+      committedExternalBaselineUrlRef.current &&
+      committedExternalBaselineUrlRef.current !== route.normalizedUrl
+    ) {
+      committedExternalBaselineUrlRef.current = null;
+    }
+  }, [route.normalizedUrl, useExternalUnderlineBaseline]);
+  const upgradedFromExternalBaseline =
+    !useExternalUnderlineBaseline &&
+    committedExternalBaselineUrlRef.current === route.normalizedUrl;
+  const shouldMorphLabelMount =
+    morphFromIncomplete || morphOnMount || upgradedFromExternalBaseline;
+  const suppressStreamAnimateReplay = upgradedFromExternalBaseline || morphOnMount;
   const draggablePayload = React.useMemo(
     () =>
       useExternalUnderlineBaseline
@@ -612,8 +646,8 @@ export function ResolvedSmartThreadLink({
       disableNativeDrag={!useExternalUnderlineBaseline}
       triggerRef={triggerRef}
       className={cn(useExternalUnderlineBaseline && 'inline', className)}
-      style={style}
-      data-sd-animate={sdAnimate}
+      style={suppressStreamAnimateReplay ? undefined : style}
+      data-sd-animate={suppressStreamAnimateReplay ? undefined : sdAnimate}
       title={title}
       onLinkClick={handleLinkClick}
       onHoverStart={handleHoverStart}
@@ -643,7 +677,8 @@ export function ResolvedSmartThreadLink({
       <InlineLabel
         presentation={labelPresentation}
         draggablePayload={draggablePayload}
-        className={morphFromIncomplete ? 'verdor-label-morph' : undefined}
+        morphOnMount={shouldMorphLabelMount}
+        morphOnChange
       >
         {displayContent}
       </InlineLabel>
@@ -672,6 +707,7 @@ export function SmartThreadLink({
   className,
   style,
   'data-sd-animate': sdAnimate,
+  morphOnMount = false,
   title,
   onClick,
   node: _node,
@@ -720,29 +756,52 @@ export function SmartThreadLink({
     workspaceRoot: propWorkspaceRoot,
   });
 
-  const hadIncompleteRef = React.useRef(false);
-  const wasPredictedLabelRef = React.useRef(false);
+  const incompleteStateRef = React.useRef<{
+    readonly had: boolean;
+    readonly predicted: boolean;
+    readonly settledHref: string | null;
+  }>({ had: false, predicted: false, settledHref: null });
 
   // 流式未闭合链接严格守卫：零 RPC 请求、零 PreviewCard 挂载；
   // 若文本本身已可识别为本地文件/目录（如 `streamBlurPlugin.ts`），直接渲染同尺 InlineLabel 骨架，
   // 杜绝右括号到达后从「蓝字下划线」突变为「带图标胶囊」且重播隐身闪烁（BUG 0122）。
+  const isIncompleteRoute = resolvedFileContext.route.kind === 'incomplete';
   const incompleteText = React.useMemo(
-    () => (resolvedFileContext.route.kind === 'incomplete' ? extractPlainChildrenText(children).trim() : ''),
-    [children, resolvedFileContext.route.kind],
+    () => (isIncompleteRoute ? extractPlainChildrenText(children).trim() : ''),
+    [children, isIncompleteRoute],
   );
   const predictedIncompletePresentation = React.useMemo(() => {
-    if (resolvedFileContext.route.kind !== 'incomplete' || !incompleteText) return null;
+    if (!isIncompleteRoute || !incompleteText) return null;
     const guessed = classifyLinkTarget(incompleteText);
     if (guessed.kind !== 'file' && guessed.kind !== 'folder') return null;
     return resolveLabelPresentation({
       route: guessed,
       markdownText: incompleteText,
     });
-  }, [incompleteText, resolvedFileContext.route.kind]);
+  }, [incompleteText, isIncompleteRoute]);
+  const isPredictedIncompleteLabel = Boolean(predictedIncompletePresentation);
+  const resolvedRouteHref = isIncompleteRoute ? null : resolvedFileContext.route.href;
+
+  useIsomorphicLayoutEffect(() => {
+    if (isIncompleteRoute) {
+      incompleteStateRef.current = {
+        had: true,
+        predicted: isPredictedIncompleteLabel,
+        settledHref: null,
+      };
+      return;
+    }
+    const prev = incompleteStateRef.current;
+    if (prev.had) {
+      if (prev.settledHref === null) {
+        incompleteStateRef.current = { ...prev, settledHref: resolvedRouteHref };
+      } else if (prev.settledHref !== resolvedRouteHref) {
+        incompleteStateRef.current = { had: false, predicted: false, settledHref: null };
+      }
+    }
+  }, [isIncompleteRoute, isPredictedIncompleteLabel, resolvedRouteHref]);
 
   if (resolvedFileContext.route.kind === 'incomplete') {
-    hadIncompleteRef.current = true;
-    wasPredictedLabelRef.current = Boolean(predictedIncompletePresentation);
     if (predictedIncompletePresentation) {
       return (
         <span
@@ -773,9 +832,13 @@ export function SmartThreadLink({
     );
   }
 
-  // 若该链接刚刚从流式未闭合态闭合转正，禁止将仍处于保护窗口的 data-sd-animate 重放一遍导致先隐身再弹回。
-  const transitionedFromIncomplete = hadIncompleteRef.current;
-  const shouldMorphToLabel = transitionedFromIncomplete && !wasPredictedLabelRef.current;
+  // 若该链接刚刚从流式未闭合态闭合转正，或由外层慢速识别升格挂载，禁止将保护窗口内的 data-sd-animate 重放一遍导致先隐身再弹回。
+  const incompleteSnap = incompleteStateRef.current;
+  const transitionedFromIncomplete =
+    incompleteSnap.had &&
+    (incompleteSnap.settledHref === null || incompleteSnap.settledHref === resolvedFileContext.route.href);
+  const shouldMorphToLabel = transitionedFromIncomplete && !incompleteSnap.predicted;
+  const suppressInitialStreamAnimate = transitionedFromIncomplete || morphOnMount;
 
   return (
     <ResolvedSmartThreadLink
@@ -798,9 +861,10 @@ export function SmartThreadLink({
       workspaceRoot={resolvedFileContext.workspaceRoot}
       webPreviewEnabled={webPreviewEnabled}
       className={className}
-      style={transitionedFromIncomplete ? undefined : style}
-      data-sd-animate={transitionedFromIncomplete ? undefined : sdAnimate}
+      style={suppressInitialStreamAnimate ? undefined : style}
+      data-sd-animate={suppressInitialStreamAnimate ? undefined : sdAnimate}
       morphFromIncomplete={shouldMorphToLabel}
+      morphOnMount={morphOnMount}
       title={title}
       onClick={onClick}
       labelOverride={labelOverride}

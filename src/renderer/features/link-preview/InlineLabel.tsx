@@ -8,6 +8,7 @@
 import * as React from 'react';
 import {
   ArrowUpRight,
+  CheckCircle2,
   CircleCheck,
   CircleDot,
   CircleSlash,
@@ -27,10 +28,14 @@ import {
   Image as ImageIcon,
   Layers,
   Link2,
+  Loader2,
   MessageSquare,
+  MinusCircle,
+  Play,
   Puzzle,
   Sparkles,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   splitTrailingPluginRefSuffix,
@@ -48,7 +53,14 @@ import {
   useIsLabelDragSource,
   type DraggableLabelChipPayload,
 } from '@/components/label-drag';
+import {
+  clampTransientBlurPx,
+  EASE_OUT_EXPO,
+  REDUCED_FADE_MAX_MS,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
 import './inline-label.css';
 
@@ -80,6 +92,20 @@ export interface InlineLabelProps {
   readonly draggablePayload?: DraggableLabelChipPayload | null;
   /** 物理拖拽正式激活时的可选回调（常用于主动收起外层悬浮预览卡片）。 */
   readonly onDragActivate?: () => void;
+  /**
+   * 是否在首次挂载时立即播放瞬态水墨高斯模糊过渡（用于慢速识别从 `<code>` / 普通外链升格为插件胶囊的场景），
+   * 与 `morphOnChange` 共用同一 WAAPI 控制器，零 CSS `forwards` 级联残留（不阻断物理拖拽抬升变暗）。
+   *
+   * @defaultValue `false`
+   */
+  readonly morphOnMount?: boolean;
+  /**
+   * 是否在行内标签视觉呈现发生异步升级/切换（如慢速识别补齐状态图标、标题、色调或切换多仓候选）时，
+   * 播放瞬态水墨高斯模糊过渡（`blur(2.6px) → none`，`240ms EASE_OUT_EXPO`；`reduced` 降为纯淡入；`off` 静默）。
+   *
+   * @defaultValue `false`
+   */
+  readonly morphOnChange?: boolean;
 }
 
 // ==============================
@@ -152,9 +178,27 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
       return <CircleDot className={className} strokeWidth={1.9} />;
     case 'circle-check':
     case 'circlecheck':
-    case 'check-circle-2':
     case 'issue-closed':
       return <CircleCheck className={className} strokeWidth={1.9} />;
+    case 'check-circle-2':
+    case 'action-success':
+    case 'action-pass':
+      return <CheckCircle2 className={className} strokeWidth={1.9} />;
+    case 'x-circle':
+    case 'action-failure':
+    case 'action-fail':
+      return <XCircle className={className} strokeWidth={1.9} />;
+    case 'loader-2':
+    case 'action-running':
+    case 'action-queued':
+    case 'action-pending':
+      return <Loader2 className={cn(className, 'verdor-inline-label__spin')} strokeWidth={1.9} />;
+    case 'minus-circle':
+    case 'action-cancelled':
+    case 'action-skipped':
+      return <MinusCircle className={className} strokeWidth={1.9} />;
+    case 'play':
+      return <Play className={className} strokeWidth={1.9} />;
     case 'circle-slash':
     case 'circleslash':
     case 'issue-not-planned':
@@ -236,6 +280,24 @@ function renderLeadingIcon(presentation: InlineLabelPresentation): React.ReactNo
  * - **本地资源禁尾标硬规则**：渲染层再次通过 {@link enforceInlineLabelTrailingPolicy} 强制收敛，
  *   确保 `file` / `diff` / `image` 永不出现尾部外跳箭头。
  */
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+/** 行内标签异步升级瞬态高斯模糊过渡参数（严格服从 `spec/0008` 与 `spec/0020` 预算）。 */
+const INLINE_LABEL_MORPH_BLUR_PX = clampTransientBlurPx(2.6);
+const INLINE_LABEL_MORPH_SOFT_BLUR_PX = clampTransientBlurPx(1.4);
+const INLINE_LABEL_MORPH_DURATION_MS = 240;
+const INLINE_LABEL_MORPH_SOFT_DURATION_MS = 180;
+const INLINE_LABEL_MORPH_REDUCED_DURATION_MS = Math.min(110, REDUCED_FADE_MAX_MS);
+const INLINE_LABEL_MORPH_COALESCE_WINDOW_MS = 160;
+const INLINE_LABEL_MORPH_EASING = `cubic-bezier(${EASE_OUT_EXPO.join(',')})`;
+
+function nowMonotonicMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 export const InlineLabel = React.memo(function InlineLabel({
   presentation,
   children,
@@ -247,13 +309,97 @@ export const InlineLabel = React.memo(function InlineLabel({
   title,
   draggablePayload = null,
   onDragActivate,
+  morphOnMount = false,
+  morphOnChange = false,
 }: InlineLabelProps) {
   const dragSourceId = React.useId();
+  const labelRef = React.useRef<HTMLSpanElement | null>(null);
   const isDragEnabled = Boolean(draggablePayload);
   const isLifted = useIsLabelDragSource(isDragEnabled ? dragSourceId : null);
   const safeTrailing = enforceInlineLabelTrailingPolicy(presentation.kind, presentation.trailing);
   const resolvedLineRange = presentation.lineRange?.trim() || undefined;
   const toneClass = TONE_CLASS_MAP[presentation.tone] ?? TONE_CLASS_MAP.link;
+
+  const resolvedTitle = title === null ? undefined : title;
+  const rawNameNode =
+    children !== undefined && children !== null ? children : presentation.displayName;
+  const visualMorphSignature = React.useMemo(() => {
+    const childText =
+      typeof rawNameNode === 'string' || typeof rawNameNode === 'number' ? String(rawNameNode) : '';
+    return [
+      presentation.kind,
+      presentation.tone,
+      presentation.leadingIcon,
+      presentation.leadingIconTone ?? '',
+      presentation.displayName,
+      resolvedLineRange ?? '',
+      safeTrailing?.icon ?? '',
+      childText,
+    ].join('|');
+  }, [
+    presentation.displayName,
+    presentation.kind,
+    presentation.leadingIcon,
+    presentation.leadingIconTone,
+    presentation.tone,
+    rawNameNode,
+    resolvedLineRange,
+    safeTrailing?.icon,
+  ]);
+
+  const didMountMorphRef = React.useRef(false);
+  const prevMorphSignatureRef = React.useRef<string>(visualMorphSignature);
+  const lastMorphStartMsRef = React.useRef<number>(0);
+
+  useIsomorphicLayoutEffect(() => {
+    const isInitialCommit = !didMountMorphRef.current;
+    didMountMorphRef.current = true;
+    const changed = prevMorphSignatureRef.current !== visualMorphSignature;
+    prevMorphSignatureRef.current = visualMorphSignature;
+
+    const shouldPlay = (isInitialCommit && morphOnMount) || (!isInitialCommit && morphOnChange && changed);
+    if (!shouldPlay) return;
+
+    const el = labelRef.current;
+    if (!el || typeof el.animate !== 'function') return;
+    const ui = useUiStore.getState();
+    const effectiveMode = resolveEffectiveMotionMode(ui.resolvedMotionMode, ui.isWindowVisible);
+    if (effectiveMode === 'off') return;
+
+    const nowMs = nowMonotonicMs();
+    const isCoalescedFollowUp =
+      !isInitialCommit &&
+      lastMorphStartMsRef.current > 0 &&
+      nowMs - lastMorphStartMsRef.current < INLINE_LABEL_MORPH_COALESCE_WINDOW_MS;
+    lastMorphStartMsRef.current = nowMs;
+
+    // 统一单路 WAAPI 控制器（不设 fill: 'forwards'），结束或中止即释放 Animations 级联层与 filter 合成层，
+    // 既不劫持物理拖拽 [data-label-lifted="true"] 透明度，又在挂载后紧邻数据补齐时温和续接避免二次闪暗（spec/0020）。
+    const animation =
+      effectiveMode === 'full'
+        ? el.animate(
+            [
+              {
+                filter: `blur(${isCoalescedFollowUp ? INLINE_LABEL_MORPH_SOFT_BLUR_PX : INLINE_LABEL_MORPH_BLUR_PX}px)`,
+                opacity: isCoalescedFollowUp ? 0.72 : 0.36,
+              },
+              { filter: 'none', opacity: 1 },
+            ],
+            {
+              duration: isCoalescedFollowUp
+                ? INLINE_LABEL_MORPH_SOFT_DURATION_MS
+                : INLINE_LABEL_MORPH_DURATION_MS,
+              easing: INLINE_LABEL_MORPH_EASING,
+            },
+          )
+        : el.animate([{ opacity: isCoalescedFollowUp ? 0.78 : 0.55 }, { opacity: 1 }], {
+            duration: INLINE_LABEL_MORPH_REDUCED_DURATION_MS,
+            easing: 'ease-out',
+          });
+    return () => {
+      animation.cancel();
+    };
+  }, [morphOnChange, morphOnMount, visualMorphSignature]);
 
   const handleRemove = React.useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -282,9 +428,6 @@ export const InlineLabel = React.memo(function InlineLabel({
     e.preventDefault();
   }, []);
 
-  const resolvedTitle = title === null ? undefined : title;
-  const rawNameNode =
-    children !== undefined && children !== null ? children : presentation.displayName;
   const splitInlineSuffix =
     !resolvedLineRange &&
     (presentation.kind === 'file' || presentation.kind === 'diff') &&
@@ -304,6 +447,7 @@ export const InlineLabel = React.memo(function InlineLabel({
 
   return (
     <span
+      ref={labelRef}
       data-slot="inline-label"
       data-label-kind={presentation.kind}
       data-label-tone={presentation.tone}

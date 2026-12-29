@@ -20,7 +20,7 @@ import type { DraggableLabelChipPayload } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePluginStore } from '@/stores/plugin.store';
+import { peekCachedPluginDataSlice, usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { toPluginTabId, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -80,6 +80,8 @@ export interface BareRepoRefChipProps {
   readonly style?: React.CSSProperties;
   /** 流式揭示标记。 */
   readonly 'data-sd-animate'?: boolean | string;
+  /** 外层由普通行内代码慢速识别升格挂载时，首帧直接启用水墨高斯模糊过渡。 */
+  readonly morphOnMount?: boolean;
   /** 原始行内代码子节点（如 `#1234`）。 */
   readonly children: React.ReactNode;
 }
@@ -91,6 +93,9 @@ const VALID_ICON_TONES = new Set<InlineLabelIconTone>([
   'amber',
   'muted',
 ]);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 function refStatePriority(state: string): number {
   switch (state.trim().toLowerCase()) {
@@ -238,6 +243,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
   className,
   style,
   'data-sd-animate': sdAnimate,
+  morphOnMount = false,
   children,
 }: BareRepoRefChipProps) {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -249,18 +255,63 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
   );
 
   const effectiveWorkspaceRoot = propWorkspaceRoot?.trim() || storeWorkspaceRoot?.trim() || '';
-  const [candidates, setCandidates] = React.useState<readonly BareRepoRefCandidate[]>([]);
-  const [selectedRepo, setSelectedRepo] = React.useState<string>('');
+  const lookupParamsJson = React.useMemo(() => JSON.stringify({ number }), [number]);
+  const lookupIdentity = `${activeNodeId ?? ''}::${effectiveWorkspaceRoot}::${pluginId}::${lookupParamsJson}`;
+
+  const readWarmCandidates = React.useCallback((): readonly BareRepoRefCandidate[] => {
+    const cachedJson = peekCachedPluginDataSlice({
+      pluginId,
+      dataKey: 'ref:lookup',
+      paramsJson: lookupParamsJson,
+      workspaceRoot: effectiveWorkspaceRoot,
+      ...(activeNodeId ? { nodeId: activeNodeId } : {}),
+    });
+    return cachedJson ? parseBareRefLookupPayload(cachedJson) : [];
+  }, [activeNodeId, effectiveWorkspaceRoot, lookupParamsJson, pluginId]);
+
+  const [resolvedState, setResolvedState] = React.useState<{
+    readonly identity: string;
+    readonly candidates: readonly BareRepoRefCandidate[];
+  }>(() => ({
+    identity: lookupIdentity,
+    candidates: readWarmCandidates(),
+  }));
+  const [selection, setSelection] = React.useState<{
+    readonly identity: string;
+    readonly repo: string;
+  }>({ identity: lookupIdentity, repo: '' });
+
+  const candidates = React.useMemo(() => {
+    if (resolvedState.identity === lookupIdentity) {
+      return resolvedState.candidates;
+    }
+    return readWarmCandidates();
+  }, [lookupIdentity, readWarmCandidates, resolvedState]);
+
+  const selectedRepo = selection.identity === lookupIdentity ? selection.repo : '';
+
+  // 仅在提交后记录当前 lookupIdentity 是否渲染过回退行内 `<code>`，避免渲染期改写 ref 与跨编号串态。
+  const committedFallbackIdentityRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
-    setSelectedRepo('');
+    const warm = readWarmCandidates();
+    setSelection((prev) =>
+      prev.identity === lookupIdentity && prev.repo === ''
+        ? prev
+        : { identity: lookupIdentity, repo: '' },
+    );
+    setResolvedState((prev) =>
+      prev.identity === lookupIdentity
+        ? prev
+        : { identity: lookupIdentity, candidates: warm },
+    );
     void usePluginStore
       .getState()
       .queryPluginData({
         pluginId,
         dataKey: 'ref:lookup',
-        paramsJson: JSON.stringify({ number }),
+        paramsJson: lookupParamsJson,
         workspaceRoot: effectiveWorkspaceRoot,
         sessionId: activeSessionId,
         locale: resolvedLocale,
@@ -268,19 +319,47 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
       })
       .then((res) => {
         if (cancelled) return;
-        if (res.errorReason || res.unimplemented || !res.payloadJson) {
-          setCandidates([]);
+        if (res.unimplemented) {
+          setResolvedState({ identity: lookupIdentity, candidates: [] });
           return;
         }
-        setCandidates(parseBareRefLookupPayload(res.payloadJson));
+        if (res.errorReason || !res.payloadJson) {
+          // 瞬态网络/限流失败时保留已有热缓存（SWR），避免已有胶囊闪烁回退为原始 `<code>`。
+          setResolvedState((prev) => {
+            if (prev.identity === lookupIdentity && prev.candidates.length > 0) {
+              return prev;
+            }
+            return { identity: lookupIdentity, candidates: warm };
+          });
+          return;
+        }
+        setResolvedState({
+          identity: lookupIdentity,
+          candidates: parseBareRefLookupPayload(res.payloadJson),
+        });
       })
       .catch(() => {
-        if (!cancelled) setCandidates([]);
+        if (cancelled) return;
+        setResolvedState((prev) => {
+          if (prev.identity === lookupIdentity && prev.candidates.length > 0) {
+            return prev;
+          }
+          return { identity: lookupIdentity, candidates: warm };
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [activeNodeId, activeSessionId, effectiveWorkspaceRoot, number, pluginId, resolvedLocale]);
+  }, [
+    activeNodeId,
+    activeSessionId,
+    effectiveWorkspaceRoot,
+    lookupIdentity,
+    lookupParamsJson,
+    pluginId,
+    readWarmCandidates,
+    resolvedLocale,
+  ]);
 
   const activeCandidate = React.useMemo(() => {
     if (candidates.length === 0) return null;
@@ -295,7 +374,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
     if (candidates.length <= 1 || !activeCandidate) return undefined;
     return {
       activeId: activeCandidate.repo,
-      onSelect: (repoId) => setSelectedRepo(repoId),
+      onSelect: (repoId) => setSelection({ identity: lookupIdentity, repo: repoId }),
       items: candidates.map((c) => ({
         id: c.repo,
         label: c.mountAlias || c.shortRepo,
@@ -304,7 +383,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
         ...(c.iconTone ? { iconTone: c.iconTone } : {}),
       })),
     };
-  }, [activeCandidate, candidates]);
+  }, [activeCandidate, candidates, lookupIdentity]);
 
   const activeRoute = React.useMemo(() => {
     if (!activeCandidate) return null;
@@ -390,7 +469,20 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
     [activeCandidate, openActiveInPluginPanel, pluginId],
   );
 
-  if (!activeCandidate || !activeRoute || !presentation) {
+  const isFallbackCode = !activeCandidate || !activeRoute || !presentation;
+
+  useIsomorphicLayoutEffect(() => {
+    if (isFallbackCode) {
+      committedFallbackIdentityRef.current = lookupIdentity;
+    } else if (
+      committedFallbackIdentityRef.current &&
+      committedFallbackIdentityRef.current !== lookupIdentity
+    ) {
+      committedFallbackIdentityRef.current = null;
+    }
+  }, [isFallbackCode, lookupIdentity]);
+
+  if (isFallbackCode) {
     return (
       <code
         data-streamdown="inline-code"
@@ -402,6 +494,11 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
       </code>
     );
   }
+
+  // 若刚刚从 `<code>#123</code>` 异步识别转正为插件胶囊，禁止重放流式 data-sd-animate 隐身闪回，
+  // 改由 InlineLabel 统一 WAAPI 水墨高斯模糊过渡（`morphOnMount` + `morphOnChange`）柔和衔接，零 CSS forwards 残留。
+  const shouldMorphFromFallback =
+    committedFallbackIdentityRef.current === lookupIdentity || morphOnMount;
 
   return (
     <LinkHoverCard
@@ -415,13 +512,18 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
       baseDir={baseDir}
       bareTrigger
       disableNativeDrag
-      style={style}
-      data-sd-animate={sdAnimate}
+      style={shouldMorphFromFallback ? undefined : style}
+      data-sd-animate={shouldMorphFromFallback ? undefined : sdAnimate}
       candidateSwitcher={candidateSwitcher}
       onLinkClick={handleLinkClick}
       onOpenPlugin={openActiveInPluginPanel}
     >
-      <InlineLabel presentation={presentation} draggablePayload={draggablePayload} />
+      <InlineLabel
+        presentation={presentation}
+        draggablePayload={draggablePayload}
+        morphOnMount={shouldMorphFromFallback}
+        morphOnChange
+      />
     </LinkHoverCard>
   );
 });

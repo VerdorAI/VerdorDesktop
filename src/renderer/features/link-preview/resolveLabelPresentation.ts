@@ -185,7 +185,7 @@ export function resolvePluginLeadingIconState(params: {
     iconNorm === 'issue' ||
     iconNorm === 'circle-dot' ||
     iconNorm === 'circle-check' ||
-    iconNorm === 'check-circle-2' ||
+    (iconNorm === 'check-circle-2' && badge?.tone !== 'primary') ||
     iconNorm === 'circle-slash' ||
     iconNorm === 'issue-open' ||
     iconNorm === 'issue-closed' ||
@@ -218,6 +218,71 @@ export function resolvePluginLeadingIconState(params: {
 
   if (iconNorm === 'commit' || iconNorm === 'git-commit' || iconNorm === 'git-commit-horizontal') {
     return { leadingIcon: 'git-commit-horizontal' };
+  }
+
+  const isActionFamily =
+    iconNorm === 'play' ||
+    iconNorm === 'check-circle-2' ||
+    iconNorm === 'action-success' ||
+    iconNorm === 'action-pass' ||
+    iconNorm === 'action-failure' ||
+    iconNorm === 'action-fail' ||
+    iconNorm === 'action-running' ||
+    iconNorm === 'action-queued' ||
+    iconNorm === 'action-pending' ||
+    iconNorm === 'action-cancelled' ||
+    iconNorm === 'action-skipped' ||
+    iconNorm === 'loader-2' ||
+    iconNorm === 'x-circle' ||
+    iconNorm === 'minus-circle';
+
+  if (isActionFamily) {
+    if (
+      iconNorm === 'action-failure' ||
+      iconNorm === 'action-fail' ||
+      iconNorm === 'x-circle' ||
+      badge?.tone === 'destructive'
+    ) {
+      return { leadingIcon: 'x-circle', leadingIconTone: 'danger' };
+    }
+    if (
+      iconNorm === 'action-running' ||
+      iconNorm === 'action-queued' ||
+      iconNorm === 'action-pending' ||
+      iconNorm === 'loader-2' ||
+      badge?.tone === 'amber'
+    ) {
+      return { leadingIcon: 'loader-2', leadingIconTone: 'amber' };
+    }
+    if (
+      iconNorm === 'action-success' ||
+      iconNorm === 'action-pass' ||
+      iconNorm === 'check-circle-2' ||
+      (!isGenericPlaceholder && badge?.tone === 'primary')
+    ) {
+      return { leadingIcon: 'check-circle-2', leadingIconTone: 'success' };
+    }
+    if (
+      iconNorm === 'action-cancelled' ||
+      iconNorm === 'action-skipped' ||
+      iconNorm === 'minus-circle' ||
+      textNorm === 'cancelled' ||
+      textNorm === 'canceled' ||
+      textNorm === '已取消' ||
+      textNorm === 'skipped' ||
+      textNorm === '已跳过' ||
+      (badge?.tone === 'muted' && textNorm !== '' && textNorm !== 'action')
+    ) {
+      return { leadingIcon: 'minus-circle', leadingIconTone: 'muted' };
+    }
+    if (textNorm === 'action') {
+      return { leadingIcon: 'play' };
+    }
+    const mappedActionTone = mapCardToneToIconTone(badge?.tone);
+    return {
+      leadingIcon: 'play',
+      ...(mappedActionTone ? { leadingIconTone: mappedActionTone } : {}),
+    };
   }
 
   const mappedTone = !isGenericPlaceholder ? mapCardToneToIconTone(badge?.tone) : undefined;

@@ -287,3 +287,25 @@ html[data-theme="dark"] .verdor-inline-label__ref-suffix {
   flex-shrink: 0;
   opacity: 0.8;
 }
+
+@keyframes verdor-inline-label-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.verdor-inline-label__spin {
+  animation: verdor-inline-label-spin 1.1s linear infinite;
+}
+
+html[data-motion="reduced"] .verdor-inline-label__spin,
+html[data-motion="off"] .verdor-inline-label__spin,
+html[data-window-visible="false"] .verdor-inline-label__spin {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .verdor-inline-label__spin {
+    animation: none;
+  }
+}

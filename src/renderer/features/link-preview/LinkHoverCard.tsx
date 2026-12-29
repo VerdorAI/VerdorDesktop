@@ -16,6 +16,12 @@ import {
 } from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { shouldSuppressLabelDragClick, useActiveLabelDrag } from '@/components/label-drag';
+import {
+  clampTransientBlurPx,
+  EASE_OUT_EXPO,
+  REDUCED_FADE_MAX_MS,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { MountLabel } from '@/components/common/MountLabel';
@@ -228,6 +234,64 @@ function FolderHoverCard({
 // ==============================
 // 导出统一悬浮预览门面组件
 // ==============================
+
+const HOVER_CARD_MORPH_BLUR_PX = clampTransientBlurPx(2.4);
+const HOVER_CARD_MORPH_DURATION_MS = 220;
+const HOVER_CARD_MORPH_REDUCED_DURATION_MS = Math.min(100, REDUCED_FADE_MAX_MS);
+const HOVER_CARD_MORPH_EASING = `cubic-bezier(${EASE_OUT_EXPO.join(',')})`;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+/** 当已展开的悬浮卡片由慢速回退提示水合为正式插件卡片，或切换多仓候选时，执行柔和的高斯模糊溶解。 */
+function HoverCardContentMorph({
+  morphKey,
+  open,
+  children,
+}: {
+  readonly morphKey: string;
+  readonly open: boolean;
+  readonly children: React.ReactNode;
+}) {
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const prevStateRef = React.useRef<{ readonly open: boolean; readonly key: string }>({
+    open,
+    key: morphKey,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { open, key: morphKey };
+    if (!open || !prev.open || prev.key === morphKey) return;
+    const el = hostRef.current;
+    if (!el || typeof el.animate !== 'function') return;
+    const ui = useUiStore.getState();
+    const effectiveMode = resolveEffectiveMotionMode(ui.resolvedMotionMode, ui.isWindowVisible);
+    if (effectiveMode === 'off') return;
+
+    const animation =
+      effectiveMode === 'full'
+        ? el.animate(
+            [
+              { filter: `blur(${HOVER_CARD_MORPH_BLUR_PX}px)`, opacity: 0.42 },
+              { filter: 'none', opacity: 1 },
+            ],
+            {
+              duration: HOVER_CARD_MORPH_DURATION_MS,
+              easing: HOVER_CARD_MORPH_EASING,
+            },
+          )
+        : el.animate([{ opacity: 0.58 }, { opacity: 1 }], {
+            duration: HOVER_CARD_MORPH_REDUCED_DURATION_MS,
+            easing: 'ease-out',
+          });
+    return () => {
+      animation.cancel();
+    };
+  }, [morphKey, open]);
+
+  return <div ref={hostRef}>{children}</div>;
+}
 
 /**
  * `[Renderer]` 基于 `@base-ui/react/preview-card` 的统一链接悬浮预览原语。
@@ -589,80 +653,87 @@ export function LinkHoverCard({
                     onOpenInRightSide={handleOpenInRightSideResolved}
                   />
                 ) : hasRichCard && card ? (
-                  <UniversalLinkCard
-                    card={card}
-                    source={source}
-                    iconHint={route.kind === 'plugin' ? route.plugin.icon : undefined}
-                    pluginId={pluginId}
-                    candidateSwitcher={candidateSwitcher}
-                    onOpenPlugin={onOpenPlugin ? handleOpenPluginResolved : undefined}
-                    onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
-                  />
+                  <HoverCardContentMorph
+                    open={effectiveOpen}
+                    morphKey={`card:${card.canonicalUrl}|${card.title}|${card.badges[0]?.text ?? ''}|${card.badges[0]?.tone ?? ''}|${card.badges[0]?.icon ?? ''}|${candidateSwitcher?.activeId ?? ''}`}
+                  >
+                    <UniversalLinkCard
+                      card={card}
+                      source={source}
+                      iconHint={route.kind === 'plugin' ? route.plugin.icon : undefined}
+                      pluginId={pluginId}
+                      candidateSwitcher={candidateSwitcher}
+                      onOpenPlugin={onOpenPlugin ? handleOpenPluginResolved : undefined}
+                      onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
+                    />
+                  </HoverCardContentMorph>
                 ) : fallbackTip ? (
-                  isHttpLink ? (
-                    <button
-                      type="button"
-                      data-slot="link-fallback-open-browser"
-                      data-open-browser="true"
-                      onClick={handleOpenInRightSideResolved}
-                      className="popover-glass group/hc flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none tx-fast cursor-pointer hover:bg-accent/55"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'inline-flex shrink-0 items-center justify-center',
-                          fallbackTip.previewDisabled
-                            ? 'text-[var(--verdor-amber)]'
-                            : 'text-muted-foreground',
-                        )}
+                  <HoverCardContentMorph open={effectiveOpen} morphKey={`fallback:${fallbackTip.host}`}>
+                    {isHttpLink ? (
+                      <button
+                        type="button"
+                        data-slot="link-fallback-open-browser"
+                        data-open-browser="true"
+                        onClick={handleOpenInRightSideResolved}
+                        className="popover-glass group/hc flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none tx-fast cursor-pointer hover:bg-accent/55"
                       >
-                        {fallbackTip.previewDisabled ? (
-                          <ShieldOff className="size-[15px]" strokeWidth={1.75} />
-                        ) : (
-                          <Globe className="size-[15px]" strokeWidth={1.75} />
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
-                          {fallbackTip.host}
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-flex shrink-0 items-center justify-center',
+                            fallbackTip.previewDisabled
+                              ? 'text-[var(--verdor-amber)]'
+                              : 'text-muted-foreground',
+                          )}
+                        >
+                          {fallbackTip.previewDisabled ? (
+                            <ShieldOff className="size-[15px]" strokeWidth={1.75} />
+                          ) : (
+                            <Globe className="size-[15px]" strokeWidth={1.75} />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
+                            {fallbackTip.host}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
+                            {fallbackTip.hint}
+                          </div>
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
-                          {fallbackTip.hint}
+                        <ArrowUpRight
+                          className="-mr-0.5 size-[13px] shrink-0 text-muted-foreground/75 tx-fast group-hover/hc:text-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : (
+                      <div className="popover-glass flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-flex shrink-0 items-center justify-center',
+                            fallbackTip.previewDisabled
+                              ? 'text-[var(--verdor-amber)]'
+                              : 'text-muted-foreground',
+                          )}
+                        >
+                          {fallbackTip.previewDisabled ? (
+                            <ShieldOff className="size-[15px]" strokeWidth={1.75} />
+                          ) : (
+                            <Globe className="size-[15px]" strokeWidth={1.75} />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
+                            {fallbackTip.host}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
+                            {fallbackTip.hint}
+                          </div>
                         </div>
                       </div>
-                      <ArrowUpRight
-                        className="-mr-0.5 size-[13px] shrink-0 text-muted-foreground/75 tx-fast group-hover/hc:text-foreground"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : (
-                    <div className="popover-glass flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'inline-flex shrink-0 items-center justify-center',
-                          fallbackTip.previewDisabled
-                            ? 'text-[var(--verdor-amber)]'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {fallbackTip.previewDisabled ? (
-                          <ShieldOff className="size-[15px]" strokeWidth={1.75} />
-                        ) : (
-                          <Globe className="size-[15px]" strokeWidth={1.75} />
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
-                          {fallbackTip.host}
-                        </div>
-                        <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
-                          {fallbackTip.hint}
-                        </div>
-                      </div>
-                    </div>
-                  )
+                    )}
+                  </HoverCardContentMorph>
                 ) : null}
               </HoverCardOverlayContent>
             </PreviewCard.Popup>
