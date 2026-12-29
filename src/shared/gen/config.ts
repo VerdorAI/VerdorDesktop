@@ -121,6 +121,7 @@ export interface ProtoGrpcType {
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionEditDiffSummary: MessageTypeDefinition
         SessionForegroundPhase: EnumTypeDefinition
         SetDefaultHarnessAccountRequest: MessageTypeDefinition
         SetDefaultHarnessAccountResponse: MessageTypeDefinition

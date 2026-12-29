@@ -11,6 +11,7 @@ import type { ArchiveWorktreeState as _verdor_core_v1_ArchiveWorktreeState, Arch
 import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 import type { ContinuationPhase as _verdor_core_v1_ContinuationPhase, ContinuationPhase__Output as _verdor_core_v1_ContinuationPhase__Output } from '../../../verdor/core/v1/ContinuationPhase';
 import type { SessionForegroundPhase as _verdor_core_v1_SessionForegroundPhase, SessionForegroundPhase__Output as _verdor_core_v1_SessionForegroundPhase__Output } from '../../../verdor/core/v1/SessionForegroundPhase';
+import type { SessionEditDiffSummary as _verdor_core_v1_SessionEditDiffSummary, SessionEditDiffSummary__Output as _verdor_core_v1_SessionEditDiffSummary__Output } from '../../../verdor/core/v1/SessionEditDiffSummary';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -62,6 +63,7 @@ export interface SessionSummary {
   'workspaceId'?: (string);
   'waitingForDecision'?: (boolean);
   'foregroundPhase'?: (_verdor_core_v1_SessionForegroundPhase);
+  'editDiff'?: (_verdor_core_v1_SessionEditDiffSummary | null);
 }
 
 export interface SessionSummary__Output {
@@ -113,4 +115,5 @@ export interface SessionSummary__Output {
   'workspaceId': (string);
   'waitingForDecision': (boolean);
   'foregroundPhase': (_verdor_core_v1_SessionForegroundPhase__Output);
+  'editDiff': (_verdor_core_v1_SessionEditDiffSummary__Output | null);
 }

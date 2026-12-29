@@ -427,10 +427,14 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
     expect(html).not.toContain('data-slot="session-model-badge"');
     expect(html).not.toContain('Sonnet 4.6');
 
-    // 侧栏第二行右下角渲染主标签名称与 +1 折叠计数
+    // 侧栏第二行右下角渲染主标签名称与多标签实底堆叠层，不再展示 +x 计数
     expect(tagBadgeIdx).toBeGreaterThan(freeBadgeIdx);
+    expect(html).toContain('data-slot="session-sidebar-tag-stack"');
+    expect(html).toContain('data-slot="session-sidebar-tag-stack-layer"');
+    expect(html).toContain('data-tag-count="2"');
     expect(html).toContain('紧急排查');
-    expect(html).toContain('+1');
+    expect(html).not.toContain('data-slot="session-sidebar-tag-stack-count"');
+    expect(html).not.toContain('+1');
     // 硬红线：Sidebar 行内严禁展示 AI 字样或星光符号
     expect(html).not.toContain('AI 标注');
     expect(html).not.toContain('✦');

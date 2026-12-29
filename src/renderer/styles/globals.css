@@ -1355,6 +1355,162 @@ html[data-motion="off"] .verdor-sidebar-drag-ghost {
   border-left-width: 0;
 }
 
+/* 侧栏会话行 Tag 空间自适应槽位：限宽上限 82px、去 +x 计数，空间不足时纯 CSS 切换为 17×17 纯图标堆叠 */
+.verdor-sidebar-tag-slot {
+  container-type: inline-size;
+  container-name: sidebar-tag-slot;
+}
+
+.verdor-sidebar-tag-group {
+  max-width: min(100%, 82px);
+}
+
+@container sidebar-tag-slot (max-width: 50px) {
+  .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-tag-slot (max-width: 58px) {
+  .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+/* 侧栏会话行第 2 行右侧联合槽（+N -M 紧贴 Tag 堆叠，四档字符分桶容器查询，design/0098 §7.3） */
+.verdor-sidebar-right-slot {
+  container-type: inline-size;
+  container-name: sidebar-right-slot;
+}
+
+@container sidebar-right-slot (max-width: 50px) {
+  .verdor-sidebar-right-slot[data-diff-tier="none"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="none"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 58px) {
+  .verdor-sidebar-right-slot[data-diff-tier="none"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="none"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 86px) {
+  .verdor-sidebar-right-slot[data-diff-tier="compact"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="compact"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 94px) {
+  .verdor-sidebar-right-slot[data-diff-tier="compact"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="compact"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 106px) {
+  .verdor-sidebar-right-slot[data-diff-tier="medium"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="medium"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 114px) {
+  .verdor-sidebar-right-slot[data-diff-tier="medium"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="medium"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 138px) {
+  .verdor-sidebar-right-slot[data-diff-tier="wide"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="wide"] .verdor-sidebar-tag-group[data-stacked="false"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
+@container sidebar-right-slot (max-width: 146px) {
+  .verdor-sidebar-right-slot[data-diff-tier="wide"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-label {
+    display: none;
+  }
+
+  .verdor-sidebar-right-slot[data-diff-tier="wide"] .verdor-sidebar-tag-group[data-stacked="true"] .verdor-sidebar-tag-pill {
+    width: 17px;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 0;
+    justify-content: center;
+  }
+}
+
 /* ============================================================================
  * 0019 纯对话主区实时工作态矢量动效与背景氛围层（100% 语义令牌，遵循 data-motion）
  * ========================================================================== */

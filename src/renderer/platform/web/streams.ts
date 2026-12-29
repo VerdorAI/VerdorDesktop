@@ -28,6 +28,7 @@ import {
   normalizePlanUpdatedEvent,
   normalizePluginToolProgressCallback,
   normalizeSessionConfigOptions,
+  normalizeSessionEditDiff,
   normalizeSessionPlanSnapshots,
   normalizeSessionRuntimeState,
   normalizeSessionSummary,
@@ -3326,6 +3327,7 @@ export function normalizeNoticeFrame(
           previewSummary: String(changed.previewSummary ?? changed.preview_summary ?? ''),
           errorSummary: String(changed.errorSummary ?? changed.error_summary ?? ''),
           waitingForDecision: Boolean(changed.waitingForDecision ?? changed.waiting_for_decision),
+          editDiff: normalizeSessionEditDiff(changed.editDiff ?? changed.edit_diff),
         };
       } else if (camelKey === 'subSessionChanged') {
         const sub = val as Record<string, unknown>;

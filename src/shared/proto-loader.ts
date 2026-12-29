@@ -208,6 +208,10 @@ export type {
   ArtifactChangedNotice,
   ArtifactChangedNotice__Output,
 } from './gen/verdor/core/v1/ArtifactChangedNotice';
+export type {
+  SessionEditDiffSummary,
+  SessionEditDiffSummary__Output,
+} from './gen/verdor/core/v1/SessionEditDiffSummary';
 export type { SessionSummary, SessionSummary__Output } from './gen/verdor/core/v1/SessionSummary';
 export type { StoredMessage, StoredMessage__Output } from './gen/verdor/core/v1/StoredMessage';
 export type { ContentBlock, ContentBlock__Output } from './gen/verdor/core/v1/ContentBlock';

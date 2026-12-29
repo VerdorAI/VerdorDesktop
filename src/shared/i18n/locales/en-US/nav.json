@@ -204,7 +204,10 @@
       "markRead": "Mark as read",
       "unpin": "Unpin chat",
       "pin": "Pin chat",
-      "moreActions": "Edit chat & more actions"
+      "moreActions": "Edit chat & more actions",
+      "editDiffAria": "Uncommitted edits: {{added}} additions, {{removed}} deletions",
+      "editDiffAddedOnlyAria": "Uncommitted edits: {{added}} additions",
+      "editDiffRemovedOnlyAria": "Uncommitted edits: {{removed}} deletions"
     },
     "statusLegend": {
       "titleUnread": "Unread Status",
@@ -267,7 +270,10 @@
       "aiTagByModel": "Auto-tagged by {{model}}",
       "aiTagAuto": "Auto-tagged by AI",
       "aiTagBadge": "AI",
-      "editSession": "Edit Chat…"
+      "editSession": "Edit Chat…",
+      "uncommittedEditsLabel": "Uncommitted Edits",
+      "uncommittedFilesCount": "{{count}} files",
+      "uncommittedBinaryFiles": "{{count}} binary files"
     },
     "recap": {
       "recentTurns": "Recent turns",

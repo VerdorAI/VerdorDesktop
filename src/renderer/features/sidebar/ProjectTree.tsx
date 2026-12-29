@@ -28,8 +28,10 @@ import type {
   ProjectSummary__Output,
   RegisteredRepo__Output,
   SessionSummary__Output,
+  SessionTagBinding__Output,
   WorkspacePreset__Output,
 } from '@shared/types/index';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   resolveSessionBackgroundBrowserControlState,
@@ -96,6 +98,18 @@ import {
   type SidebarBackgroundBrowserControlState,
   type SidebarRowStaticStrings,
 } from './SidebarSessionRow';
+import {
+  diffSidebarEditDiffTransition,
+  resolveSidebarEditDiffHoldMs,
+  type SidebarEditDiffSnapshot,
+  type SidebarEditDiffTransition,
+} from './SidebarEditDiffBadge';
+import {
+  computeSidebarTagsSignature,
+  diffSidebarTagTransition,
+  resolveSidebarTagHoldMs,
+  type SidebarTagTransition,
+} from './SidebarTagStack';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
@@ -149,9 +163,11 @@ export {
 
 const EMPTY_PENDING_APPROVALS: readonly never[] = [];
 const EMPTY_PENDING_DECISIONS: Readonly<Record<string, number>> = {};
-/** 常态无淡出书脊/改名动画时复用的冻结空 Map，避免新建实例击穿 `SidebarVirtualViewport` 的 `React.memo`（BUG 0191 P1-1）。 */
+/** 常态无淡出书脊/改名/标签动画时复用的冻结空 Map，避免新建实例击穿 `SidebarVirtualViewport` 的 `React.memo`（BUG 0191 P1-1）。 */
 const EMPTY_EXITING_SPINE_MAP: ReadonlyMap<string, StatusSpineTone> = new Map();
 const EMPTY_TITLE_SWAP_MAP: ReadonlyMap<string, string> = new Map();
+const EMPTY_TAG_TRANSITION_MAP: ReadonlyMap<string, SidebarTagTransition> = new Map();
+const EMPTY_EDIT_DIFF_TRANSITION_MAP: ReadonlyMap<string, SidebarEditDiffTransition> = new Map();
 const EMPTY_PIN_OVERRIDES: Readonly<Record<string, boolean>> = {};
 const EMPTY_FLAT_LAYOUT: FlattenedSidebarVirtualLayout = {
   rows: [],
@@ -675,7 +691,7 @@ export interface ProjectTreeProps {
  * - **54px 四角恒高**：无论是否关联项目，单条会话卡片统一锁定 `h-[54px]`，零高度抖动；
  * - **左侧语义书脊色**：琥珀（待审批）、竹青脉搏（进行中）、朱红（已失败）、青金石藏蓝（已完成待查看），行内不重复冗余状态文字；
  * - **第一行前置 Agent 品牌标**：使用 {@link HarnessBrandIcon} 在对话标题最前方标识会话所属 Agent，行内不再展示模型名称（模型详情保留于 {@link SessionDetailHoverCard}）；
- * - **右下角纯净自选图标 Tag**：右下角仅呈现用户自选 Lucide 图标 + 标签名（超出以 `+N` 折叠），严禁在 Sidebar 行内直显 AI 标识（AI 来源退至 {@link SessionDetailHoverCard} 与编辑弹窗）；
+ * - **右下角自适应自选图标 Tag 堆叠**：右下角仅呈现用户自选 Lucide 图标 + 标签名（无 `+x` 计数、上限 `82px`、多标签以实底叠片堆叠，空间不足时自动退化为纯图标堆叠），打标/退标平滑过渡，严禁在 Sidebar 行内直显 AI 标识（AI 来源退至 {@link SessionDetailHoverCard} 与编辑弹窗）；
  * - **重启零漂移**：自动同步合并后端 `lastReadSeq` 与本地持久化 `sessionReadSeq`。
  */
 export const ProjectTree: React.FC<ProjectTreeProps> = ({
@@ -1698,11 +1714,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [],
   );
 
-  // 记录上一帧状态指示器与标题，维护容器级瞬态离场/切换保活表（useMemo 严格纯只读、所有 Ref 写入与单一清理定时器收口在 useEffect，BUG 0191 P0-2 / P1-1）：
+  // 记录上一帧状态指示器、标题与标签，维护容器级瞬态离场/切换保活表（useMemo 严格纯只读、所有 Ref 写入与单一清理定时器收口在 useEffect，BUG 0191 P0-2 / P1-1）：
   // 1) 90% 历史 idle 行跳过 StatusSpine 挂载，同时保证 running/unread -> idle 的 260ms 书脊淡出不被滚动/重渲硬拔；
-  // 2) 常态行零 Hook 直出单层 <span> 标题，仅在非编辑态标题真实跃迁时保活 340ms 挂载 BlurSwapText 播双层模糊过渡。
+  // 2) 常态行零 Hook 直出单层 <span> 标题，仅在非编辑态标题真实跃迁时保活 340ms 挂载 BlurSwapText 播双层模糊过渡；
+  // 3) 常态行零 Hook 直出纯静态 SidebarTagStack，仅在同一会话标签真实增删改时保活 300–440ms 播丝绒打标/退标动画（滚动重挂载与切换上下文零误播）。
   const prevIndicatorByKeyRef = React.useRef<Map<string, SidebarSessionIndicator>>(new Map());
   const prevTitleByKeyRef = React.useRef<Map<string, string>>(new Map());
+  const prevTagsByKeyRef = React.useRef<Map<string, readonly SessionTagBinding__Output[]>>(new Map());
+  const prevEditDiffByKeyRef = React.useRef<Map<string, SidebarEditDiffSnapshot>>(new Map());
+  const prevTagResetKeyRef = React.useRef<string>(contextResetKey);
   const suppressTitleSwapKeysRef = React.useRef<Set<string>>(new Set());
   const exitingSpineUntilRef = React.useRef<
     Map<string, { readonly tone: StatusSpineTone; readonly expiresAt: number }>
@@ -1710,22 +1730,59 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const titleSwapUntilRef = React.useRef<
     Map<string, { readonly prevTitle: string; readonly expiresAt: number }>
   >(new Map());
+  const tagTransitionUntilRef = React.useRef<
+    Map<
+      string,
+      {
+        readonly transition: SidebarTagTransition;
+        readonly nextSignature: string;
+        readonly expiresAt: number;
+      }
+    >
+  >(new Map());
+  const editDiffTransitionUntilRef = React.useRef<
+    Map<
+      string,
+      {
+        readonly transition: SidebarEditDiffTransition;
+        readonly nextSignature: string;
+        readonly expiresAt: number;
+      }
+    >
+  >(new Map());
   const transientHoldTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [transientHoldTick, setTransientHoldTick] = React.useState(0);
 
-  const { exitingSpineToneByKey, titleSwapFromByKey } = React.useMemo<{
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+
+  const {
+    exitingSpineToneByKey,
+    titleSwapFromByKey,
+    tagTransitionByKey,
+    editDiffTransitionByKey,
+  } = React.useMemo<{
     readonly exitingSpineToneByKey: ReadonlyMap<string, StatusSpineTone>;
     readonly titleSwapFromByKey: ReadonlyMap<string, string>;
+    readonly tagTransitionByKey: ReadonlyMap<string, SidebarTagTransition>;
+    readonly editDiffTransitionByKey: ReadonlyMap<string, SidebarEditDiffTransition>;
   }>(() => {
     void transientHoldTick;
     const now = Date.now();
     const spineHoldMap = exitingSpineUntilRef.current;
     const titleHoldMap = titleSwapUntilRef.current;
+    const tagHoldMap = tagTransitionUntilRef.current;
+    const editDiffHoldMap = editDiffTransitionUntilRef.current;
     const prevIndicators = prevIndicatorByKeyRef.current;
     const prevTitles = prevTitleByKeyRef.current;
+    const prevTagsMap = prevTagsByKeyRef.current;
+    const prevEditDiffMap = prevEditDiffByKeyRef.current;
+    const isTagContextReset = prevTagResetKeyRef.current !== contextResetKey;
+    const allowTagMotion = !isTagContextReset && effectiveMotionMode !== 'off';
     const suppressedTitleKeys = suppressTitleSwapKeysRef.current;
     let activeFades: Map<string, StatusSpineTone> | null = null;
     let activeTitleSwaps: Map<string, string> | null = null;
+    let activeTagTransitions: Map<string, SidebarTagTransition> | null = null;
+    let activeEditDiffTransitions: Map<string, SidebarEditDiffTransition> | null = null;
     const editingScopedKey = editingSession?.scopedKey ?? null;
     const editingSid = editingSession?.sessionId ?? null;
 
@@ -1778,25 +1835,96 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             activeTitleSwaps.set(key, swapPrev);
           }
         }
+
+        // 3) 标签打标 / 退标 / 换标瞬态保活（纯只读推导，虚拟滚动与切上下文零误播）
+        if (allowTagMotion) {
+          const nextTags = item.session.tags ?? [];
+          const prevTags = prevTagsMap.get(key);
+          let resolvedTagTransition: SidebarTagTransition | null = null;
+          if (prevTags !== undefined) {
+            resolvedTagTransition = diffSidebarTagTransition(prevTags, nextTags);
+          }
+          if (!resolvedTagTransition) {
+            const existingTagHold = tagHoldMap.get(key);
+            if (
+              existingTagHold &&
+              existingTagHold.expiresAt > now &&
+              existingTagHold.nextSignature === computeSidebarTagsSignature(nextTags)
+            ) {
+              resolvedTagTransition = existingTagHold.transition;
+            }
+          }
+          if (resolvedTagTransition) {
+            if (!activeTagTransitions) activeTagTransitions = new Map();
+            activeTagTransitions.set(key, resolvedTagTransition);
+          }
+
+          // 4) 编辑差异 +N -M 进/翻/退瞬态保活（纯只读推导，复用 contextResetKey 与零误播守卫，design/0098）
+          const nextAdd = item.session.editDiff?.additions ?? 0;
+          const nextDel = item.session.editDiff?.deletions ?? 0;
+          const prevEditDiff = prevEditDiffMap.get(key);
+          let resolvedEditDiffTransition: SidebarEditDiffTransition | null = null;
+          if (prevEditDiff !== undefined) {
+            resolvedEditDiffTransition = diffSidebarEditDiffTransition(prevEditDiff, {
+              additions: nextAdd,
+              deletions: nextDel,
+            });
+          }
+          if (!resolvedEditDiffTransition) {
+            const existingDiffHold = editDiffHoldMap.get(key);
+            if (
+              existingDiffHold &&
+              existingDiffHold.expiresAt > now &&
+              existingDiffHold.nextSignature === `${nextAdd}:${nextDel}`
+            ) {
+              resolvedEditDiffTransition = existingDiffHold.transition;
+            }
+          }
+          if (resolvedEditDiffTransition) {
+            if (!activeEditDiffTransitions) activeEditDiffTransitions = new Map();
+            activeEditDiffTransitions.set(key, resolvedEditDiffTransition);
+          }
+        }
       }
     }
     return {
       exitingSpineToneByKey: activeFades ?? EMPTY_EXITING_SPINE_MAP,
       titleSwapFromByKey: activeTitleSwaps ?? EMPTY_TITLE_SWAP_MAP,
+      tagTransitionByKey: activeTagTransitions ?? EMPTY_TAG_TRANSITION_MAP,
+      editDiffTransitionByKey: activeEditDiffTransitions ?? EMPTY_EDIT_DIFF_TRANSITION_MAP,
     };
-  }, [editingSession, savingRenameSessionId, sections, transientHoldTick]);
+  }, [
+    contextResetKey,
+    editingSession,
+    effectiveMotionMode,
+    savingRenameSessionId,
+    sections,
+    transientHoldTick,
+  ]);
 
   React.useEffect(() => {
     const now = Date.now();
     const prevIndicators = prevIndicatorByKeyRef.current;
     const prevTitles = prevTitleByKeyRef.current;
+    const prevTagsMap = prevTagsByKeyRef.current;
+    const prevEditDiffMap = prevEditDiffByKeyRef.current;
     const spineHoldMap = exitingSpineUntilRef.current;
     const titleHoldMap = titleSwapUntilRef.current;
+    const tagHoldMap = tagTransitionUntilRef.current;
+    const editDiffHoldMap = editDiffTransitionUntilRef.current;
+    const isTagContextReset = prevTagResetKeyRef.current !== contextResetKey;
+    prevTagResetKeyRef.current = contextResetKey;
+    if (isTagContextReset || effectiveMotionMode === 'off') {
+      tagHoldMap.clear();
+      editDiffHoldMap.clear();
+    }
     const suppressedTitleKeys = suppressTitleSwapKeysRef.current;
     const editingScopedKey = editingSession?.scopedKey ?? null;
     const editingSid = editingSession?.sessionId ?? null;
     const nextIndicators = new Map<string, SidebarSessionIndicator>();
     const nextTitles = new Map<string, string>();
+    const nextTagsMap = new Map<string, readonly SessionTagBinding__Output[]>();
+    const nextEditDiffMap = new Map<string, SidebarEditDiffSnapshot>();
 
     for (const sec of sections) {
       for (const item of sec.items) {
@@ -1807,6 +1935,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             : item.session.sessionId);
         nextIndicators.set(key, item.indicator);
         nextTitles.set(key, item.displayTitle);
+        const nextTags = item.session.tags ?? [];
+        nextTagsMap.set(key, nextTags);
+        const nextAdd = item.session.editDiff?.additions ?? 0;
+        const nextDel = item.session.editDiff?.deletions ?? 0;
+        nextEditDiffMap.set(key, { additions: nextAdd, deletions: nextDel });
 
         if (item.indicator !== 'idle') {
           spineHoldMap.delete(key);
@@ -1832,10 +1965,52 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             titleHoldMap.set(key, { prevTitle, expiresAt: now + TITLE_SWAP_HOLD_MS });
           }
         }
+
+        if (!isTagContextReset && effectiveMotionMode !== 'off') {
+          const prevTags = prevTagsMap.get(key);
+          if (prevTags !== undefined) {
+            const freshDiff = diffSidebarTagTransition(prevTags, nextTags);
+            if (freshDiff) {
+              const stableTransition = tagTransitionByKey.get(key) ?? freshDiff;
+              const holdMs = resolveSidebarTagHoldMs(stableTransition, effectiveMotionMode);
+              if (holdMs > 0) {
+                tagHoldMap.set(key, {
+                  transition: stableTransition,
+                  nextSignature: computeSidebarTagsSignature(nextTags),
+                  expiresAt: now + holdMs,
+                });
+              }
+            }
+          }
+
+          const prevEditDiff = prevEditDiffMap.get(key);
+          if (prevEditDiff !== undefined) {
+            const freshEditDiff = diffSidebarEditDiffTransition(prevEditDiff, {
+              additions: nextAdd,
+              deletions: nextDel,
+            });
+            if (freshEditDiff) {
+              const stableEditDiffTransition = editDiffTransitionByKey.get(key) ?? freshEditDiff;
+              const holdMs = resolveSidebarEditDiffHoldMs(
+                stableEditDiffTransition,
+                effectiveMotionMode,
+              );
+              if (holdMs > 0) {
+                editDiffHoldMap.set(key, {
+                  transition: stableEditDiffTransition,
+                  nextSignature: `${nextAdd}:${nextDel}`,
+                  expiresAt: now + holdMs,
+                });
+              }
+            }
+          }
+        }
       }
     }
     prevIndicatorByKeyRef.current = nextIndicators;
     prevTitleByKeyRef.current = nextTitles;
+    prevTagsByKeyRef.current = nextTagsMap;
+    prevEditDiffByKeyRef.current = nextEditDiffMap;
     // 仅在编辑与保存完全落定且 prevTitleByKeyRef 已同步为新标题后，再释放行内编辑抑制键（P0-2）。
     if (!editingSession && !savingRenameSessionId && suppressedTitleKeys.size > 0) {
       suppressedTitleKeys.clear();
@@ -1854,6 +2029,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       if (entry.expiresAt <= now) titleHoldMap.delete(key);
       else if (entry.expiresAt < earliestExpiry) earliestExpiry = entry.expiresAt;
     }
+    for (const [key, entry] of tagHoldMap) {
+      if (entry.expiresAt <= now) tagHoldMap.delete(key);
+      else if (entry.expiresAt < earliestExpiry) earliestExpiry = entry.expiresAt;
+    }
+    for (const [key, entry] of editDiffHoldMap) {
+      if (entry.expiresAt <= now) editDiffHoldMap.delete(key);
+      else if (entry.expiresAt < earliestExpiry) earliestExpiry = entry.expiresAt;
+    }
     if (Number.isFinite(earliestExpiry)) {
       const waitMs = Math.max(16, earliestExpiry - now);
       transientHoldTimerRef.current = setTimeout(() => {
@@ -1861,7 +2044,16 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         setTransientHoldTick((tick) => tick + 1);
       }, waitMs);
     }
-  }, [editingSession, savingRenameSessionId, sections, transientHoldTick]);
+  }, [
+    contextResetKey,
+    editDiffTransitionByKey,
+    editingSession,
+    effectiveMotionMode,
+    savingRenameSessionId,
+    sections,
+    tagTransitionByKey,
+    transientHoldTick,
+  ]);
 
   React.useEffect(() => {
     return () => {
@@ -2172,6 +2364,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           contextMenuScopedKey={contextMenuScopedKey}
           exitingSpineToneByKey={exitingSpineToneByKey}
           titleSwapFromByKey={titleSwapFromByKey}
+          tagTransitionByKey={tagTransitionByKey}
+          editDiffTransitionByKey={editDiffTransitionByKey}
           rowMetaByKey={rowMetaByKey}
           rowStaticStrings={rowStaticStrings}
           bgBrowserControlBySession={bgBrowserControlBySession}
@@ -2275,6 +2469,8 @@ interface SidebarVirtualViewportProps {
   readonly contextMenuScopedKey: string | null;
   readonly exitingSpineToneByKey: ReadonlyMap<string, StatusSpineTone>;
   readonly titleSwapFromByKey: ReadonlyMap<string, string>;
+  readonly tagTransitionByKey: ReadonlyMap<string, SidebarTagTransition>;
+  readonly editDiffTransitionByKey: ReadonlyMap<string, SidebarEditDiffTransition>;
   readonly rowMetaByKey: ReadonlyMap<string, PrecomputedSidebarRowMeta>;
   readonly rowStaticStrings: SidebarRowStaticStrings;
   readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
@@ -2352,6 +2548,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   contextMenuScopedKey,
   exitingSpineToneByKey,
   titleSwapFromByKey,
+  tagTransitionByKey,
+  editDiffTransitionByKey,
   rowMetaByKey,
   rowStaticStrings,
   bgBrowserControlBySession,
@@ -3040,6 +3238,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
           : null;
         const exitingSpineTone = exitingSpineToneByKey.get(scopedKey) ?? null;
         const titleSwapFrom = titleSwapFromByKey.get(scopedKey) ?? null;
+        const tagTransition = tagTransitionByKey.get(scopedKey) ?? null;
+        const editDiffTransition = editDiffTransitionByKey.get(scopedKey) ?? null;
         const isMenuOpenOnRow = contextMenuScopedKey === scopedKey;
         const isRowDragSource = Boolean(draggingRowKey && draggingRowKey === rowKey);
         const hoverActionsMounted =
@@ -3065,6 +3265,11 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               virtualTop={flatRow.top}
               displayTitle={item.displayTitle}
               titleSwapFrom={titleSwapFrom}
+              tagTransition={tagTransition}
+              editDiffAdditions={item.session.editDiff?.additions ?? 0}
+              editDiffDeletions={item.session.editDiff?.deletions ?? 0}
+              editDiffFiles={item.session.editDiff?.filesChanged ?? 0}
+              editDiffTransition={editDiffTransition}
               indicator={item.indicator}
               exitingSpineTone={exitingSpineTone}
               useFloatingActivePlate={activePlate.plateReady && !flatLayout.hasDuplicateSessionRows}

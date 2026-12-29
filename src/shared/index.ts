@@ -77,6 +77,8 @@ export type {
   SessionConfigChoice__Output,
   SessionConfigOption,
   SessionConfigOption__Output,
+  SessionEditDiffSummary,
+  SessionEditDiffSummary__Output,
   SessionServerFrame,
   SessionServiceClient,
   SessionSummary,

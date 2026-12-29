@@ -129,6 +129,36 @@ export {
   type SidebarSessionRowProps,
 } from './SidebarSessionRow';
 export {
+  SIDEBAR_EDIT_DIFF_ENTER_HOLD_MS,
+  SIDEBAR_EDIT_DIFF_EXIT_HOLD_MS,
+  SIDEBAR_EDIT_DIFF_REDUCED_HOLD_MS,
+  SIDEBAR_EDIT_DIFF_UPDATE_HOLD_MS,
+  SidebarEditDiffBadge,
+  diffSidebarEditDiffTransition,
+  formatCompactDiffCount,
+  resolveSidebarEditDiffHoldMs,
+  type SidebarEditDiffBadgeProps,
+  type SidebarEditDiffSnapshot,
+  type SidebarEditDiffTransition,
+  type SidebarEditDiffTransitionKind,
+} from './SidebarEditDiffBadge';
+export {
+  SIDEBAR_TAG_ADD_HOLD_MS,
+  SIDEBAR_TAG_MAX_BACK_LAYERS,
+  SIDEBAR_TAG_REDUCED_HOLD_MS,
+  SIDEBAR_TAG_REMOVE_HOLD_MS,
+  SIDEBAR_TAG_STACK_MAX_WIDTH_PX,
+  SidebarTagStack,
+  computeSidebarTagsSignature,
+  diffSidebarTagTransition,
+  resolveSidebarTagHoldMs,
+  toSidebarTagVisualItems,
+  type SidebarTagStackProps,
+  type SidebarTagTransition,
+  type SidebarTagTransitionKind,
+  type SidebarTagVisualItem,
+} from './SidebarTagStack';
+export {
   computeSidebarCardSwayState,
   computeStatusPinnedDropTarget,
   computeWorkspaceSectionPinnedDropTarget,

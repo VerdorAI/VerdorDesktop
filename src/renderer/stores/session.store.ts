@@ -13,17 +13,21 @@
 import { startTransition } from 'react';
 import { create } from 'zustand';
 import {
+  areSessionEditDiffsEqual,
   isSubSessionSummary,
   isTerminalNativeToolPhase,
   normalizePendingApproval,
   normalizeQuotaThresholdNotice,
+  normalizeSessionEditDiff,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
+  parseEditDiffUnixMsBigInt,
   turnAttachmentOutputToInput,
   type BatchDeleteTagDefinitionsResult,
   type BatchUpdateSessionTagsResult,
   type MergeTagDefinitionsResult,
   type PendingApproval__Output,
+  type SessionEditDiffSummary__Output,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
   type StreamErrorEvent,
@@ -1138,6 +1142,44 @@ function clearCachedSessionViews(): void {
   totalCachedSessionViewChars = 0;
 }
 
+/**
+ * 原地同步更新空闲切会话 LRU 缓存中命中条目的 `view.session.editDiff`，
+ * 避免轻量 `edit_diff_changed` 驱逐缓存，同时保证切回该会话时即时呈现最新差异汇总（`design/0098 §6.2`）。
+ */
+function patchCachedSessionViewEditDiff(
+  sessionId: string,
+  nodeId: string | null | undefined,
+  computeNext: (cur: SessionSummary__Output) => SessionSummary__Output | null,
+): void {
+  const cleanSid = sessionId.trim();
+  if (!cleanSid) return;
+  const cleanNode = (nodeId ?? '').trim();
+  const applyKey = (cacheKey: string) => {
+    const entry = sessionViewLruCache.get(cacheKey);
+    if (!entry?.view.session || entry.view.session.sessionId !== cleanSid) return;
+    const nextSession = computeNext(entry.view.session);
+    if (!nextSession || nextSession === entry.view.session) return;
+    sessionViewLruCache.set(cacheKey, {
+      ...entry,
+      view: {
+        ...entry.view,
+        session: nextSession,
+      },
+    });
+  };
+  if (cleanNode && cleanNode !== 'default') {
+    applyKey(makeSessionViewCacheKey(cleanNode, cleanSid));
+    applyKey(makeSessionViewCacheKey('default', cleanSid));
+    return;
+  }
+  const suffix = `::${cleanSid}`;
+  for (const key of sessionViewLruCache.keys()) {
+    if (key.endsWith(suffix)) {
+      applyKey(key);
+    }
+  }
+}
+
 function cacheSessionView(
   nodeId: string | null | undefined,
   sessionId: string | null | undefined,
@@ -1733,7 +1775,7 @@ function parseTimestampNumber(ts?: string | number | null): number {
 
 /**
  * 单调合并同一会话的两个摘要对象，防止陈旧的 `ListSessions` 或并发回包将已推进的
- * `turnStatus`、`latestSeq`、`lastReadSeq` 或 `updatedUnixMs` 倒退回旧状态造成侧栏闪烁（bugs/0093）。
+ * `turnStatus`、`latestSeq`、`lastReadSeq`、`updatedUnixMs` 或 `editDiff` 倒退回旧状态造成侧栏闪烁或核销复活（`bugs/0093`、`design/0098`）。
  */
 export function mergeSessionSummaryMonotonic(
   existing: SessionSummary__Output | undefined,
@@ -1758,6 +1800,35 @@ export function mergeSessionSummaryMonotonic(
   const bestUpdatedUnixMs =
     existingUpdated > incomingUpdated ? existing.updatedUnixMs : incoming.updatedUnixMs;
 
+  // 独立按 BigInt updatedUnixMs 择新合并 editDiff，确保已提交核销归零态（updatedBig > 0n）
+  // 绝不被在途旧 ListSessions 快照回退复活（design/0098 §6.2）。
+  const existingDiff = normalizeSessionEditDiff(existing.editDiff);
+  const incomingDiff = normalizeSessionEditDiff(incoming.editDiff);
+  const existingDiffTs = parseEditDiffUnixMsBigInt(existingDiff?.updatedUnixMs);
+  const incomingDiffTs = parseEditDiffUnixMsBigInt(incomingDiff?.updatedUnixMs);
+  let bestEditDiff: SessionEditDiffSummary__Output | null;
+  if (existingDiffTs > incomingDiffTs) {
+    bestEditDiff =
+      existing.editDiff && areSessionEditDiffsEqual(existing.editDiff, existingDiff)
+        ? existing.editDiff
+        : existingDiff;
+  } else if (incomingDiffTs > existingDiffTs) {
+    bestEditDiff =
+      incoming.editDiff && areSessionEditDiffsEqual(incoming.editDiff, incomingDiff)
+        ? incoming.editDiff
+        : incomingDiff;
+  } else if (incomingDiff !== null) {
+    bestEditDiff =
+      incoming.editDiff && areSessionEditDiffsEqual(incoming.editDiff, incomingDiff)
+        ? incoming.editDiff
+        : incomingDiff;
+  } else {
+    bestEditDiff =
+      existing.editDiff && areSessionEditDiffsEqual(existing.editDiff, existingDiff)
+        ? existing.editDiff
+        : existingDiff;
+  }
+
   if (incomingIsStale) {
     return {
       ...incoming,
@@ -1769,6 +1840,7 @@ export function mergeSessionSummaryMonotonic(
       latestSeq: bestLatestSeq,
       lastReadSeq: bestLastReadSeq,
       updatedUnixMs: bestUpdatedUnixMs,
+      editDiff: bestEditDiff,
     };
   }
 
@@ -1777,6 +1849,7 @@ export function mergeSessionSummaryMonotonic(
     latestSeq: bestLatestSeq,
     lastReadSeq: bestLastReadSeq,
     updatedUnixMs: bestUpdatedUnixMs,
+    editDiff: bestEditDiff,
   };
 }
 
@@ -2390,6 +2463,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 mergedViewSession.projectId !== curViewSession.projectId ||
                 mergedViewSession.archivedUnixMs !== curViewSession.archivedUnixMs ||
                 mergedViewSession.waitingForDecision !== curViewSession.waitingForDecision ||
+                !areSessionEditDiffsEqual(mergedViewSession.editDiff, curViewSession.editDiff) ||
                 (mergedViewSession.tags ?? []).length !== (curViewSession.tags ?? []).length ||
                 (mergedViewSession.tags ?? []).some(
                   (tag, idx) =>
@@ -3682,6 +3756,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   undoCount: target.undoCount,
                   redoCount: target.redoCount,
                   waitingForDecision: hydratedWaiting,
+                  editDiff: target.editDiff,
                 });
                 return cur.title !== mergedSummary.title ||
                   cur.turnStatus !== mergedSummary.turnStatus ||
@@ -3699,7 +3774,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   cur.modelId !== mergedSummary.modelId ||
                   cur.undoCount !== mergedSummary.undoCount ||
                   cur.redoCount !== mergedSummary.redoCount ||
-                  cur.waitingForDecision !== mergedSummary.waitingForDecision
+                  cur.waitingForDecision !== mergedSummary.waitingForDecision ||
+                  !areSessionEditDiffsEqual(cur.editDiff, mergedSummary.editDiff)
                   ? mergedSummary
                   : null;
               },
@@ -5699,14 +5775,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             prev.sessionsByNode,
             updated.sessionId,
             targetNodeId,
-            () => updated,
+            (cur) => mergeSessionSummaryMonotonic(cur, updated),
           )
         : { nextSessions: prev.sessions, nextSessionsByNode: prev.sessionsByNode };
       const nextView =
         updated && prev.activeSessionId === updated.sessionId
           ? {
               ...prev.view,
-              session: updated,
+              session: mergeSessionSummaryMonotonic(prev.view.session ?? undefined, updated),
             }
           : prev.view;
       const nextDrafts =
@@ -5747,7 +5823,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           prev.sessionsByNode,
           updated.sessionId,
           targetNodeId,
-          () => updated,
+          (cur) => mergeSessionSummaryMonotonic(cur, updated),
         );
         return {
           sessions: patched.nextSessions,
@@ -5758,7 +5834,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             prev.activeSessionId === updated.sessionId
               ? {
                   ...prev.view,
-                  session: updated,
+                  session: mergeSessionSummaryMonotonic(prev.view.session ?? undefined, updated),
                 }
               : prev.view,
         };
@@ -6389,6 +6465,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               undoCount: target.undoCount,
               redoCount: target.redoCount,
               waitingForDecision: refreshedWaiting,
+              editDiff: target.editDiff,
             });
             return cur.title !== mergedSummary.title ||
               cur.turnStatus !== mergedSummary.turnStatus ||
@@ -6406,7 +6483,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               cur.modelId !== mergedSummary.modelId ||
               cur.undoCount !== mergedSummary.undoCount ||
               cur.redoCount !== mergedSummary.redoCount ||
-              cur.waitingForDecision !== mergedSummary.waitingForDecision
+              cur.waitingForDecision !== mergedSummary.waitingForDecision ||
+              !areSessionEditDiffsEqual(cur.editDiff, mergedSummary.editDiff)
               ? mergedSummary
               : null;
           },
@@ -6500,6 +6578,69 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
     if (frame.payload === 'sessionChanged') {
       const changed = frame.sessionChanged;
+      const patchSessionEditDiff = (
+        targetSid: string,
+        targetNodeId: string,
+        nextRaw: unknown,
+      ): void => {
+        const cleanSid = targetSid.trim();
+        if (!cleanSid) return;
+        const nextDiff = normalizeSessionEditDiff(nextRaw);
+        if (!nextDiff) return;
+        const nextDiffTs = parseEditDiffUnixMsBigInt(nextDiff.updatedUnixMs);
+        const computeNextSummary = (
+          cur: SessionSummary__Output,
+        ): SessionSummary__Output | null => {
+          const curDiff = normalizeSessionEditDiff(cur.editDiff);
+          const curDiffTs = parseEditDiffUnixMsBigInt(curDiff?.updatedUnixMs);
+          if (curDiffTs > nextDiffTs) {
+            return null;
+          }
+          if (areSessionEditDiffsEqual(cur.editDiff, nextDiff)) {
+            return null;
+          }
+          return { ...cur, editDiff: nextDiff };
+        };
+
+        patchCachedSessionViewEditDiff(cleanSid, targetNodeId, computeNextSummary);
+        set((prev) => {
+          const patched = patchSessionSummaryInTopAndBuckets(
+            prev.sessions,
+            prev.sessionsByNode,
+            cleanSid,
+            targetNodeId,
+            computeNextSummary,
+          );
+          const isMatchingViewSession =
+            prev.view.session != null &&
+            prev.view.session.sessionId === cleanSid &&
+            (!targetNodeId ||
+              targetNodeId === 'default' ||
+              !prev.activeSessionKey?.nodeId ||
+              prev.activeSessionKey.nodeId === 'default' ||
+              prev.activeSessionKey.nodeId === targetNodeId);
+          const nextViewSession = isMatchingViewSession
+            ? (computeNextSummary(prev.view.session!) ?? prev.view.session)
+            : prev.view.session;
+          if (
+            patched.nextSessions === prev.sessions &&
+            patched.nextSessionsByNode === prev.sessionsByNode &&
+            nextViewSession === prev.view.session
+          ) {
+            return prev;
+          }
+          return {
+            ...(patched.nextSessions !== prev.sessions ? { sessions: patched.nextSessions } : {}),
+            ...(patched.nextSessionsByNode !== prev.sessionsByNode
+              ? { sessionsByNode: patched.nextSessionsByNode }
+              : {}),
+            ...(nextViewSession !== prev.view.session
+              ? { view: { ...prev.view, session: nextViewSession } }
+              : {}),
+          };
+        });
+      };
+
       if (changed?.sessionId) {
         const changedSid = changed.sessionId.trim();
         const matchingCacheEntries: CachedSessionViewEntry[] = [];
@@ -6521,29 +6662,39 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           }
         }
         if (matchingCacheEntries.length > 0) {
-          const noticeSeqStr = changed.latestSeq ? String(changed.latestSeq) : '';
-          const shouldEvictForAction = matchingCacheEntries.some(
-            (cachedForNotice) =>
-              changed.action === 'deleted' ||
-              changed.action === 'archived' ||
-              changed.action === 'unarchived' ||
-              changed.action === 'turn_started' ||
-              changed.action === 'turn_settled' ||
-              changed.action === 'turn_aborted' ||
-              changed.action === 'rolled_back' ||
-              changed.action === 'redone' ||
-              (changed.action === 'runtime_phase_changed' &&
-                normalizeForegroundPhaseForCompare(
-                  resolveEffectiveForegroundPhase(cachedForNotice.view),
-                ) !== normalizeForegroundPhaseForCompare(changed.foregroundPhase)) ||
-              (changed.action === 'updated' &&
-                Boolean(changed.waitingForDecision) !==
-                  Boolean(
-                    cachedForNotice.view.session?.waitingForDecision ||
-                      cachedForNotice.view.runtimeState?.waitingForDecision,
-                  )) ||
-              (Boolean(noticeSeqStr) && cachedForNotice.view.latestSeq !== noticeSeqStr),
-          );
+          const rawNoticeSeq =
+            changed.latestSeq !== undefined && changed.latestSeq !== null
+              ? String(changed.latestSeq).trim()
+              : '';
+          const noticeSeqStr =
+            rawNoticeSeq && rawNoticeSeq !== '0' && parseSeqNumber(rawNoticeSeq) > 0
+              ? rawNoticeSeq
+              : '';
+          const shouldEvictForAction =
+            changed.action !== 'edit_diff_changed' &&
+            changed.action !== 'read_seq_updated' &&
+            matchingCacheEntries.some(
+              (cachedForNotice) =>
+                changed.action === 'deleted' ||
+                changed.action === 'archived' ||
+                changed.action === 'unarchived' ||
+                changed.action === 'turn_started' ||
+                changed.action === 'turn_settled' ||
+                changed.action === 'turn_aborted' ||
+                changed.action === 'rolled_back' ||
+                changed.action === 'redone' ||
+                (changed.action === 'runtime_phase_changed' &&
+                  normalizeForegroundPhaseForCompare(
+                    resolveEffectiveForegroundPhase(cachedForNotice.view),
+                  ) !== normalizeForegroundPhaseForCompare(changed.foregroundPhase)) ||
+                (changed.action === 'updated' &&
+                  Boolean(changed.waitingForDecision) !==
+                    Boolean(
+                      cachedForNotice.view.session?.waitingForDecision ||
+                        cachedForNotice.view.runtimeState?.waitingForDecision,
+                    )) ||
+                (Boolean(noticeSeqStr) && cachedForNotice.view.latestSeq !== noticeSeqStr),
+            );
           if (shouldEvictForAction) {
             evictCachedSessionView(changedSid, noticeNodeId);
           }
@@ -6555,6 +6706,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       }
       if (changed?.action === 'read_seq_updated') {
         // 仅推进已读位点的轻量通知，绝不触发全量 refreshSessions() 回声风暴。
+        return;
+      }
+      if (changed?.action === 'edit_diff_changed') {
+        // 仅原地刷新会话未提交编辑差异的轻量通知，严禁驱逐 LRU 或触发全量 refreshSessions() 回声风暴（design/0098 §6.2）。
+        if (changed.sessionId) {
+          patchSessionEditDiff(changed.sessionId, noticeNodeId, changed.editDiff);
+        }
         return;
       }
       if (changed?.action === 'runtime_phase_changed' && changed.sessionId) {
@@ -6794,6 +6952,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       // 保障左侧栏无需切入该会话即可实时高亮黄色「需处理」，且绝不被改名 updated 通知误清。
       if (changed?.sessionId) {
         const targetSid = changed.sessionId.trim();
+        if (
+          targetSid &&
+          (changed.action === 'turn_settled' || changed.action === 'turn_started') &&
+          changed.editDiff != null
+        ) {
+          patchSessionEditDiff(targetSid, noticeNodeId, changed.editDiff);
+        }
         const noticeWaiting = Boolean(changed.waitingForDecision);
         const noticeSeq = parseSeqNumber(changed.latestSeq);
         const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(targetSid);

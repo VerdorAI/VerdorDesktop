@@ -1348,8 +1348,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (action === 'archived' && useSessionStore.getState().activeSessionId === sessionId) {
           useSessionStore.getState().openNewSessionDraft();
         }
-        if (action === 'archived' || action === 'unarchived' ||
-            archive.items.some((item) => item.sessionId === sessionId)) {
+        if (
+          action === 'archived' ||
+          action === 'unarchived' ||
+          (action !== 'edit_diff_changed' &&
+            action !== 'read_seq_updated' &&
+            action !== 'runtime_phase_changed' &&
+            archive.items.some((item) => item.sessionId === sessionId))
+        ) {
           void archive.load(frame.nodeId).catch(() => {
             useUiStore.getState().pushToast(
               String(

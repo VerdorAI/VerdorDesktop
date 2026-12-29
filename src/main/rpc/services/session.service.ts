@@ -417,9 +417,11 @@ export class SessionRpcService {
           conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
           done,
         ),
-    ).then((res) =>
-      res.snapshot ? { ...res, snapshot: normalizeArchiveSnapshot(res.snapshot) } : res,
-    );
+    ).then((res) => ({
+      ...res,
+      session: res.session ? normalizeSessionSummary(res.session) : null,
+      ...(res.snapshot ? { snapshot: normalizeArchiveSnapshot(res.snapshot) } : {}),
+    }));
   }
 
   public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
@@ -433,7 +435,10 @@ export class SessionRpcService {
           conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
           done,
         ),
-    );
+    ).then((res) => ({
+      ...res,
+      session: res.session ? normalizeSessionSummary(res.session) : null,
+    }));
   }
 
   public getSessionArchiveSnapshot(req: ArchiveRequest['snapshot'], nodeId?: string) {
@@ -463,7 +468,10 @@ export class SessionRpcService {
           conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
           done,
         ),
-    );
+    ).then((res) => ({
+      ...res,
+      session: res.session ? normalizeSessionSummary(res.session) : null,
+    }));
   }
 
   /**

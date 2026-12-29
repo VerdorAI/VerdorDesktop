@@ -515,6 +515,46 @@ export const SessionDetailHoverCard: React.FC<
               )}
             </div>
 
+            {/* 未提交编辑净差异补充信息条（无边框柔底，展示完整行数与受影响文件数，design/0098 §7.2） */}
+            {(() => {
+              const diff = session.editDiff;
+              const add = diff?.additions ?? 0;
+              const del = diff?.deletions ?? 0;
+              const files = diff?.filesChanged ?? 0;
+              if (files <= 0 && add <= 0 && del <= 0) return null;
+              const isBinaryOnly = add === 0 && del === 0 && files > 0;
+              return (
+                <div
+                  data-slot="session-detail-edit-diff"
+                  className="mt-2.5 flex items-center justify-between gap-2 rounded-md bg-foreground/[0.045] px-2 py-1.5 text-[11.5px] leading-none"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <span className="font-medium text-foreground/85">
+                      {t('sidebar.detailCard.uncommittedEditsLabel')}
+                    </span>
+                    {files > 0 ? (
+                      <>
+                        <span aria-hidden="true" className="opacity-50">
+                          ·
+                        </span>
+                        <span className="truncate">
+                          {isBinaryOnly
+                            ? t('sidebar.detailCard.uncommittedBinaryFiles', { count: files })
+                            : t('sidebar.detailCard.uncommittedFilesCount', { count: files })}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                  {!isBinaryOnly ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tabular-nums">
+                      {add > 0 ? <span className="text-diff-add-fg">{`+${add}`}</span> : null}
+                      {del > 0 ? <span className="text-destructive">{`-${del}`}</span> : null}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })()}
+
             {/* 全部标签：Linear 方形微点样式（spec/0015 sm 4px，AI 来源以星芒图标标识并保留悬停归因） */}
             {tags.length > 0 ? (
               <div data-slot="session-detail-tags" className="mt-2.5 flex flex-wrap gap-1.5">

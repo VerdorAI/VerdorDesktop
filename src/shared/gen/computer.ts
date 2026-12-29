@@ -290,6 +290,7 @@ export interface ProtoGrpcType {
         SessionConfigOption: MessageTypeDefinition
         SessionControlChangedEvent: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionEditDiffSummary: MessageTypeDefinition
         SessionForegroundPhase: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition

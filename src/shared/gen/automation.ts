@@ -65,6 +65,7 @@ export interface ProtoGrpcType {
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionEditDiffSummary: MessageTypeDefinition
         SessionForegroundPhase: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition

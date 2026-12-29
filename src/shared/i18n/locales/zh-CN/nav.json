@@ -204,7 +204,10 @@
       "markRead": "标记为已读",
       "unpin": "取消置顶对话",
       "pin": "置顶对话",
-      "moreActions": "编辑对话与更多操作"
+      "moreActions": "编辑对话与更多操作",
+      "editDiffAria": "未提交修改：新增 {{added}} 行，删除 {{removed}} 行",
+      "editDiffAddedOnlyAria": "未提交修改：新增 {{added}} 行",
+      "editDiffRemovedOnlyAria": "未提交修改：删除 {{removed}} 行"
     },
     "statusLegend": {
       "titleUnread": "待查看状态说明",
@@ -267,7 +270,10 @@
       "aiTagByModel": "由 {{model}} 自动标注",
       "aiTagAuto": "由 AI 自动标注",
       "aiTagBadge": "AI 标注",
-      "editSession": "编辑对话…"
+      "editSession": "编辑对话…",
+      "uncommittedEditsLabel": "未提交修改",
+      "uncommittedFilesCount": "{{count}} 个文件",
+      "uncommittedBinaryFiles": "{{count}} 个二进制文件"
     },
     "recap": {
       "recentTurns": "最近几轮",

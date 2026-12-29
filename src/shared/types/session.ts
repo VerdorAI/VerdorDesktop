@@ -109,6 +109,7 @@ import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } f
 import type { SessionAsyncWaitSummary, SessionAsyncWaitSummary__Output } from '../gen/verdor/core/v1/SessionAsyncWaitSummary';
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
+import type { SessionEditDiffSummary, SessionEditDiffSummary__Output } from '../gen/verdor/core/v1/SessionEditDiffSummary';
 import type { SessionForegroundPhase, SessionForegroundPhase__Output } from '../gen/verdor/core/v1/SessionForegroundPhase';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionPlanEntry, SessionPlanEntry__Output } from '../gen/verdor/core/v1/SessionPlanEntry';
@@ -152,6 +153,8 @@ export type {
   HarnessRuntimeState__Output,
   SessionAsyncWaitSummary,
   SessionAsyncWaitSummary__Output,
+  SessionEditDiffSummary,
+  SessionEditDiffSummary__Output,
   SessionForegroundPhase,
   SessionForegroundPhase__Output,
   SessionRuntimeState,
@@ -1146,7 +1149,72 @@ export function normalizeSessionSummary(
     foregroundPhase: normalizeSessionForegroundPhase(
       rec.foregroundPhase ?? rec.foreground_phase,
     ),
+    editDiff: normalizeSessionEditDiff(rec.editDiff ?? rec.edit_diff),
   };
+}
+
+/**
+ * 将 `SessionEditDiffSummary.updatedUnixMs`（`int64` 字符串或数值）解析为非负 `BigInt` 毫秒时间戳。
+ *
+ * 用于跨流（`edit_diff_changed` / `turn_settled` / `ListSessions`）单调合并，防止旧快照覆盖已核销归零状态（见 `design/0098 §6.2`）。
+ */
+export function parseEditDiffUnixMsBigInt(raw: string | number | null | undefined): bigint {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? BigInt(Math.trunc(raw)) : 0n;
+  }
+  if (typeof raw !== 'string') return 0n;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '0') return 0n;
+  try {
+    const parsed = BigInt(trimmed);
+    return parsed > 0n ? parsed : 0n;
+  } catch {
+    return 0n;
+  }
+}
+
+/**
+ * 归一化会话级已编辑内容净差异汇总（`SessionEditDiffSummary`，见 `design/0098 §6`）。
+ *
+ * 关键不变量：仅当四项（新增行、删除行、文件数、更新时间）全部为 `0`（从未进入编辑追踪）时返回 `null`；
+ * 提交或还原核销归零态（`updatedBig > 0n`）必须保留零结构与最新时间戳，供 `mergeSessionSummaryMonotonic` 防幽灵复活。
+ */
+export function normalizeSessionEditDiff(raw: unknown): SessionEditDiffSummary__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const additions = Math.max(0, Math.trunc(Number(rec.additions ?? 0) || 0));
+  const deletions = Math.max(0, Math.trunc(Number(rec.deletions ?? 0) || 0));
+  const filesChanged = Math.max(
+    0,
+    Math.trunc(Number(rec.filesChanged ?? rec.files_changed ?? 0) || 0),
+  );
+  const updatedBig = parseEditDiffUnixMsBigInt(
+    (rec.updatedUnixMs ?? rec.updated_unix_ms) as string | number | undefined,
+  );
+  if (additions === 0 && deletions === 0 && filesChanged === 0 && updatedBig === 0n) {
+    return null;
+  }
+  return {
+    additions,
+    deletions,
+    filesChanged,
+    updatedUnixMs: updatedBig.toString(),
+  };
+}
+
+/**
+ * 比较两份 `SessionEditDiffSummary` 是否四元组完全一致，用于避免无谓 Store 克隆与 React 重渲染。
+ */
+export function areSessionEditDiffsEqual(
+  a: SessionEditDiffSummary__Output | null | undefined,
+  b: SessionEditDiffSummary__Output | null | undefined,
+): boolean {
+  return (
+    (a?.additions ?? 0) === (b?.additions ?? 0) &&
+    (a?.deletions ?? 0) === (b?.deletions ?? 0) &&
+    (a?.filesChanged ?? 0) === (b?.filesChanged ?? 0) &&
+    (a?.updatedUnixMs ?? '0') === (b?.updatedUnixMs ?? '0')
+  );
 }
 
 /** 归一化可分叉历史消息锚点结构。 */

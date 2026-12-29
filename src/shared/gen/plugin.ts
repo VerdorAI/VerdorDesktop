@@ -149,6 +149,7 @@ export interface ProtoGrpcType {
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionEditDiffSummary: MessageTypeDefinition
         SessionForegroundPhase: EnumTypeDefinition
         SetExternalCapabilityDecisionRequest: MessageTypeDefinition
         SetExternalCapabilityDecisionResponse: MessageTypeDefinition

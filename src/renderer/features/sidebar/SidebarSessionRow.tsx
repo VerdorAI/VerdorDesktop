@@ -41,7 +41,12 @@ import type { resolveSessionBackgroundBrowserControlState } from '@/stores/brows
 import { MAX_SESSION_TITLE_LENGTH } from '@/stores/session-title';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
 import { formatAgentDisplayLabel, type SidebarSectionId } from './projectTreeHelpers';
-import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
+import {
+  SidebarEditDiffBadge,
+  formatCompactDiffCount,
+  type SidebarEditDiffTransition,
+} from './SidebarEditDiffBadge';
+import { SidebarTagStack, type SidebarTagTransition } from './SidebarTagStack';
 
 function defaultNavTranslate(key: string, options?: Record<string, unknown>): string {
   const result = rendererI18n.t(key, {
@@ -289,6 +294,16 @@ export interface SidebarSessionRowProps {
   readonly displayTitle: string;
   /** 可选：标题刚发生变更时的瞬态旧标题（由容器级 `340ms` 保活传入，仅此窗口惰性挂载 `BlurSwapText` 播模糊过渡，其余常态 0 Hook 单层 `<span>`）。 */
   readonly titleSwapFrom?: string | null;
+  /** 可选：容器级追踪到的打标/退标/换标瞬态动效指令（常态传 `null` 走零 Hook 静态热路径；省略时由行内自管理兼容独立渲染）。 */
+  readonly tagTransition?: SidebarTagTransition | null;
+  /** 会话未提交净新增行数（展平标量，零 `React.memo` 击穿，`design/0098`）。 */
+  readonly editDiffAdditions?: number;
+  /** 会话未提交净删除行数（展平标量，零 `React.memo` 击穿，`design/0098`）。 */
+  readonly editDiffDeletions?: number;
+  /** 会话未提交受影响文件数（展平标量，`design/0098`）。 */
+  readonly editDiffFiles?: number;
+  /** 可选：容器级追踪到的编辑差异进/翻/退瞬态动效指令（常态传 `null` 走零 Hook 静态热路径）。 */
+  readonly editDiffTransition?: SidebarEditDiffTransition | null;
   /** 互斥状态指示器。 */
   readonly indicator: SidebarSessionIndicator;
   /** 跨分组重挂载且刚由有色状态转为 `idle` 时的过渡淡出书脊色阶（用于平滑淡出已完成竖线）。 */
@@ -359,12 +374,12 @@ export interface SidebarSessionRowProps {
   readonly hoverActionsMounted?: boolean;
   /** 是否强制保持行尾快捷操作区可见（如上下文菜单正对该行展开期间）。 */
   readonly actionsActive?: boolean;
-  /** 可选：父级预取的静态文案快照（零行级 `t()` 调用）。 */
-  readonly strings?: SidebarRowStaticStrings;
   /** 当前行是否正作为侧栏拖拽源处于原位淡化占位态。 */
   readonly isDragSource?: boolean;
   /** 当前拖拽源是否已拖出置顶区进入「取消置顶」预览态（进一步柔隐原占位槽）。 */
   readonly dragSourceUnpinning?: boolean;
+  /** 可选：父级预取的静态文案快照（零行级 `t()` 调用）。 */
+  readonly strings?: SidebarRowStaticStrings;
   /** 将行间高亮滑板移动至目标 DOM 节点。 */
   readonly onHoverTarget: (target: HTMLElement | null) => void;
   /** 可选：基于虚拟列表预计算顶部偏移的 O(1) 悬停滑板定位回调（免 `target.getBoundingClientRect()`）。 */
@@ -408,6 +423,11 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   sectionId,
   displayTitle,
   titleSwapFrom = null,
+  tagTransition,
+  editDiffAdditions,
+  editDiffDeletions,
+  editDiffFiles,
+  editDiffTransition = null,
   indicator,
   exitingSpineTone = null,
   useFloatingActivePlate = false,
@@ -440,11 +460,11 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   harnesses,
   hoverActionsMounted = true,
   actionsActive = false,
+  isDragSource = false,
+  dragSourceUnpinning = false,
   strings,
   onHoverTarget,
   onHoverRowOffset,
-  isDragSource = false,
-  dragSourceUnpinning = false,
   onSelectSession,
   onStartInlineRename,
   onCommitInlineRename,
@@ -469,9 +489,75 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             ? 'done'
             : 'none';
   const tags = session.tags ?? [];
-  const primaryTag = tags[0] ?? null;
-  const PrimaryTagIcon = primaryTag ? resolveTagIcon(primaryTag.icon) : null;
-  const primaryTagColor = primaryTag ? resolveTagColorOption(primaryTag.colorToken) : null;
+  const hasSidebarTagPresence = tags.length > 0 || Boolean(tagTransition);
+  const shouldRenderSidebarTagStack = hasSidebarTagPresence || tagTransition === undefined;
+
+  // O(1) 纯算术推导未提交编辑差异档位与联合右槽最小保底宽（零 Hook、零 ResizeObserver，design/0098 §7.3）
+  const rawEditDiffAdd =
+    editDiffAdditions !== undefined ? editDiffAdditions : (session.editDiff?.additions ?? 0);
+  const rawEditDiffDel =
+    editDiffDeletions !== undefined ? editDiffDeletions : (session.editDiff?.deletions ?? 0);
+  const safeEditDiffAdd =
+    Number.isFinite(rawEditDiffAdd) && rawEditDiffAdd > 0 ? Math.trunc(rawEditDiffAdd) : 0;
+  const safeEditDiffDel =
+    Number.isFinite(rawEditDiffDel) && rawEditDiffDel > 0 ? Math.trunc(rawEditDiffDel) : 0;
+  const isEditDiffExiting =
+    safeEditDiffAdd === 0 && safeEditDiffDel === 0 && editDiffTransition?.kind === 'diff-exit';
+  const hasEditDiffPresence = safeEditDiffAdd > 0 || safeEditDiffDel > 0 || isEditDiffExiting;
+  const effectiveDiffAdd = isEditDiffExiting
+    ? Math.max(0, Math.trunc(editDiffTransition.prevAdditions))
+    : safeEditDiffAdd;
+  const effectiveDiffDel = isEditDiffExiting
+    ? Math.max(0, Math.trunc(editDiffTransition.prevDeletions))
+    : safeEditDiffDel;
+  const diffChars =
+    (effectiveDiffAdd > 0 ? formatCompactDiffCount(effectiveDiffAdd).length + 1 : 0) +
+    (effectiveDiffDel > 0 ? formatCompactDiffCount(effectiveDiffDel).length + 1 : 0);
+  const diffTier: 'none' | 'compact' | 'medium' | 'wide' =
+    diffChars === 0
+      ? 'none'
+      : diffChars <= 4
+        ? 'compact'
+        : diffChars <= 7
+          ? 'medium'
+          : 'wide';
+  const diffMinPx =
+    diffChars > 0
+      ? Math.ceil(diffChars * 6.5 + (effectiveDiffAdd > 0 && effectiveDiffDel > 0 ? 4 : 0))
+      : 0;
+  const visibleTagLayers = !hasSidebarTagPresence
+    ? 0
+    : Math.min(
+        3,
+        tagTransition?.kind === 'tag-remove-all'
+          ? tagTransition.prevItems.length
+          : tags.length > 0
+            ? tags.length
+            : (tagTransition?.nextItems.length ?? 0),
+      );
+  const tagMinPx =
+    visibleTagLayers >= 3
+      ? 26
+      : visibleTagLayers === 2
+        ? 22
+        : visibleTagLayers === 1
+          ? 18
+          : 0;
+  const rightSlotMinWidthPx =
+    diffMinPx + (diffMinPx > 0 && tagMinPx > 0 ? 6 : 0) + tagMinPx;
+  const hasRightSlotPresence = hasEditDiffPresence || hasSidebarTagPresence;
+  const editDiffAriaLabel =
+    safeEditDiffAdd > 0 && safeEditDiffDel > 0
+      ? t('sidebar.sessionRow.editDiffAria', {
+          added: safeEditDiffAdd,
+          removed: safeEditDiffDel,
+        })
+      : safeEditDiffAdd > 0
+        ? t('sidebar.sessionRow.editDiffAddedOnlyAria', { added: safeEditDiffAdd })
+        : safeEditDiffDel > 0
+          ? t('sidebar.sessionRow.editDiffRemovedOnlyAria', { removed: safeEditDiffDel })
+          : undefined;
+  void editDiffFiles;
   const sessionProviderId = (session.providerId || '').trim();
   const matchedHarness =
     precomputedAgentLabel !== undefined
@@ -599,9 +685,15 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         )}
       </div>
 
-      {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
-      <div className="flex h-[17px] w-full items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下联合槽：[+N -M] 紧贴限宽自适应 Tag 堆叠 */}
+      <div className="flex h-[17px] w-full items-center gap-2">
+        <div
+          className={
+            hasRightSlotPresence
+              ? 'flex min-w-0 shrink items-center gap-1.5 overflow-hidden'
+              : 'flex min-w-0 flex-1 items-center gap-1.5'
+          }
+        >
           {mountBadgeLabel ? (
             <span
               data-slot="session-mount-badge"
@@ -609,7 +701,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               className={
                 mountBadgeKind === 'extra'
                   ? 'inline-flex h-[17px] shrink-0 items-center gap-0.5 rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-muted-foreground tabular'
-                  : 'inline-flex h-[17px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground'
+                  : 'inline-flex h-[17px] min-w-[38px] max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground'
               }
             >
               {mountBadgeKind === 'workspace' ? (
@@ -636,7 +728,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               data-slot="session-device-badge"
               data-device-node-id={nodeId}
               title={hoverCardDisabled ? deviceAlias : undefined}
-              className="inline-flex h-[17px] min-w-0 max-w-[82px] shrink-0 items-center gap-1 text-[10.5px] leading-none text-muted-foreground"
+              className="inline-flex h-[17px] min-w-[28px] max-w-[82px] shrink items-center gap-1 text-[10.5px] leading-none text-muted-foreground"
             >
               <span
                 data-slot="session-device-dot"
@@ -721,41 +813,38 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           ) : null}
         </div>
 
-        {primaryTag && PrimaryTagIcon && primaryTagColor ? (
-          <span
-            data-slot={tags.length > 1 ? 'session-sidebar-tag-stack' : 'session-sidebar-tag-wrap'}
-            data-tag-count={tags.length}
-            className="flex shrink-0 items-center"
+        {hasRightSlotPresence ? (
+          <div
+            data-slot="session-sidebar-right-slot"
+            data-diff-tier={diffTier}
+            style={rightSlotMinWidthPx > 0 ? { minWidth: `${rightSlotMinWidthPx}px` } : undefined}
+            className="verdor-sidebar-right-slot flex h-[17px] flex-1 items-center justify-end gap-1.5"
           >
-            <span className="relative inline-flex items-center">
-              <span
-                data-slot="session-sidebar-tag"
-                className={`relative z-[3] inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none ${primaryTagColor.pillClassName}${tags.length > 1 ? ' verdor-tag-stack-front' : ''}`}
-              >
-                <PrimaryTagIcon className="size-[10px] shrink-0 opacity-90" strokeWidth={1.85} />
-                <span className="truncate">{primaryTag.name}</span>
-              </span>
-              {tags.slice(1, 3).map((extraTag, stackIdx) => {
-                const extraColor = resolveTagColorOption(extraTag.colorToken);
-                return (
-                  <span
-                    key={extraTag.tagId || `${extraTag.name}-${stackIdx}`}
-                    aria-hidden="true"
-                    data-slot="session-sidebar-tag-stack-layer"
-                    className={`relative -ml-[4px] inline-block h-[17px] w-[8px] shrink-0 rounded-r-sm ${stackIdx === 0 ? 'z-[2]' : 'z-[1] opacity-85'} ${extraColor.pillClassName} verdor-tag-stack-layer`}
-                  />
-                );
-              })}
-            </span>
-            {tags.length > 1 ? (
-              <span
-                data-slot="session-sidebar-tag-stack-count"
-                className="ml-1 font-mono text-[9.5px] text-muted-foreground/85 tabular"
-              >
-                +{tags.length - 1}
-              </span>
+            {hasEditDiffPresence ? (
+              <SidebarEditDiffBadge
+                additions={safeEditDiffAdd}
+                deletions={safeEditDiffDel}
+                transition={editDiffTransition}
+                ariaLabel={editDiffAriaLabel}
+                title={hoverCardDisabled ? editDiffAriaLabel : undefined}
+              />
             ) : null}
-          </span>
+            {shouldRenderSidebarTagStack ? (
+              <SidebarTagStack
+                tags={tags}
+                transition={tagTransition}
+                hoverCardDisabled={hoverCardDisabled}
+                inJointSlot
+              />
+            ) : null}
+          </div>
+        ) : shouldRenderSidebarTagStack ? (
+          <SidebarTagStack
+            tags={tags}
+            transition={tagTransition}
+            hoverCardDisabled={hoverCardDisabled}
+            inJointSlot
+          />
         ) : null}
       </div>
     </>
