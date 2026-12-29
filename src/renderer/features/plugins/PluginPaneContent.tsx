@@ -21,7 +21,12 @@ import {
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
-import { consumeDirectPluginRefreshNonce, usePluginStore } from '@/stores/plugin.store';
+import {
+  consumeDirectPluginRefreshNonce,
+  getPluginScopeDirtyAt,
+  getPluginViewLastValidatedAt,
+  usePluginStore,
+} from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -271,6 +276,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const canOpenPluginDetail = Boolean(onOpenPluginDetail || (router && activeNodeId));
 
   const prevRefreshNonceRef = React.useRef<number>(refreshNonce);
+  const pendingHiddenRefreshNonceRef = React.useRef<number | null>(null);
   const loadGenRef = React.useRef<number>(0);
 
   const doLoad = React.useCallback(
@@ -345,6 +351,13 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       return;
     }
 
+    // 若槽位当前处于不可见态（如保活隐藏或右侧栏收起）且已有缓存，延后至切回可见时再刷新，避免后台无效请求。
+    if (!isSlotVisible && cachedView && shouldForce) {
+      pendingHiddenRefreshNonceRef.current = refreshNonce;
+      prevRefreshNonceRef.current = refreshNonce;
+      return;
+    }
+
     if (!isBrowserAsyncRenderRuntime() || !cachedView) {
       void doLoad(shouldForce, refreshNonce);
       return () => {
@@ -360,20 +373,33 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     };
   }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, scopedCacheKey, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep-Alive 切回可见（false -> true）：仅当距上次成功校验已超期（staleAfterMs，缺省 30s）时静默 SWR，未超期零请求。
+  // Keep-Alive 切回可见（false -> true）：若期间被标记脏态或有延后刷新则即时重验；否则仅超期（staleAfterMs，缺省 30s）静默 SWR。
   React.useEffect(() => {
     const wasVisible = prevSlotVisibleRef.current;
     prevSlotVisibleRef.current = isSlotVisible;
     if (wasVisible || !isSlotVisible) return;
     if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode) return;
+
+    const pendingNonce = pendingHiddenRefreshNonceRef.current;
+    pendingHiddenRefreshNonceRef.current = null;
+    const lastCheck = Math.max(
+      lastValidatedAtRef.current,
+      cachedView?.updatedAt ?? 0,
+      getPluginViewLastValidatedAt(scopedCacheKey),
+    );
+    const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceRoot, pluginId);
+    if (pendingNonce !== null || (dirtyAt > 0 && dirtyAt > lastCheck)) {
+      void doLoad(true, pendingNonce ?? undefined);
+      return;
+    }
+
     const staleMs =
       cachedView?.document.staleAfterMs && cachedView.document.staleAfterMs > 0
         ? cachedView.document.staleAfterMs
         : 30_000;
-    const lastCheck = Math.max(lastValidatedAtRef.current, cachedView?.updatedAt ?? 0);
     if (lastCheck > 0 && Date.now() - lastCheck < staleMs) return;
     void doLoad(false);
-  }, [cachedView, doLoad, isSduiMode, isSlotVisible, plugin]);
+  }, [cachedView, daemonKey, doLoad, isSduiMode, isSlotVisible, plugin, pluginId, scopedCacheKey, workspaceRoot]);
 
   const handleStateChange = React.useCallback(
     (stateKey: string, value: unknown) => {

@@ -34,6 +34,10 @@ import {
   useDeferredMount,
 } from '@/lib/asyncRender';
 import { buildPluginDraftViewKey, usePluginStore } from '@/stores/plugin.store';
+import {
+  buildPluginDataSliceCacheKey,
+  sharedPluginDataSliceCache,
+} from '../viewCache';
 import type { SduiNodeProps } from '../sduiStyles';
 import {
   useActivePluginDaemonKey,
@@ -145,6 +149,17 @@ function normalizeDiffFiles(raw: unknown, reviewerFallback: string): SduiDiffFil
       ...(typeof rec.unifiedDiff === 'string' ? { unifiedDiff: rec.unifiedDiff } : {}),
       ...(typeof rec.patchDataKey === 'string' && rec.patchDataKey
         ? { patchDataKey: rec.patchDataKey }
+        : {}),
+      ...(typeof rec.deferredLargeDiff === 'boolean'
+        ? { deferredLargeDiff: rec.deferredLargeDiff }
+        : {}),
+      ...(typeof rec.patchBytes === 'number' && Number.isFinite(rec.patchBytes) && rec.patchBytes > 0
+        ? { patchBytes: Math.trunc(rec.patchBytes) }
+        : {}),
+      ...(typeof rec.maxDiffBytes === 'number' &&
+      Number.isFinite(rec.maxDiffBytes) &&
+      rec.maxDiffBytes > 0
+        ? { maxDiffBytes: Math.trunc(rec.maxDiffBytes) }
         : {}),
       ...(typeof rec.truncated === 'boolean' ? { truncated: rec.truncated } : {}),
       ...(typeof rec.isBinary === 'boolean' ? { isBinary: rec.isBinary } : {}),
@@ -279,10 +294,30 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const scrollRafRef = React.useRef<number | null>(null);
   const filesRef = React.useRef(files);
   filesRef.current = files;
+  const prevHeadShaRef = React.useRef(headSha ?? '');
   const contentReadyRef = React.useRef(contentReady);
   contentReadyRef.current = contentReady;
   // 跨 Tab 跳文件落位缓冲：挂载时接管当前 activeFilePath，若事件到达时未就绪则暂存待水合完成当帧执行（plan/0099 P0-1）。
   const pendingJumpPathRef = React.useRef<string | null>(activeFilePath || null);
+
+  // PR head.sha 变更时主动失效所有已缓存的单文件懒加载补丁（覆盖当前未挂载的离屏虚拟文件，BUG 0203 P1-11）。
+  React.useEffect(() => {
+    const nextSha = headSha ?? '';
+    const prevSha = prevHeadShaRef.current;
+    prevHeadShaRef.current = nextSha;
+    if (!prevSha || !nextSha || prevSha === nextSha || !pluginId) return;
+    for (const f of filesRef.current) {
+      if (!f.patchDataKey) continue;
+      const patchCacheKey = buildPluginDataSliceCacheKey({
+        nodeKey: daemonKey,
+        workspaceScope: workspaceRoot,
+        pluginId,
+        dataKey: f.patchDataKey,
+        paramsJson: '{}',
+      });
+      sharedPluginDataSliceCache.invalidateKey(patchCacheKey);
+    }
+  }, [daemonKey, headSha, pluginId, workspaceRoot]);
 
   React.useEffect(() => {
     setRenderWindow((prev) => clampDiffWindow(prev, files.length, anchorIndex));
@@ -654,6 +689,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
             </button>
           ) : null}
           <SegmentedControl
+            tone="flat"
             size="xs"
             value={mode}
             onChange={setMode}

@@ -228,6 +228,11 @@ export interface NormalizedReviewerStatus {
   readonly state: ReviewerStatusState;
   readonly submittedAt?: string;
   readonly latestReviewAnchorId?: string;
+  readonly isCodeOwner?: boolean;
+  readonly codeOwnerPaths?: readonly string[];
+  readonly statusBusy?: boolean;
+  readonly statusEmoji?: string;
+  readonly statusMessage?: string;
 }
 
 /** PR 审阅者整体裁决与明细汇总。 */
@@ -394,6 +399,11 @@ export function normalizeReviewsSummary(raw: unknown): NormalizedReviewsSummary 
       const avatarUrl = String(r.avatarUrl ?? '').trim() || undefined;
       const submittedAt = String(r.submittedAt ?? '').trim() || undefined;
       const latestReviewAnchorId = String(r.latestReviewAnchorId ?? '').trim() || undefined;
+      const codeOwnerPaths = Array.isArray(r.codeOwnerPaths)
+        ? r.codeOwnerPaths.map((p) => String(p ?? '').trim()).filter(Boolean)
+        : undefined;
+      const statusEmoji = String(r.statusEmoji ?? '').trim() || undefined;
+      const statusMessage = String(r.statusMessage ?? '').trim() || undefined;
       reviewers.push({
         login,
         ...(avatarUrl ? { avatarUrl } : {}),
@@ -401,6 +411,11 @@ export function normalizeReviewsSummary(raw: unknown): NormalizedReviewsSummary 
         state,
         ...(submittedAt ? { submittedAt } : {}),
         ...(latestReviewAnchorId ? { latestReviewAnchorId } : {}),
+        ...(r.isCodeOwner === true ? { isCodeOwner: true } : {}),
+        ...(codeOwnerPaths && codeOwnerPaths.length > 0 ? { codeOwnerPaths } : {}),
+        ...(r.statusBusy === true ? { statusBusy: true } : {}),
+        ...(statusEmoji ? { statusEmoji } : {}),
+        ...(statusMessage ? { statusMessage } : {}),
       });
     }
   }
@@ -1209,6 +1224,10 @@ export interface SduiThreadCommitGroupProps {
   readonly entry: NormalizedCommitGroupTimelineEntry;
   /** 是否处于高亮定位态。 */
   readonly highlighted: boolean;
+  /** 是否向上衔接时间线竖轨（从行顶连通至图标圆环上沿）。 */
+  readonly showTopRail?: boolean;
+  /** 是否向下衔接时间线竖轨（从图标圆环下沿贯穿整行至行底）。 */
+  readonly showBottomRail?: boolean;
   /** 可选头像批量解析切片键。 */
   readonly avatarResolveDataKey?: string;
   /** 可选切片内联去重 `avatarMap`。 */
@@ -1226,6 +1245,8 @@ export const SduiThreadCommitGroup: React.FC<SduiThreadCommitGroupProps> = React
   function SduiThreadCommitGroup({
     entry,
     highlighted,
+    showTopRail = false,
+    showBottomRail = false,
     avatarResolveDataKey,
     inlineAvatarMap,
     canDrillCommit,
@@ -1300,22 +1321,36 @@ export const SduiThreadCommitGroup: React.FC<SduiThreadCommitGroupProps> = React
         data-slot="sdui-thread-commit-group"
         data-sdui-thread-anchor={entry.id}
         className={cn(
-          'flex items-start gap-2.5 py-1 pl-[15px] select-none rounded-md transition-[background-color,box-shadow] duration-200',
+          'relative flex items-start gap-2.5 py-1.5 pl-[15px] select-none rounded-md transition-[background-color,box-shadow] duration-200',
           highlighted && 'bg-accent/55 ring-2 ring-ring/20',
         )}
       >
+        {showTopRail ? (
+          <span
+            aria-hidden="true"
+            data-slot="sdui-thread-rail-top"
+            className="pointer-events-none absolute top-0 left-6 h-1.5 w-0.5 bg-border/70"
+          />
+        ) : null}
+        {showBottomRail ? (
+          <span
+            aria-hidden="true"
+            data-slot="sdui-thread-rail-bottom"
+            className="pointer-events-none absolute top-[26px] bottom-0 left-6 w-0.5 bg-border/70"
+          />
+        ) : null}
         <span
           aria-hidden="true"
-          className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border/80 bg-muted/75 text-muted-foreground"
+          className="relative z-[1] inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border/80 bg-muted/75 text-muted-foreground"
         >
           <GitCommitHorizontal className="size-3" strokeWidth={1.9} />
         </span>
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-muted-foreground">
+          <div className="flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] leading-5 text-muted-foreground">
             <span className="font-medium text-foreground">{entry.actor}</span>
             <span>{t('sdui.thread.commitGroupSummary', { count: entry.commits.length })}</span>
             {entry.createdAt ? (
-              <span className="font-mono text-[10.5px] text-muted-foreground/80 tabular-nums">
+              <span className="font-mono text-[10.5px] leading-5 text-muted-foreground/80 tabular-nums">
                 {entry.createdAt}
               </span>
             ) : null}
@@ -1358,6 +1393,10 @@ export interface SduiThreadStatusEventRowProps {
   readonly entry: NormalizedStatusEventTimelineEntry;
   /** 是否处于高亮定位态。 */
   readonly highlighted: boolean;
+  /** 是否向上衔接时间线竖轨（从行顶连通至图标圆环上沿）。 */
+  readonly showTopRail?: boolean;
+  /** 是否向下衔接时间线竖轨（从图标圆环下沿贯穿整行至行底）。 */
+  readonly showBottomRail?: boolean;
   /** 可选头像批量解析切片键。 */
   readonly avatarResolveDataKey?: string;
   /** 可选切片内联去重 `avatarMap`。 */
@@ -1375,6 +1414,8 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
   function SduiThreadStatusEventRow({
     entry,
     highlighted,
+    showTopRail = false,
+    showBottomRail = false,
     avatarResolveDataKey,
     inlineAvatarMap,
     onDrillCommit,
@@ -1436,33 +1477,39 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
                 : null;
 
       const content = (
-        <>
+        <div className="flex min-w-0 flex-col gap-0.5">
           {source.title ? (
-            <span className="font-medium text-foreground select-text">{source.title}</span>
-          ) : null}
-          {labelText && labelText !== source.title ? (
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {labelText}
+            <span className="text-[12px] font-medium leading-snug text-foreground select-text">
+              {source.title}
             </span>
           ) : null}
-          {stateLabelKey ? (
-            <span
-              className={cn(
-                'inline-flex items-center rounded-full border px-1.5 py-px text-[10px] font-medium',
-                resolveSourceStateClass(source.state),
-              )}
-            >
-              {t(stateLabelKey)}
-            </span>
+          {labelText || stateLabelKey ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {labelText && labelText !== source.title ? (
+                <span className="font-mono text-[11px] leading-4 text-muted-foreground tabular-nums">
+                  {labelText}
+                </span>
+              ) : null}
+              {stateLabelKey ? (
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded-full border px-1.5 py-px text-[10px] font-medium leading-3.5',
+                    resolveSourceStateClass(source.state),
+                  )}
+                >
+                  {t(stateLabelKey)}
+                </span>
+              ) : null}
+              {canNavigate && !source.openViewId && isSafeTimelineHttpUrl(source.url) ? (
+                <ExternalLink className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />
+              ) : null}
+            </div>
           ) : null}
-          {canNavigate && !source.openViewId && isSafeTimelineHttpUrl(source.url) ? (
-            <ExternalLink className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />
-          ) : null}
-        </>
+        </div>
       );
 
       if (!canNavigate) {
-        return <span className="inline-flex flex-wrap items-center gap-1.5">{content}</span>;
+        return <div className="pt-0.5">{content}</div>;
       }
 
       return (
@@ -1470,7 +1517,7 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
           type="button"
           data-sdui-event-reference={source.openViewId || source.url || refNum}
           onClick={() => onOpenReference(source)}
-          className="inline-flex flex-wrap items-center gap-1.5 rounded px-1 py-0.5 text-left tx-fast cursor-pointer hover:bg-accent/65"
+          className="-mx-1.5 mt-0.5 flex max-w-full rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-accent/65"
         >
           {content}
         </button>
@@ -1667,7 +1714,7 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
 
         case 'force_pushed':
           return (
-            <span className="font-mono text-[11.5px]">
+            <span className="tabular-nums">
               {detail?.from && detail?.to
                 ? t('sdui.thread.eventForcePushedRange', { from: detail.from, to: detail.to })
                 : detail?.to
@@ -1699,17 +1746,11 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
             <>
               <span>{t('sdui.thread.eventReferenced')}</span>
               {renderCommitPill()}
-              {renderSourceReference(detail?.source)}
             </>
           );
 
         case 'cross_referenced':
-          return (
-            <>
-              <span>{t('sdui.thread.eventCrossReferenced')}</span>
-              {renderSourceReference(detail?.source)}
-            </>
-          );
+          return <span>{t('sdui.thread.eventCrossReferenced')}</span>;
 
         case 'locked':
           return (
@@ -1735,41 +1776,62 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
       }
     };
 
+    const hasSourceBlock =
+      (entry.eventType === 'referenced' || entry.eventType === 'cross_referenced') &&
+      Boolean(detail?.source);
+
     return (
       <div
         data-slot="sdui-thread-event-row"
         data-sdui-thread-event-type={entry.eventType}
         data-sdui-thread-anchor={entry.id}
         className={cn(
-          'flex min-h-7 items-start gap-2.5 py-1 pl-[15px] select-none rounded-md transition-[background-color,box-shadow] duration-200',
+          'relative flex items-start gap-2.5 py-1.5 pl-[15px] select-none rounded-md transition-[background-color,box-shadow] duration-200',
           highlighted && 'bg-accent/55 ring-2 ring-ring/20',
         )}
       >
+        {showTopRail ? (
+          <span
+            aria-hidden="true"
+            data-slot="sdui-thread-rail-top"
+            className="pointer-events-none absolute top-0 left-6 h-1.5 w-0.5 bg-border/70"
+          />
+        ) : null}
+        {showBottomRail ? (
+          <span
+            aria-hidden="true"
+            data-slot="sdui-thread-rail-bottom"
+            className="pointer-events-none absolute top-[26px] bottom-0 left-6 w-0.5 bg-border/70"
+          />
+        ) : null}
         <span
           aria-hidden="true"
           style={badgeSpec.style}
           className={cn(
-            'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border',
+            'relative z-[1] inline-flex size-5 shrink-0 items-center justify-center rounded-full border',
             badgeSpec.className,
           )}
         >
           {badgeSpec.icon}
         </span>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] leading-snug text-muted-foreground">
-          <SduiUserAvatar
-            name={entry.actor}
-            avatarUrl={entry.actorAvatar}
-            resolveDataKey={avatarResolveDataKey}
-            inlineAvatarMap={inlineAvatarMap}
-            size="xs"
-          />
-          <span className="font-medium text-foreground">{entry.actor}</span>
-          {renderEventBody()}
-          {entry.createdAt ? (
-            <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular-nums">
-              {entry.createdAt}
-            </span>
-          ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] leading-5 text-muted-foreground">
+            <SduiUserAvatar
+              name={entry.actor}
+              avatarUrl={entry.actorAvatar}
+              resolveDataKey={avatarResolveDataKey}
+              inlineAvatarMap={inlineAvatarMap}
+              size="xs"
+            />
+            <span className="font-medium text-foreground">{entry.actor}</span>
+            {renderEventBody()}
+            {entry.createdAt ? (
+              <span className="font-mono text-[10.5px] leading-5 text-muted-foreground/75 tabular-nums">
+                {entry.createdAt}
+              </span>
+            ) : null}
+          </div>
+          {hasSourceBlock ? renderSourceReference(detail?.source) : null}
         </div>
       </div>
     );

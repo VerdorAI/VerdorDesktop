@@ -22,7 +22,13 @@ import {
   useConnectionStore,
 } from '@/stores/connection.store';
 import { useMarketStore } from '@/stores/market.store';
-import { usePluginStore } from '@/stores/plugin.store';
+import {
+  consumeBoardSessionDirty,
+  getPluginViewLastValidatedAt,
+  markBoardSessionDirty,
+  markPluginScopeDirty,
+  usePluginStore,
+} from '@/stores/plugin.store';
 import {
   buildPluginViewCacheKey,
   sharedPluginDataSliceCache,
@@ -42,7 +48,11 @@ import {
 } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
-import { clearPendingSessionReadForNode, useUiStore } from '@/stores/ui.store';
+import {
+  clearPendingSessionReadForNode,
+  isRightInlineDetailWidth,
+  useUiStore,
+} from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
@@ -915,10 +925,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       const conn = useConnectionStore.getState();
       const activeSessionId = (useSessionStore.getState().activeSessionId ?? '').trim();
       const targetSessionId = (eventSessionId ?? '').trim();
-      if (reason === 'turnSettled' && targetSessionId && activeSessionId && targetSessionId !== activeSessionId) {
-        return;
-      }
-      const effectiveSessionId = targetSessionId || activeSessionId;
       const wsRoot = ws.workspaceRoot || '';
       const activeNodeKey = conn.focusedNodeId || conn.activeNodeId || 'default';
       const daemonId =
@@ -926,57 +932,101 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         conn.connection.handshake?.daemonId?.trim() ||
         (activeNodeKey !== 'default' ? activeNodeKey : 'local');
 
-      // 1. 静默刷新当前活跃会话看板（loadBoardStatus 内置同会话并发合并与代次保护）。
-      void pluginStore.loadBoardStatus({ workspaceRoot: wsRoot, sessionId: effectiveSessionId });
+      // 非当前活跃会话回合结束：严禁在后台盲刷，仅标记看板与已启用插件脏态，待切入会话/槽位时再重验。
+      if (
+        reason === 'turnSettled' &&
+        targetSessionId &&
+        activeSessionId &&
+        targetSessionId !== activeSessionId
+      ) {
+        markBoardSessionDirty(activeNodeKey, targetSessionId);
+        for (const p of pluginStore.plugins) {
+          if (p.trusted && p.enabled && !p.requiresPermissionReview) {
+            markPluginScopeDirty(daemonId, wsRoot, p.pluginId);
+          }
+        }
+        return;
+      }
 
-      // 2. 仅对右侧栏展开且处于活跃可见态的开放插件槽位触发超期/回合结束静默重验（零业务硬编码）。
-      if (!ui.rightOpen) return;
+      const effectiveSessionId = targetSessionId || activeSessionId;
+      const visiblePanes = ui.rightOpen ? (ui.rightSplit ? ui.panes : [ui.panes[0]]) : [];
+      const isBoardVisible =
+        (ui.boardPlacement === 'floating' && ui.floatingBoardVisible) ||
+        visiblePanes.some((p) => !p.activePluginTabId && p.activeTab === 'board');
+
+      // 1. 静默刷新当前活跃会话看板：回合结束强制刷新（若未挂载则标脏）；回焦严格遵守 30s 新鲜窗口（快速回焦零请求）。
+      if (reason === 'turnSettled') {
+        if (isBoardVisible) {
+          void pluginStore.loadBoardStatus(
+            { workspaceRoot: wsRoot, sessionId: effectiveSessionId },
+            activeNodeKey,
+            { force: true },
+          );
+        } else if (effectiveSessionId) {
+          markBoardSessionDirty(activeNodeKey, effectiveSessionId);
+        }
+      } else if (isBoardVisible) {
+        void pluginStore.loadBoardStatus(
+          { workspaceRoot: wsRoot, sessionId: effectiveSessionId },
+          activeNodeKey,
+          { staleAfterMs: 30_000 },
+        );
+      }
+
+      // 2. 仅对右侧栏展开且处于真实可见态的开放插件槽位触发 SWR 重验；非可见已启用插件在 turnSettled 时标记脏态。
       const now = Date.now();
-      const seenPluginIds = new Set<string>();
-      for (const pane of ui.panes) {
+      const visiblePluginIds = new Set<string>();
+      const inlineDetailActive = isRightInlineDetailWidth(ui.rightBaseWidth);
+
+      for (const pane of visiblePanes) {
         if (!pane.activePluginTabId || !pane.activePluginTabId.startsWith('plugin:')) continue;
         const pluginId = pane.activePluginTabId.slice('plugin:'.length).trim();
-        if (!pluginId || seenPluginIds.has(pluginId)) continue;
+        if (!pluginId || visiblePluginIds.has(pluginId)) continue;
         const livePlugin = pluginStore.plugins.find((p) => p.pluginId === pluginId);
         if (!livePlugin || !livePlugin.trusted || !livePlugin.enabled || livePlugin.requiresPermissionReview) {
           continue;
         }
-        seenPluginIds.add(pluginId);
+        visiblePluginIds.add(pluginId);
 
-        if (reason === 'turnSettled') {
-          // 单次触发插件失效与刷新序号递增，驱动当前可见视图与切片一次性无重复重拉。
-          pluginStore.handleNotice({
-            nodeId: activeNodeKey,
-            pluginUiEffect: {
+        const selectedViewId = (pane.selectedItemPath ?? '').trim();
+        const hasDetail = Boolean(
+          (pane.sheetOpen || inlineDetailActive) && selectedViewId && selectedViewId !== 'main',
+        );
+        const targets: Array<{ viewId: string; slot: 'compact' | 'sheet' }> = hasDetail
+          ? [
+              { viewId: `${selectedViewId}:rail`, slot: 'compact' },
+              { viewId: selectedViewId, slot: 'sheet' },
+            ]
+          : [{ viewId: 'main', slot: 'compact' }];
+
+        for (const tgt of targets) {
+          const viewKey = buildPluginViewCacheKey({
+            nodeKey: daemonId,
+            workspaceScope: wsRoot,
+            pluginId,
+            viewId: tgt.viewId,
+            slot: tgt.slot,
+          });
+          const cached = pluginStore.views[viewKey];
+          if (reason === 'turnSettled') {
+            void pluginStore.loadPluginView({
               pluginId,
               workspaceRoot: wsRoot,
-              refreshView: true,
-              refreshBoardStatus: false,
-            },
-          } as Parameters<typeof pluginStore.handleNotice>[0]);
-        } else {
-          const selectedViewId = (pane.selectedItemPath ?? '').trim();
-          const hasDetail = Boolean(pane.sheetOpen && selectedViewId && selectedViewId !== 'main');
-          const targets: Array<{ viewId: string; slot: 'compact' | 'sheet' }> = hasDetail
-            ? [
-                { viewId: `${selectedViewId}:rail`, slot: 'compact' },
-                { viewId: selectedViewId, slot: 'sheet' },
-              ]
-            : [{ viewId: 'main', slot: 'compact' }];
-          for (const tgt of targets) {
-            const viewKey = buildPluginViewCacheKey({
-              nodeKey: daemonId,
-              workspaceScope: wsRoot,
-              pluginId,
+              sessionId: effectiveSessionId,
               viewId: tgt.viewId,
               slot: tgt.slot,
+              force: true,
             });
-            const cached = pluginStore.views[viewKey];
+          } else {
             const staleMs =
               cached?.document.staleAfterMs && cached.document.staleAfterMs > 0
                 ? cached.document.staleAfterMs
                 : 30_000;
-            if (!cached || now - cached.updatedAt >= staleMs) {
+            const lastValidated = Math.max(
+              cached?.updatedAt ?? 0,
+              getPluginViewLastValidatedAt(viewKey),
+            );
+            if (!cached || now - lastValidated >= staleMs) {
               void pluginStore.loadPluginView({
                 pluginId,
                 workspaceRoot: wsRoot,
@@ -987,23 +1037,40 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
               });
             }
           }
-          // 仅对当前插件已超期的业务切片执行保留 ETag 的条件重验，绝不误伤未超期切片。
-          const cachedSlices = sharedPluginDataSliceCache.listByPlugin(pluginId, {
-            nodeKey: daemonId,
-            workspaceScope: wsRoot,
-          });
-          for (const slice of cachedSlices) {
-            if (sharedPluginDataSliceCache.isFresh(slice, now)) continue;
-            void pluginStore
-              .queryPluginData({
-                pluginId,
-                workspaceRoot: wsRoot,
-                sessionId: effectiveSessionId,
-                dataKey: slice.dataKey,
-                paramsJson: slice.paramsJson,
-                revalidateMode: 'conditional',
-              })
-              .catch(() => {});
+        }
+
+        // 仅对当前处于活跃挂载订阅态（listeners.size > 0）的业务切片执行保留 ETag 的条件重验，
+        // 严禁风暴重拉历史已关闭详情、不可变 commit 切片或 avatars:resolve。
+        const subscribedSlices = sharedPluginDataSliceCache.listSubscribedByPlugin(pluginId, {
+          nodeKey: daemonId,
+          workspaceScope: wsRoot,
+        });
+        for (const slice of subscribedSlices) {
+          if (slice.dataKey === 'avatars:resolve' || slice.dataKey.startsWith('commit:')) continue;
+          if (reason === 'focus' && sharedPluginDataSliceCache.isFresh(slice, now)) continue;
+          void pluginStore
+            .queryPluginData({
+              pluginId,
+              workspaceRoot: wsRoot,
+              sessionId: effectiveSessionId,
+              dataKey: slice.dataKey,
+              paramsJson: slice.paramsJson,
+              revalidateMode: 'conditional',
+              conditionalHintKey: '__verdor_revalidate',
+            })
+            .catch(() => {});
+        }
+      }
+
+      if (reason === 'turnSettled') {
+        for (const p of pluginStore.plugins) {
+          if (
+            p.trusted &&
+            p.enabled &&
+            !p.requiresPermissionReview &&
+            !visiblePluginIds.has(p.pluginId)
+          ) {
+            markPluginScopeDirty(daemonId, wsRoot, p.pluginId);
           }
         }
       }
@@ -1413,6 +1480,18 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const conn = useConnectionStore.getState().connection;
         if (nextSessionId && conn.status === 'connected') {
           void useTerminalStore.getState().refreshSessionTasks(nextSessionId);
+          const connState = useConnectionStore.getState();
+          const activeNodeKey = connState.focusedNodeId || connState.activeNodeId || 'default';
+          if (consumeBoardSessionDirty(activeNodeKey, nextSessionId)) {
+            void usePluginStore.getState().loadBoardStatus(
+              {
+                workspaceRoot: useWorkspaceStore.getState().workspaceRoot || '',
+                sessionId: nextSessionId,
+              },
+              activeNodeKey,
+              { force: true },
+            );
+          }
           if (hasArtifactsV1Capability(conn.handshake?.capabilities)) {
             void useWorkspaceStore
               .getState()

@@ -118,7 +118,9 @@ interface PollingSlot {
   inFlight: boolean;
   stopped: boolean;
   nextIntervalMs: number;
+  skipNextJitter: boolean;
   lastRefreshNonce: number;
+  unsubCache: (() => void) | null;
 }
 
 const activeSlots = new Map<string, PollingSlot>();
@@ -238,21 +240,46 @@ function clearSlotTimer(slot: PollingSlot): void {
   }
 }
 
-function applyPollMetaToSlot(slot: PollingSlot, payloadJson: string | undefined, fallbackMinMs: number): void {
+function applyPollMetaToSlot(
+  slot: PollingSlot,
+  payloadJson: string | undefined,
+  fallbackMinMs: number,
+): boolean {
   const meta = parseSduiSlicePollMeta(payloadJson);
-  if (!meta) return;
+  if (!meta) return false;
   if (meta.stopped) {
+    const changed = !slot.stopped;
     slot.stopped = true;
     clearSlotTimer(slot);
-    return;
+    return changed;
   }
   if (meta.nextIntervalMs && meta.nextIntervalMs > 0) {
-    slot.nextIntervalMs = Math.max(fallbackMinMs, meta.nextIntervalMs);
+    const isServerRateLimit = Boolean(meta.reason && meta.reason.includes('rate_limit'));
+    const nextMs = isServerRateLimit
+      ? meta.nextIntervalMs
+      : Math.max(fallbackMinMs, meta.nextIntervalMs);
+    const changed = nextMs !== slot.nextIntervalMs || slot.skipNextJitter !== isServerRateLimit;
+    slot.nextIntervalMs = nextMs;
+    slot.skipNextJitter = isServerRateLimit;
+    return changed;
   }
+  return false;
 }
 
-function computeDelayWithPositiveJitter(baseMs: number): number {
+function isAuthStopErrorReason(reason: string | undefined): boolean {
+  if (!reason) return false;
+  return (
+    reason === 'PLUGIN_SECRET_REQUIRED' ||
+    reason === 'UNAUTHENTICATED' ||
+    reason === 'PLUGIN_PERMISSION_DENIED'
+  );
+}
+
+function computeDelayWithPositiveJitter(baseMs: number, skipJitter = false): number {
   const safeBase = Math.max(5_000, Math.trunc(baseMs));
+  if (skipJitter) {
+    return safeBase;
+  }
   // 仅向后叠加 0%~15% 正向抖动，确保绝不早于服务端最小节拍或限流冷却时间。
   const jitter = Math.trunc(safeBase * Math.random() * 0.15);
   return safeBase + jitter;
@@ -271,11 +298,11 @@ function scheduleSlot(slot: PollingSlot): void {
     if (slot.stopped) return;
   }
 
-  const baseDelay = Math.max(
-    reg.polling.minIntervalMs,
-    slot.nextIntervalMs || reg.polling.intervalMs,
-  );
-  const delayMs = computeDelayWithPositiveJitter(baseDelay);
+  const baseDelay = slot.skipNextJitter
+    ? Math.max(5_000, slot.nextIntervalMs || reg.polling.intervalMs)
+    : Math.max(reg.polling.minIntervalMs, slot.nextIntervalMs || reg.polling.intervalMs);
+  const delayMs = computeDelayWithPositiveJitter(baseDelay, slot.skipNextJitter);
+  slot.skipNextJitter = false;
 
   slot.timer = setTimeout(() => {
     slot.timer = null;
@@ -298,7 +325,20 @@ function scheduleSlot(slot: PollingSlot): void {
       .then((res) => {
         if (!activeSlots.has(slot.sliceCacheKey)) return;
         if (res.errorReason) {
-          // 错误或限流时拉长退避节拍（封顶 300s），避免反复撞墙。
+          // 优先解析服务端附带的结构化 _pollMeta（401 停轮询或服务端 Retry-After/X-RateLimit-Reset 精确退避）。
+          const errMeta = parseSduiSlicePollMeta(res.payloadJson);
+          if (errMeta?.stopped || isAuthStopErrorReason(res.errorReason)) {
+            slot.stopped = true;
+            clearSlotTimer(slot);
+            return;
+          }
+          if (errMeta?.nextIntervalMs && errMeta.nextIntervalMs > 0) {
+            slot.nextIntervalMs = errMeta.nextIntervalMs;
+            slot.skipNextJitter = Boolean(errMeta.reason && errMeta.reason.includes('rate_limit'));
+            return;
+          }
+          // 通用网络/5xx 瞬态错误按指数退避（封顶 300s），避免反复撞墙。
+          slot.skipNextJitter = false;
           slot.nextIntervalMs = Math.min(
             300_000,
             Math.max(120_000, (slot.nextIntervalMs || latestReg.polling.intervalMs) * 2),
@@ -311,6 +351,7 @@ function scheduleSlot(slot: PollingSlot): void {
       })
       .catch(() => {
         if (!activeSlots.has(slot.sliceCacheKey)) return;
+        slot.skipNextJitter = false;
         slot.nextIntervalMs = Math.min(
           300_000,
           Math.max(120_000, (slot.nextIntervalMs || latestReg.polling.intervalMs) * 2),
@@ -348,21 +389,40 @@ export function registerSlicePollingConsumer(initialReg: SlicePollingRegistratio
   const handle: ConsumerHandle = { reg: initialReg };
   let slot = activeSlots.get(initialReg.sliceCacheKey);
   if (!slot) {
-    slot = {
+    const createdSlot: PollingSlot = {
       sliceCacheKey: initialReg.sliceCacheKey,
       consumers: new Set(),
       timer: null,
       inFlight: false,
       stopped: false,
       nextIntervalMs: initialReg.polling.intervalMs,
+      skipNextJitter: false,
       lastRefreshNonce: initialReg.refreshNonce,
+      unsubCache: null,
     };
-    activeSlots.set(initialReg.sliceCacheKey, slot);
+    // 订阅共享切片缓存：冷启动首次加载返回 _pollMeta.stopped（终态/匿名）或 15s 活跃检查节拍时，立即取消或重排已挂载定时器。
+    createdSlot.unsubCache = sharedPluginDataSliceCache.subscribe(
+      initialReg.sliceCacheKey,
+      (entry) => {
+        const current = activeSlots.get(initialReg.sliceCacheKey);
+        if (!current || current.inFlight) return;
+        const activeReg = pickActiveConsumer(current);
+        const minMs = activeReg?.polling.minIntervalMs ?? DEFAULT_MIN_POLL_INTERVAL_MS;
+        if (applyPollMetaToSlot(current, entry.payloadJson, minMs)) {
+          if (!current.stopped) {
+            scheduleSlot(current);
+          }
+        }
+      },
+    );
+    activeSlots.set(initialReg.sliceCacheKey, createdSlot);
+    slot = createdSlot;
   }
   slot.consumers.add(handle);
   if (initialReg.refreshNonce !== slot.lastRefreshNonce) {
     slot.lastRefreshNonce = initialReg.refreshNonce;
     slot.stopped = false;
+    slot.skipNextJitter = false;
     slot.nextIntervalMs = initialReg.polling.intervalMs;
   }
   scheduleSlot(slot);
@@ -375,6 +435,7 @@ export function registerSlicePollingConsumer(initialReg: SlicePollingRegistratio
       if (nextReg.refreshNonce !== curSlot.lastRefreshNonce) {
         curSlot.lastRefreshNonce = nextReg.refreshNonce;
         curSlot.stopped = false;
+        curSlot.skipNextJitter = false;
         curSlot.nextIntervalMs = nextReg.polling.intervalMs;
       }
       scheduleSlot(curSlot);
@@ -385,6 +446,8 @@ export function registerSlicePollingConsumer(initialReg: SlicePollingRegistratio
       curSlot.consumers.delete(handle);
       if (curSlot.consumers.size === 0) {
         clearSlotTimer(curSlot);
+        curSlot.unsubCache?.();
+        curSlot.unsubCache = null;
         activeSlots.delete(initialReg.sliceCacheKey);
         detachGlobalObserversIfEmpty();
       } else {
@@ -403,6 +466,8 @@ export function getActivePollingSlotCountForTests(): number {
 export function resetPollingSchedulerForTests(): void {
   for (const slot of activeSlots.values()) {
     clearSlotTimer(slot);
+    slot.unsubCache?.();
+    slot.unsubCache = null;
   }
   activeSlots.clear();
   detachGlobalObserversIfEmpty();

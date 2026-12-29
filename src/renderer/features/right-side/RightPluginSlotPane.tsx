@@ -18,7 +18,9 @@ import {
   cancelElementMotion,
   clearInlineMotionFilter,
   createTransientBlurPreset,
+  resolveEffectiveMotionMode,
 } from '@/lib/motion';
+import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -242,6 +244,9 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
     allowSheet && !showSheet && !isEdgeChrome && slot.sheet.policy !== 'sheet-on-select';
   const showNarrowSheetBar = hideCompactList && showSheet && hasLivePlugin;
 
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const shouldSpinNarrowRefresh = narrowRefreshing && effectiveMotionMode === 'full';
+
   const handleNarrowSheetRefresh = React.useCallback(() => {
     if (narrowRefreshingRef.current) return;
     narrowRefreshingRef.current = true;
@@ -257,6 +262,18 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
         paneIdx,
         actionId: 'refresh',
         payloadJson: '{}',
+      })
+      .then((res) => {
+        if (res && !res.ok && (res.errorReason || res.errorMessage)) {
+          const presented = res.errorReason
+            ? presentStructuredError(res.errorReason, res.errorMetadata)
+            : presentError(new Error(res.errorMessage));
+          useUiStore.getState().pushToast(presented.message, 'warning');
+        }
+      })
+      .catch((err) => {
+        const presented = presentError(err);
+        useUiStore.getState().pushToast(presented.message, 'warning');
       })
       .finally(() => {
         narrowRefreshingRef.current = false;
@@ -370,7 +387,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 <RefreshCw
                   className={cn(
                     'size-3.5',
-                    narrowRefreshing && resolvedMotionMode !== 'off' && 'motion-safe:animate-spin',
+                    shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
                   )}
                   strokeWidth={1.8}
                   aria-hidden="true"
@@ -394,10 +411,29 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 <span>{t('shell.backToList')}</span>
               </button>
               {sheetDocTitle ? (
-                <span className="truncate text-[11.5px] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate text-center text-[11.5px] text-muted-foreground">
                   {sheetDocTitle}
                 </span>
               ) : null}
+              <button
+                type="button"
+                data-slot="right-plugin-inline-refresh-btn"
+                disabled={narrowRefreshing}
+                aria-busy={narrowRefreshing || undefined}
+                onClick={handleNarrowSheetRefresh}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                title={t('shell.refresh')}
+                aria-label={t('shell.refresh')}
+              >
+                <RefreshCw
+                  className={cn(
+                    'size-3.5',
+                    shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
+                  )}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              </button>
             </div>
           ) : null}
 
@@ -425,6 +461,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               />
             ) : hasLivePlugin ? (
               <PluginPaneContent
+                key={`sheet:${slot.pluginId}:${sheetViewId}`}
                 pluginId={slot.pluginId}
                 slot="sheet"
                 viewId={sheetViewId}

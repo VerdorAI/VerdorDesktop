@@ -77,7 +77,13 @@ export interface SduiDiffFileEntry {
   readonly unifiedDiff?: string;
   /** 按需拉取单文件补丁的 `QueryPluginData` 切片键。 */
   readonly patchDataKey?: string;
-  /** 是否因超过 `256 KiB` 上限被安全截断。 */
+  /** 单文件差异超出默认自动展示阈值，延迟待人工点击后再主动加载。 */
+  readonly deferredLargeDiff?: boolean;
+  /** 可选原始补丁字节体积（供大文件占位提示展示）。 */
+  readonly patchBytes?: number;
+  /** 可选服务端单文件差异硬上限字节数（供截断提示动态展示）。 */
+  readonly maxDiffBytes?: number;
+  /** 是否因超过单文件硬上限被安全截断。 */
   readonly truncated?: boolean;
   /** 是否为二进制文件。 */
   readonly isBinary?: boolean;

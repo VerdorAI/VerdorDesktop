@@ -13,6 +13,7 @@
 
 import * as React from 'react';
 import {
+  CheckCircle2,
   CircleCheck,
   CircleDot,
   CircleSlash,
@@ -22,7 +23,11 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  Layers,
+  Loader2,
+  MinusCircle,
   Pin,
+  XCircle,
 } from 'lucide-react';
 import type { PluginSemanticTone, PluginViewNodeDto } from '@shared/types/index';
 import {
@@ -36,8 +41,10 @@ import {
 } from '@/features/link-preview/resolveLabelPresentation';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useUiStore } from '@/stores/ui.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
@@ -142,7 +149,7 @@ function parseRowPluginEntity(
   };
 }
 
-function renderSemanticRowIcon(iconKind: string): React.ReactNode {
+function renderSemanticRowIcon(iconKind: string, allowAnimation: boolean): React.ReactNode {
   const cls = 'size-3.5 shrink-0';
   switch (iconKind.trim().toLowerCase()) {
     case 'pr-open':
@@ -173,6 +180,21 @@ function renderSemanticRowIcon(iconKind: string): React.ReactNode {
       );
     case 'issue-not-planned':
       return <CircleSlash className={cn(cls, 'text-muted-foreground')} strokeWidth={1.9} />;
+    case 'stack':
+      return <Layers className={cn(cls, 'text-emphasis')} strokeWidth={1.85} />;
+    case 'action-pass':
+      return <CheckCircle2 className={cn(cls, 'text-[var(--verdor-done)]')} strokeWidth={1.9} />;
+    case 'action-fail':
+      return <XCircle className={cn(cls, 'text-destructive')} strokeWidth={1.9} />;
+    case 'action-pending':
+      return (
+        <Loader2
+          className={cn(cls, 'text-[var(--verdor-amber)]', allowAnimation && 'spin-slow')}
+          strokeWidth={1.9}
+        />
+      );
+    case 'action-skipped':
+      return <MinusCircle className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
     case 'commit':
       return (
         <GitCommitHorizontal className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />
@@ -198,11 +220,38 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
   onStateChange,
   onAction,
 }) => {
-  const { pluginId } = useSduiHostContext();
+  const { pluginId, sessionId } = useSduiHostContext();
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const allowAnimation = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible) !== 'reduced';
   const hoverPlate = useHoverPlate();
+
+  const filterStateKey = typeof props.filterStateKey === 'string' ? props.filterStateKey.trim() : '';
+  const remoteSearchParamKey =
+    typeof props.remoteSearchParamKey === 'string' ? props.remoteSearchParamKey.trim() : '';
+  const sessionScoped = props.sessionScoped === true;
+  const rawFilterValue = filterStateKey ? String(state[filterStateKey] ?? '').trim() : '';
+
+  const effectiveDataParams = React.useMemo<Record<string, unknown> | undefined>(() => {
+    const base =
+      props.dataParams && typeof props.dataParams === 'object' && !Array.isArray(props.dataParams)
+        ? { ...(props.dataParams as Record<string, unknown>) }
+        : {};
+    let touched = Object.keys(base).length > 0;
+    if (remoteSearchParamKey) {
+      base[remoteSearchParamKey] = rawFilterValue;
+      touched = true;
+    }
+    if (sessionScoped && sessionId) {
+      base._sid = sessionId;
+      touched = true;
+    }
+    return touched ? base : undefined;
+  }, [props.dataParams, rawFilterValue, remoteSearchParamKey, sessionId, sessionScoped]);
+
   const { data: sliceData, loading, errorReason, errorDetail } = useSduiDataSlice<unknown>(
     node.dataKey,
-    props.dataParams as Record<string, unknown> | undefined,
+    effectiveDataParams,
   );
   const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
   const avatarResolveDataKey =
@@ -223,7 +272,6 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     return Array.isArray(props.items) ? (props.items as Record<string, unknown>[]) : [];
   }, [node.stateKey, props.items, sliceData, state]);
 
-  const filterStateKey = typeof props.filterStateKey === 'string' ? props.filterStateKey.trim() : '';
   const secondaryFilterKey =
     typeof props.secondaryFilterKey === 'string' ? props.secondaryFilterKey.trim() : '';
   const secondaryItemField =
@@ -237,7 +285,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     return ['title', 'subtitle', 'number', 'id', 'author', 'branch', 'shortHash'];
   }, [props.localFilterFields]);
 
-  const query = filterStateKey ? String(state[filterStateKey] ?? '').trim().toLowerCase() : '';
+  const query = rawFilterValue.toLowerCase();
   const secondaryVal = secondaryFilterKey
     ? String(state[secondaryFilterKey] ?? '').trim().toLowerCase()
     : '';
@@ -248,13 +296,14 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
         const itemState = String(item[secondaryItemField] ?? item.status ?? '').trim().toLowerCase();
         if (itemState && itemState !== secondaryVal) return false;
       }
-      if (!query) return true;
+      // 远端限定词检索（remoteSearchParamKey）由后端精确执行语义求值，避免前端把 `is:board`/`author:@me` 当普通关键字误杀结果。
+      if (!query || remoteSearchParamKey) return true;
       return filterFields.some((field) => {
         const val = item[field];
         return val !== undefined && val !== null && String(val).toLowerCase().includes(query);
       });
     });
-  }, [allItems, filterFields, query, secondaryItemField, secondaryVal]);
+  }, [allItems, filterFields, query, remoteSearchParamKey, secondaryItemField, secondaryVal]);
 
   React.useEffect(() => {
     hoverPlate.hide();
@@ -268,12 +317,32 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
       ? props.selectedStateKey
       : 'selectedItemId';
   const selectedId = String(state[selectedKey] ?? '');
+  const sliceEmptyText =
+    sliceData &&
+    typeof sliceData === 'object' &&
+    !Array.isArray(sliceData) &&
+    typeof (sliceData as { emptyText?: unknown }).emptyText === 'string'
+      ? (sliceData as { emptyText: string }).emptyText.trim()
+      : '';
   const emptyText =
-    typeof props.emptyText === 'string' && props.emptyText
+    sliceEmptyText ||
+    (typeof props.emptyText === 'string' && props.emptyText
       ? props.emptyText
       : query
         ? t('sdui.compactList.emptyFiltered')
-        : t('sdui.compactList.empty');
+        : t('sdui.compactList.empty'));
+  const emptyQuickFilters = React.useMemo(() => {
+    if (!Array.isArray(props.emptyQuickFilters)) return [];
+    const out: Array<{ readonly label: string; readonly query: string }> = [];
+    for (const raw of props.emptyQuickFilters) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const rec = raw as Record<string, unknown>;
+      const label = String(rec.label ?? '').trim();
+      if (!label) continue;
+      out.push({ label, query: typeof rec.query === 'string' ? rec.query : '' });
+    }
+    return out;
+  }, [props.emptyQuickFilters]);
   const showSliceError = Boolean(errorReason && allItems.length === 0);
 
   return (
@@ -298,8 +367,26 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
             <div className="h-9 w-full rounded-md bg-muted/30 animate-pulse" />
           </div>
         ) : (
-          <div className="space-y-2 px-2.5 py-6 text-center text-[12px] text-muted-foreground">
+          <div className="space-y-2.5 px-2.5 py-6 text-center text-[12px] text-muted-foreground">
             <div>{showSliceError ? t('sdui.compactList.loadFailed') : emptyText}</div>
+            {!showSliceError && filterStateKey && emptyQuickFilters.length > 0 ? (
+              <div
+                data-slot="sdui-compact-empty-quick-filters"
+                className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5"
+              >
+                {emptyQuickFilters.map((qf) => (
+                  <button
+                    key={`${qf.label}-${qf.query}`}
+                    type="button"
+                    data-sdui-empty-quick-filter={qf.query}
+                    onClick={() => onStateChange(filterStateKey, qf.query)}
+                    className="inline-flex items-center rounded-md border border-border/70 bg-card/60 px-2 py-1 text-[11px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    {qf.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {showSliceError && errorDetail ? (
               <details
                 data-slot="sdui-slice-error-detail"
@@ -339,7 +426,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
           const authorName = typeof item.author === 'string' ? item.author.trim() : '';
           const authorAvatar =
             typeof item.authorAvatar === 'string' ? item.authorAvatar.trim() : '';
-          const isPinnedBranch = Boolean(item.currentBranch || item.pinned);
+          const isPinnedBranch = Boolean(item.currentBranch || item.pinned || item.boardTracked);
           const optSheet = resolveRowOptimisticSheet(node, item);
           const entity = parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId);
 
@@ -432,7 +519,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
               ) : null}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  {renderSemanticRowIcon(iconKind)}
+                  {renderSemanticRowIcon(iconKind, allowAnimation)}
                   {numberText ? (
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                       {numberText}

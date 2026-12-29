@@ -221,11 +221,24 @@ const LightSduiNode: React.FC<LightSduiNodeProps> = ({
       const options = Array.isArray(props.options)
         ? (props.options as Array<{ value: string; label?: string }>)
         : [];
+      const isBoxed =
+        props.variant === 'boxed' ||
+        props.variant === 'contained' ||
+        props.tone === 'default' ||
+        props.tone === 'bordered';
+      const isInline = props.layout === 'inline' || props.fullWidth === false;
       return (
         <div
           data-sdui-node={node.id}
+          data-sdui-kind="segmented"
+          data-tone={isBoxed ? 'default' : 'flat'}
+          data-layout={isInline ? 'inline' : 'adaptive'}
           role="tablist"
-          className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/45 p-0.5"
+          className={cn(
+            'min-w-0 flex-wrap items-center gap-0.5 select-none',
+            isInline ? 'inline-flex' : 'flex w-full',
+            isBoxed ? 'rounded-md border border-border bg-muted/45 p-0.5' : 'bg-transparent p-0',
+          )}
         >
           {options.map((opt) => {
             const active = opt.value === val;
@@ -247,10 +260,13 @@ const LightSduiNode: React.FC<LightSduiNodeProps> = ({
                   }
                 }}
                 className={cn(
-                  'h-6 rounded-sm px-2 text-[11.5px] font-medium tx-fast cursor-pointer',
+                  'h-6 rounded-md px-2 text-[11.5px] font-medium whitespace-nowrap tx-fast cursor-pointer',
+                  !isInline && 'flex-auto min-w-0',
                   active
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
+                    ? isBoxed
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'bg-accent/85 text-foreground dark:bg-accent/90'
+                    : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground dark:hover:bg-foreground/[0.08]',
                 )}
               >
                 {opt.label || opt.value}

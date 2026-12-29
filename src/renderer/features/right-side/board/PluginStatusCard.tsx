@@ -21,6 +21,7 @@ import {
 import { useRouter } from '@tanstack/react-router';
 import {
   Activity,
+  CheckCircle2,
   CircleCheck,
   CircleDot,
   CircleSlash,
@@ -30,7 +31,9 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   KeyRound,
+  Loader2,
   X,
+  XCircle,
 } from 'lucide-react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
@@ -166,31 +169,123 @@ function renderStatusLeadingIcon(iconName?: string): React.ReactNode {
   switch ((iconName ?? '').trim().toLowerCase()) {
     case 'git-pull-request':
     case 'pr-open':
-      return <GitPullRequest size={15} />;
+      return <GitPullRequest size={15} className="text-[var(--verdor-done)]" />;
     case 'git-pull-request-closed':
     case 'pr-closed':
-      return <GitPullRequestClosed size={15} />;
+      return <GitPullRequestClosed size={15} className="text-destructive" />;
     case 'git-pull-request-draft':
     case 'pr-draft':
-      return <GitPullRequestDraft size={15} />;
+      return <GitPullRequestDraft size={15} className="text-muted-foreground" />;
     case 'git-merge':
     case 'pr-merged':
-      return <GitMerge size={15} />;
+      return (
+        <GitMerge
+          size={15}
+          className="text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+        />
+      );
     case 'git-commit-horizontal':
     case 'commit':
-      return <GitCommitHorizontal size={15} />;
+      return <GitCommitHorizontal size={15} className="text-muted-foreground" />;
+    case 'circle-dot':
+    case 'issue-open':
+      return <CircleDot size={15} className="text-[var(--verdor-done)]" />;
     case 'circle-check':
-    case 'check-circle-2':
     case 'issue-closed':
-      return <CircleCheck size={15} />;
+      return (
+        <CircleCheck
+          size={15}
+          className="text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+        />
+      );
+    case 'check-circle-2':
+    case 'action-success':
+      return <CheckCircle2 size={15} className="text-[var(--verdor-done)]" />;
+    case 'x-circle':
+    case 'action-failure':
+      return <XCircle size={15} className="text-destructive" />;
+    case 'play':
+    case 'action-running':
+    case 'action-queued':
+      return <Loader2 size={15} className="text-[var(--verdor-amber)] animate-spin" />;
     case 'circle-slash':
+    case 'minus-circle':
     case 'issue-not-planned':
-      return <CircleSlash size={15} />;
+    case 'action-cancelled':
+      return <CircleSlash size={15} className="text-muted-foreground" />;
     case 'key-round':
-      return <KeyRound size={15} />;
+      return <KeyRound size={15} className="text-[var(--verdor-amber)]" />;
     default:
       return <CircleDot size={15} />;
   }
+}
+
+const COMPACT_CI_VALUE_RE = /^([✓✕◌])\s*(\d+\/\d+)$/;
+
+function renderStatusRightBadge(
+  value: string | undefined,
+  tone: PluginSemanticTone,
+): React.ReactNode {
+  const clean = (value ?? '').trim();
+  if (!clean) return undefined;
+  const ciMatch = COMPACT_CI_VALUE_RE.exec(clean);
+  if (ciMatch) {
+    const [, symbol, ratio] = ciMatch;
+    if (symbol === '✓') {
+      return (
+        <span
+          data-slot="board-status-ci"
+          data-ci-state="success"
+          title={`CI ${ratio}`}
+          className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium text-[var(--verdor-done)] tabular-nums"
+        >
+          <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={2} />
+          <span>{ratio}</span>
+        </span>
+      );
+    }
+    if (symbol === '✕') {
+      return (
+        <span
+          data-slot="board-status-ci"
+          data-ci-state="failure"
+          title={`CI ${ratio}`}
+          className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium text-destructive tabular-nums"
+        >
+          <XCircle className="size-3.5 shrink-0" strokeWidth={2} />
+          <span>{ratio}</span>
+        </span>
+      );
+    }
+    return (
+      <span
+        data-slot="board-status-ci"
+        data-ci-state="pending"
+        title={`CI ${ratio}`}
+        className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium text-[var(--verdor-amber)] tabular-nums"
+      >
+        <Loader2 className="size-3.5 shrink-0 animate-spin" strokeWidth={2} />
+        <span>{ratio}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-sm px-1.5 py-[1px] text-[10.5px] font-medium leading-[17px]',
+        TONE_CLASSES[tone] ?? TONE_CLASSES.default,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'size-[5px] shrink-0 rounded-full',
+          TONE_DOT_CLASSES[tone] ?? TONE_DOT_CLASSES.default,
+        )}
+      />
+      <span className="truncate">{clean}</span>
+    </span>
+  );
 }
 
 function ensurePluginSlotForDirectOpen(pluginId: string, plugins: readonly PluginInfoDto[]): void {
@@ -259,10 +354,12 @@ const BoardStatusRow: React.FC<{
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('[data-slot="board-status-untrack-btn"]')) return;
     const targetKey = canonicalUrl || item.id;
+    const isCiValue = COMPACT_CI_VALUE_RE.test((item.value ?? '').trim());
     const iconState = resolvePluginLeadingIconState({
-      badge: item.value
-        ? { text: item.value, tone: item.tone, icon: item.icon || 'git-pull-request' }
-        : undefined,
+      badge:
+        item.value && !isCiValue
+          ? { text: item.value, tone: item.tone, icon: item.icon || 'git-pull-request' }
+          : undefined,
       fallbackIcon: item.icon || 'git-pull-request',
     });
     startPendingLabelDrag(e, {
@@ -344,22 +441,7 @@ const BoardStatusRow: React.FC<{
     <BoardRecord
       icon={renderStatusLeadingIcon(item.icon)}
       title={item.label}
-      badge={
-        item.value ? (
-          <span
-            className={cn(
-              'inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-sm px-1.5 py-[1px] text-[10.5px] font-medium leading-[17px]',
-              TONE_CLASSES[item.tone] ?? TONE_CLASSES.default,
-            )}
-          >
-            <span
-              aria-hidden="true"
-              className={cn('size-[5px] shrink-0 rounded-full', TONE_DOT_CLASSES[item.tone] ?? TONE_DOT_CLASSES.default)}
-            />
-            <span className="truncate">{item.value}</span>
-          </span>
-        ) : undefined
-      }
+      badge={renderStatusRightBadge(item.value, item.tone)}
       subtitle={subtitleText}
       tail={tailNode}
     />

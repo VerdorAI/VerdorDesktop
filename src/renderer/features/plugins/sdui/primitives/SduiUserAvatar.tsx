@@ -87,6 +87,18 @@ function buildAvatarEntryKey(scopeKey: string, rawUrl: string): string {
   return `${scopeKey}::${rawUrl}`;
 }
 
+function recordFailedAvatar(entryKey: string, untilMs: number): void {
+  if (failedUntilCache.has(entryKey)) {
+    failedUntilCache.delete(entryKey);
+  }
+  failedUntilCache.set(entryKey, untilMs);
+  while (failedUntilCache.size > MAX_RESOLVED_AVATARS) {
+    const oldest = failedUntilCache.keys().next().value;
+    if (oldest === undefined) break;
+    failedUntilCache.delete(oldest);
+  }
+}
+
 function setResolvedAvatar(entryKey: string, dataUrl: string): void {
   if (!isSafeSduiAvatarDataUrl(dataUrl)) return;
   const clean = dataUrl.trim();
@@ -160,9 +172,14 @@ function flushBatchQueue(scopeKey: string): void {
       })
       .then((res) => {
         let resolvedMap: Record<string, unknown> | null = null;
+        let isPartial = false;
         if (res.payloadJson) {
           try {
-            const parsed = JSON.parse(res.payloadJson) as { avatars?: unknown };
+            const parsed = JSON.parse(res.payloadJson) as {
+              avatars?: unknown;
+              partial?: unknown;
+            };
+            isPartial = parsed.partial === true;
             if (parsed.avatars && typeof parsed.avatars === 'object' && !Array.isArray(parsed.avatars)) {
               resolvedMap = parsed.avatars as Record<string, unknown>;
             }
@@ -176,15 +193,16 @@ function flushBatchQueue(scopeKey: string): void {
           const candidate = resolvedMap ? resolvedMap[rawUrl] : undefined;
           if (typeof candidate === 'string' && isSafeSduiAvatarDataUrl(candidate)) {
             setResolvedAvatar(ek, candidate);
-          } else {
-            failedUntilCache.set(ek, now + FAILED_COOLDOWN_MS);
+          } else if (!isPartial) {
+            // partial: true 表示触及 512 KiB 单批响应预算被截断，并非远端失败，绝不写入 5 分钟负缓存。
+            recordFailedAvatar(ek, now + FAILED_COOLDOWN_MS);
           }
         }
       })
       .catch(() => {
         const now = Date.now();
         for (const ek of batchEntryKeys) {
-          failedUntilCache.set(ek, now + FAILED_COOLDOWN_MS);
+          recordFailedAvatar(ek, now + FAILED_COOLDOWN_MS);
         }
       })
       .finally(() => {
@@ -230,16 +248,42 @@ function enqueueAvatarResolve(params: {
   }
 }
 
-/** 仅供单元测试清空头像解析缓存与待发队列。 */
-export function resetSduiAvatarResolverForTests(): void {
+/**
+ * 清理渲染进程内安全头像缓存（断连复位或切换账号时调用，避免 `account:self` 残留上一账号头像）。
+ */
+export function clearSduiAvatarCaches(opts?: { readonly accountOnly?: boolean }): void {
+  if (opts?.accountOnly) {
+    for (const k of Array.from(resolvedAvatarCache.keys())) {
+      if (k.endsWith('::account:self')) resolvedAvatarCache.delete(k);
+    }
+    for (const k of Array.from(failedUntilCache.keys())) {
+      if (k.endsWith('::account:self')) failedUntilCache.delete(k);
+    }
+    for (const [k, subs] of avatarListeners.entries()) {
+      if (!k.endsWith('::account:self')) continue;
+      for (const cb of Array.from(subs)) {
+        try {
+          cb();
+        } catch {
+          // 隔离单个组件回调异常
+        }
+      }
+    }
+    return;
+  }
   resolvedAvatarCache.clear();
   failedUntilCache.clear();
   inFlightUrls.clear();
-  avatarListeners.clear();
   for (const q of batchQueues.values()) {
     if (q.timer !== null) clearTimeout(q.timer);
   }
   batchQueues.clear();
+}
+
+/** 仅供单元测试清空头像解析缓存与待发队列。 */
+export function resetSduiAvatarResolverForTests(): void {
+  clearSduiAvatarCaches();
+  avatarListeners.clear();
 }
 
 // ==============================

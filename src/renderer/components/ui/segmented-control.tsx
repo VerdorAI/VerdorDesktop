@@ -47,13 +47,23 @@ export interface SegmentedControlOption<T extends string> {
 }
 
 /** 分段选择器的视觉色调变体。 */
-export type SegmentedControlTone = 'default' | 'bordered' | 'sidebar' | 'primary' | 'surface';
+export type SegmentedControlTone = 'default' | 'bordered' | 'sidebar' | 'primary' | 'surface' | 'flat';
 
 /** 分段选择器的高度与内边距尺寸档位。 */
 export type SegmentedControlSize = 'xs' | 'sm' | 'md';
 
 /** 分段选择器的无障碍语义角色。 */
 export type SegmentedControlRole = 'group' | 'tablist' | 'radiogroup';
+
+/**
+ * 分段选择器的布局方式。
+ *
+ * - `'inline'`：按内容自然宽度紧凑横排（默认，支持超宽折行）；
+ * - `'grid'`：等宽网格列布局（搭配 `className="grid-cols-*"` 使用）；
+ * - `'adaptive'`：自适应铺满外层容器宽度（`flex w-full flex-wrap` + `flex-auto`），
+ *   按各选项内容比例自然分配空间并在极窄容器下优雅折行，适合搭配 `tone="flat"` 交给外层 `div` 适配。
+ */
+export type SegmentedControlLayout = 'inline' | 'grid' | 'adaptive';
 
 /** {@link SegmentedControl} 组件输入属性。 */
 export interface SegmentedControlProps<T extends string> {
@@ -73,8 +83,8 @@ export interface SegmentedControlProps<T extends string> {
   readonly tone?: SegmentedControlTone;
   /** 选项高度与字号尺寸档位（默认 `'sm'`）。 */
   readonly size?: SegmentedControlSize;
-  /** 布局方式：`'inline'` 自适应横排（默认）或 `'grid'` 等宽网格。 */
-  readonly layout?: 'inline' | 'grid';
+  /** 布局方式：`'inline'` 自适应紧凑横排（默认）、`'grid'` 等宽网格或 `'adaptive'` 随外层容器自适应平铺。 */
+  readonly layout?: SegmentedControlLayout;
   /** 是否整体禁用。 */
   readonly disabled?: boolean;
   /** 根容器稳定定位标记（`data-slot`）。 */
@@ -108,6 +118,13 @@ const TONE_TRACK_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   sidebar: 'rounded-lg bg-transparent p-0',
   primary: 'rounded-md border border-border bg-background p-0.5',
   surface: 'rounded-lg bg-background/75 p-0.5',
+  flat: 'bg-transparent p-0 gap-0.5',
+};
+
+const LAYOUT_TRACK_CLASS: Readonly<Record<SegmentedControlLayout, string>> = {
+  inline: 'inline-flex flex-wrap items-center',
+  grid: 'grid',
+  adaptive: 'flex w-full min-w-0 flex-wrap items-center',
 };
 
 const TONE_HOVER_PLATE_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
@@ -116,6 +133,7 @@ const TONE_HOVER_PLATE_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   sidebar: 'rounded-md bg-sidebar-accent/60',
   primary: 'rounded-sm bg-muted/70',
   surface: 'rounded-md bg-foreground/[0.06] dark:bg-foreground/[0.08]',
+  flat: 'rounded-md bg-foreground/[0.05] dark:bg-foreground/[0.08]',
 };
 
 const TONE_ACTIVE_PILL_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
@@ -124,6 +142,7 @@ const TONE_ACTIVE_PILL_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   sidebar: 'rounded-md bg-sidebar-accent',
   primary: 'rounded-sm bg-emphasis/12 ring-1 ring-emphasis/20',
   surface: 'rounded-md bg-card shadow-xs ring-1 ring-border/55',
+  flat: 'rounded-md bg-accent/85 dark:bg-accent/90',
 };
 
 const TONE_ACTIVE_TEXT_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
@@ -132,6 +151,7 @@ const TONE_ACTIVE_TEXT_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   sidebar: 'font-medium text-foreground',
   primary: 'font-medium text-emphasis',
   surface: 'font-semibold text-foreground',
+  flat: 'font-medium text-foreground',
 };
 
 const SIZE_ITEM_CLASS: Readonly<Record<SegmentedControlSize, string>> = {
@@ -257,11 +277,13 @@ export function SegmentedControl<T extends string>({
       role={role}
       aria-label={ariaLabel}
       data-slot={dataSlot ?? 'segmented-control'}
+      data-tone={tone}
+      data-layout={layout}
       onMouseLeave={hoverPlate.hide}
       {...(dataAttributes ?? {})}
       className={cn(
         'relative isolate select-none',
-        layout === 'grid' ? 'grid' : 'inline-flex flex-wrap items-center',
+        LAYOUT_TRACK_CLASS[layout],
         TONE_TRACK_CLASS[tone],
         className,
       )}
@@ -309,6 +331,7 @@ export function SegmentedControl<T extends string>({
           active && !indicator ? cn(TONE_ACTIVE_PILL_CLASS[tone], activeIndicatorClassName) : null;
         const baseItemClass = cn(
           'relative z-[2] inline-flex items-center justify-center gap-1.5 whitespace-nowrap tx-fast',
+          layout === 'adaptive' && 'flex-auto min-w-0',
           SIZE_ITEM_CLASS[size],
           optDisabled ? 'pointer-events-none opacity-50' : 'cursor-pointer',
           active

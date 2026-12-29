@@ -18,6 +18,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  CircleCheck,
+  CircleDot,
   CircleSlash,
   Clock,
   Copy,
@@ -25,13 +27,18 @@ import {
   FileText,
   FileWarning,
   GitMerge,
+  LayoutGrid,
+  Link2,
   MessageSquare,
   MessageSquareQuote,
   Milestone,
+  Rocket,
   RotateCcw,
+  RotateCw,
   Tag,
   UserCheck,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -67,6 +74,21 @@ import {
   type ThreadReviewState,
 } from './SduiThreadTimelineParts';
 import { SduiPrReviewPopover, type SduiPendingReviewDraft } from './SduiDiffReviewParts';
+import {
+  normalizeCodeOwners,
+  normalizeDeployments,
+  normalizeEntityUsers,
+  normalizeLifecycleInfo,
+  normalizeLinkedIssues,
+  normalizeProjects,
+  normalizeUserStatus,
+  SduiCodeOwnerBadge,
+  SduiPrLifecycleControls,
+  SduiSidebarPickerPopover,
+  SduiUserStatusMoonBadge,
+  type NormalizedEntityMilestone,
+  type NormalizedEntityUser,
+} from './SduiEntitySidebarPickers';
 
 // ==============================
 // 导出组件输入属性契约
@@ -95,12 +117,6 @@ interface NormalizedLabel {
 interface NormalizedUser {
   readonly login: string;
   readonly avatarUrl?: string;
-}
-
-interface NormalizedMilestone {
-  readonly title: string;
-  readonly openIssues: number;
-  readonly closedIssues: number;
 }
 
 interface OutlineEntry {
@@ -132,30 +148,33 @@ function normalizeLabels(raw: unknown): NormalizedLabel[] {
   return out;
 }
 
-function normalizeUsers(raw: unknown): NormalizedUser[] {
-  if (!Array.isArray(raw)) return [];
-  const out: NormalizedUser[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as Record<string, unknown>;
-    const login = String(rec.login ?? rec.name ?? '').trim();
-    if (!login) continue;
-    const avatarUrl = String(rec.avatarUrl ?? '').trim() || undefined;
-    out.push({ login, ...(avatarUrl ? { avatarUrl } : {}) });
-  }
-  return out;
-}
-
-function normalizeMilestone(raw: unknown): NormalizedMilestone | null {
+function normalizeMilestone(raw: unknown): NormalizedEntityMilestone | null {
   if (!raw || typeof raw !== 'object') return null;
   const rec = raw as Record<string, unknown>;
   const title = String(rec.title ?? '').trim();
   if (!title) return null;
+  const numVal = Math.trunc(Number(rec.number ?? 0) || 0);
   return {
+    ...(numVal > 0 ? { number: numVal } : {}),
     title,
     openIssues: Math.max(0, Math.trunc(Number(rec.openIssues ?? 0) || 0)),
     closedIssues: Math.max(0, Math.trunc(Number(rec.closedIssues ?? 0) || 0)),
   };
+}
+
+function renderDeploymentStateIcon(state: string): React.ReactNode {
+  switch (state.trim().toLowerCase()) {
+    case 'active':
+    case 'success':
+      return <CheckCircle2 className="size-3.5 shrink-0 text-[var(--verdor-done)]" strokeWidth={1.9} />;
+    case 'failure':
+    case 'error':
+      return <XCircle className="size-3.5 shrink-0 text-destructive" strokeWidth={1.9} />;
+    case 'inactive':
+      return <CircleSlash className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
+    default:
+      return <Clock className="size-3.5 shrink-0 text-[var(--verdor-amber)]" strokeWidth={1.85} />;
+  }
 }
 
 const EMPTY_PENDING_DRAFTS: readonly SduiPendingReviewDraft[] = [];
@@ -480,6 +499,8 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
   const [activeAnchor, setActiveAnchor] = React.useState('root');
   const [copiedUrl, setCopiedUrl] = React.useState(false);
+  const [rerequestingLogin, setRerequestingLogin] = React.useState<string | null>(null);
+  const [assigningSelf, setAssigningSelf] = React.useState(false);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(
@@ -519,6 +540,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   );
   const author = String(merged.bodyAuthor ?? '').trim();
   const authorAvatar = String(merged.bodyAuthorAvatar ?? '').trim() || undefined;
+  const authorStatus = React.useMemo(
+    () => normalizeUserStatus(merged.bodyAuthorStatus),
+    [merged.bodyAuthorStatus],
+  );
+  const viewerLogin = String(merged.viewerLogin ?? '').trim();
   const createdAt = String(merged.bodyCreatedAt ?? '').trim();
   const updatedAt = String(merged.bodyUpdatedAt ?? '').trim();
   const branchFlow = String(merged.branchFlow ?? '').trim();
@@ -531,14 +557,44 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const reviewSubmitActionId = String(merged.reviewSubmitActionId ?? '').trim();
   const reviewSubmitLabel =
     String(merged.reviewSubmitLabel ?? '').trim() || t('sdui.review.triggerLabel');
+  const metadataOptionsDataKey =
+    typeof merged.metadataOptionsDataKey === 'string' ? merged.metadataOptionsDataKey.trim() : undefined;
+  const updateReviewersActionId = String(merged.updateReviewersActionId ?? '').trim();
+  const updateAssigneesActionId = String(merged.updateAssigneesActionId ?? '').trim();
+  const updateLabelsActionId = String(merged.updateLabelsActionId ?? '').trim();
+  const updateMilestoneActionId = String(merged.updateMilestoneActionId ?? '').trim();
+  const linkIssueActionId = String(merged.linkIssueActionId ?? '').trim();
+  const mergeActionId = String(merged.mergeActionId ?? '').trim();
+  const toggleDraftActionId = String(merged.toggleDraftActionId ?? '').trim();
+  const setStateActionId = String(merged.setStateActionId ?? '').trim();
+  const updateBranchActionId = String(merged.updateBranchActionId ?? '').trim();
+  const openItemActionId = String(merged.openItemActionId ?? '').trim();
+
   // 白名单门控：仅开放态与草稿态 PR 允许展示审阅审批入口，加载中/空串/已合并/已关闭一律隐藏（P1-7）。
   const normState = entityState.toLowerCase();
   const canShowReviewSubmit =
     Boolean(reviewSubmitActionId) && (normState === 'open' || normState === 'draft');
 
   const labels = React.useMemo(() => normalizeLabels(merged.labels), [merged.labels]);
-  const assignees = React.useMemo(() => normalizeUsers(merged.assignees), [merged.assignees]);
+  const assignees: NormalizedEntityUser[] = React.useMemo(
+    () => normalizeEntityUsers(merged.assignees),
+    [merged.assignees],
+  );
   const milestone = React.useMemo(() => normalizeMilestone(merged.milestone), [merged.milestone]);
+  const codeOwners = React.useMemo(() => normalizeCodeOwners(merged.codeOwners), [merged.codeOwners]);
+  const projects = React.useMemo(() => normalizeProjects(merged.projects), [merged.projects]);
+  const linkedIssues = React.useMemo(
+    () => normalizeLinkedIssues(merged.linkedIssues),
+    [merged.linkedIssues],
+  );
+  const deployments = React.useMemo(
+    () => normalizeDeployments(merged.deployments),
+    [merged.deployments],
+  );
+  const lifecycle = React.useMemo(
+    () => normalizeLifecycleInfo(merged.lifecycle),
+    [merged.lifecycle],
+  );
   const participantFallback = t('sdui.thread.participantFallback');
   const hasExplicitTimeline = Array.isArray(merged.timeline) && merged.timeline.length > 0;
   const timeline = React.useMemo(
@@ -572,6 +628,70 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
 
   const reviewers: readonly NormalizedReviewerStatus[] = reviewsSummary?.reviewers ?? [];
   const showReviewersSection = isPR || reviewers.length > 0;
+  const pendingUserReviewers = React.useMemo(
+    () => reviewers.filter((r) => r.state === 'pending' && !r.isTeam).map((r) => r.login),
+    [reviewers],
+  );
+  const pendingTeamReviewers = React.useMemo(
+    () => reviewers.filter((r) => r.state === 'pending' && r.isTeam).map((r) => r.login),
+    [reviewers],
+  );
+  const assigneeLogins = React.useMemo(() => assignees.map((u) => u.login), [assignees]);
+  const labelNames = React.useMemo(() => labels.map((lb) => lb.name), [labels]);
+  const sameRepoLinkedIssues = React.useMemo(
+    () =>
+      linkedIssues.filter(
+        (it) => !it.repo || !repoSlug || it.repo.toLowerCase() === repoSlug.toLowerCase(),
+      ),
+    [linkedIssues, repoSlug],
+  );
+  const sameRepoLinkedIssueNumbers = React.useMemo(
+    () => sameRepoLinkedIssues.map((it) => it.number),
+    [sameRepoLinkedIssues],
+  );
+  const excludedReviewerLogins = React.useMemo(
+    () => (author ? [author] : []),
+    [author],
+  );
+  const canEditReviewers =
+    Boolean(updateReviewersActionId) && (normState === 'open' || normState === 'draft');
+  const viewerAlreadyAssigned = Boolean(
+    viewerLogin && assignees.some((u) => u.login.toLowerCase() === viewerLogin.toLowerCase()),
+  );
+  const canAssignSelf = Boolean(updateAssigneesActionId) && !viewerAlreadyAssigned;
+
+  const handleAssignSelf = async () => {
+    if (!updateAssigneesActionId || assigningSelf) return;
+    setAssigningSelf(true);
+    try {
+      await onAction({
+        actionId: updateAssigneesActionId,
+        actionKind: 'call_plugin_action',
+        payloadJson: JSON.stringify({ repo: repoSlug, number: targetNumber, assignSelf: true }),
+      });
+    } finally {
+      setAssigningSelf(false);
+    }
+  };
+
+  const handleReRequestReview = async (rev: NormalizedReviewerStatus) => {
+    if (!updateReviewersActionId || rerequestingLogin) return;
+    setRerequestingLogin(rev.login);
+    try {
+      await onAction({
+        actionId: updateReviewersActionId,
+        actionKind: 'call_plugin_action',
+        payloadJson: JSON.stringify({
+          repo: repoSlug,
+          number: targetNumber,
+          reRequest: rev.login,
+          ...(rev.isTeam ? { isTeam: true } : {}),
+        }),
+      });
+    } finally {
+      setRerequestingLogin(null);
+    }
+  };
 
   React.useEffect(() => {
     hoverPlate.hide();
@@ -659,6 +779,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                       size="sm"
                     />
                     <span className="truncate">@{author}</span>
+                    <SduiUserStatusMoonBadge
+                      busy={authorStatus?.indicatesLimitedAvailability}
+                      message={authorStatus?.message}
+                      emoji={authorStatus?.emoji}
+                    />
                   </span>
                 </div>
               ) : null}
@@ -703,16 +828,34 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           )}
         </section>
 
-        {/* 分节 2：审阅者（Reviewers 个人权威裁决，仅有效窗口内锚点可点击定位） */}
+        {/* 分节 2：审阅者（Reviewers 个人权威裁决 + CODEOWNERS 盾标 + 忙碌月亮标 + 齿轮增删与一键重请） */}
         {showReviewersSection ? (
           <section data-slot="sdui-entity-reviewers" className="space-y-2 px-3 py-2">
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <UserCheck className="size-3" strokeWidth={1.75} />
                 <span>{t('sdui.sidebar.reviewers')}</span>
+                {reviewers.length > 0 ? (
+                  <span className="font-mono tabular-nums">{reviewers.length}</span>
+                ) : null}
               </span>
-              {reviewers.length > 0 ? (
-                <span className="font-mono tabular-nums">{reviewers.length}</span>
+              {canEditReviewers ? (
+                <SduiSidebarPickerPopover
+                  kind="reviewers"
+                  repo={repoSlug}
+                  number={targetNumber}
+                  actionId={updateReviewersActionId}
+                  metadataOptionsDataKey={metadataOptionsDataKey}
+                  dataParams={props.dataParams as Record<string, unknown> | undefined}
+                  avatarResolveDataKey={avatarResolveDataKey}
+                  viewerLogin={viewerLogin}
+                  selectedValues={pendingUserReviewers}
+                  selectedTeamValues={pendingTeamReviewers}
+                  excludeLogins={excludedReviewerLogins}
+                  existingReviewers={reviewers}
+                  codeOwners={codeOwners}
+                  onAction={onAction}
+                />
               ) : null}
             </div>
             {isInitialLoading ? (
@@ -725,6 +868,10 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                   const canJump = Boolean(
                     anchorId && (!hasExplicitTimeline || timelineAnchorIds.has(anchorId)),
                   );
+                  const canReRequest =
+                    Boolean(updateReviewersActionId) &&
+                    rev.state !== 'pending' &&
+                    (normState === 'open' || normState === 'draft');
                   const displayName = rev.isTeam ? rev.login : `@${rev.login}`;
                   const rowContent = (
                     <>
@@ -746,6 +893,15 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                           />
                         )}
                         <span className="truncate font-medium text-foreground">{displayName}</span>
+                        <SduiCodeOwnerBadge
+                          isCodeOwner={rev.isCodeOwner}
+                          paths={rev.codeOwnerPaths}
+                        />
+                        <SduiUserStatusMoonBadge
+                          busy={rev.statusBusy}
+                          message={rev.statusMessage}
+                          emoji={rev.statusEmoji}
+                        />
                       </span>
                       <span
                         title={statusDisplay.label}
@@ -760,22 +916,47 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                     </>
                   );
 
+                  const rerequestBtn = canReRequest ? (
+                    <button
+                      type="button"
+                      data-sdui-rerequest-reviewer={rev.login}
+                      disabled={rerequestingLogin === rev.login}
+                      title={t('sdui.sidebar.reRequestReviewTitle')}
+                      aria-label={t('sdui.sidebar.reRequestReviewTitle')}
+                      onClick={() => void handleReRequestReview(rev)}
+                      className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-45"
+                    >
+                      <RotateCw
+                        className={cn(
+                          'size-3',
+                          rerequestingLogin === rev.login && 'animate-spin',
+                        )}
+                        strokeWidth={1.9}
+                      />
+                    </button>
+                  ) : null;
+
                   if (canJump && anchorId) {
                     return (
-                      <button
+                      <div
                         key={`${rev.isTeam ? 'team' : 'user'}:${rev.login}`}
-                        type="button"
                         data-slot="sdui-entity-reviewer-row"
-                        data-sdui-reviewer-jump={anchorId}
                         data-reviewer-state={rev.state}
-                        onClick={() => {
-                          setActiveAnchor(anchorId);
-                          jumpToThreadAnchor(anchorId, canonicalViewId);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-[11.5px] tx-fast cursor-pointer hover:bg-accent/60"
+                        className="flex w-full items-center gap-1"
                       >
-                        {rowContent}
-                      </button>
+                        <button
+                          type="button"
+                          data-sdui-reviewer-jump={anchorId}
+                          onClick={() => {
+                            setActiveAnchor(anchorId);
+                            jumpToThreadAnchor(anchorId, canonicalViewId);
+                          }}
+                          className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-[11.5px] tx-fast cursor-pointer hover:bg-accent/60"
+                        >
+                          {rowContent}
+                        </button>
+                        {rerequestBtn}
+                      </div>
                     );
                   }
 
@@ -785,9 +966,12 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                       data-slot="sdui-entity-reviewer-row"
                       data-sdui-reviewer-static={rev.login}
                       data-reviewer-state={rev.state}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[11.5px]"
+                      className="flex w-full items-center gap-1"
                     >
-                      {rowContent}
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[11.5px]">
+                        {rowContent}
+                      </div>
+                      {rerequestBtn}
                     </div>
                   );
                 })}
@@ -800,11 +984,106 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           </section>
         ) : null}
 
-        {/* 分节 3：标签（真实 GitHub 彩色胶囊） */}
-        <section className="space-y-2 px-3 py-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <Tag className="size-3" strokeWidth={1.75} />
-            <span>{t('sdui.sidebar.labels')}</span>
+        {/* 分节 3：负责人（Assignees + 齿轮增删 + 一键指派给自己 + 忙碌月亮标） */}
+        <section data-slot="sdui-entity-assignees" className="space-y-2 px-3 py-2">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.sidebar.assignees')}</span>
+            </span>
+            {updateAssigneesActionId ? (
+              <SduiSidebarPickerPopover
+                kind="assignees"
+                repo={repoSlug}
+                number={targetNumber}
+                actionId={updateAssigneesActionId}
+                metadataOptionsDataKey={metadataOptionsDataKey}
+                dataParams={props.dataParams as Record<string, unknown> | undefined}
+                avatarResolveDataKey={avatarResolveDataKey}
+                viewerLogin={viewerLogin}
+                selectedValues={assigneeLogins}
+                onAction={onAction}
+              />
+            ) : null}
+          </div>
+          {isInitialLoading ? (
+            <div className="h-5 w-24 rounded-full bg-muted/40 animate-pulse" aria-hidden="true" />
+          ) : assignees.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {assignees.map((u) => (
+                  <span
+                    key={u.login}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 py-0.5 pr-2 pl-1 text-[11.5px] text-foreground"
+                  >
+                    <EntityUserAvatar
+                      name={u.login}
+                      avatarUrl={u.avatarUrl}
+                      resolveDataKey={avatarResolveDataKey}
+                      inlineAvatarMap={inlineAvatarMap}
+                      size="sm"
+                    />
+                    <span>@{u.login}</span>
+                    <SduiUserStatusMoonBadge
+                      busy={u.statusBusy}
+                      message={u.statusMessage}
+                      emoji={u.statusEmoji}
+                    />
+                  </span>
+                ))}
+              </div>
+              {canAssignSelf ? (
+                <button
+                  type="button"
+                  data-sdui-assign-self="true"
+                  disabled={assigningSelf}
+                  onClick={() => void handleAssignSelf()}
+                  className="text-[11px] text-muted-foreground underline-offset-2 tx-fast cursor-pointer hover:text-primary hover:underline disabled:opacity-45"
+                >
+                  {t('sdui.sidebar.assignYourself')}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1 text-[11.5px] text-muted-foreground/75">
+              <span>{t('sdui.sidebar.noAssignees')}</span>
+              {canAssignSelf ? (
+                <>
+                  <span>—</span>
+                  <button
+                    type="button"
+                    data-sdui-assign-self="true"
+                    disabled={assigningSelf}
+                    onClick={() => void handleAssignSelf()}
+                    className="text-foreground/85 underline decoration-border underline-offset-2 tx-fast cursor-pointer hover:text-primary hover:decoration-primary disabled:opacity-45"
+                  >
+                    {t('sdui.sidebar.assignYourself')}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          )}
+        </section>
+
+        {/* 分节 4：标签（真实 GitHub 彩色胶囊 + 齿轮多选） */}
+        <section data-slot="sdui-entity-labels" className="space-y-2 px-3 py-2">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <Tag className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.sidebar.labels')}</span>
+            </span>
+            {updateLabelsActionId ? (
+              <SduiSidebarPickerPopover
+                kind="labels"
+                repo={repoSlug}
+                number={targetNumber}
+                actionId={updateLabelsActionId}
+                metadataOptionsDataKey={metadataOptionsDataKey}
+                dataParams={props.dataParams as Record<string, unknown> | undefined}
+                selectedValues={labelNames}
+                onAction={onAction}
+              />
+            ) : null}
           </div>
           {isInitialLoading ? (
             <div className="flex gap-1.5" aria-hidden="true">
@@ -852,64 +1131,252 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
           )}
         </section>
 
-        {/* 分节 4：负责人（Assignees） */}
-        <section className="space-y-2 px-3 py-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <Users className="size-3" strokeWidth={1.75} />
-            <span>{t('sdui.sidebar.assignees')}</span>
-          </div>
-          {isInitialLoading ? (
-            <div className="h-5 w-24 rounded-full bg-muted/40 animate-pulse" aria-hidden="true" />
-          ) : assignees.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {assignees.map((u) => (
-                <span
-                  key={u.login}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 py-0.5 pr-2 pl-1 text-[11.5px] text-foreground"
-                >
-                  <EntityUserAvatar
-                    name={u.login}
-                    avatarUrl={u.avatarUrl}
-                    resolveDataKey={avatarResolveDataKey}
-                    inlineAvatarMap={inlineAvatarMap}
-                    size="sm"
-                  />
-                  <span>@{u.login}</span>
-                </span>
-              ))}
-            </div>
-          ) : (
-            <div className="text-[11.5px] text-muted-foreground/75">
-              {t('sdui.sidebar.noAssignees')}
-            </div>
-          )}
-        </section>
-
-        {/* 分节 5：里程碑（仅存在时展示） */}
-        {milestone ? (
-          <section className="space-y-2 px-3 py-2">
+        {/* 分节 5：项目看板（Projects v2） */}
+        {isPR || projects.length > 0 ? (
+          <section data-slot="sdui-entity-projects" className="space-y-2 px-3 py-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-              <Milestone className="size-3" strokeWidth={1.75} />
-              <span>{t('sdui.sidebar.milestone')}</span>
+              <LayoutGrid className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.sidebar.projects')}</span>
             </div>
-            <div className="space-y-1.5">
-              <div className="truncate text-[12px] font-medium text-foreground">
-                {milestone.title}
-              </div>
-              {milestone.openIssues + milestone.closedIssues > 0 ? (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            {projects.length > 0 ? (
+              <div className="space-y-1.5">
+                {projects.map((proj, idx) => (
                   <div
-                    className="h-full rounded-full bg-diff-add-fg"
-                    style={{
-                      width: `${Math.round(
-                        (milestone.closedIssues / (milestone.openIssues + milestone.closedIssues)) *
-                          100,
-                      )}%`,
-                    }}
-                  />
-                </div>
+                    key={proj.id || `${proj.projectTitle}-${idx}`}
+                    data-slot="sdui-entity-project-item"
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11.5px]"
+                  >
+                    {proj.projectUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onAction({
+                            actionId: 'open_project_url',
+                            actionKind: 'open_link',
+                            payloadJson: JSON.stringify({ url: proj.projectUrl }),
+                          })
+                        }
+                        className="min-w-0 truncate font-medium text-foreground tx-fast cursor-pointer hover:text-primary"
+                      >
+                        {proj.projectTitle}
+                      </button>
+                    ) : (
+                      <span className="min-w-0 truncate font-medium text-foreground">
+                        {proj.projectTitle}
+                      </span>
+                    )}
+                    {proj.status ? (
+                      <span className="shrink-0 rounded-full border border-border/75 bg-background/80 px-1.5 py-px text-[10px] font-medium text-muted-foreground">
+                        {proj.status}
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-muted-foreground/75">
+                {t('sdui.sidebar.noProjects')}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* 分节 6：里程碑（常驻展示并支持齿轮设置或清除） */}
+        {milestone || updateMilestoneActionId ? (
+          <section data-slot="sdui-entity-milestone" className="space-y-2 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Milestone className="size-3" strokeWidth={1.75} />
+                <span>{t('sdui.sidebar.milestone')}</span>
+              </span>
+              {updateMilestoneActionId ? (
+                <SduiSidebarPickerPopover
+                  kind="milestone"
+                  repo={repoSlug}
+                  number={targetNumber}
+                  actionId={updateMilestoneActionId}
+                  metadataOptionsDataKey={metadataOptionsDataKey}
+                  dataParams={props.dataParams as Record<string, unknown> | undefined}
+                  selectedMilestoneNumber={milestone?.number}
+                  selectedMilestoneTitle={milestone?.title}
+                  onAction={onAction}
+                />
               ) : null}
             </div>
+            {milestone ? (
+              <div className="space-y-1.5">
+                <div className="truncate text-[12px] font-medium text-foreground">
+                  {milestone.title}
+                </div>
+                {milestone.openIssues + milestone.closedIssues > 0 ? (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-diff-add-fg"
+                      style={{
+                        width: `${Math.round(
+                          (milestone.closedIssues /
+                            (milestone.openIssues + milestone.closedIssues)) *
+                            100,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-muted-foreground/75">
+                {t('sdui.sidebar.noMilestone')}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* 分节 7：关联议题（Development · 合入后自动关闭的 Issue，支持站内打开与齿轮关联） */}
+        {isPR || linkedIssues.length > 0 ? (
+          <section data-slot="sdui-entity-development" className="space-y-2 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Link2 className="size-3" strokeWidth={1.75} />
+                <span>{t('sdui.sidebar.development')}</span>
+              </span>
+              {linkIssueActionId ? (
+                <SduiSidebarPickerPopover
+                  kind="linked_issues"
+                  repo={repoSlug}
+                  number={targetNumber}
+                  actionId={linkIssueActionId}
+                  metadataOptionsDataKey={metadataOptionsDataKey}
+                  dataParams={props.dataParams as Record<string, unknown> | undefined}
+                  selectedIssueNumbers={sameRepoLinkedIssueNumbers}
+                  existingLinkedIssues={sameRepoLinkedIssues}
+                  onAction={onAction}
+                />
+              ) : null}
+            </div>
+            {linkedIssues.length > 0 ? (
+              <div className="space-y-1">
+                {linkedIssues.map((issue) => (
+                  <button
+                    key={`${issue.repo}#${issue.number}`}
+                    type="button"
+                    data-slot="sdui-linked-issue-item"
+                    data-linked-issue-number={String(issue.number)}
+                    onClick={() => {
+                      const targetRepo = issue.repo || repoSlug;
+                      if (issue.openViewId) {
+                        void onAction({
+                          actionId: openItemActionId || 'open_item',
+                          actionKind: 'open_sheet',
+                          payloadJson: JSON.stringify({
+                            viewId: issue.openViewId,
+                            id: issue.openViewId,
+                            kind: 'issue',
+                            repo: targetRepo,
+                            number: issue.number,
+                            optimisticTitle: `#${issue.number} ${issue.title}`.trim(),
+                            optimisticSubtitle: targetRepo ? `${targetRepo} · Issue` : 'Issue',
+                            skeletonKind: 'document',
+                          }),
+                        });
+                      } else if (openItemActionId) {
+                        void onAction({
+                          actionId: openItemActionId,
+                          actionKind: 'call_plugin_action',
+                          payloadJson: JSON.stringify({
+                            kind: 'issue',
+                            repo: targetRepo,
+                            number: issue.number,
+                          }),
+                        });
+                      } else if (issue.url) {
+                        void onAction({
+                          actionId: 'open_linked_issue_url',
+                          actionKind: 'open_link',
+                          payloadJson: JSON.stringify({ url: issue.url }),
+                        });
+                      }
+                    }}
+                    className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11.5px] tx-fast cursor-pointer hover:bg-accent/60"
+                  >
+                    {issue.state === 'closed' ? (
+                      <CircleCheck
+                        className="size-3.5 shrink-0 text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+                        strokeWidth={1.9}
+                      />
+                    ) : (
+                      <CircleDot
+                        className="size-3.5 shrink-0 text-[var(--verdor-done)]"
+                        strokeWidth={1.9}
+                      />
+                    )}
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      #{issue.number}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-foreground">{issue.title}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-muted-foreground/75">
+                {t('sdui.sidebar.noLinkedIssues')}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* 分节 8：环境部署（Deployments） */}
+        {isPR || deployments.length > 0 ? (
+          <section data-slot="sdui-entity-deployments" className="space-y-2 px-3 py-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <Rocket className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.sidebar.deployments')}</span>
+            </div>
+            {deployments.length > 0 ? (
+              <div className="space-y-1.5">
+                {deployments.map((dep, idx) => (
+                  <div
+                    key={`${dep.environment}-${idx}`}
+                    data-slot="sdui-deployment-item"
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11.5px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {renderDeploymentStateIcon(dep.state)}
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-foreground">
+                          {dep.environment}
+                        </div>
+                        {dep.updatedAt ? (
+                          <div className="truncate font-mono text-[10px] text-muted-foreground tabular-nums">
+                            {dep.updatedAt}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                    {dep.targetUrl ? (
+                      <button
+                        type="button"
+                        title={t('sdui.sidebar.openDeploymentPreview')}
+                        aria-label={t('sdui.sidebar.openDeploymentPreview')}
+                        onClick={() =>
+                          void onAction({
+                            actionId: 'open_deployment_url',
+                            actionKind: 'open_link',
+                            payloadJson: JSON.stringify({ url: dep.targetUrl }),
+                          })
+                        }
+                        className="flex size-5.5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        <ExternalLink className="size-3" strokeWidth={1.8} />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-muted-foreground/75">
+                {t('sdui.sidebar.noDeployments')}
+              </div>
+            )}
           </section>
         ) : null}
 
@@ -1008,12 +1475,29 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
         ) : null}
       </div>
 
-      {/* 底部操作区：清晰区分「审阅审批」与「引用到对话」两条路径 */}
-      {canShowReviewSubmit || quoteActionId || webUrl ? (
+      {/* 底部操作区：生命周期控制 + 审阅审批 + 引用到对话 */}
+      {canShowReviewSubmit ||
+      mergeActionId ||
+      toggleDraftActionId ||
+      setStateActionId ||
+      quoteActionId ||
+      webUrl ? (
         <div
           data-slot="sdui-entity-sidebar-actions"
           className="shrink-0 space-y-1.5 border-t border-border/60 bg-background px-2.5 py-2.5"
         >
+          <SduiPrLifecycleControls
+            isPR={isPR}
+            entityState={entityState}
+            repo={repoSlug}
+            number={targetNumber}
+            lifecycle={lifecycle}
+            mergeActionId={mergeActionId || undefined}
+            toggleDraftActionId={toggleDraftActionId || undefined}
+            setStateActionId={setStateActionId || undefined}
+            updateBranchActionId={updateBranchActionId || undefined}
+            onAction={onAction}
+          />
           {canShowReviewSubmit ? (
             <SduiPrReviewPopover
               side="top"

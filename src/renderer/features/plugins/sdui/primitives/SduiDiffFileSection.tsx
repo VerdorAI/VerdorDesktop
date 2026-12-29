@@ -15,6 +15,8 @@ import * as React from 'react';
 import {
   ChevronRight,
   ExternalLink,
+  FileCode2,
+  Loader2,
   MessageSquarePlus,
   MessageSquareQuote,
 } from 'lucide-react';
@@ -27,8 +29,10 @@ import {
 import { FileTypeColorIcon } from '@/components/icons';
 import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useUiStore } from '@/stores/ui.store';
 import {
   buildPluginDataSliceCacheKey,
   sharedPluginDataSliceCache,
@@ -65,10 +69,21 @@ export interface SduiDiffComposeState {
 interface LazyPatchSnapshot {
   readonly unifiedDiff: string;
   readonly truncated?: boolean;
+  readonly maxDiffBytes?: number;
 }
 
+const AUTO_RENDER_MAX_DIFF_BYTES = 256 * 1024;
 const EMPTY_DRAFTS: readonly SduiPendingReviewDraft[] = [];
 const FIRST_HUNK_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
+
+function formatDiffByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${Math.round(kib)} KiB`;
+  const mib = kib / 1024;
+  return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(1)} MiB`;
+}
 
 function resolveFirstValidDiffLine(
   unifiedDiff: string | undefined,
@@ -126,6 +141,11 @@ function parseLazyPatchPayload(payloadJson: string): LazyPatchSnapshot | null {
       return {
         unifiedDiff: diff,
         ...(typeof rec.truncated === 'boolean' ? { truncated: rec.truncated } : {}),
+        ...(typeof rec.maxDiffBytes === 'number' &&
+        Number.isFinite(rec.maxDiffBytes) &&
+        rec.maxDiffBytes > 0
+          ? { maxDiffBytes: Math.trunc(rec.maxDiffBytes) }
+          : {}),
       };
     }
   } catch {
@@ -236,6 +256,10 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   onCancelCompose,
 }: SduiDiffFileBodyProps) {
   const { t } = useAppTranslation('rightSide');
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const allowSpinnerAnimation =
+    resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible) !== 'reduced';
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const patchKey = file.patchDataKey ?? '';
   const sliceCacheKey = React.useMemo(() => {
@@ -255,14 +279,28 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   const prevRefreshNonceRef = React.useRef(refreshNonce);
   const prevHeadShaRef = React.useRef(headSha ?? '');
 
+  const exceedsAutoRenderCap = Boolean(
+    file.unifiedDiff && file.unifiedDiff.length > AUTO_RENDER_MAX_DIFF_BYTES,
+  );
+  const isDeferredLarge =
+    !file.isBinary && (file.deferredLargeDiff === true || exceedsAutoRenderCap);
+
+  const [manualLoadRequested, setManualLoadRequested] = React.useState(false);
+  const [loadRetryTick, setLoadRetryTick] = React.useState(0);
+  const [patchLoadError, setPatchLoadError] = React.useState(false);
+
   const [lazySnap, setLazySnap] = React.useState<LazyPatchSnapshot | null>(() => {
-    if (file.unifiedDiff || !sliceCacheKey) return null;
+    if (file.unifiedDiff || isDeferredLarge || !sliceCacheKey) return null;
     const syncCached = sharedPluginDataSliceCache.get(sliceCacheKey);
     return syncCached?.payloadJson ? parseLazyPatchPayload(syncCached.payloadJson) : null;
   });
   const [patchLoading, setPatchLoading] = React.useState(false);
 
-  // 仅在文件处于活跃视窗且未内联补丁时发起单文件切片按需拉取；refreshNonce 或 PR headSha 变化时清空旧补丁强制重拉。
+  // 大文件未获用户主动点击前严禁自动拉取/渲染，保持差异流轻快无卡顿。
+  const awaitingManualLoad = isDeferredLarge && !manualLoadRequested;
+
+  // 仅在文件处于活跃视窗、未内联补丁且非等待人工点击的大文件时才发起单文件切片按需拉取；
+  // refreshNonce 或 PR headSha 变化时清空旧补丁并重置大文件手动加载态。
   React.useEffect(() => {
     const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
     prevRefreshNonceRef.current = refreshNonce;
@@ -272,18 +310,27 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     const mustForce = refreshBumped || headChanged;
     if (mustForce) {
       setLazySnap(null);
+      setPatchLoadError(false);
+      if (headChanged && isDeferredLarge) {
+        setManualLoadRequested(false);
+      }
     }
 
     if (file.unifiedDiff || file.isBinary || !pluginId || !patchKey) {
       setPatchLoading(false);
       return;
     }
-    if (!mustForce) {
+    if (isDeferredLarge && !manualLoadRequested) {
+      setPatchLoading(false);
+      return;
+    }
+    if (!mustForce && loadRetryTick === 0) {
       const syncCached = sliceCacheKey ? sharedPluginDataSliceCache.get(sliceCacheKey) : undefined;
       if (syncCached?.payloadJson) {
         const snap = parseLazyPatchPayload(syncCached.payloadJson);
         if (snap) {
           setLazySnap(snap);
+          setPatchLoadError(false);
           setPatchLoading(false);
           return;
         }
@@ -292,6 +339,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
 
     let cancelled = false;
     setPatchLoading(true);
+    setPatchLoadError(false);
     void usePluginStore
       .getState()
       .queryPluginData({
@@ -300,14 +348,21 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
         sessionId,
         dataKey: patchKey,
         paramsJson: '{}',
-        force: mustForce,
+        force: mustForce || loadRetryTick > 0,
       })
       .then((res) => {
         if (cancelled) return;
         const snap = parseLazyPatchPayload(res.payloadJson);
-        if (snap) setLazySnap(snap);
+        if (snap && snap.unifiedDiff) {
+          setLazySnap(snap);
+          setPatchLoadError(false);
+        } else if (res.errorReason) {
+          setPatchLoadError(true);
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setPatchLoadError(true);
+      })
       .finally(() => {
         if (!cancelled) setPatchLoading(false);
       });
@@ -318,6 +373,9 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     file.isBinary,
     file.unifiedDiff,
     headSha,
+    isDeferredLarge,
+    loadRetryTick,
+    manualLoadRequested,
     patchKey,
     pluginId,
     refreshNonce,
@@ -341,9 +399,16 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     return () => observer.disconnect();
   }, [file.path, onMeasureBodyHeight]);
 
-  const effectiveDiff = file.unifiedDiff || lazySnap?.unifiedDiff || '';
+  const effectiveDiff = awaitingManualLoad ? '' : file.unifiedDiff || lazySnap?.unifiedDiff || '';
   latestDiffRef.current = effectiveDiff;
-  const isTruncated = Boolean(file.truncated ?? lazySnap?.truncated);
+  const isTruncated = !awaitingManualLoad && Boolean(lazySnap?.truncated ?? file.truncated);
+  const resolvedMaxDiffBytes = lazySnap?.maxDiffBytes ?? file.maxDiffBytes;
+  const formattedLimit = resolvedMaxDiffBytes ? formatDiffByteSize(resolvedMaxDiffBytes) : '';
+  const deferredSizeLabel = file.patchBytes
+    ? formatDiffByteSize(file.patchBytes)
+    : file.unifiedDiff
+      ? formatDiffByteSize(file.unifiedDiff.length)
+      : '';
   const fileComments = file.comments ?? [];
   const hasSavedAnnotations = fileComments.length > 0 || fileDrafts.length > 0;
 
@@ -617,6 +682,36 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
         >
           {t('sdui.diff.binaryNotice')}
         </div>
+      ) : awaitingManualLoad ? (
+        <div
+          data-slot="sdui-diff-large-deferred"
+          className="flex flex-col items-center justify-center gap-2 bg-muted/20 px-4 py-6 text-center select-none"
+        >
+          <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+            <FileCode2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
+            <span>{t('sdui.diff.largeDiffDeferredTitle')}</span>
+          </div>
+          <p className="text-[11.5px] text-muted-foreground">
+            {deferredSizeLabel
+              ? t('sdui.diff.largeDiffDeferredMetaWithSize', {
+                  size: deferredSizeLabel,
+                  add: file.additions ?? 0,
+                  del: file.deletions ?? 0,
+                })
+              : t('sdui.diff.largeDiffDeferredMeta', {
+                  add: file.additions ?? 0,
+                  del: file.deletions ?? 0,
+                })}
+          </p>
+          <button
+            type="button"
+            data-sdui-load-large-diff={file.path}
+            onClick={() => setManualLoadRequested(true)}
+            className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            <span>{t('sdui.diff.loadLargeDiffBtn')}</span>
+          </button>
+        </div>
       ) : (
         <>
           {isTruncated ? (
@@ -624,14 +719,37 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
               data-slot="sdui-diff-truncated-notice"
               className="border-b border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 px-3.5 py-2 text-[11.5px] text-[var(--verdor-amber)] select-none"
             >
-              {t('sdui.diff.truncatedNotice')}
+              {formattedLimit
+                ? t('sdui.diff.truncatedNoticeWithLimit', { limit: formattedLimit })
+                : t('sdui.diff.truncatedNotice')}
             </div>
           ) : null}
           {patchLoading && !effectiveDiff ? (
-            <div className="space-y-1.5 px-3.5 py-3 select-none" aria-hidden="true">
-              <div className="h-3 w-3/4 rounded bg-muted/50 animate-pulse" />
-              <div className="h-3 w-1/2 rounded bg-muted/40 animate-pulse" />
-              <div className="h-3 w-2/3 rounded bg-muted/35 animate-pulse" />
+            <div
+              data-slot="sdui-diff-loading-large"
+              className="flex items-center justify-center gap-2 px-3.5 py-5 text-[12px] text-muted-foreground select-none"
+            >
+              <Loader2
+                className={cn('size-3.5', allowSpinnerAnimation && 'spin-slow')}
+                strokeWidth={1.85}
+              />
+              <span>{t('sdui.diff.loadingLargeDiffBtn')}</span>
+            </div>
+          ) : patchLoadError && !effectiveDiff ? (
+            <div
+              data-slot="sdui-diff-load-error"
+              className="flex flex-col items-center justify-center gap-2 px-4 py-5 text-center select-none"
+            >
+              <span className="text-[12px] text-muted-foreground">
+                {t('sdui.diff.loadLargeDiffFailed')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLoadRetryTick((n) => n + 1)}
+                className="inline-flex h-7 items-center rounded-md border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+              >
+                {t('sdui.diff.loadLargeDiffBtn')}
+              </button>
             </div>
           ) : effectiveDiff ? (
             <div className="select-text">

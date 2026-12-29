@@ -114,7 +114,10 @@ export function dispatchPluginNoticeFrame(
     loadBoardStatus: (
       input?: ListPluginBoardStatusInput,
       nodeId?: string,
+      options?: { readonly force?: boolean; readonly staleAfterMs?: number },
     ) => Promise<PluginBoardStatusItemDto[]>;
+    markBoardSessionDirty?: (nodeId: string, sessionId: string) => void;
+    markPluginDirty?: (nodeId: string, workspaceRoot: string, pluginId: string) => void;
     updateState: (
       updater: (prev: PluginStoreState) => Partial<PluginStoreState>,
     ) => void;
@@ -230,7 +233,7 @@ export function dispatchPluginNoticeFrame(
     if (effect.refreshBoardStatus === true) {
       const activeSessionId = (deps.getActiveSessionId?.() ?? '').trim();
       const effectSessionId = (effect.sessionId ?? '').trim();
-      // 仅对当前活跃会话或空会话立即触发合并看板重拉；非当前会话避免后台无效请求（切入会话时由会话切换链路重验）。
+      // 仅对当前活跃会话或空会话立即触发强制合并看板重拉；非当前会话标记脏态，切入时再重验。
       if (!effectSessionId || !activeSessionId || effectSessionId === activeSessionId) {
         void deps.loadBoardStatus(
           {
@@ -238,7 +241,10 @@ export function dispatchPluginNoticeFrame(
             sessionId: effectSessionId || activeSessionId,
           },
           noticeNodeId,
+          { force: true },
         );
+      } else {
+        deps.markBoardSessionDirty?.(noticeNodeId ?? 'default', effectSessionId);
       }
     }
 
@@ -281,16 +287,22 @@ export function dispatchPluginNoticeFrame(
         }
       }
       if (effect.refreshView) {
+        const activeSessionId = (deps.getActiveSessionId?.() ?? '').trim();
+        const effectSessionId = (effect.sessionId ?? '').trim();
         sharedPluginDataSliceCache.invalidateByPlugin(pluginId, {
           ...(deps.daemonId ? { nodeKey: deps.daemonId } : {}),
           ...(effect.workspaceRoot ? { workspaceScope: effect.workspaceRoot } : {}),
         });
-        deps.updateState((s) => ({
-          refreshNonceByPlugin: {
-            ...s.refreshNonceByPlugin,
-            [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
-          },
-        }));
+        if (effectSessionId && activeSessionId && effectSessionId !== activeSessionId) {
+          deps.markPluginDirty?.(deps.daemonId ?? noticeNodeId ?? 'default', effect.workspaceRoot, pluginId);
+        } else {
+          deps.updateState((s) => ({
+            refreshNonceByPlugin: {
+              ...s.refreshNonceByPlugin,
+              [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
+            },
+          }));
+        }
       }
     }
 

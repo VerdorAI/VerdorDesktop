@@ -269,6 +269,7 @@ export interface PluginStoreState {
   loadBoardStatus: (
     input?: ListPluginBoardStatusInput,
     nodeId?: string,
+    options?: { readonly force?: boolean; readonly staleAfterMs?: number },
   ) => Promise<PluginBoardStatusItemDto[]>;
   /**
    * 拉取插件向实况看板推送的状态条目（兼容传入 `workspaceRoot` 字符串或含 `sessionId` 的对象）。

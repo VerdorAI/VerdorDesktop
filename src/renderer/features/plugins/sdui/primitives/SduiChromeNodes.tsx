@@ -5,20 +5,62 @@
  * 承接 `design/0078` 与 `spec/0005` / `spec/0007` / `spec/0008`：
  * - 100% 消费双主题语义 CSS 变量，零硬编码色值、零 `transition-all`、零业务插件 ID 特判；
  * - `toolbar` 提供 `h-9`（compact）/ `h-10`（sheet）仅底发丝线无框顶栏；
- * - `segmented` 封装宿主 {@link SegmentedControl}，支持 `clientOnly: true` 0ms 纯本地切页。
+ * - `segmented` 封装宿主 {@link SegmentedControl}，默认采用无框平铺自适应态（`tone="flat"`、`layout="adaptive"`）
+ *   将外层容器样式与边距交由宿主 `div` 适配（避免嵌套盒框），同时保留连贯 Hover 滑板与丝绒弹簧 Active 滑块动效，
+ *   支持 `clientOnly: true` 0ms 纯本地切页。
  *
  * @packageDocumentation
  */
 
 import * as React from 'react';
 import type { PluginViewNodeDto } from '@shared/types/index';
-import { SegmentedControl } from '@/components/ui/segmented-control';
+import {
+  SegmentedControl,
+  type SegmentedControlLayout,
+  type SegmentedControlRole,
+  type SegmentedControlSize,
+  type SegmentedControlTone,
+} from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiHostContext, type SduiActionHandler } from './context';
 
 export { SduiCompactListNode, type SduiCompactListNodeProps } from './SduiCompactListNode';
+
+const SDUI_SEGMENTED_TONES = new Set<SegmentedControlTone>([
+  'default',
+  'bordered',
+  'sidebar',
+  'primary',
+  'surface',
+  'flat',
+]);
+
+/** 解析 SDUI `segmented` / `tabs` 节点的色调变体；默认返回 `'flat'` 无框平铺态，避免嵌套盒框。 */
+export function resolveSduiSegmentedTone(props: Record<string, unknown>): SegmentedControlTone {
+  if (typeof props.tone === 'string' && SDUI_SEGMENTED_TONES.has(props.tone as SegmentedControlTone)) {
+    return props.tone as SegmentedControlTone;
+  }
+  if (props.variant === 'boxed' || props.variant === 'contained') {
+    return 'default';
+  }
+  return 'flat';
+}
+
+/** 解析 SDUI `segmented` / `tabs` 节点的布局模式；默认返回 `'adaptive'` 自适应平铺（顶栏或显式 `fullWidth: false` 时回落 `'inline'`）。 */
+export function resolveSduiSegmentedLayout(
+  props: Record<string, unknown>,
+  inToolbar: boolean,
+): SegmentedControlLayout {
+  if (props.layout === 'grid' || props.layout === 'inline' || props.layout === 'adaptive') {
+    return props.layout;
+  }
+  if (inToolbar || props.fullWidth === false) {
+    return 'inline';
+  }
+  return 'adaptive';
+}
 
 const SduiToolbarContext = React.createContext(false);
 
@@ -166,8 +208,27 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
     });
   }, [children, rawOptions, state]);
 
-  const currentValue = String(state[stateKey] ?? options[0]?.value ?? '');
-  const isFullGrid = props.layout === 'grid' || props.fullWidth !== false;
+  const inToolbar = useSduiInToolbar();
+  const rawValue = String(state[stateKey] ?? '').trim();
+  const currentValue =
+    rawValue && options.some((opt) => opt.value === rawValue)
+      ? rawValue
+      : (options[0]?.value ?? rawValue);
+  const resolvedTone = resolveSduiSegmentedTone(props);
+  const resolvedLayout = resolveSduiSegmentedLayout(props, inToolbar);
+  const resolvedSize: SegmentedControlSize =
+    props.size === 'xs' || props.size === 'sm' || props.size === 'md'
+      ? props.size
+      : inToolbar
+        ? 'xs'
+        : 'sm';
+  const resolvedRole: SegmentedControlRole =
+    props.role === 'group' || props.role === 'tablist' || props.role === 'radiogroup'
+      ? props.role
+      : children.length > 0
+        ? 'tablist'
+        : 'group';
+  const isFlush = Boolean(props.flush) || inToolbar;
 
   const handleChange = React.useCallback(
     (nextVal: string) => {
@@ -186,7 +247,7 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
   const activeChildPanel =
     children.length > 0 ? (children.find((ch) => ch.id === currentValue) ?? null) : null;
 
-  const useDynamicGrid = isFullGrid && options.length > 1;
+  const useDynamicGrid = resolvedLayout === 'grid' && options.length > 1;
   const gridTrackStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
       useDynamicGrid
@@ -202,15 +263,23 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
       data-sdui-node={node.id}
       data-sdui-kind="segmented"
       style={gridTrackStyle}
-      className={cn(props.flush ? '' : 'px-2.5 py-1.5', activeChildPanel && 'space-y-2')}
+      className={cn(
+        resolvedLayout !== 'inline' && 'w-full',
+        !activeChildPanel && 'shrink-0',
+        'min-w-0',
+        isFlush ? '' : 'px-2.5 py-1.5',
+        activeChildPanel && 'space-y-2',
+      )}
     >
       <SegmentedControl
+        role={resolvedRole}
+        tone={resolvedTone}
         value={currentValue}
         options={options}
         onChange={handleChange}
         ariaLabel={interpolateSafeText(node.label, state) || stateKey}
-        size={props.size === 'xs' ? 'xs' : 'sm'}
-        layout={useDynamicGrid ? 'grid' : 'inline'}
+        size={resolvedSize}
+        layout={resolvedLayout}
         className={cn(
           useDynamicGrid && 'w-full grid-cols-[repeat(var(--sdui-seg-cols),minmax(0,1fr))]',
         )}

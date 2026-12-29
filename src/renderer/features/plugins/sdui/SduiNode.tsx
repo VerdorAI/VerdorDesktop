@@ -20,20 +20,29 @@ import type {
   PluginSemanticTone,
   PluginViewNodeDto,
 } from '@shared/types/index';
+import { MermaidDiagram } from '@/components/common/MermaidDiagram';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { evaluateSafeBool, interpolateSafeText } from './safeExpr';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   SduiCompactListNode,
   SduiSegmentedNode,
   SduiToolbarNode,
+  resolveSduiSegmentedLayout,
+  resolveSduiSegmentedTone,
   useSduiInToolbar,
 } from './primitives/SduiChromeNodes';
-import { useSduiHostContext, type SduiActionHandler } from './primitives/context';
+import {
+  useSduiDataSlice,
+  useSduiHostContext,
+  type SduiActionHandler,
+} from './primitives/context';
 import { SduiDiffViewerNode } from './primitives/SduiDiffViewerNode';
 import {
   SduiCheckListNode,
@@ -44,6 +53,7 @@ import {
 import { SduiFilePreviewNode } from './primitives/SduiFilePreviewNode';
 import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
 import { SduiGitGraphNode } from './primitives/SduiGitGraphNode';
+import { SduiQualifierSearchInput } from './primitives/SduiQualifierSearchInput';
 import { SduiSpriteSheetNode } from './primitives/SduiSpriteSheetNode';
 import { SduiUserAvatar } from './primitives/SduiUserAvatar';
 import { SduiTableNode } from './SduiTableNode';
@@ -81,6 +91,91 @@ function hasViewportFillDescendant(children: readonly PluginViewNodeDto[]): bool
 }
 
 // ==============================
+// 内部切片 Markdown / Mermaid 流程图节点
+// ==============================
+
+const SduiSliceMarkdownNode: React.FC<{
+  readonly node: PluginViewNodeDto;
+  readonly props: Record<string, unknown>;
+  readonly fallbackText: string;
+  readonly className: string;
+}> = ({ node, props, fallbackText, className }) => {
+  const dataParams = props.dataParams as Record<string, unknown> | undefined;
+  const { data: sliceData, loading } = useSduiDataSlice<Record<string, unknown>>(
+    node.dataKey,
+    dataParams,
+  );
+  const mermaidField =
+    typeof props.mermaidField === 'string' && props.mermaidField.trim()
+      ? props.mermaidField.trim()
+      : '';
+  const headerField =
+    typeof props.headerField === 'string' && props.headerField.trim()
+      ? props.headerField.trim()
+      : '';
+  const contentField =
+    typeof props.contentField === 'string' && props.contentField.trim()
+      ? props.contentField.trim()
+      : 'markdown';
+
+  const rec =
+    sliceData && typeof sliceData === 'object' && !Array.isArray(sliceData)
+      ? sliceData
+      : undefined;
+  const mermaidCode =
+    mermaidField && rec && typeof rec[mermaidField] === 'string'
+      ? rec[mermaidField].trim()
+      : '';
+  const headerText =
+    headerField && rec && typeof rec[headerField] === 'string'
+      ? rec[headerField].trim()
+      : '';
+  const contentText =
+    rec && typeof rec[contentField] === 'string'
+      ? rec[contentField]
+      : rec && typeof rec.content === 'string'
+        ? rec.content
+        : fallbackText;
+
+  if (loading && !mermaidCode && !contentText) {
+    return (
+      <div
+        data-sdui-node={node.id}
+        data-sdui-kind="markdown"
+        className="shrink-0 px-3 py-2.5"
+        aria-hidden="true"
+      >
+        <div className="h-20 w-full rounded-md bg-muted/35 animate-pulse" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-sdui-node={node.id}
+      data-sdui-kind="markdown"
+      className={cn('shrink-0', className)}
+    >
+      {headerText ? (
+        <div className="px-3 pt-2 pb-1 text-[11.5px] font-medium text-muted-foreground select-none">
+          {headerText}
+        </div>
+      ) : null}
+      {mermaidCode ? (
+        <div data-slot="sdui-markdown-mermaid" className="px-3 py-2">
+          <MermaidDiagram code={mermaidCode} />
+        </div>
+      ) : null}
+      {contentText ? (
+        <div className="px-3 py-2 select-text">
+          <VerdorMarkdown profile="plugin-sdui" content={contentText} />
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+// ==============================
 // 内部递归节点渲染组件
 // ==============================
 
@@ -112,6 +207,8 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
   const { t } = useAppTranslation('market');
   const { edgeChrome, isRefreshing = false } = useSduiHostContext();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const inToolbar = useSduiInToolbar();
   const [localCollapsed, setLocalCollapsed] = React.useState(false);
   const [selectOpen, setSelectOpen] = React.useState(false);
@@ -321,43 +418,34 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
     case 'tabs': {
       const stateKey = node.stateKey || `${node.id}_tab`;
       const activeTab = String(state[stateKey] ?? children[0]?.id ?? '');
+      const tabsTone = resolveSduiSegmentedTone(props);
+      const tabsLayout = resolveSduiSegmentedLayout(props, inToolbar);
+      const tabOptions = children.map((tab) => ({
+        value: tab.id,
+        label: interpolateSafeText(tab.label || tab.id, state),
+        dataAttributes: { 'data-sdui-tab': tab.id },
+      }));
       return (
         <div data-sdui-node={node.id} data-sdui-kind="tabs" className={cn('space-y-2.5', surfaceCls)}>
-          <div
+          <SegmentedControl
             role="tablist"
-            className="flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/50 p-0.5"
-          >
-            {children.map((tab) => {
-              const selected = tab.id === activeTab;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-sdui-tab={tab.id}
-                  onClick={() => {
-                    onStateChange(stateKey, tab.id);
-                    if (!node.clientOnly && node.actionId) {
-                      onAction({
-                        actionId: node.actionId,
-                        actionKind: node.actionKind || 'call_plugin_action',
-                        payloadJson: JSON.stringify({ value: tab.id, [stateKey]: tab.id }),
-                      });
-                    }
-                  }}
-                  className={cn(
-                    'flex-1 truncate rounded-md px-2.5 py-1 text-[11.5px] cursor-pointer tx-fast',
-                    selected
-                      ? 'bg-card font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {interpolateSafeText(tab.label || tab.id, state)}
-                </button>
-              );
-            })}
-          </div>
+            tone={tabsTone}
+            layout={tabsLayout}
+            size={props.size === 'md' ? 'md' : props.size === 'sm' ? 'sm' : 'xs'}
+            ariaLabel={label || stateKey}
+            value={activeTab}
+            options={tabOptions}
+            onChange={(nextTab) => {
+              onStateChange(stateKey, nextTab);
+              if (!node.clientOnly && node.actionId) {
+                onAction({
+                  actionId: node.actionId,
+                  actionKind: node.actionKind || 'call_plugin_action',
+                  payloadJson: JSON.stringify({ value: nextTab, [stateKey]: nextTab }),
+                });
+              }
+            }}
+          />
           {children
             .filter((tab) => tab.id === activeTab)
             .map((tab) => (
@@ -414,7 +502,12 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
     }
 
     case 'divider':
-      return <hr data-sdui-node={node.id} className="border-border" />;
+      return (
+        <hr
+          data-sdui-node={node.id}
+          className={cn('w-full shrink-0', edgeChrome ? 'border-border/60' : 'border-border')}
+        />
+      );
 
     case 'text':
       return (
@@ -424,6 +517,16 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       );
 
     case 'markdown':
+      if (node.dataKey) {
+        return (
+          <SduiSliceMarkdownNode
+            node={node}
+            props={props}
+            fallbackText={text}
+            className={cn(TONE_TEXT_CLASS[tone], surfaceCls)}
+          />
+        );
+      }
       return (
         <div
           data-sdui-node={node.id}
@@ -698,7 +801,7 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       const isRefreshButton = iconName === 'refresh-cw' || node.actionId === 'refresh';
       const isRefreshBusy = isRefreshButton && (buttonBusy || isRefreshing);
       const effectiveDisabled = disabled || isRefreshBusy;
-      const shouldSpinRefresh = isRefreshBusy && resolvedMotionMode !== 'off';
+      const shouldSpinRefresh = isRefreshBusy && effectiveMotionMode === 'full';
       const hasLeadingBackArrow = isGhostButton && rawBtnLabel.startsWith('←');
       const displayBtnLabel = hasLeadingBackArrow
         ? rawBtnLabel.replace(/^←\s*/, '').trim() || rawBtnLabel
@@ -809,6 +912,28 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
           });
         }
       };
+      if (props.mode === 'qualifier') {
+        const scopeKey =
+          typeof props.scopeStateKey === 'string' && props.scopeStateKey.trim()
+            ? props.scopeStateKey.trim()
+            : '';
+        const activeScope = scopeKey ? String(state[scopeKey] ?? '') : undefined;
+        return (
+          <div
+            data-sdui-node={node.id}
+            className={cn('block space-y-1', props.variant === 'flush' && 'px-2.5 py-1')}
+          >
+            {label ? <span className="block text-[11.5px] text-muted-foreground">{label}</span> : null}
+            <SduiQualifierSearchInput
+              disabled={disabled}
+              value={val}
+              props={props}
+              activeScope={activeScope}
+              onChange={handleSearchVal}
+            />
+          </div>
+        );
+      }
       return (
         <div
           data-sdui-node={node.id}

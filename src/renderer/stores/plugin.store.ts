@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import {
   normalizeListPluginBoardStatusInput,
+  type InvokePluginActionResult,
   type NoticeFrame__Output,
   type PluginBoardStatusItemDto,
   type PluginBoardStatusTrackSourceDto,
@@ -27,6 +28,7 @@ import {
   sharedPluginViewCache,
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
+import { clearSduiAvatarCaches } from '@/features/plugins/sdui/primitives/SduiUserAvatar';
 import type { SduiPendingReviewDraft } from '@/features/plugins/sdui/primitives/SduiDiffReviewParts';
 import { getVerdorClient } from '@/platform/runtime';
 import { readActiveSessionIdFromBridge } from './activeSessionBridge';
@@ -470,7 +472,57 @@ function isPluginServiceUnimplemented(error: unknown): boolean {
 
 const boardInFlightByScope = new Map<string, Promise<PluginBoardStatusItemDto[]>>();
 const boardReqGenByScope = new Map<string, number>();
+const lastBoardLoadedAtByScope = new Map<string, number>();
 const directRefreshNonceByViewKey = new Map<string, number>();
+const refreshActionInFlightByKey = new Map<string, Promise<InvokePluginActionResult | null>>();
+const dirtyPluginAtByScope = new Map<string, number>();
+const dirtyBoardSessions = new Set<string>();
+
+function buildDirtyPluginScopeKey(nodeKey: string, workspaceRoot: string, pluginId: string): string {
+  return `${normalizePluginNodeScope(nodeKey)}::${normalizePluginWorkspaceScope(workspaceRoot)}::${pluginId.trim()}`;
+}
+
+function buildDirtyBoardSessionKey(nodeKey: string, sessionId: string): string {
+  return `${normalizePluginNodeScope(nodeKey)}::${sessionId.trim()}`;
+}
+
+/** 标记指定 `(nodeKey, workspaceRoot, pluginId)` 为脏态（记录单调时间戳，视图与各切片独立比对自身校验时间，零消费竞争）。 */
+export function markPluginScopeDirty(nodeKey: string, workspaceRoot: string, pluginId: string): void {
+  if (!pluginId.trim()) return;
+  dirtyPluginAtByScope.set(buildDirtyPluginScopeKey(nodeKey, workspaceRoot, pluginId), Date.now());
+}
+
+/** 读取指定插件作用域最近一次脏态时间戳（无脏态返回 `0`）。 */
+export function getPluginScopeDirtyAt(
+  nodeKey: string,
+  workspaceRoot: string,
+  pluginId: string,
+): number {
+  if (!pluginId.trim()) return 0;
+  return dirtyPluginAtByScope.get(buildDirtyPluginScopeKey(nodeKey, workspaceRoot, pluginId)) ?? 0;
+}
+
+/** 标记指定非活跃会话的实况看板为脏态，切入该会话时即时重验。 */
+export function markBoardSessionDirty(nodeKey: string, sessionId: string): void {
+  if (!sessionId.trim()) return;
+  dirtyBoardSessions.add(buildDirtyBoardSessionKey(nodeKey, sessionId));
+}
+
+/** 检查并消费指定会话的实况看板脏态标记。 */
+export function consumeBoardSessionDirty(nodeKey: string, sessionId: string): boolean {
+  if (!sessionId.trim()) return false;
+  const k = buildDirtyBoardSessionKey(nodeKey, sessionId);
+  if (dirtyBoardSessions.has(k)) {
+    dirtyBoardSessions.delete(k);
+    return true;
+  }
+  return false;
+}
+
+/** 读取指定插件视图缓存键最近一次校验成功（含 `notModified` 续期）的时间戳。 */
+export function getPluginViewLastValidatedAt(viewKey: string): number {
+  return lastValidatedAtByViewKey.get(viewKey) ?? 0;
+}
 
 /**
  * 检查并消费由 `invokePluginAction('refresh')` 同步写回缓存的视图刷新序号，
@@ -776,7 +828,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     }
   },
 
-  loadBoardStatus: async (input, nodeId) => {
+  loadBoardStatus: async (input, nodeId, options) => {
     const parsed = normalizeListPluginBoardStatusInput(input);
     const targetNodeKey = resolvePluginNodeKey(parsed.nodeId || nodeId);
     const client = getScopedPluginClient(targetNodeKey);
@@ -784,9 +836,19 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     if (typeof listBoardFn !== 'function') {
       return [];
     }
-    const scopeKey = `${targetNodeKey}::${parsed.sessionId || '__workspace__'}::${parsed.workspaceRoot}`;
+    // 与 writeSessionBoardStatus 保持同一会话维度键，避免同会话因 workspaceRoot 空/非空分叉造成竞态覆写。
+    const scopeKey = `${targetNodeKey}::${parsed.sessionId || '__workspace__'}`;
+    const staleAfterMs = options?.staleAfterMs ?? 0;
+    const force = options?.force === true;
+    if (!force && staleAfterMs > 0) {
+      const lastLoaded = lastBoardLoadedAtByScope.get(scopeKey) ?? 0;
+      if (lastLoaded > 0 && Date.now() - lastLoaded < staleAfterMs) {
+        const sessionKey = buildPluginBoardSessionKey(parsed.sessionId, targetNodeKey);
+        return get().boardStatusBySession[sessionKey] ?? get().boardStatusItems;
+      }
+    }
     const existing = boardInFlightByScope.get(scopeKey);
-    if (existing) {
+    if (!force && existing) {
       return existing;
     }
     const gen = (boardReqGenByScope.get(scopeKey) ?? 0) + 1;
@@ -801,6 +863,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         if (boardReqGenByScope.get(scopeKey) !== gen) {
           return items;
         }
+        lastBoardLoadedAtByScope.set(scopeKey, Date.now());
         commitNodeBucket(targetNodeKey, (bucket) =>
           writeSessionBoardStatus(bucket, targetNodeKey, parsed.sessionId, items),
         );
@@ -1091,10 +1154,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       };
     }
 
+    if (mode === 'force') {
+      sharedPluginDataSliceCache.invalidateKey(sliceKey);
+    }
+
     const reqEpoch = sharedPluginDataSliceCache.getInvalidationEpoch(
       daemonId,
       wsScope,
       cleanPluginId,
+      sliceKey,
     );
     const rpcParamsJson =
       mode === 'conditional'
@@ -1589,109 +1657,123 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const existing =
       get().views[key] ??
       (wsScope === '__global__' ? get().views[compatKey] : undefined);
-    const res = await client.invokePluginAction({
-      pluginId,
-      workspaceRoot,
-      sessionId,
-      viewId,
-      actionId,
-      payloadJson,
-      stateJson: existing ? JSON.stringify(existing.state) : '{}',
-      cursor,
-      pageSize,
-    });
+    const isRefreshAction = actionId === 'refresh';
+    const refreshInFlightKey = isRefreshAction ? `${targetNodeKey}::${key}` : '';
+    if (isRefreshAction) {
+      const inflight = refreshActionInFlightByKey.get(refreshInFlightKey);
+      if (inflight) {
+        return inflight;
+      }
+    }
 
-    const currentBridgeSession = readActiveSessionIdFromBridge().trim();
-    const isSameActiveNode = targetNodeKey === resolvePluginNodeKey();
-    const isSameActiveSession =
-      originSessionId === currentBridgeSession ||
-      (bridgeSessionAtStart === '' && currentBridgeSession === '');
-    const canRunForegroundUiEffect = isSameActiveNode && isSameActiveSession;
+    const runAction = async (): Promise<InvokePluginActionResult | null> => {
+      const res = await client.invokePluginAction({
+        pluginId,
+        workspaceRoot,
+        sessionId,
+        viewId,
+        actionId,
+        payloadJson,
+        stateJson: existing ? JSON.stringify(existing.state) : '{}',
+        cursor,
+        pageSize,
+      });
 
-    if (res.updatedDocument) {
-      const nextState = parseStateJsonSafe(res.updatedDocument.stateJson);
-      if (res.openSheet && slot === 'compact') {
-        const sheetViewId = res.focusItemId || res.updatedDocument.viewId || viewId;
-        const sheetKey = buildPluginViewCacheKey(
-          pluginId,
-          sheetViewId,
-          'sheet',
-          daemonId,
-          wsScope,
-        );
-        const sheetEntry: CachedPluginViewEntry = {
-          key: sheetKey,
-          daemonId,
-          nodeKey: daemonId,
-          workspaceScope: wsScope,
-          pluginId,
-          viewId: sheetViewId,
-          slot: 'sheet',
-          layoutHash: res.updatedDocument.layoutHash,
-          dataRev: res.updatedDocument.dataRev,
-          document: res.updatedDocument,
-          state: nextState,
-          updatedAt: Date.now(),
-        };
-        sharedPluginViewCache.set(sheetEntry);
-        commitNodeBucket(targetNodeKey, (b) => {
-          let nextViews = putViewWithCompatKeys(
-            b.views,
+      const currentBridgeSession = readActiveSessionIdFromBridge().trim();
+      const isSameActiveNode = targetNodeKey === resolvePluginNodeKey();
+      const isSameActiveSession =
+        originSessionId === currentBridgeSession ||
+        (bridgeSessionAtStart === '' && currentBridgeSession === '');
+      const canRunForegroundUiEffect = isSameActiveNode && isSameActiveSession;
+
+      if (isRefreshAction || actionId.startsWith('auth_')) {
+        clearSduiAvatarCaches({ accountOnly: true });
+      }
+
+      if (res.updatedDocument && canRunForegroundUiEffect) {
+        const nextState = parseStateJsonSafe(res.updatedDocument.stateJson);
+        if (res.openSheet && slot === 'compact') {
+          const sheetViewId = res.focusItemId || res.updatedDocument.viewId || viewId;
+          const sheetKey = buildPluginViewCacheKey(
             pluginId,
             sheetViewId,
             'sheet',
             daemonId,
-            workspaceRoot,
-            sheetEntry,
+            wsScope,
           );
-          if (existing && res.focusItemId) {
-            const compactWithSelection: CachedPluginViewEntry = {
-              ...existing,
-              key,
-              daemonId,
-              nodeKey: daemonId,
-              workspaceScope: wsScope,
-              state: { ...existing.state, selectedItemId: res.focusItemId },
-              updatedAt: Date.now(),
-            };
-            sharedPluginViewCache.set(compactWithSelection);
-            nextViews = putViewWithCompatKeys(
-              nextViews,
-              pluginId,
-              viewId,
-              slot,
-              daemonId,
-              workspaceRoot,
-              compactWithSelection,
-            );
-          }
-          return { views: nextViews };
-        });
-      } else {
-        const isRefresh = actionId === 'refresh';
-        const isScopeMutation =
-          actionId === 'select_repo' ||
-          actionId === 'set_filter_state' ||
-          actionId === 'bind_repo' ||
-          actionId === 'unbind_repo';
-        const shouldInvalidateSlices = isScopeMutation || isRefresh;
-        if (shouldInvalidateSlices) {
-          sharedPluginDataSliceCache.invalidateByPlugin(pluginId, {
+          const sheetEntry: CachedPluginViewEntry = {
+            key: sheetKey,
+            daemonId,
             nodeKey: daemonId,
             workspaceScope: wsScope,
+            pluginId,
+            viewId: sheetViewId,
+            slot: 'sheet',
+            layoutHash: res.updatedDocument.layoutHash,
+            dataRev: res.updatedDocument.dataRev,
+            document: res.updatedDocument,
+            state: nextState,
+            updatedAt: Date.now(),
+          };
+          lastValidatedAtByViewKey.set(sheetKey, sheetEntry.updatedAt);
+          sharedPluginViewCache.set(sheetEntry);
+          commitNodeBucket(targetNodeKey, (b) => {
+            let nextViews = putViewWithCompatKeys(
+              b.views,
+              pluginId,
+              sheetViewId,
+              'sheet',
+              daemonId,
+              workspaceRoot,
+              sheetEntry,
+            );
+            if (existing && res.focusItemId) {
+              const compactWithSelection: CachedPluginViewEntry = {
+                ...existing,
+                key,
+                daemonId,
+                nodeKey: daemonId,
+                workspaceScope: wsScope,
+                state: { ...existing.state, selectedItemId: res.focusItemId },
+                updatedAt: Date.now(),
+              };
+              sharedPluginViewCache.set(compactWithSelection);
+              nextViews = putViewWithCompatKeys(
+                nextViews,
+                pluginId,
+                viewId,
+                slot,
+                daemonId,
+                workspaceRoot,
+                compactWithSelection,
+              );
+            }
+            return { views: nextViews };
           });
-        }
-        // refresh 严格保留原始 slot 与本地客户端状态（Tab/搜索/选中文件/草稿），绝不将 sheet 错写回 compact。
-        const targetSlot = isScopeMutation ? 'compact' : slot;
-        const targetViewId = res.updatedDocument.viewId || viewId;
-        const targetKey = buildPluginViewCacheKey(
-          pluginId,
-          targetViewId,
-          targetSlot,
-          daemonId,
-          wsScope,
-        );
-        if (canRunForegroundUiEffect || isSameActiveNode) {
+        } else {
+          const isRefresh = isRefreshAction;
+          const isScopeMutation =
+            actionId === 'select_repo' ||
+            actionId === 'set_filter_state' ||
+            actionId === 'bind_repo' ||
+            actionId === 'unbind_repo';
+          const shouldInvalidateSlices = isScopeMutation || isRefresh;
+          if (shouldInvalidateSlices) {
+            sharedPluginDataSliceCache.invalidateByPlugin(pluginId, {
+              nodeKey: daemonId,
+              workspaceScope: wsScope,
+            });
+          }
+          // refresh 严格保留原始 slot 与本地客户端状态（Tab/搜索/选中文件/草稿），绝不将 sheet 错写回 compact。
+          const targetSlot = isScopeMutation ? 'compact' : slot;
+          const targetViewId = res.updatedDocument.viewId || viewId;
+          const targetKey = buildPluginViewCacheKey(
+            pluginId,
+            targetViewId,
+            targetSlot,
+            daemonId,
+            wsScope,
+          );
           const existingTarget = get().views[targetKey] ?? existing;
           const preservedForAction = !isScopeMutation
             ? collectPreservedClientOnlyState({
@@ -1712,6 +1794,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             ...nextState,
             ...preservedForAction,
           };
+          const nowMs = Date.now();
           const nextEntry: CachedPluginViewEntry = {
             key: targetKey,
             daemonId,
@@ -1724,8 +1807,9 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             dataRev: res.updatedDocument.dataRev,
             document: res.updatedDocument,
             state: mergedActionState,
-            updatedAt: Date.now(),
+            updatedAt: nowMs,
           };
+          lastValidatedAtByViewKey.set(targetKey, nowMs);
           sharedPluginViewCache.set(nextEntry);
           commitNodeBucket(targetNodeKey, (b) => {
             const nextNonce = shouldInvalidateSlices
@@ -1752,71 +1836,81 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                 : b.refreshNonceByPlugin,
             };
           });
+          if (isRefresh) {
+            void get().loadBoardStatus(
+              { workspaceRoot, sessionId: originSessionId },
+              targetNodeKey,
+              { force: true },
+            );
+          }
+          if (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo') {
+            const tabId: PluginTabId = `plugin:${pluginId}`;
+            const uiState = useUiStore.getState();
+            ([0, 1] as const).forEach((paneIdx) => {
+              const p = uiState.panes[paneIdx];
+              if (p.activePluginTabId === tabId && p.selectedItemPath && p.selectedItemPath !== 'main') {
+                uiState.requestPluginSheetOpen(paneIdx, tabId, 'main');
+              }
+            });
+          }
         }
-        if (isRefresh && canRunForegroundUiEffect) {
-          void get().loadBoardStatus(
-            { workspaceRoot, sessionId: originSessionId },
-            targetNodeKey,
-          );
-        }
-        if (
-          canRunForegroundUiEffect &&
-          (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo')
-        ) {
-          const tabId: PluginTabId = `plugin:${pluginId}`;
-          const uiState = useUiStore.getState();
-          ([0, 1] as const).forEach((paneIdx) => {
-            const p = uiState.panes[paneIdx];
-            if (p.activePluginTabId === tabId && p.selectedItemPath && p.selectedItemPath !== 'main') {
-              uiState.requestPluginSheetOpen(paneIdx, tabId, 'main');
-            }
-          });
-        }
-      }
-    } else if (Array.isArray(res.patches) && res.patches.length > 0 && existing) {
-      const patched: CachedPluginViewEntry = {
-        ...applyPluginViewPatches(existing, res.patches),
-        key,
-        daemonId,
-        nodeKey: daemonId,
-        workspaceScope: wsScope,
-      };
-      sharedPluginViewCache.set(patched);
-      commitNodeBucket(targetNodeKey, (b) => ({
-        views: putViewWithCompatKeys(
-          b.views,
-          pluginId,
-          viewId,
-          slot,
+      } else if (Array.isArray(res.patches) && res.patches.length > 0 && existing && canRunForegroundUiEffect) {
+        const patched: CachedPluginViewEntry = {
+          ...applyPluginViewPatches(existing, res.patches),
+          key,
           daemonId,
-          workspaceRoot,
-          patched,
-        ),
-      }));
-    }
-
-    if (res.ok && res.composeQuote) {
-      commitNodeBucket(targetNodeKey, () => ({
-        pendingComposeQuote: {
-          text: res.composeQuote,
-          sessionId: originSessionId,
-        },
-      }));
-    }
-    if (canRunForegroundUiEffect) {
-      const tabId: PluginTabId = `plugin:${pluginId}`;
-      const targetPaneIdx = resolvePluginTargetPaneIdx(tabId, paneIdx);
-      if (res.ok && res.navigateTarget) {
-        useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, targetPaneIdx);
+          nodeKey: daemonId,
+          workspaceScope: wsScope,
+        };
+        lastValidatedAtByViewKey.set(key, patched.updatedAt);
+        sharedPluginViewCache.set(patched);
+        commitNodeBucket(targetNodeKey, (b) => ({
+          views: putViewWithCompatKeys(
+            b.views,
+            pluginId,
+            viewId,
+            slot,
+            daemonId,
+            workspaceRoot,
+            patched,
+          ),
+        }));
       }
-      if (res.openSheet) {
-        useUiStore.getState().requestPluginSheetOpen(targetPaneIdx, tabId, res.focusItemId || undefined);
-      } else if (res.closeSheet) {
-        useUiStore.getState().collapsePaneSheet(targetPaneIdx);
-      }
-    }
 
-    return res;
+      if (res.ok && res.composeQuote) {
+        commitNodeBucket(targetNodeKey, () => ({
+          pendingComposeQuote: {
+            text: res.composeQuote,
+            sessionId: originSessionId,
+          },
+        }));
+      }
+      if (canRunForegroundUiEffect) {
+        const tabId: PluginTabId = `plugin:${pluginId}`;
+        const targetPaneIdx = resolvePluginTargetPaneIdx(tabId, paneIdx);
+        if (res.ok && res.navigateTarget) {
+          useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, targetPaneIdx);
+        }
+        if (res.openSheet) {
+          useUiStore.getState().requestPluginSheetOpen(targetPaneIdx, tabId, res.focusItemId || undefined);
+        } else if (res.closeSheet) {
+          useUiStore.getState().collapsePaneSheet(targetPaneIdx);
+        }
+      }
+
+      return res;
+    };
+
+    if (!isRefreshAction) {
+      return runAction();
+    }
+    const task = runAction().finally(() => {
+      if (refreshActionInFlightByKey.get(refreshInFlightKey) === task) {
+        refreshActionInFlightByKey.delete(refreshInFlightKey);
+      }
+    });
+    refreshActionInFlightByKey.set(refreshInFlightKey, task);
+    return task;
   },
 
   handleNotice: (frame, options) => {
@@ -1833,6 +1927,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       getActiveSessionId: readActiveSessionIdFromBridge,
       refreshPlugins: get().refreshPlugins,
       loadBoardStatus: get().loadBoardStatus,
+      markBoardSessionDirty,
+      markPluginDirty: markPluginScopeDirty,
       updateState: (updater) => {
         commitNodeBucket(noticeNodeKey, (bucket) => {
           const synthetic = { ...get(), ...bucket } as PluginStoreState;
@@ -1893,6 +1989,28 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     for (const k of Array.from(lastValidatedAtByViewKey.keys())) {
       if (k.startsWith(draftPrefix)) lastValidatedAtByViewKey.delete(k);
     }
+    for (const k of Array.from(directRefreshNonceByViewKey.keys())) {
+      if (k.startsWith(draftPrefix)) directRefreshNonceByViewKey.delete(k);
+    }
+    for (const k of Array.from(boardInFlightByScope.keys())) {
+      if (k.startsWith(nodeGenPrefix)) boardInFlightByScope.delete(k);
+    }
+    for (const k of Array.from(boardReqGenByScope.keys())) {
+      if (k.startsWith(nodeGenPrefix)) boardReqGenByScope.delete(k);
+    }
+    for (const k of Array.from(lastBoardLoadedAtByScope.keys())) {
+      if (k.startsWith(nodeGenPrefix)) lastBoardLoadedAtByScope.delete(k);
+    }
+    for (const k of Array.from(refreshActionInFlightByKey.keys())) {
+      if (k.startsWith(nodeGenPrefix)) refreshActionInFlightByKey.delete(k);
+    }
+    for (const k of Array.from(dirtyPluginAtByScope.keys())) {
+      if (k.startsWith(draftPrefix)) dirtyPluginAtByScope.delete(k);
+    }
+    for (const k of Array.from(dirtyBoardSessions)) {
+      if (k.startsWith(nodeGenPrefix) || k.startsWith(draftPrefix)) dirtyBoardSessions.delete(k);
+    }
+    clearSduiAvatarCaches();
     sharedPluginDataSliceCache.invalidateByNode(resolvePluginDaemonId(clean));
     const wasActive = get().activeNodeId === clean;
     if (wasActive) {
@@ -1936,6 +2054,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     loadPluginViewGenByKey.clear();
     inFlightPluginViews.clear();
     lastValidatedAtByViewKey.clear();
+    directRefreshNonceByViewKey.clear();
+    boardInFlightByScope.clear();
+    boardReqGenByScope.clear();
+    lastBoardLoadedAtByScope.clear();
+    refreshActionInFlightByKey.clear();
+    dirtyPluginAtByScope.clear();
+    dirtyBoardSessions.clear();
+    clearSduiAvatarCaches();
     sharedPluginDataSliceCache.clear();
     syncRightSideSlots([]);
     set({

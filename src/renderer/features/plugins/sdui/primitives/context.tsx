@@ -17,7 +17,7 @@ import {
 } from '../viewCache';
 import type { SduiActionContext } from '../sduiStyles';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePluginStore } from '@/stores/plugin.store';
+import { getPluginScopeDirtyAt, usePluginStore } from '@/stores/plugin.store';
 import {
   registerSlicePollingConsumer,
   type SduiPollingConfig,
@@ -197,7 +197,10 @@ export function useSduiDataSlice<T = unknown>(
     pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
   );
   const prevRefreshNonceRef = React.useRef(refreshNonce);
+  const pendingHiddenRefreshRef = React.useRef(false);
   const prevSlotVisibleRef = React.useRef(isSlotVisible);
+  const isSlotVisibleRef = React.useRef(isSlotVisible);
+  isSlotVisibleRef.current = isSlotVisible;
   const isInlineEditingRef = React.useRef(isInlineEditing);
   isInlineEditingRef.current = isInlineEditing;
   const deferredPayloadRef = React.useRef<string | null>(null);
@@ -247,6 +250,12 @@ export function useSduiDataSlice<T = unknown>(
     const syncEntry = sharedPluginDataSliceCache.get(sliceCacheKey);
     if (syncEntry?.payloadJson) {
       setPayloadJson((prev) => (prev === syncEntry.payloadJson ? prev : syncEntry.payloadJson));
+    }
+
+    // 不可见槽位收到 refreshNonce 递增时仅记录待刷标志，切回可见再拉取，杜绝后台隐身流量。
+    if (!isSlotVisibleRef.current && refreshBumped && reloadTick === 0) {
+      pendingHiddenRefreshRef.current = true;
+      return;
     }
 
     let cancelled = false;
@@ -308,13 +317,19 @@ export function useSduiDataSlice<T = unknown>(
     workspaceRoot,
   ]);
 
-  // Keep-Alive 槽位从隐藏切回可见（false -> true）：仅当缓存已超期时静默条件重验，新鲜窗口内零请求。
+  // Keep-Alive 槽位从隐藏切回可见（false -> true）：若期间脏态/待刷则即时条件重验，否则仅超期才静默重验（新鲜窗口内零请求）。
   React.useEffect(() => {
     const wasVisible = prevSlotVisibleRef.current;
     prevSlotVisibleRef.current = isSlotVisible;
     if (wasVisible || !isSlotVisible || !sliceCacheKey || !pluginId || !cleanDataKey) return;
+    const hadPendingRefresh = pendingHiddenRefreshRef.current;
+    pendingHiddenRefreshRef.current = false;
     const entry = sharedPluginDataSliceCache.get(sliceCacheKey);
-    if (entry && sharedPluginDataSliceCache.isFresh(entry)) return;
+    const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceRoot, pluginId);
+    const isDirtyForSlice = dirtyAt > 0 && dirtyAt > (entry?.fetchedAtMs ?? 0);
+    if (!hadPendingRefresh && !isDirtyForSlice && entry && sharedPluginDataSliceCache.isFresh(entry)) {
+      return;
+    }
     void usePluginStore
       .getState()
       .queryPluginData({
@@ -323,14 +338,14 @@ export function useSduiDataSlice<T = unknown>(
         sessionId,
         dataKey: cleanDataKey,
         paramsJson,
-        revalidateMode: 'conditional',
-        ...(options?.polling?.enabled ? { conditionalHintKey: '__verdor_revalidate' } : {}),
+        revalidateMode: hadPendingRefresh ? 'force' : 'conditional',
+        conditionalHintKey: '__verdor_revalidate',
       })
       .catch(() => {});
   }, [
     cleanDataKey,
+    daemonKey,
     isSlotVisible,
-    options?.polling?.enabled,
     paramsJson,
     pluginId,
     sessionId,
