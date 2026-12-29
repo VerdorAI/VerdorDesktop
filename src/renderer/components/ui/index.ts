@@ -59,6 +59,7 @@ export * from './custom-hover-context';
 export * from './dialog';
 export * from './drawer';
 export * from './popover';
+export * from './segmented-control';
 export * from './tabs';
 export * from './tooltip';
 
