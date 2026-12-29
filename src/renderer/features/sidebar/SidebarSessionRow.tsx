@@ -957,7 +957,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         </button>
       )}
 
-      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载等速绕边暗线与柔光泛光层（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
+      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载等速绕边暗线与贴边柔光泛光层（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
       {showBackgroundOrbit ? (
         <span
           data-slot="session-bg-orbit"
@@ -965,6 +965,9 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           aria-hidden="true"
           className="verdor-sidebar-bg-orbit"
         >
+          <span className="verdor-sidebar-bg-orbit-bloom">
+            <span className="verdor-sidebar-bg-orbit-bloom-ring" />
+          </span>
           <span className="verdor-sidebar-bg-orbit-ring" />
         </span>
       ) : null}
