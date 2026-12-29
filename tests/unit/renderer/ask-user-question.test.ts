@@ -212,7 +212,8 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(reviewHtml).toContain('空白跳过');
     expect(reviewHtml).toContain('跳过全部');
 
-    // 步骤推进纯函数验证：单选/多选前进与总览页封顶
+    // 步骤推进纯函数验证：单题保持在 0 不设总览，多题逐题前进并在总览页封顶
+    expect(resolveNextAskQuestionStep(0, 1)).toBe(0);
     expect(resolveNextAskQuestionStep(0, 2)).toBe(1);
     expect(resolveNextAskQuestionStep(1, 2)).toBe(2);
     expect(resolveNextAskQuestionStep(2, 2)).toBe(2);

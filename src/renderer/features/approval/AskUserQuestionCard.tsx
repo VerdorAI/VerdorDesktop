@@ -71,7 +71,7 @@ export interface AskUserQuestionCardProps {
   readonly busy?: boolean;
   /** 可选外部错误提示信息。 */
   readonly errorMessage?: string | null;
-  /** 初始展示的步骤下标（`0..N-1` 为题目页，`N` 为总览页；默认 `0`）。 */
+  /** 初始展示的步骤下标（多题时 `0..N-1` 为题目页、`N` 为总览页；单题固定为 `0` 且不设总览页；默认 `0`）。 */
   readonly initialStep?: number;
   /** 可选草稿持久化键；传入时在浮层暂时收起/重新展开期间无损保留已选答案与当前步骤。 */
   readonly draftCacheKey?: string;
@@ -109,11 +109,12 @@ function shouldAllowSkipShortcutInEditable(combo: string): boolean {
  * `[Renderer]` 分步向导式交互问答卡片组件（`AskUserQuestion` / `ask_question`）。
  *
  * @remarks
- * 采用逐题聚焦流转并原生支持单题/全部空白跳过：
- * - 单选题点击预设选项后自动进入下一题（最后一题自动进入总览页）；
- * - 任意题目均可点击「跳过」或按下自定义跳过快捷键（默认 `Shift+Enter`）清空本题并前进；
- * - 最后一页展示完整问答总览（点击任意条目可回跳修改或补选），允许全部已答、部分空白跳过或全部空白跳过，
- *   按 `Enter` 或点击主按钮直接提交；总览页左下角统一提供「跳过全部」入口。
+ * 根据题量自动切换单题直提交与多题分步向导两种流转形态，并原生支持单题/全部空白跳过：
+ * - **单题模式**（`parsed.questions.length === 1`）：不展示步骤导航与「总览」页；点击选项（单选/多选）或填写自定义内容仅更新选中态，
+ *   按 `Enter` 或点击右下角主按钮直接提交；左下角直接展示原总览页的「跳过全部」按钮并响应跳过快捷键（默认 `Shift+Enter`）一步跳过提交；
+ * - **多题模式**（`parsed.questions.length > 1`）：单选题点击预设选项后自动进入下一题（最后一题自动进入总览页）；
+ *   任意题目均可点击「跳过」或按下跳过快捷键清空本题并前进；最后一页展示完整问答总览（点击任意条目可回跳修改或补选），
+ *   允许全部已答、部分空白跳过或全部空白跳过，按 `Enter` 或点击主按钮直接提交，左下角统一提供「跳过全部」入口。
  */
 export function AskUserQuestionCard({
   parsed,
@@ -136,11 +137,14 @@ export function AskUserQuestionCard({
     (s) => s.customKeybindings[ASK_QUESTION_SKIP_SHORTCUT_ID] || DEFAULT_ASK_QUESTION_SKIP_COMBO,
   );
   const totalQuestions = parsed.questions.length;
+  const hasReviewStep = totalQuestions > 1;
+  const isSingleQuestion = !hasReviewStep;
   const reviewStep = totalQuestions;
+  const maxStep = hasReviewStep ? reviewStep : Math.max(0, totalQuestions - 1);
 
   const clampStep = React.useCallback(
-    (rawStep: number) => Math.max(0, Math.min(reviewStep, rawStep)),
-    [reviewStep],
+    (rawStep: number) => Math.max(0, Math.min(maxStep, rawStep)),
+    [maxStep],
   );
 
   const signature = React.useMemo(
@@ -161,7 +165,7 @@ export function AskUserQuestionCard({
     return cached?.skippedQuestionIds ? [...cached.skippedQuestionIds] : [];
   });
   const [localError, setLocalError] = React.useState<string | null>(null);
-  const [internalBusy, setInternalBusy] = React.useState(false);
+  const [pendingAction, setPendingAction] = React.useState<'submit' | 'skip' | null>(null);
   const cardRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const customInputRef = React.useRef<HTMLInputElement>(null);
@@ -197,11 +201,13 @@ export function AskUserQuestionCard({
     }
   }, [activeStep]);
 
+  const internalBusy = pendingAction !== null;
   const isSubmitting = busy || internalBusy;
   const isLocked = disabled || isSubmitting;
   const hasRecommended = React.useMemo(() => hasAnyRecommendedOption(parsed), [parsed]);
-  const isReviewStep = activeStep >= reviewStep;
-  const currentQuestion = !isReviewStep ? parsed.questions[activeStep] : undefined;
+  const effectiveStep = hasReviewStep ? Math.max(0, Math.min(reviewStep, activeStep)) : 0;
+  const isReviewStep = hasReviewStep && effectiveStep >= reviewStep;
+  const currentQuestion = !isReviewStep ? parsed.questions[effectiveStep] : undefined;
 
   const answeredCount = React.useMemo(() => {
     let count = 0;
@@ -264,12 +270,13 @@ export function AskUserQuestionCard({
           },
         };
       });
-      // 单选选择预设选项后自动进入下一题（最后一题自动进入总览页）。
-      if (!multiSelect) {
+      // 多题模式下，单选选择预设选项后自动进入下一题（最后一题自动进入总览页）；
+      // 单题模式仅选中高亮，等待用户按 Enter 或点击提交按钮确认，避免误触并方便换选。
+      if (!multiSelect && hasReviewStep) {
         setActiveStep((prev) => resolveNextAskQuestionStep(prev, totalQuestions));
       }
     },
-    [isLocked, totalQuestions],
+    [hasReviewStep, isLocked, totalQuestions],
   );
 
   const handleToggleCustom = React.useCallback(
@@ -369,8 +376,14 @@ export function AskUserQuestionCard({
     const firstUnanswered = parsed.questions.findIndex(
       (q) => !resolveSingleQuestionAnswer(q, nextDrafts[q.id]),
     );
-    setActiveStep(firstUnanswered === -1 ? reviewStep : firstUnanswered);
-  }, [drafts, isLocked, parsed, reviewStep]);
+    setActiveStep(
+      hasReviewStep
+        ? firstUnanswered === -1
+          ? reviewStep
+          : firstUnanswered
+        : 0,
+    );
+  }, [drafts, hasReviewStep, isLocked, parsed, reviewStep]);
 
   // 同步提交重入锁：防止乐观异步模式（preserveDraftOnSubmit）下 1 个微任务即解锁后，
   // 在 FloatingRimLayer 约 200ms 退场弹簧动画期内被双击或连按 Enter 重复派发第二条问答回执。
@@ -383,7 +396,7 @@ export function AskUserQuestionCard({
     if (isLocked || submittingLockRef.current) return;
     submittingLockRef.current = true;
     setLocalError(null);
-    setInternalBusy(true);
+    setPendingAction('submit');
     let keepLockedAfterSuccess = false;
     try {
       const submission = buildAskUserQuestionSubmission(parsed, drafts, rawInputJson);
@@ -399,7 +412,7 @@ export function AskUserQuestionCard({
       if (!keepLockedAfterSuccess) {
         submittingLockRef.current = false;
       }
-      setInternalBusy(false);
+      setPendingAction(null);
     }
   }, [draftCacheKey, drafts, isLocked, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
 
@@ -407,7 +420,7 @@ export function AskUserQuestionCard({
     if (isLocked || submittingLockRef.current) return;
     submittingLockRef.current = true;
     setLocalError(null);
-    setInternalBusy(true);
+    setPendingAction('skip');
     let keepLockedAfterSuccess = false;
     try {
       if (onCancel) {
@@ -427,7 +440,7 @@ export function AskUserQuestionCard({
       if (!keepLockedAfterSuccess) {
         submittingLockRef.current = false;
       }
-      setInternalBusy(false);
+      setPendingAction(null);
     }
   }, [draftCacheKey, isLocked, onCancel, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
 
@@ -449,9 +462,15 @@ export function AskUserQuestionCard({
 
       const inEditable = isEditableElement(activeEl);
 
-      // 优先响应自定义跳过当前题快捷键（默认 Shift+Enter，输入框内亦顺手触发；总览页全空白时连按可直接空白跳过提交）。
+      // 优先响应自定义跳过快捷键（默认 Shift+Enter，输入框内亦顺手触发）：
+      // 单题模式直接空白跳过并提交；多题逐题页清空本题并前进；多题总览页全空白时直接空白跳过提交。
       if (matchesKeybinding(event, skipShortcutCombo)) {
         if (inEditable && !shouldAllowSkipShortcutInEditable(skipShortcutCombo)) {
+          return;
+        }
+        if (isSingleQuestion) {
+          event.preventDefault();
+          void handleSkipAll();
           return;
         }
         if (!isReviewStep) {
@@ -474,7 +493,11 @@ export function AskUserQuestionCard({
         }
         if (isCurrentAnswered) {
           event.preventDefault();
-          advanceStep();
+          if (isSingleQuestion) {
+            void handleSubmit();
+          } else {
+            advanceStep();
+          }
         }
         return;
       }
@@ -504,12 +527,14 @@ export function AskUserQuestionCard({
     advanceStep,
     answeredCount,
     currentQuestion,
+    handleSkipAll,
     handleSkipCurrentQuestion,
     handleSubmit,
     handleToggleOption,
     isCurrentAnswered,
     isLocked,
     isReviewStep,
+    isSingleQuestion,
     skipShortcutCombo,
   ]);
 
@@ -523,7 +548,8 @@ export function AskUserQuestionCard({
       data-slot="ask-user-question-card"
       data-question-mode={mode}
       data-question-variant={variant}
-      data-active-step={String(activeStep)}
+      data-single-question={isSingleQuestion ? 'true' : 'false'}
+      data-active-step={String(effectiveStep)}
       data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
         'flex min-h-0 flex-col select-none outline-none',
@@ -551,14 +577,16 @@ export function AskUserQuestionCard({
           <span className="text-[12.5px] font-semibold text-foreground">
             {t('approval.ask.title')}
           </span>
-          <StatusMicroBadge tone="muted" className="tabular">
-            {isReviewStep
-              ? t('approval.ask.reviewBadge')
-              : t('approval.ask.stepProgress', {
-                  current: activeStep + 1,
-                  total: totalQuestions,
-                })}
-          </StatusMicroBadge>
+          {hasReviewStep ? (
+            <StatusMicroBadge tone="muted" className="tabular">
+              {isReviewStep
+                ? t('approval.ask.reviewBadge')
+                : t('approval.ask.stepProgress', {
+                    current: effectiveStep + 1,
+                    total: totalQuestions,
+                  })}
+            </StatusMicroBadge>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -595,69 +623,71 @@ export function AskUserQuestionCard({
         </div>
       </div>
 
-      {/* 固定步骤导航条：逐题进度胶囊 + 末页总览 */}
-      <nav
-        aria-label={t('approval.ask.stepperAria')}
-        data-slot="ask-question-stepper"
-        className={cn('flex shrink-0 flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
-      >
-        {parsed.questions.map((question, qIdx) => {
-          const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
-          const skipped = !answered && skippedQuestionIds.includes(question.id);
-          const isCurrent = !isReviewStep && activeStep === qIdx;
-          const pillLabel = question.header
-            ? `${qIdx + 1} · ${question.header}`
-            : t('approval.ask.questionNumber', { num: qIdx + 1 });
-          return (
-            <button
-              key={question.id}
-              type="button"
-              disabled={isLocked}
-              data-slot="ask-question-step-pill"
-              data-step-index={String(qIdx)}
-              data-skipped={skipped ? 'true' : undefined}
-              aria-current={isCurrent ? 'step' : undefined}
-              onClick={() => setActiveStep(qIdx)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast tabular',
-                isCurrent
-                  ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
-                  : answered
-                    ? 'border-border/80 bg-secondary/70 text-foreground hover:bg-accent'
-                    : skipped
-                      ? 'border-dashed border-border/80 bg-background/50 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-                      : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-                isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-              )}
-            >
-              {answered ? (
-                <Check className="size-3 shrink-0 text-emphasis" strokeWidth={2.25} aria-hidden="true" />
-              ) : null}
-              <span className="max-w-[140px] truncate">{pillLabel}</span>
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          disabled={isLocked}
-          data-slot="ask-question-step-pill"
-          data-step-index="review"
-          aria-current={isReviewStep ? 'step' : undefined}
-          onClick={() => setActiveStep(reviewStep)}
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast',
-            isReviewStep
-              ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
-              : allAnswered
-                ? 'border-emphasis/30 bg-emphasis/8 text-emphasis hover:bg-emphasis/14'
-                : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-            isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-          )}
+      {/* 固定步骤导航条：仅多题模式渲染逐题进度胶囊与末页总览，单题直接省去总览与导航 */}
+      {hasReviewStep ? (
+        <nav
+          aria-label={t('approval.ask.stepperAria')}
+          data-slot="ask-question-stepper"
+          className={cn('flex shrink-0 flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
         >
-          <span>{t('approval.ask.reviewTab')}</span>
-        </button>
-      </nav>
+          {parsed.questions.map((question, qIdx) => {
+            const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
+            const skipped = !answered && skippedQuestionIds.includes(question.id);
+            const isCurrent = !isReviewStep && effectiveStep === qIdx;
+            const pillLabel = question.header
+              ? `${qIdx + 1} · ${question.header}`
+              : t('approval.ask.questionNumber', { num: qIdx + 1 });
+            return (
+              <button
+                key={question.id}
+                type="button"
+                disabled={isLocked}
+                data-slot="ask-question-step-pill"
+                data-step-index={String(qIdx)}
+                data-skipped={skipped ? 'true' : undefined}
+                aria-current={isCurrent ? 'step' : undefined}
+                onClick={() => setActiveStep(qIdx)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast tabular',
+                  isCurrent
+                    ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
+                    : answered
+                      ? 'border-border/80 bg-secondary/70 text-foreground hover:bg-accent'
+                      : skipped
+                        ? 'border-dashed border-border/80 bg-background/50 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                        : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                  isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                )}
+              >
+                {answered ? (
+                  <Check className="size-3 shrink-0 text-emphasis" strokeWidth={2.25} aria-hidden="true" />
+                ) : null}
+                <span className="max-w-[140px] truncate">{pillLabel}</span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            disabled={isLocked}
+            data-slot="ask-question-step-pill"
+            data-step-index="review"
+            aria-current={isReviewStep ? 'step' : undefined}
+            onClick={() => setActiveStep(reviewStep)}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast',
+              isReviewStep
+                ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
+                : allAnswered
+                  ? 'border-emphasis/30 bg-emphasis/8 text-emphasis hover:bg-emphasis/14'
+                  : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+              isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+            )}
+          >
+            <span>{t('approval.ask.reviewTab')}</span>
+          </button>
+        </nav>
+      ) : null}
 
       {/* 仅主体区按需滚动（整体未超 2/3 屏幕高度时不出现滚动条，超限时固定顶栏与底栏并阻断滚动穿透） */}
       <div
@@ -755,10 +785,22 @@ export function AskUserQuestionCard({
 
             <span className="text-[11px] text-muted-foreground">
               {currentQuestion.multiSelect
-                ? t('approval.ask.multiSelectHint')
+                ? t(
+                    isSingleQuestion
+                      ? 'approval.ask.singleQuestionMultiSelectHint'
+                      : 'approval.ask.multiSelectHint',
+                  )
                 : currentQuestion.options.length === 0
-                  ? t('approval.ask.freeInputHint')
-                  : t('approval.ask.singleSelectHint')}
+                  ? t(
+                      isSingleQuestion
+                        ? 'approval.ask.singleQuestionFreeInputHint'
+                        : 'approval.ask.freeInputHint',
+                    )
+                  : t(
+                      isSingleQuestion
+                        ? 'approval.ask.singleQuestionSingleSelectHint'
+                        : 'approval.ask.singleSelectHint',
+                    )}
             </span>
           </div>
 
@@ -889,7 +931,11 @@ export function AskUserQuestionCard({
                   type="text"
                   value={currentDraft.customText}
                   disabled={isLocked}
-                  placeholder={t('approval.ask.customPlaceholder')}
+                  placeholder={t(
+                    isSingleQuestion
+                      ? 'approval.ask.singleQuestionCustomPlaceholder'
+                      : 'approval.ask.customPlaceholder',
+                  )}
                   data-slot="ask-question-custom-input"
                   onChange={(e) =>
                     handleCustomTextChange(
@@ -906,7 +952,11 @@ export function AskUserQuestionCard({
                     ) {
                       e.preventDefault();
                       e.stopPropagation();
-                      handleSkipCurrentQuestion();
+                      if (isSingleQuestion) {
+                        void handleSkipAll();
+                      } else {
+                        handleSkipCurrentQuestion();
+                      }
                       return;
                     }
                     if (
@@ -919,7 +969,11 @@ export function AskUserQuestionCard({
                     ) {
                       e.preventDefault();
                       e.stopPropagation();
-                      advanceStep();
+                      if (isSingleQuestion) {
+                        void handleSubmit();
+                      } else {
+                        advanceStep();
+                      }
                     }
                   }}
                   className="mt-2 h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none"
@@ -937,7 +991,7 @@ export function AskUserQuestionCard({
         </p>
       ) : null}
 
-      {/* 固定底栏：逐题页左侧仅上一题、右侧跳过 + 下一步；总览页左侧上一题 + 跳过全部、右侧提交 */}
+      {/* 固定底栏：单题页左侧「跳过全部」（含跳过快捷键）+ 右侧提交；多题逐题页左侧上一题 + 右侧跳过/下一步；多题总览页左侧上一题/跳过全部 + 右侧提交 */}
       <div
         data-slot="ask-question-footer"
         className={cn(
@@ -946,7 +1000,7 @@ export function AskUserQuestionCard({
         )}
       >
         <div className="flex items-center gap-2">
-          {activeStep > 0 ? (
+          {effectiveStep > 0 ? (
             <button
               type="button"
               disabled={isLocked}
@@ -962,33 +1016,38 @@ export function AskUserQuestionCard({
             </button>
           ) : null}
 
-          {isReviewStep ? (
+          {isReviewStep || isSingleQuestion ? (
             <AsyncActionButton
               size="sm"
               variant="outline"
+              loading={pendingAction === 'skip'}
               disabled={isLocked}
               onClick={handleSkipAll}
               data-slot="ask-question-skip-all"
-              className="h-8 border-border/80 bg-transparent px-3 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              className={cn(
+                'h-8 border-border/80 bg-transparent px-3 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground',
+                isSingleQuestion && 'gap-1.5',
+              )}
             >
               <span>{t('approval.ask.skipAll')}</span>
+              {isSingleQuestion ? <BareShortcutIcons combo={skipShortcutCombo} /> : null}
             </AsyncActionButton>
           ) : null}
         </div>
 
         <div className="flex items-center gap-2">
-          {isReviewStep ? (
+          {isReviewStep || isSingleQuestion ? (
             <AsyncActionButton
               size="sm"
               variant="default"
-              loading={isSubmitting}
-              disabled={isLocked}
+              loading={busy || pendingAction === 'submit'}
+              disabled={isLocked || (isSingleQuestion && !isCurrentAnswered)}
               onClick={handleSubmit}
               data-slot="ask-question-submit"
               className="h-8 gap-1.5 px-3.5 text-[12.5px]"
             >
               <span>
-                {answeredCount === 0
+                {isReviewStep && answeredCount === 0
                   ? t('approval.ask.submitBlankSkip')
                   : mode === 'approval'
                     ? t('approval.ask.submitSelection')
@@ -1025,7 +1084,7 @@ export function AskUserQuestionCard({
                 )}
               >
                 <span>
-                  {activeStep === totalQuestions - 1
+                  {effectiveStep === totalQuestions - 1
                     ? t('approval.ask.viewReview')
                     : t('approval.ask.nextQuestion')}
                 </span>

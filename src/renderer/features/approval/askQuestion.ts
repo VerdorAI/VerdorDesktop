@@ -845,10 +845,10 @@ export function stripRedundantAskQuestionFallbackText(
 }
 
 /**
- * 计算问答分步向导的下一步索引（支持单选自动前进、多选回车前进及总览页封顶）。
+ * 计算问答分步向导的下一步索引（单题不设总览页保持在 `0`，多题支持逐题推进及总览页封顶）。
  */
 export function resolveNextAskQuestionStep(currentStep: number, totalQuestions: number): number {
-  if (totalQuestions <= 0) return 0;
+  if (totalQuestions <= 1) return 0;
   return Math.min(totalQuestions, Math.max(0, currentStep + 1));
 }
 
