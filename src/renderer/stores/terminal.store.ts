@@ -23,6 +23,7 @@ import {
   type SerializedBackgroundFrame,
   type TaskCapabilities__Output,
   type TaskScope,
+  type TaskStatus,
   type TaskTimelineEvent__Output,
 } from '@shared/types/index';
 import { extractProjectName } from '@/lib/format';
@@ -87,6 +88,119 @@ export interface TaskHistoryState {
   version: number;
   /** 最近一次历史加载错误摘要（可选）。 */
   error?: string;
+}
+
+/**
+ * 判断后台任务是否属于「侧栏会话卡片后台运行中」的活跃会话级任务。
+ *
+ * @remarks
+ * - 严格限定归属特定会话（`sessionId` 非空且非工作区级用户交互终端 `TASK_SCOPE_WORKSPACE` / `TASK_CATEGORY_USER_PTY`）；
+ * - `TASK_STATUS_RUNNING` 全部视为运行中（含 Agent PTY、常驻开发服务、`ACP` 托管终端、外部异步命令与执行中的定时任务）；
+ * - `TASK_STATUS_SCHEDULED` 仅计入会话级临时/非持久定时任务，显式排除持久化 Cron / 自动化投影（`durable` / `automationId`），
+ *   避免长期挂机自动化导致侧栏卡片永久转圈（与后端 `actor_foreground_phase.go` 同源）。
+ */
+export function isSessionBackgroundTaskRunning(
+  task: BackgroundTaskSummary__Output,
+): boolean {
+  const sid = (task.sessionId ?? '').trim();
+  if (!sid) return false;
+  if (task.scope === 'TASK_SCOPE_WORKSPACE') return false;
+  if (task.category === 'TASK_CATEGORY_USER_PTY' || task.kind === 'user_pty') return false;
+  if (task.status === 'TASK_STATUS_RUNNING') return true;
+  if (task.status === 'TASK_STATUS_SCHEDULED') {
+    if (task.scheduleMeta?.durable) return false;
+    if ((task.scheduleMeta?.automationId ?? '').trim() !== '') return false;
+    return true;
+  }
+  return false;
+}
+
+/** 侧栏后台运行会话索引快照（支持多节点精确复合键与单节点 `'default'` 回退）。 */
+export interface SidebarRunningBgTaskIndex {
+  readonly scopedKeys: ReadonlySet<string>;
+  readonly defaultSessionIds: ReadonlySet<string>;
+}
+
+const EMPTY_SIDEBAR_RUNNING_BG_TASK_INDEX: SidebarRunningBgTaskIndex = {
+  scopedKeys: new Set<string>(),
+  defaultSessionIds: new Set<string>(),
+};
+
+/**
+ * 低频 Zustand 原始值选择器：汇总全节点存在运行中会话级后台任务的会话稳定签名。
+ *
+ * @remarks
+ * 仅在有会话启动或结束后台终端/任务时发生字符串变化；终端日志流、偏移推进、抽屉开关、
+ * 工作区用户终端与历史任务加载均返回相同字符串，确保侧栏列表 0 次无效重渲染（`BUG 0191`）。
+ */
+export function selectSidebarRunningBgTaskSig(state: TerminalStoreState): string {
+  const keys = new Set<string>();
+  const collectBucket = (
+    nodeKey: string,
+    tasks: readonly BackgroundTaskSummary__Output[],
+    sessionBuckets: Readonly<Record<string, readonly BackgroundTaskSummary__Output[]>>,
+  ) => {
+    for (const task of tasks) {
+      if (isSessionBackgroundTaskRunning(task)) {
+        keys.add(`${nodeKey}::${task.sessionId.trim()}`);
+      }
+    }
+    for (const list of Object.values(sessionBuckets)) {
+      for (const task of list) {
+        if (isSessionBackgroundTaskRunning(task)) {
+          keys.add(`${nodeKey}::${task.sessionId.trim()}`);
+        }
+      }
+    }
+  };
+
+  const activeNodeKey = (state.activeNodeId || '').trim() || 'default';
+  collectBucket(activeNodeKey, state.tasks, state.sessionTasksBySessionId);
+  for (const [rawNodeId, bucket] of Object.entries(state.byNode)) {
+    const nodeKey = rawNodeId.trim() || 'default';
+    if (nodeKey === activeNodeKey) continue;
+    collectBucket(nodeKey, bucket.tasks, bucket.sessionTasksBySessionId);
+  }
+
+  if (keys.size === 0) return '';
+  return Array.from(keys).sort().join('\n');
+}
+
+/**
+ * 将 {@link selectSidebarRunningBgTaskSig} 产出的低频签名解析为 O(1) 查询索引。
+ */
+export function parseSidebarRunningBgTaskSig(sig: string): SidebarRunningBgTaskIndex {
+  if (!sig) return EMPTY_SIDEBAR_RUNNING_BG_TASK_INDEX;
+  const scopedKeys = new Set<string>();
+  const defaultSessionIds = new Set<string>();
+  for (const entry of sig.split('\n')) {
+    if (!entry) continue;
+    const sep = entry.indexOf('::');
+    if (sep <= 0) {
+      defaultSessionIds.add(entry);
+      continue;
+    }
+    const nodeKey = entry.slice(0, sep);
+    const sid = entry.slice(sep + 2);
+    if (!sid) continue;
+    scopedKeys.add(entry);
+    if (nodeKey === 'default') {
+      defaultSessionIds.add(sid);
+    }
+  }
+  return { scopedKeys, defaultSessionIds };
+}
+
+/**
+ * 来自全局 `NoticeFrame.backgroundTask` 的轻量后台任务状态通知载荷。
+ */
+export interface BackgroundTaskNoticePayload {
+  readonly taskId?: string;
+  readonly sessionId?: string;
+  readonly workspaceRoot?: string;
+  readonly scope?: TaskScope | string;
+  readonly status?: TaskStatus | string;
+  readonly title?: string;
 }
 
 /**
@@ -207,15 +321,31 @@ export interface TerminalStoreState {
   /**
    * 原子水合指定会话的后台任务分桶（来自快照、重连附着或定向刷新），绝不冲刷工作区任务。
    */
-  hydrateSessionTasks: (sessionId: string, sessionTasks: BackgroundTaskSummary__Output[]) => void;
+  hydrateSessionTasks: (
+    sessionId: string,
+    sessionTasks: BackgroundTaskSummary__Output[],
+    nodeId?: string,
+  ) => void;
   /**
    * 单条实时 upsert 会话级或工作区级后台任务（响应 `SessionServerFrame.backgroundTaskUpdated`）。
    */
   upsertSessionTask: (task: BackgroundTaskSummary__Output, nodeId?: string) => void;
   /**
-   * 拉取指定会话的全部后台任务（含历史与关联自动化），带单调代次防切会话迟到响应覆盖。
+   * 消费全局 `NoticeFrame.backgroundTask` 通知，0ms 同步任意（含非活跃与远端节点）会话的后台任务运行态。
    */
-  refreshSessionTasks: (sessionId: string) => Promise<BackgroundTaskSummary__Output[]>;
+  applyBackgroundTaskNotice: (notice: BackgroundTaskNoticePayload, nodeId?: string) => void;
+  /**
+   * 轻量拉取目标节点当前内存活跃的全部会话级后台任务（无 `sessionId`/`workspaceRoot` 过滤，零 SQLite 扫描），
+   * 用于冷启动、建连、多设备上线与 `noticeGap` 恢复后同步所有侧栏会话的后台运行态。
+   */
+  refreshActiveSessionTasks: (nodeId?: string) => Promise<BackgroundTaskSummary__Output[]>;
+  /**
+   * 拉取指定会话的全部后台任务（含历史与关联自动化），按节点分桶与单调代次防切会话迟到响应覆盖。
+   */
+  refreshSessionTasks: (
+    sessionId: string,
+    nodeId?: string,
+  ) => Promise<BackgroundTaskSummary__Output[]>;
   /**
    * 刷新指定工作区根目录下的工作区级任务，绝不冲刷 `sessionTasksBySessionId`。
    */
@@ -412,29 +542,34 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   watchedTaskIds: {},
   searchOpenByTaskId: {},
 
-  hydrateSessionTasks: (sessionId, sessionTasks) => {
+  hydrateSessionTasks: (sessionId, sessionTasks, explicitNodeId) => {
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
     const deduped = dedupeTaskList(sessionTasks.map((t) => normalizeBackgroundTaskSummary(t)));
-    const nodeId = resolveTerminalNodeId(get().activeNodeId);
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     for (const task of deduped) {
+      recordTaskMutationSeq(targetNodeId, task.taskId);
       if (isTaskStatusTerminal(task.status)) {
-        clearWatch(makeTerminalTaskKey(nodeId, task.taskId));
-        if (nodeId !== 'default') clearWatch(makeTerminalTaskKey('default', task.taskId));
+        clearWatch(makeTerminalTaskKey(targetNodeId, task.taskId));
+        if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', task.taskId));
       }
     }
-    set((prev) => {
-      const meta = syncTaskMetaMaps(prev, deduped);
-      const watchedTaskIds = pruneTerminalWatches(prev.watchedTaskIds, deduped);
-      return {
-        sessionTasksBySessionId: {
-          ...prev.sessionTasksBySessionId,
-          [trimmedSessionId]: deduped,
-        },
-        ...meta,
-        ...(watchedTaskIds ? { watchedTaskIds } : {}),
-      };
-    });
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+        const meta = syncTaskMetaMaps(bucket, deduped);
+        const watchedTaskIds = pruneTerminalWatches(bucket.watchedTaskIds, deduped);
+        return {
+          sessionTasksBySessionId: {
+            ...bucket.sessionTasksBySessionId,
+            [trimmedSessionId]: deduped,
+          },
+          ...meta,
+          ...(watchedTaskIds ? { watchedTaskIds } : {}),
+        };
+      }),
+    );
   },
 
   upsertSessionTask: (task, explicitNodeId) => {
@@ -443,6 +578,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const rawNode = (explicitNodeId ?? '').trim();
     const targetNodeId =
       rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    recordTaskMutationSeq(targetNodeId, normalized.taskId);
     if (isTaskStatusTerminal(normalized.status)) {
       clearWatch(makeTerminalTaskKey(targetNodeId, normalized.taskId));
       if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', normalized.taskId));
@@ -454,25 +590,266 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     );
   },
 
-  refreshSessionTasks: async (sessionId) => {
+  applyBackgroundTaskNotice: (notice, explicitNodeId) => {
+    const taskId = (notice?.taskId ?? '').trim();
+    const sid = (notice?.sessionId ?? '').trim();
+    if (!taskId || !sid) return;
+    const parsed = normalizeBackgroundTaskSummary({
+      taskId,
+      sessionId: sid,
+      workspaceRoot: notice.workspaceRoot ?? '',
+      scope: notice.scope,
+      status: notice.status,
+      title: notice.title ?? '',
+    });
+    if (parsed.scope === 'TASK_SCOPE_WORKSPACE') return;
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    if (isTaskStatusTerminal(parsed.status)) {
+      clearWatch(makeTerminalTaskKey(targetNodeId, taskId));
+      if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', taskId));
+    }
+    let shouldRecordMutation = false;
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+        const prevList = bucket.sessionTasksBySessionId[sid] ?? [];
+        const existingIdx = prevList.findIndex((item) => item.taskId === taskId);
+        if (existingIdx >= 0) {
+          shouldRecordMutation = true;
+          const existing = prevList[existingIdx];
+          const nextTitle = parsed.title || existing.title;
+          const nextWsRoot = parsed.workspaceRoot || existing.workspaceRoot;
+          if (
+            existing.status === parsed.status &&
+            existing.title === nextTitle &&
+            existing.workspaceRoot === nextWsRoot
+          ) {
+            return {};
+          }
+          const updated: BackgroundTaskSummary__Output = {
+            ...existing,
+            status: parsed.status,
+            title: nextTitle,
+            workspaceRoot: nextWsRoot,
+          };
+          const nextList = prevList.slice();
+          nextList[existingIdx] = updated;
+          const hasLegacyCopy = bucket.tasks.some((item) => item.taskId === taskId);
+          const watchedTaskIds = pruneTerminalWatches(bucket.watchedTaskIds, [updated]);
+          return {
+            ...(hasLegacyCopy ? { tasks: upsertTaskInList(bucket.tasks, updated) } : {}),
+            sessionTasksBySessionId: {
+              ...bucket.sessionTasksBySessionId,
+              [sid]: nextList,
+            },
+            ...(watchedTaskIds ? { watchedTaskIds } : {}),
+          };
+        }
+        // 未知任务仅在明确进入 RUNNING 时即时落壳；
+        // Notice 载荷不含 scheduleMeta（durable/automationId），TASK_STATUS_SCHEDULED 不提前落壳，
+        // 交由上层 refreshActiveSessionTasks 拉回完整元数据后再决定是否点亮侧栏绕边。
+        if (parsed.status !== 'TASK_STATUS_RUNNING') {
+          return {};
+        }
+        shouldRecordMutation = true;
+        const created: BackgroundTaskSummary__Output = {
+          ...parsed,
+          scope:
+            parsed.scope && parsed.scope !== 'TASK_SCOPE_UNSPECIFIED'
+              ? parsed.scope
+              : 'TASK_SCOPE_SESSION',
+          createdUnixMs: '0',
+          updatedUnixMs: '0',
+        };
+        return {
+          sessionTasksBySessionId: {
+            ...bucket.sessionTasksBySessionId,
+            [sid]: [...prevList, created],
+          },
+        };
+      }),
+    );
+    if (shouldRecordMutation) {
+      recordTaskMutationSeq(targetNodeId, taskId);
+    }
+  },
+
+  refreshActiveSessionTasks: async (explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    const client = getScopedTerminalClient(targetNodeId);
+    if (typeof client.listBackgroundTasks !== 'function') return [];
+    const gen = (activeSessionTasksFetchGenByNode.get(targetNodeId) ?? 0) + 1;
+    activeSessionTasksFetchGenByNode.set(targetNodeId, gen);
+    const fetchTermGen = terminalGeneration;
+    const fetchStartSeq = localTaskMutationSeq;
+    try {
+      const rawTasks = await client.listBackgroundTasks({
+        scope: 'TASK_SCOPE_SESSION',
+        includeHistorical: false,
+      });
+      if (
+        fetchTermGen !== terminalGeneration ||
+        activeSessionTasksFetchGenByNode.get(targetNodeId) !== gen
+      ) {
+        return [];
+      }
+      const activeTasks = dedupeTaskList(
+        rawTasks
+          .map((t) => normalizeBackgroundTaskSummary(t))
+          .filter((t) => Boolean(t.sessionId?.trim()) && t.scope !== 'TASK_SCOPE_WORKSPACE'),
+      );
+      const activeIds = new Set(activeTasks.map((t) => t.taskId));
+      const retiredTaskIds: string[] = [];
+      const appliedActiveTaskIds: string[] = [];
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          let changed = false;
+          const nextSessionBuckets: Record<string, BackgroundTaskSummary__Output[]> = {
+            ...bucket.sessionTasksBySessionId,
+          };
+          const retiredTasks: BackgroundTaskSummary__Output[] = [];
+
+          // 严格基于客户端单调变更序号（零跨机时钟比较）对齐服务端已消失的陈旧活跃任务，
+          // 既可即时收敛远端时钟超前的已退出任务，也绝不误杀 RPC 在途新启动的任务。
+          for (const [sid, list] of Object.entries(bucket.sessionTasksBySessionId)) {
+            let listMutated = false;
+            const nextList = list.map((item) => {
+              if (
+                isSessionBackgroundTaskRunning(item) &&
+                !activeIds.has(item.taskId) &&
+                getTaskMutationSeq(targetNodeId, item.taskId) <= fetchStartSeq
+              ) {
+                listMutated = true;
+                changed = true;
+                retiredTaskIds.push(item.taskId);
+                const settled: BackgroundTaskSummary__Output = {
+                  ...item,
+                  status: 'TASK_STATUS_EXITED',
+                };
+                retiredTasks.push(settled);
+                return settled;
+              }
+              return item;
+            });
+            if (listMutated) {
+              nextSessionBuckets[sid] = nextList;
+            }
+          }
+
+          let nextTasks = bucket.tasks;
+          let legacyTasksChanged = false;
+          if (retiredTasks.length > 0 && nextTasks.length > 0) {
+            const retiredById = new Map(retiredTasks.map((item) => [item.taskId, item]));
+            nextTasks = nextTasks.map((item) => {
+              const settled = retiredById.get(item.taskId);
+              if (settled) {
+                legacyTasksChanged = true;
+                return settled;
+              }
+              return item;
+            });
+          }
+
+          for (const task of activeTasks) {
+            const sid = task.sessionId.trim();
+            const prevList = nextSessionBuckets[sid] ?? [];
+            const idx = prevList.findIndex((item) => item.taskId === task.taskId);
+            if (idx < 0) {
+              nextSessionBuckets[sid] = [...prevList, task];
+              appliedActiveTaskIds.push(task.taskId);
+              changed = true;
+            } else {
+              const existing = prevList[idx];
+              const mutatedDuringFetch =
+                getTaskMutationSeq(targetNodeId, task.taskId) > fetchStartSeq;
+              // 若该任务在 RPC 在途期间已收到更晚的终态 Notice/事件，仅补齐静态富字段绝不复活为活跃态。
+              const merged: BackgroundTaskSummary__Output =
+                mutatedDuringFetch && isTaskStatusTerminal(existing.status)
+                  ? {
+                      ...task,
+                      status: existing.status,
+                      title: existing.title || task.title,
+                      workspaceRoot: existing.workspaceRoot || task.workspaceRoot,
+                    }
+                  : task;
+              if (
+                existing.status !== merged.status ||
+                existing.updatedUnixMs !== merged.updatedUnixMs ||
+                existing.title !== merged.title ||
+                existing.category !== merged.category ||
+                existing.command !== merged.command ||
+                existing.scheduleMeta !== merged.scheduleMeta
+              ) {
+                const copy = prevList.slice();
+                copy[idx] = merged;
+                nextSessionBuckets[sid] = copy;
+                appliedActiveTaskIds.push(task.taskId);
+                changed = true;
+              }
+            }
+            if (nextTasks.some((item) => item.taskId === task.taskId)) {
+              const latest =
+                nextSessionBuckets[sid]?.find((item) => item.taskId === task.taskId) ?? task;
+              nextTasks = upsertTaskInList(nextTasks, latest);
+              legacyTasksChanged = true;
+              changed = true;
+            }
+          }
+
+          if (!changed) return {};
+          const meta = activeTasks.length > 0 ? syncTaskMetaMaps(bucket, activeTasks) : {};
+          const watchedTaskIds = pruneTerminalWatches(bucket.watchedTaskIds, retiredTasks);
+          return {
+            ...(legacyTasksChanged ? { tasks: nextTasks } : {}),
+            sessionTasksBySessionId: nextSessionBuckets,
+            ...meta,
+            ...(watchedTaskIds ? { watchedTaskIds } : {}),
+          };
+        }),
+      );
+      for (const tid of appliedActiveTaskIds) {
+        recordTaskMutationSeq(targetNodeId, tid);
+      }
+      for (const tid of retiredTaskIds) {
+        clearWatch(makeTerminalTaskKey(targetNodeId, tid));
+        if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', tid));
+      }
+      return activeTasks;
+    } catch {
+      return [];
+    }
+  },
+
+  refreshSessionTasks: async (sessionId, explicitNodeId) => {
     const trimmed = sessionId.trim();
     if (!trimmed) return [];
-    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
-    const gen = ++sessionFetchGen;
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    const gen = (sessionFetchGenByNode.get(targetNodeId) ?? 0) + 1;
+    sessionFetchGenByNode.set(targetNodeId, gen);
+    const fetchTermGen = terminalGeneration;
     try {
       const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks({
         sessionId: trimmed,
         includeHistorical: true,
         includeAutomations: true,
       });
-      if (gen !== sessionFetchGen || !isSameTerminalNode(get().activeNodeId, targetNodeId)) {
-        return get().sessionTasksBySessionId[trimmed] ?? [];
+      if (
+        fetchTermGen !== terminalGeneration ||
+        sessionFetchGenByNode.get(targetNodeId) !== gen ||
+        (!rawNode && !isSameTerminalNode(get().activeNodeId, targetNodeId))
+      ) {
+        return readTerminalNodeBucket(get(), targetNodeId).sessionTasksBySessionId[trimmed] ?? [];
       }
       const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
-      get().hydrateSessionTasks(trimmed, normalized);
+      get().hydrateSessionTasks(trimmed, normalized, targetNodeId);
       return normalized;
     } catch {
-      return get().sessionTasksBySessionId[trimmed] ?? [];
+      return readTerminalNodeBucket(get(), targetNodeId).sessionTasksBySessionId[trimmed] ?? [];
     }
   },
 
@@ -1582,6 +1959,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     for (const key of [...ptyOutputListeners.keys()]) {
       if (key.startsWith(prefix)) ptyOutputListeners.delete(key);
     }
+    for (const key of [...lastMutationSeqByTaskKey.keys()]) {
+      if (key.startsWith(prefix)) lastMutationSeqByTaskKey.delete(key);
+    }
+    sessionFetchGenByNode.delete(clean);
+    activeSessionTasksFetchGenByNode.delete(clean);
     set((prev) => {
       const nextByNode = { ...prev.byNode };
       delete nextByNode[clean];
@@ -1598,8 +1980,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   reset: () => {
     terminalGeneration++;
     taskListRevision++;
-    sessionFetchGen++;
     workspaceFetchGen++;
+    sessionFetchGenByNode.clear();
+    activeSessionTasksFetchGenByNode.clear();
+    lastMutationSeqByTaskKey.clear();
     for (const watch of [...watches.values()]) {
       void get().releaseWatchTask(watch.taskId, watch.nodeId);
     }
@@ -1644,8 +2028,37 @@ const outputOffsets = new Map<string, bigint>();
 const watches = new Map<string, BackgroundWatch>();
 let taskListRevision = 0;
 let terminalGeneration = 0;
-let sessionFetchGen = 0;
 let workspaceFetchGen = 0;
+let localTaskMutationSeq = 0;
+const sessionFetchGenByNode = new Map<string, number>();
+const activeSessionTasksFetchGenByNode = new Map<string, number>();
+const lastMutationSeqByTaskKey = new Map<string, number>();
+
+function recordTaskMutationSeq(nodeId: string, taskId: string): number {
+  const next = ++localTaskMutationSeq;
+  if (taskId) {
+    lastMutationSeqByTaskKey.set(makeTerminalTaskKey(nodeId, taskId), next);
+  }
+  return next;
+}
+
+function getTaskMutationSeq(nodeId: string, taskId: string): number {
+  const own = lastMutationSeqByTaskKey.get(makeTerminalTaskKey(nodeId, taskId)) ?? 0;
+  if (nodeId !== 'default') {
+    const def = lastMutationSeqByTaskKey.get(makeTerminalTaskKey('default', taskId)) ?? 0;
+    return Math.max(own, def);
+  }
+  return own;
+}
+
+function isNoticeShellTask(task: BackgroundTaskSummary__Output): boolean {
+  return (
+    task.category === 'TASK_CATEGORY_UNSPECIFIED' &&
+    !task.command &&
+    !task.scheduleMeta &&
+    task.updatedUnixMs === '0'
+  );
+}
 
 function parseOffsetBigInt(value: string | number | undefined | null): bigint {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
@@ -1667,8 +2080,45 @@ function dedupeTaskList(
   for (const task of tasks) {
     if (!task.taskId) continue;
     const prev = byId.get(task.taskId);
-    if (!prev || parseOffsetBigInt(task.updatedUnixMs) >= parseOffsetBigInt(prev.updatedUnixMs)) {
+    if (!prev) {
       byId.set(task.taskId, task);
+      continue;
+    }
+    const prevShell = isNoticeShellTask(prev);
+    const nextShell = isNoticeShellTask(task);
+    if (nextShell && !prevShell) {
+      // 保留富字段任务元数据，仅在轻量 Notice 壳携带明确终态时同步状态。
+      if (isTaskStatusTerminal(task.status) && !isTaskStatusTerminal(prev.status)) {
+        byId.set(task.taskId, {
+          ...prev,
+          status: task.status,
+          title: task.title || prev.title,
+          workspaceRoot: task.workspaceRoot || prev.workspaceRoot,
+        });
+      }
+      continue;
+    }
+    if (prevShell && !nextShell) {
+      byId.set(task.taskId, {
+        ...task,
+        status:
+          isTaskStatusTerminal(prev.status) && !isTaskStatusTerminal(task.status)
+            ? prev.status
+            : task.status,
+      });
+      continue;
+    }
+    if (parseOffsetBigInt(task.updatedUnixMs) >= parseOffsetBigInt(prev.updatedUnixMs)) {
+      byId.set(task.taskId, {
+        ...prev,
+        ...task,
+        command: task.command || prev.command,
+        title: task.title || prev.title,
+        workspaceRoot: task.workspaceRoot || prev.workspaceRoot,
+        category:
+          task.category !== 'TASK_CATEGORY_UNSPECIFIED' ? task.category : prev.category,
+        scheduleMeta: task.scheduleMeta ?? prev.scheduleMeta,
+      });
     }
   }
   return Array.from(byId.values());
@@ -1909,6 +2359,14 @@ function migrateDefaultNodeRuntimeState(nextNode: string): void {
       }
     }
     ptyOutputListeners.delete(key);
+  }
+  for (const [key, seq] of [...lastMutationSeqByTaskKey.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    const taskId = key.slice(prefix.length);
+    const targetKey = makeTerminalTaskKey(nextNode, taskId);
+    const existingSeq = lastMutationSeqByTaskKey.get(targetKey) ?? 0;
+    if (seq > existingSeq) lastMutationSeqByTaskKey.set(targetKey, seq);
+    lastMutationSeqByTaskKey.delete(key);
   }
 }
 

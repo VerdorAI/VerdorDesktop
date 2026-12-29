@@ -3660,7 +3660,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         hydrated.session ?? findSessionSummaryForNode(sessionId, targetNodeId, get()),
       );
       acceptRecap(snapshot.recap, snapshot.recapStatus ?? null);
-      useTerminalStore.getState().hydrateSessionTasks(sessionId, snapshot.sessionTasks ?? []);
+      useTerminalStore
+        .getState()
+        .hydrateSessionTasks(sessionId, snapshot.sessionTasks ?? [], targetNodeId);
       const connState = useConnectionStore.getState();
       const draftNodeKey =
         (targetNodeId && targetNodeId !== 'default' ? targetNodeId : '') ||
@@ -5906,9 +5908,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (frame.event === 'watchAttached' && Array.isArray(frame.watchAttached?.sessionTasks)) {
       useTerminalStore
         .getState()
-        .hydrateSessionTasks(frame.sessionId || activeId, frame.watchAttached.sessionTasks);
+        .hydrateSessionTasks(
+          frame.sessionId || activeId,
+          frame.watchAttached.sessionTasks,
+          frameNodeId,
+        );
     } else if (frame.event === 'backgroundTaskUpdated' && frame.backgroundTaskUpdated) {
-      useTerminalStore.getState().upsertSessionTask(frame.backgroundTaskUpdated);
+      useTerminalStore.getState().upsertSessionTask(frame.backgroundTaskUpdated, frameNodeId);
     }
     const batcher = getOrCreateSessionBatcher((frames) => {
       get().applyBatchedFrames(frames);
@@ -6375,7 +6381,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const hydrated = hydrateSessionSnapshot(payload.snapshot, seededDrafts);
     useTerminalStore
       .getState()
-      .hydrateSessionTasks(payload.sessionId, payload.snapshot.sessionTasks ?? []);
+      .hydrateSessionTasks(
+        payload.sessionId,
+        payload.snapshot.sessionTasks ?? [],
+        payload.nodeId ?? state.activeSessionKey?.nodeId,
+      );
     if (payload.snapshot.deliveryQueue) {
       reconcileSessionDeliveryLocalPayloads(
         payload.sessionId,

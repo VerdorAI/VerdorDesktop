@@ -163,8 +163,9 @@ describe('SidebarEditDiffBadge, 4-tier joint slot & session.store anti-resurrect
     expect(nestedEnterHtml).toContain('data-diff-transition="diff-enter"');
     expect(nestedEnterHtml).toContain('opacity:0');
     expect(nestedEnterHtml).toContain('translateX(6px)');
+    expect(nestedEnterHtml).toContain('blur(3.5px)');
 
-    // 2) diff-update 单侧比对：仅新增变动时渲染绝对定位离场旧值幽灵，删除侧保静态无幽灵
+    // 2) diff-update 单侧比对：仅新增变动时渲染右对齐绝对定位离场旧值幽灵与 3.5px 高斯模糊切换，删除侧保静态无幽灵
     const updateTr = diffSidebarEditDiffTransition({ additions: 18, deletions: 4 }, { additions: 42, deletions: 4 })!;
     const updateHtml = renderWithMotion(
       React.createElement(
@@ -181,8 +182,18 @@ describe('SidebarEditDiffBadge, 4-tier joint slot & session.store anti-resurrect
     expect(updateHtml).toContain('data-slot="session-sidebar-edit-diff-add-exiting"');
     expect(updateHtml).toContain('+18');
     expect(updateHtml).toContain('+42');
-    expect(updateHtml).toContain('absolute inset-0');
+    expect(updateHtml).toContain('blur(3.5px)');
+    expect(updateHtml).toContain('absolute inset-0 inline-flex items-center justify-end whitespace-nowrap');
     expect(updateHtml).not.toContain('data-slot="session-sidebar-edit-diff-del-exiting"');
+
+    // 2b) 位数缩减（+48 -1240 -> +48 -3）时删除侧保底旧值等宽 5ch，防止右对齐幽灵向左叠压绿字 +48
+    const shrinkTr = diffSidebarEditDiffTransition({ additions: 48, deletions: 1240 }, { additions: 48, deletions: 3 })!;
+    const shrinkHtml = renderWithMotion(
+      React.createElement(SidebarEditDiffBadge, { additions: 48, deletions: 3, transition: shrinkTr }),
+    );
+    expect(shrinkHtml).toContain('min-width:5ch');
+    expect(shrinkHtml).toContain('-1240');
+    expect(shrinkHtml).toContain('-3');
 
     // 3) diff-exit 保持旧值淡出，off 档立退为空
     const exitTr = diffSidebarEditDiffTransition({ additions: 42, deletions: 10 }, { additions: 0, deletions: 0 })!;
@@ -266,6 +277,23 @@ describe('SidebarEditDiffBadge, 4-tier joint slot & session.store anti-resurrect
     expect(exitRowHtml).toContain('data-diff-tier="medium"');
     expect(exitRowHtml).toContain('min-width:67px');
     expect(exitRowHtml).toContain('data-diff-exiting="true"');
+
+    // 3b) diff-update 单侧归零（+18 -4 -> +18 0）期间沿用 max(prev, next) 槽宽，防卸载瞬间跳位
+    const sideZeroTr = diffSidebarEditDiffTransition({ additions: 18, deletions: 4 }, { additions: 18, deletions: 0 })!;
+    const sideZeroRowHtml = renderWithMotion(
+      React.createElement(
+        SidebarSessionRow,
+        makeRowProps(
+          makeSession('s-side-zero', {
+            tags: [t1],
+            editDiff: { additions: 18, deletions: 0, filesChanged: 1, updatedUnixMs: '4' },
+          }),
+          { editDiffTransition: sideZeroTr },
+        ),
+      ),
+    );
+    expect(sideZeroRowHtml).toContain('data-diff-tier="medium"');
+    expect(sideZeroRowHtml).toContain('min-width:61px');
 
     // 4) globals.css 保留 sidebar-tag-slot 且含 sidebar-right-slot 4 档 8 阈值
     const globalsCss = fs.readFileSync(path.resolve(process.cwd(), 'src/renderer/styles/globals.css'), 'utf8');

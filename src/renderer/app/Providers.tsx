@@ -628,6 +628,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           if (activeSid) {
             void terminalStore.refreshSessionTasks(activeSid);
           }
+          void terminalStore.refreshActiveSessionTasks();
           void usePluginStore.getState().refreshPlugins(activeWsRoot);
           if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
             void useArtifactStore.getState().startWatch();
@@ -757,6 +758,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const latestDev = useConnectionStore.getState().devicesById[nodeId];
         if (!latestDev || latestDev.status !== 'connected') return;
         void useProjectStore.getState().loadForNode(nodeId).catch(() => {});
+        void useTerminalStore.getState().refreshActiveSessionTasks(nodeId).catch(() => {});
         const focused = useConnectionStore.getState().focusedNodeId;
         if (focused === nodeId) {
           const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
@@ -892,8 +894,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           });
         }
         if (activeSid) {
-          void terminalStore.refreshSessionTasks(activeSid);
+          void terminalStore.refreshSessionTasks(activeSid, activeNode);
         }
+        void terminalStore.refreshActiveSessionTasks(activeNode);
         void usePluginStore.getState().refreshPlugins(activeWsRoot, activeNode);
         if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
           void useArtifactStore.getState().startWatch();
@@ -1389,9 +1392,17 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
       useAutomationStore.getState().handleNotice(frame);
       if (frame.payload === 'automationChanged') {
-        const activeSid = useSessionStore.getState().activeSessionId;
-        if (activeSid) {
-          void useTerminalStore.getState().refreshSessionTasks(activeSid);
+        const sessionState = useSessionStore.getState();
+        const activeSid = sessionState.activeSessionId;
+        const activeNodeId =
+          sessionState.activeSessionKey?.nodeId ||
+          useConnectionStore.getState().focusedNodeId ||
+          useConnectionStore.getState().activeNodeId ||
+          '';
+        if (activeSid && (!frame.nodeId || !activeNodeId || frame.nodeId === activeNodeId)) {
+          void useTerminalStore
+            .getState()
+            .refreshSessionTasks(activeSid, frame.nodeId || activeNodeId || undefined);
         }
       }
       if (
@@ -1409,9 +1420,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           resanitizeActiveSession(activeSid, buildSessionRightSideSanitizeContext(activeSummary));
         }
       }
+      if (frame.payload === 'noticeGap') {
+        void useTerminalStore.getState().refreshActiveSessionTasks(frame.nodeId).catch(() => {});
+      }
       if (frame.payload === 'backgroundTask') {
         const notice = frame.backgroundTask;
         const terminalStore = useTerminalStore.getState();
+        if (notice) {
+          terminalStore.applyBackgroundTaskNotice(notice, frame.nodeId);
+        }
         const activeSid = useSessionStore.getState().activeSessionId;
         const wsState = useWorkspaceStore.getState();
         const activeWsRoot = wsState.workspaceRoot;
@@ -1421,8 +1438,16 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const noticeSid = notice?.sessionId?.trim() ?? '';
         const noticeRoot = notice?.workspaceRoot?.trim() ?? '';
         if (noticeSid) {
-          if (activeSid && noticeSid === activeSid) {
-            void terminalStore.refreshSessionTasks(activeSid);
+          const activeNodeId =
+            useConnectionStore.getState().focusedNodeId ||
+            useConnectionStore.getState().activeNodeId ||
+            '';
+          const matchesActiveNode =
+            !frame.nodeId || !activeNodeId || frame.nodeId === activeNodeId;
+          if (activeSid && noticeSid === activeSid && matchesActiveNode) {
+            void terminalStore.refreshSessionTasks(activeSid, frame.nodeId || activeNodeId || undefined);
+          } else if (notice?.status === 'TASK_STATUS_SCHEDULED') {
+            void terminalStore.refreshActiveSessionTasks(frame.nodeId);
           }
         } else if (notice?.scope === 'TASK_SCOPE_WORKSPACE' || noticeRoot) {
           const matchesActiveWs =
@@ -1439,8 +1464,18 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             void terminalStore.refreshWorkspaceTasks(activeWsRoot);
           }
           if (activeSid) {
-            void terminalStore.refreshSessionTasks(activeSid);
+            const activeNodeId =
+              useConnectionStore.getState().focusedNodeId ||
+              useConnectionStore.getState().activeNodeId ||
+              '';
+            if (!frame.nodeId || !activeNodeId || frame.nodeId === activeNodeId) {
+              void terminalStore.refreshSessionTasks(
+                activeSid,
+                frame.nodeId || activeNodeId || undefined,
+              );
+            }
           }
+          void terminalStore.refreshActiveSessionTasks(frame.nodeId);
         }
       } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
@@ -1514,13 +1549,30 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         useProjectStore.getState().syncActiveSessionFocus();
       }
       const nextSessionId = session?.sessionId ?? '';
-      if (nextSessionId !== lastSyncedSessionId) {
-        lastSyncedSessionId = nextSessionId;
-        const conn = useConnectionStore.getState().connection;
-        if (nextSessionId && conn.status === 'connected') {
-          void useTerminalStore.getState().refreshSessionTasks(nextSessionId);
-          const connState = useConnectionStore.getState();
-          const activeNodeKey = connState.focusedNodeId || connState.activeNodeId || 'default';
+      const nextSessionNodeId =
+        (state.activeSessionKey?.sessionId === nextSessionId
+          ? state.activeSessionKey.nodeId
+          : undefined) ||
+        (nextSessionId ? state.nodeIdBySessionId[nextSessionId] : undefined) ||
+        undefined;
+      const nextFocusSessionKey = nextSessionId
+        ? `${nextSessionNodeId ?? ''}::${nextSessionId}`
+        : '';
+      if (nextFocusSessionKey !== lastSyncedSessionId) {
+        lastSyncedSessionId = nextFocusSessionKey;
+        const connState = useConnectionStore.getState();
+        const conn = connState.connection;
+        const activeNodeKey =
+          nextSessionNodeId || connState.focusedNodeId || connState.activeNodeId || 'default';
+        const targetNodeConnected =
+          connState.devices.length > 0
+            ? connState.devicesById[activeNodeKey]?.status === 'connected' ||
+              conn.status === 'connected'
+            : conn.status === 'connected';
+        if (nextSessionId && targetNodeConnected) {
+          void useTerminalStore
+            .getState()
+            .refreshSessionTasks(nextSessionId, nextSessionNodeId);
           if (consumeBoardSessionDirty(activeNodeKey, nextSessionId)) {
             void usePluginStore.getState().loadBoardStatus(
               {

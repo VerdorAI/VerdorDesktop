@@ -3148,6 +3148,105 @@ html[data-motion='off'] .session-row-actions {
   transition: none;
 }
 
+/* 侧栏会话卡片后台任务绕边流光（子智能体 / WAITING_ASYNC / 会话级后台终端与定时任务）：
+ * 外层 1px 镂空遮罩严格锁在卡片 border-box 边缘，内层 ::before 纯 GPU transform: rotate() 零 Paint 旋转，
+ * 100% 语义 Token 自动适配四套主题，滚动/拖拽/离屏冻结，reduced/off 降级为静态 1px 暗细边框。 */
+@keyframes verdor-sidebar-bg-orbit-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.verdor-sidebar-bg-orbit {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--verdor-radius-lg);
+  padding: 1px;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--muted-foreground) 13%, transparent);
+  -webkit-mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
+  -webkit-mask-origin: content-box, border-box;
+  -webkit-mask-clip: content-box, border-box;
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
+  mask-origin: content-box, border-box;
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+}
+
+.verdor-sidebar-bg-orbit::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(120%, 260px);
+  aspect-ratio: 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 262deg,
+    color-mix(in srgb, var(--muted-foreground) 20%, transparent) 296deg,
+    color-mix(in srgb, var(--muted-foreground) 46%, transparent) 336deg,
+    color-mix(in srgb, var(--foreground) 34%, transparent) 354deg,
+    transparent 360deg
+  );
+  transform: translate(-50%, -50%) rotate(0deg);
+  animation: verdor-sidebar-bg-orbit-spin 3.8s linear infinite;
+  will-change: transform;
+}
+
+.dark .verdor-sidebar-bg-orbit::before,
+html[data-theme='dark'] .verdor-sidebar-bg-orbit::before {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 262deg,
+    color-mix(in srgb, var(--muted-foreground) 18%, transparent) 296deg,
+    color-mix(in srgb, var(--muted-foreground) 40%, transparent) 336deg,
+    color-mix(in srgb, var(--foreground) 28%, transparent) 354deg,
+    transparent 360deg
+  );
+}
+
+.verdor-sidebar-bg-orbit[data-active='true'] {
+  background-color: transparent;
+}
+
+.verdor-sidebar-drag-ghost .verdor-sidebar-bg-orbit {
+  display: none;
+}
+
+[data-scrolling='true'] .verdor-sidebar-bg-orbit::before,
+body[data-sidebar-reordering='true'] .verdor-sidebar-bg-orbit::before {
+  animation-play-state: paused;
+}
+
+html[data-window-visible='false'] .verdor-sidebar-bg-orbit::before {
+  animation-play-state: paused;
+  will-change: auto;
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-orbit,
+html[data-motion='off'] .verdor-sidebar-bg-orbit {
+  background-color: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-orbit[data-active='true'],
+html[data-motion='off'] .verdor-sidebar-bg-orbit[data-active='true'] {
+  background-color: color-mix(in srgb, var(--muted-foreground) 36%, transparent);
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-orbit::before,
+html[data-motion='off'] .verdor-sidebar-bg-orbit::before {
+  animation: none;
+  opacity: 0;
+  will-change: auto;
+}
+
 /* 统一文件内悬浮查找高亮（CSS Custom Highlight API + 行锚点兜底，BUG 0139） */
 ::highlight(verdor-find-match) {
   background-color: color-mix(in oklch, var(--amber) 30%, transparent);

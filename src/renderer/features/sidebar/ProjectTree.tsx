@@ -42,6 +42,12 @@ import { isDeviceLive, useConnectionStore, type ConnectionStoreState } from '@/s
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
+  parseSidebarRunningBgTaskSig,
+  selectSidebarRunningBgTaskSig,
+  useTerminalStore,
+  type SidebarRunningBgTaskIndex,
+} from '@/stores/terminal.store';
+import {
   canRenameSessionTitle,
   renameSessionTitle,
   resolveEditableSessionTitle,
@@ -211,6 +217,10 @@ const VIRTUAL_FALLBACK_RECT = { width: 240, height: 900 } as const;
 const EXITING_SPINE_HOLD_MS = 320;
 /** 标题变更时惰性挂载 `BlurSwapText` 的容器级保活时长（覆盖 280ms 模糊交叉淡换后自动卸回单层 `<span>`，BUG 0191）。 */
 const TITLE_SWAP_HOLD_MS = 340;
+/** 同帧并发编辑差异进/翻/退动效封顶数（遵循 `spec/0020` 条款 7，超限行静态落态）。 */
+const MAX_CONCURRENT_EDIT_DIFF_TRANSITIONS = 12;
+/** 空的活跃外部子代理会话键只读集合单例。 */
+const EMPTY_RUNNING_EXT_SUBAGENT_KEYS: ReadonlySet<string> = new Set();
 /** 滚动停稳后恢复指针悬停行快捷操作区的延迟（与 `useHoverPlate` 140ms 同拍）。 */
 const SCROLL_ACTIONS_RESUME_DELAY_MS = 140;
 /** 滚轮期提前唤醒操作区的鼠标物理位移阈值（与 `useHoverPlate` 6px 同拍）。 */
@@ -647,6 +657,18 @@ function resolveSessionAgentDisplay(
   };
 }
 
+function selectActiveSessionHasRunningExternalSubagent(
+  s: ReturnType<typeof useSessionStore.getState>,
+): boolean {
+  if (!s.activeSessionId || s.loadingSnapshot || s.view.session?.sessionId !== s.activeSessionId) {
+    return false;
+  }
+  return s.view.externalSubagents.some((sub) => {
+    const st = (sub.state || '').trim().toLowerCase();
+    return st === 'running' || st === 'requires_action';
+  });
+}
+
 function resolveNodeIdFromRowEvent(event: React.MouseEvent): string | undefined {
   const target = event.currentTarget;
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return undefined;
@@ -984,6 +1006,19 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     () => parseBackgroundBrowserControlSig(bgBrowserControlSig),
     [bgBrowserControlSig],
   );
+  const runningBgTaskSig = useTerminalStore(selectSidebarRunningBgTaskSig);
+  const runningBgTaskIndex = React.useMemo(
+    () => parseSidebarRunningBgTaskSig(runningBgTaskSig),
+    [runningBgTaskSig],
+  );
+  const activeSessionHasRunningExternalSubagent = useSessionStore(
+    selectActiveSessionHasRunningExternalSubagent,
+  );
+  // 记录曾观测到活跃外部子代理的运行中会话键：切离该会话后在回合结束前保持绕边不熄灭，
+  // 一旦全局摘要 turnStatus 脱离 RUNNING 自动清除（或无缝交接给 WAITING_ASYNC），杜绝残留僵尸绕边。
+  const [cachedRunningExtSubagentKeys, setCachedRunningExtSubagentKeys] = React.useState<
+    ReadonlySet<string>
+  >(() => EMPTY_RUNNING_EXT_SUBAGENT_KEYS);
 
   // 低频分钟级时钟（仅窗口可见且有会话时对齐整分钟刷新，驱动「刚刚」递进与跨午夜分桶刷新，P2-07）
   const [clockMinute, setClockMinute] = React.useState(() => Math.floor(Date.now() / 60_000));
@@ -1788,10 +1823,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
     for (const sec of sections) {
       for (const item of sec.items) {
+        const resolvedNodeId = item.nodeId || effectiveNodeIdBySessionId[item.session.sessionId] || '';
         const key =
           item.scopedKey ||
-          (item.nodeId
-            ? makeScopedSessionKey(item.nodeId, item.session.sessionId)
+          (resolvedNodeId
+            ? makeScopedSessionKey(resolvedNodeId, item.session.sessionId)
             : item.session.sessionId);
 
         // 1) 状态书脊 320ms 离场保活（纯只读推导）
@@ -1882,7 +1918,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           }
           if (resolvedEditDiffTransition) {
             if (!activeEditDiffTransitions) activeEditDiffTransitions = new Map();
-            activeEditDiffTransitions.set(key, resolvedEditDiffTransition);
+            // 遵守 spec/0020 条款 7：同帧并发编辑差异翻页动效封顶 12 项，超限行直接静态落态。
+            if (activeEditDiffTransitions.size < MAX_CONCURRENT_EDIT_DIFF_TRANSITIONS) {
+              activeEditDiffTransitions.set(key, resolvedEditDiffTransition);
+            }
           }
         }
       }
@@ -1897,6 +1936,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     contextResetKey,
     editingSession,
     effectiveMotionMode,
+    effectiveNodeIdBySessionId,
     savingRenameSessionId,
     sections,
     transientHoldTick,
@@ -1928,10 +1968,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
     for (const sec of sections) {
       for (const item of sec.items) {
+        const resolvedNodeId = item.nodeId || effectiveNodeIdBySessionId[item.session.sessionId] || '';
         const key =
           item.scopedKey ||
-          (item.nodeId
-            ? makeScopedSessionKey(item.nodeId, item.session.sessionId)
+          (resolvedNodeId
+            ? makeScopedSessionKey(resolvedNodeId, item.session.sessionId)
             : item.session.sessionId);
         nextIndicators.set(key, item.indicator);
         nextTitles.set(key, item.displayTitle);
@@ -1990,17 +2031,19 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
               deletions: nextDel,
             });
             if (freshEditDiff) {
-              const stableEditDiffTransition = editDiffTransitionByKey.get(key) ?? freshEditDiff;
-              const holdMs = resolveSidebarEditDiffHoldMs(
-                stableEditDiffTransition,
-                effectiveMotionMode,
-              );
-              if (holdMs > 0) {
-                editDiffHoldMap.set(key, {
-                  transition: stableEditDiffTransition,
-                  nextSignature: `${nextAdd}:${nextDel}`,
-                  expiresAt: now + holdMs,
-                });
+              const stableEditDiffTransition = editDiffTransitionByKey.get(key);
+              if (stableEditDiffTransition) {
+                const holdMs = resolveSidebarEditDiffHoldMs(
+                  stableEditDiffTransition,
+                  effectiveMotionMode,
+                );
+                if (holdMs > 0) {
+                  editDiffHoldMap.set(key, {
+                    transition: stableEditDiffTransition,
+                    nextSignature: `${nextAdd}:${nextDel}`,
+                    expiresAt: now + holdMs,
+                  });
+                }
               }
             }
           }
@@ -2049,10 +2092,70 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     editDiffTransitionByKey,
     editingSession,
     effectiveMotionMode,
+    effectiveNodeIdBySessionId,
     savingRenameSessionId,
     sections,
     tagTransitionByKey,
     transientHoldTick,
+  ]);
+
+  React.useEffect(() => {
+    const activeScopedKey = activeSessionId
+      ? activeSessionKey?.nodeId
+        ? makeScopedSessionKey(activeSessionKey.nodeId, activeSessionId)
+        : effectiveNodeIdBySessionId[activeSessionId]
+          ? makeScopedSessionKey(effectiveNodeIdBySessionId[activeSessionId], activeSessionId)
+          : activeSessionId
+      : null;
+
+    setCachedRunningExtSubagentKeys((prev) => {
+      if (
+        prev.size === 0 &&
+        !(activeScopedKey && activeSessionHasRunningExternalSubagent && syncedActiveTurnRunning)
+      ) {
+        return prev;
+      }
+      const runningScopedKeys = new Set<string>();
+      for (const sec of sections) {
+        for (const item of sec.items) {
+          if (item.session.turnStatus === 'TURN_STATUS_RUNNING') {
+            const nid = item.nodeId || effectiveNodeIdBySessionId[item.session.sessionId] || '';
+            const k =
+              item.scopedKey ||
+              (nid ? makeScopedSessionKey(nid, item.session.sessionId) : item.session.sessionId);
+            runningScopedKeys.add(k);
+          }
+        }
+      }
+      let next: Set<string> | null = null;
+      for (const key of prev) {
+        if (!runningScopedKeys.has(key)) {
+          next ??= new Set(prev);
+          next.delete(key);
+        }
+      }
+      if (activeScopedKey) {
+        if (activeSessionHasRunningExternalSubagent && syncedActiveTurnRunning) {
+          if (!(next ?? prev).has(activeScopedKey)) {
+            next ??= new Set(prev);
+            next.add(activeScopedKey);
+          }
+        } else if (!activeSessionHasRunningExternalSubagent && (next ?? prev).has(activeScopedKey)) {
+          next ??= new Set(prev);
+          next.delete(activeScopedKey);
+        }
+      }
+      if (!next) return prev;
+      return next.size === 0 ? EMPTY_RUNNING_EXT_SUBAGENT_KEYS : next;
+    });
+  }, [
+    activeSessionHasRunningExternalSubagent,
+    activeSessionId,
+    activeSessionKey,
+    contextResetKey,
+    effectiveNodeIdBySessionId,
+    sections,
+    syncedActiveTurnRunning,
   ]);
 
   React.useEffect(() => {
@@ -2369,6 +2472,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           rowMetaByKey={rowMetaByKey}
           rowStaticStrings={rowStaticStrings}
           bgBrowserControlBySession={bgBrowserControlBySession}
+          runningBgTaskIndex={runningBgTaskIndex}
+          allowDefaultBgTaskFallback={devices.length === 0}
+          activeSessionHasRunningExternalSubagent={activeSessionHasRunningExternalSubagent}
+          cachedRunningExtSubagentKeys={cachedRunningExtSubagentKeys}
           showDeviceBadge={showDeviceBadge}
           devicesById={devicesById}
           hoverCardDisabled={hoverCardDisabled}
@@ -2474,6 +2581,10 @@ interface SidebarVirtualViewportProps {
   readonly rowMetaByKey: ReadonlyMap<string, PrecomputedSidebarRowMeta>;
   readonly rowStaticStrings: SidebarRowStaticStrings;
   readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
+  readonly runningBgTaskIndex: SidebarRunningBgTaskIndex;
+  readonly allowDefaultBgTaskFallback: boolean;
+  readonly activeSessionHasRunningExternalSubagent: boolean;
+  readonly cachedRunningExtSubagentKeys: ReadonlySet<string>;
   readonly showDeviceBadge: boolean;
   readonly devicesById: ConnectionStoreState['devicesById'];
   readonly hoverCardDisabled: boolean;
@@ -2553,6 +2664,10 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   rowMetaByKey,
   rowStaticStrings,
   bgBrowserControlBySession,
+  runningBgTaskIndex,
+  allowDefaultBgTaskFallback,
+  activeSessionHasRunningExternalSubagent,
+  cachedRunningExtSubagentKeys,
   showDeviceBadge,
   devicesById,
   hoverCardDisabled,
@@ -3236,6 +3351,23 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
         const bgBrowserControlState = !isActive
           ? (bgBrowserControlBySession.get(sid) ?? null)
           : null;
+        const hasRunningSessionBgTask =
+          runningBgTaskIndex.scopedKeys.has(scopedKey) ||
+          (sessionNodeId ? runningBgTaskIndex.scopedKeys.has(`${sessionNodeId}::${sid}`) : false) ||
+          ((!sessionNodeId || allowDefaultBgTaskFallback) &&
+            runningBgTaskIndex.defaultSessionIds.has(sid));
+        const hasRunningExtSubagent = isActive
+          ? activeSessionHasRunningExternalSubagent
+          : item.session.turnStatus === 'TURN_STATUS_RUNNING' &&
+            cachedRunningExtSubagentKeys.has(scopedKey);
+        const isSessionWaitingAsync =
+          item.session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+          String(item.session.foregroundPhase ?? '') === '4';
+        const hasBackgroundTaskRunning =
+          isSessionWaitingAsync ||
+          item.activeSubSessionCount > 0 ||
+          hasRunningSessionBgTask ||
+          hasRunningExtSubagent;
         const exitingSpineTone = exitingSpineToneByKey.get(scopedKey) ?? null;
         const titleSwapFrom = titleSwapFromByKey.get(scopedKey) ?? null;
         const tagTransition = tagTransitionByKey.get(scopedKey) ?? null;
@@ -3284,6 +3416,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               editingInitialTitle={isEditing && editingSession ? editingSession.initialTitle : ''}
               isSavingRename={savingRenameSessionId === sid}
               bgBrowserControlState={bgBrowserControlState}
+              hasBackgroundTaskRunning={hasBackgroundTaskRunning}
               nodeId={sessionNodeId}
               deviceAlias={meta?.deviceAlias}
               deviceColorToken={meta?.deviceColorToken}

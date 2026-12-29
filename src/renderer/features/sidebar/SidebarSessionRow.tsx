@@ -338,6 +338,12 @@ export interface SidebarSessionRowProps {
   readonly isSavingRename: boolean;
   /** 后台浏览器接管状态徽标（活跃会话恒为 `null`）。 */
   readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
+  /**
+   * 当前会话是否存在后台运行中的任务（后台子智能体 / 派生子会话 / `WAITING_ASYNC` / 会话级后台终端与定时任务）。
+   * 仅在普通态与选中态为 `true` 时挂载 1px 暗线绕边流光，待审批/失败/归档/编辑/拖拽/离线态自动暂隐；
+   * 省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
+   */
+  readonly hasBackgroundTaskRunning?: boolean;
   /** 会话所属节点 ID（纯标量，供多设备混排路由与标识使用，确保 `React.memo` 零重渲）。 */
   readonly nodeId?: string;
   /** 跨设备稳定复合身份键（`${nodeId}::${sessionId}` 或裸 `sessionId`）。 */
@@ -442,6 +448,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   editingInitialTitle,
   isSavingRename,
   bgBrowserControlState,
+  hasBackgroundTaskRunning,
   nodeId,
   scopedKey,
   rowKey,
@@ -478,6 +485,16 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   const isWaitingAsync =
     session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
     String(session.foregroundPhase ?? '') === '4';
+  const effectiveHasBackgroundRunning =
+    hasBackgroundTaskRunning ?? (isWaitingAsync || activeSubSessionCount > 0);
+  const showBackgroundOrbit =
+    effectiveHasBackgroundRunning &&
+    !isArchiving &&
+    !isEditing &&
+    !isDragSource &&
+    !deviceOffline &&
+    indicator !== 'approval_needed' &&
+    indicator !== 'failed';
   const spineTone =
     indicator === 'approval_needed'
       ? 'amber'
@@ -506,10 +523,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   const hasEditDiffPresence = safeEditDiffAdd > 0 || safeEditDiffDel > 0 || isEditDiffExiting;
   const effectiveDiffAdd = isEditDiffExiting
     ? Math.max(0, Math.trunc(editDiffTransition.prevAdditions))
-    : safeEditDiffAdd;
+    : editDiffTransition?.kind === 'diff-update'
+      ? Math.max(safeEditDiffAdd, Math.max(0, Math.trunc(editDiffTransition.prevAdditions)))
+      : safeEditDiffAdd;
   const effectiveDiffDel = isEditDiffExiting
     ? Math.max(0, Math.trunc(editDiffTransition.prevDeletions))
-    : safeEditDiffDel;
+    : editDiffTransition?.kind === 'diff-update'
+      ? Math.max(safeEditDiffDel, Math.max(0, Math.trunc(editDiffTransition.prevDeletions)))
+      : safeEditDiffDel;
   const diffChars =
     (effectiveDiffAdd > 0 ? formatCompactDiffCount(effectiveDiffAdd).length + 1 : 0) +
     (effectiveDiffDel > 0 ? formatCompactDiffCount(effectiveDiffDel).length + 1 : 0);
@@ -863,6 +884,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       data-status-group={sectionId}
       data-section-index={sectionIndex}
       data-actions-active={actionsActive ? 'true' : undefined}
+      data-bg-running={showBackgroundOrbit ? 'true' : undefined}
       data-sidebar-drag-source={isDragSource ? 'true' : undefined}
       data-sidebar-drag-unpinning={isDragSource && dragSourceUnpinning ? 'true' : undefined}
       data-hover-session-id={isArchiving || isEditing || isDragSource ? undefined : session.sessionId}
@@ -934,6 +956,16 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           {cardContent}
         </button>
       )}
+
+      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载 1px 暗线绕边流光（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
+      {showBackgroundOrbit ? (
+        <span
+          data-slot="session-bg-orbit"
+          data-active={isActive ? 'true' : undefined}
+          aria-hidden="true"
+          className="verdor-sidebar-bg-orbit"
+        />
+      ) : null}
 
       {/* Hover / 键盘聚焦 / 菜单展开态右上角快捷操作按钮组（滚动期虚拟列表内严格 0 挂载，BUG 0191） */}
       {!isArchiving && !isEditing && hoverActionsMounted ? (
