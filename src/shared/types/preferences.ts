@@ -1477,6 +1477,15 @@ export interface DesktopFontPreferences {
   codeLigatures?: boolean;
 }
 
+/** 文件预览打开时右侧「工作区项目」文件树面板默认宽度（像素，见 `VerdorDesktop#25`）。 */
+export const FILES_TREE_WIDTH_DEFAULT = 280;
+
+/** 文件预览打开时右侧「工作区项目」文件树面板允许收缩的最小宽度（像素）。 */
+export const FILES_TREE_WIDTH_MIN = 220;
+
+/** 文件预览打开时右侧「工作区项目」文件树面板持久化与宽屏最大上限宽度（像素）。 */
+export const FILES_TREE_WIDTH_MAX = 560;
+
 /**
  * 保存在 `~/.verdor/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
  *
@@ -1562,6 +1571,8 @@ export interface DesktopPreferences {
   filesTreeCollapsed?: boolean;
   /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
   renderFrameRateMode?: RenderFrameRateMode;
+  /** 文件预览打开时右侧「工作区项目」文件树面板持久化宽度（像素，限幅 `220`–`560`，默认 `280`，见 `VerdorDesktop#25`）。 */
+  filesTreeWidthPx?: number;
   /** 工作台背景光影模式：`'dynamic'`（动态光影，默认）、`'static'`（静态柔光）或 `'off'`（完全关闭）。 */
   ambientBackgroundMode?: AmbientBackgroundMode;
   /** 界面配色方案：`'qinqi'`（琴漆朱批，默认）或 `'moon'`（月下竹影），与 `theme` 正交组合。 */

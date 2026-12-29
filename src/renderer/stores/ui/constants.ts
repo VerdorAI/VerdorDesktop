@@ -8,7 +8,12 @@
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type { UiLanguagePreference } from '@shared/i18n/index';
-import { DEFAULT_COLOR_PALETTE } from '@shared/types/preferences';
+import {
+  DEFAULT_COLOR_PALETTE,
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
+} from '@shared/types/preferences';
 import type {
   AmbientBackgroundMode,
   ColorPalette,
@@ -57,6 +62,12 @@ export const MARKET_DETAIL_WIDTH_MIN = 360;
 
 /** 市场画布右侧详情浮动卡片持久化上限宽度（像素；实际拖拽同时受左侧列表 >= 420px 约束）。 */
 export const MARKET_DETAIL_WIDTH_MAX = 1200;
+
+export {
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
+};
 
 /**
  * 右侧基础面板进入宽屏内嵌直显态（列表 + 详情平铺双栏）的最小宽度阈值（像素）。

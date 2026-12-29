@@ -12,7 +12,11 @@ import type { DirectoryEntry__Output } from '@shared/types/index';
 import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons';
 import { shouldSuppressLabelDragClick } from '@/components/label-drag';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
-import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
+import { FileGitStatusBadge, normalizeFileGitStatus } from '@/features/right-side/files/FileGitStatusBadge';
+import {
+  computeHorizontalScrollContentWidth,
+  estimateMonospaceTextWidth,
+} from '@/features/right-side/files/fileTreeLayout';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
@@ -252,6 +256,10 @@ export interface FileTreeProps {
   ) => void;
   /** 可选：当前正被物理拎起拖拽的条目路径（用于原位淡化占位）。 */
   draggingEntryPath?: string | null;
+  /** 可选：行尾操作区的离屏预估宽度（px，如搜索树双按钮传 `56`，默认单按钮 `28`）。 */
+  estimatedActionsWidthPx?: number;
+  /** 可选：目录行是否也渲染行尾操作区（搜索树中目录亦有定位与 `@` 按钮）。 */
+  actionsOnDirs?: boolean;
 }
 
 const ROOT = '.';
@@ -319,6 +327,8 @@ export function FileTree({
   onEntryPointerDown,
   onEntryContextMenu,
   draggingEntryPath,
+  estimatedActionsWidthPx = 28,
+  actionsOnDirs = false,
 }: FileTreeProps) {
   const { t } = useAppTranslation('common');
   const workspaceFilesAria = t('ui.fileTree.workspaceFilesAria');
@@ -327,6 +337,7 @@ export function FileTree({
   const openedDuringClickRef = React.useRef(false);
   const activeScrollAnimRef = React.useRef<ReturnType<typeof animate> | null>(null);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
+  const codeFontSizePx = useUiStore((state) => state.resolvedFonts.codeFontSizePx);
   const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -350,6 +361,26 @@ export function FileTree({
   const drawerControlsRef = React.useRef<ReturnType<typeof animate> | null>(null);
   const treeContentRef = React.useRef<HTMLDivElement | null>(null);
   const rowElementsRef = React.useRef<Map<string, { el: HTMLDivElement; index: number }>>(new Map());
+  const rowLeftElementsRef = React.useRef<Map<string, HTMLDivElement>>(new Map());
+  const rowRightElementsRef = React.useRef<Map<string, HTMLDivElement>>(new Map());
+  const measuredRowWidthsRef = React.useRef<
+    Map<
+      string,
+      {
+        readonly name: string;
+        readonly level: number;
+        readonly hasBadge: boolean;
+        readonly left: number;
+        readonly right: number;
+      }
+    >
+  >(new Map());
+  const measuredFontSizeRef = React.useRef(codeFontSizePx);
+  const [scrollViewportWidth, setScrollViewportWidth] = React.useState(0);
+  const [horizontalMetrics, setHorizontalMetrics] = React.useState<{
+    readonly contentWidthPx: number | null;
+    readonly overflowing: boolean;
+  }>({ contentWidthPx: null, overflowing: false });
   const prevExpandedForDrawerRef = React.useRef<Set<string> | null>(null);
   const pendingUserCloseFolderRef = React.useRef<string | null>(null);
   const pendingColdExpandRef = React.useRef<{ readonly folderId: string; readonly ts: number } | null>(null);
@@ -980,6 +1011,120 @@ export function FileTree({
   ]);
 
   const virtualItems = virtualizer.getVirtualItems();
+  const virtualRangeSig =
+    virtualItems.length > 0
+      ? `${virtualItems[0]!.index}:${virtualItems[virtualItems.length - 1]!.index}:${virtualItems.length}`
+      : 'empty';
+
+  // 监测文件树滚动容器可见宽度变化（含拖拽调宽、窗口缩放与 Sheet 切换），驱动水平滚动上限实时校准。
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.clientWidth);
+      setScrollViewportWidth((prev) => (prev === next ? prev : next));
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // 计算文件树水平滚动所需总宽：最长左侧缩进+文件名宽度 + 最宽右侧固定栏（Git 徽标 / 操作按钮）+ 尾距。
+  React.useLayoutEffect(() => {
+    if (measuredFontSizeRef.current !== codeFontSizePx) {
+      measuredFontSizeRef.current = codeFontSizePx;
+      measuredRowWidthsRef.current.clear();
+    }
+    if (scrollViewportWidth <= 0 || items.length === 0) {
+      setHorizontalMetrics((prev) =>
+        prev.contentWidthPx === null && !prev.overflowing
+          ? prev
+          : { contentWidthPx: null, overflowing: false },
+      );
+      return;
+    }
+
+    const activePaths = new Set<string>();
+    for (const item of items) {
+      const entry = item.getItemData();
+      activePaths.add(entry.path);
+      const leftEl = rowLeftElementsRef.current.get(entry.path);
+      if (leftEl) {
+        const isFolder = item.isFolder();
+        const rawGit = !isFolder
+          ? (gitStatusByPath?.get(entry.path) ?? entry.gitStatus)
+          : entry.gitStatus;
+        const hasBadge = Boolean(normalizeFileGitStatus(rawGit));
+        const rightEl = rowRightElementsRef.current.get(entry.path);
+        measuredRowWidthsRef.current.set(entry.path, {
+          name: entry.name,
+          level: item.getItemMeta().level,
+          hasBadge,
+          left: Math.ceil(leftEl.scrollWidth),
+          right: rightEl ? Math.ceil(rightEl.offsetWidth) : 0,
+        });
+      }
+    }
+    for (const key of measuredRowWidthsRef.current.keys()) {
+      if (!activePaths.has(key)) {
+        measuredRowWidthsRef.current.delete(key);
+      }
+    }
+
+    let maxLeftWidthPx = 0;
+    let maxPinnedRightWidthPx = 0;
+    const hasActionsRenderer = typeof renderActions === 'function';
+    for (const item of items) {
+      const entry = item.getItemData();
+      const level = item.getItemMeta().level;
+      const isFolder = item.isFolder();
+      const rawGit = !isFolder
+        ? (gitStatusByPath?.get(entry.path) ?? entry.gitStatus)
+        : entry.gitStatus;
+      const hasBadge = Boolean(normalizeFileGitStatus(rawGit));
+      const measured = measuredRowWidthsRef.current.get(entry.path);
+      const validMeasured =
+        measured &&
+        measured.name === entry.name &&
+        measured.level === level &&
+        measured.hasBadge === hasBadge
+          ? measured
+          : null;
+
+      const leftW = validMeasured
+        ? validMeasured.left
+        : 8 + level * 14 + 38 + estimateMonospaceTextWidth(entry.name, codeFontSizePx);
+      if (leftW > maxLeftWidthPx) maxLeftWidthPx = leftW;
+
+      const rowHasActions = hasActionsRenderer && (!isFolder || actionsOnDirs);
+      const rightW = validMeasured
+        ? validMeasured.right
+        : (hasBadge ? 28 : 0) + (rowHasActions ? estimatedActionsWidthPx : 0) + 8;
+      if (rightW > maxPinnedRightWidthPx) maxPinnedRightWidthPx = rightW;
+    }
+
+    const next = computeHorizontalScrollContentWidth({
+      viewportWidthPx: scrollViewportWidth,
+      maxLeftWidthPx,
+      maxPinnedRightWidthPx,
+    });
+    setHorizontalMetrics((prev) =>
+      prev.contentWidthPx === next.contentWidthPx && prev.overflowing === next.overflowing
+        ? prev
+        : next,
+    );
+  }, [
+    actionsOnDirs,
+    codeFontSizePx,
+    estimatedActionsWidthPx,
+    gitStatusByPath,
+    items,
+    renderActions,
+    scrollViewportWidth,
+    virtualRangeSig,
+  ]);
 
   return (
     <div
@@ -990,6 +1135,7 @@ export function FileTree({
         }
       }}
       data-slot="file-tree-scroll"
+      data-horizontal-overflow={horizontalMetrics.overflowing ? 'true' : 'false'}
       onMouseLeave={hoverPlate.hide}
       style={{ scrollbarGutter: 'stable' }}
       className="min-h-0 flex-1 overflow-auto"
@@ -1009,7 +1155,15 @@ export function FileTree({
               treeContentRef.current = node;
               hoverPlate.containerRef.current = node;
             }}
-            style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
+            style={{
+              height: virtualizer.getTotalSize(),
+              position: 'relative',
+              width:
+                horizontalMetrics.contentWidthPx !== null
+                  ? `${horizontalMetrics.contentWidthPx}px`
+                  : undefined,
+              minWidth: '100%',
+            }}
           >
             <div
               ref={hoverPlate.plateRef}
@@ -1028,9 +1182,14 @@ export function FileTree({
           const rawGitStatus = !isFolder
             ? (gitStatusByPath?.get(entry.path) ?? entry.gitStatus)
             : entry.gitStatus;
+          const hasGitBadge = Boolean(normalizeFileGitStatus(rawGitStatus));
+          const actionsNode = renderActions?.(entry);
+          const hasRightRail = hasGitBadge || (actionsNode !== null && actionsNode !== undefined);
+          const hasAlwaysVisibleRight = hasGitBadge || (isFolder && actionsNode !== null && actionsNode !== undefined);
           const isSteppingFolder = isFolder && steppingFolderPath === entry.path;
           const isRevealArrived = !isFolder && arrivedPath === entry.path;
           const isDraggingEntry = Boolean(draggingEntryPath && draggingEntryPath === entry.path);
+          const isRowSelected = selectedPath === entry.path;
           return (
             <div
               {...itemProps}
@@ -1055,7 +1214,7 @@ export function FileTree({
               data-reveal-arrived={isRevealArrived ? 'true' : undefined}
               data-label-dragging-source={isDraggingEntry ? 'true' : undefined}
               title={getEntryTitle ? getEntryTitle(entry) : entry.path}
-              aria-selected={selectedPath === entry.path}
+              aria-selected={isRowSelected}
               onMouseEnter={(event) => {
                 if (effectiveMotionMode !== 'off' && !drawerAnimRef.current) {
                   hoverPlate.moveTo(event.currentTarget);
@@ -1119,9 +1278,9 @@ export function FileTree({
                 }
               }}
               className={cn(
-                'group absolute inset-x-0 flex cursor-pointer items-center gap-1.5 pr-2 text-xs outline-none transition-[background-color,color,opacity] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                'group absolute left-0 flex w-full cursor-pointer items-center text-xs outline-none transition-[background-color,color,opacity] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
                 effectiveMotionMode === 'off' && 'hover:bg-accent/55',
-                selectedPath === entry.path &&
+                isRowSelected &&
                   "bg-accent before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-[2.5px] before:content-[''] before:rounded-full before:bg-primary",
                 isSteppingFolder && 'bg-accent/70 ring-1 ring-inset ring-emphasis/30',
                 isRevealArrived && 'bg-emphasis/12 ring-1 ring-inset ring-emphasis/40',
@@ -1131,24 +1290,62 @@ export function FileTree({
               style={{
                 height: row.size,
                 transform: `translateY(${row.start}px)`,
-                paddingLeft: 8 + item.getItemMeta().level * 14,
               }}
             >
-              {renderLeading?.(entry, isVisuallyExpanded) ?? (
-                <FileTreeEntryLeading isFolder={isFolder} expanded={isVisuallyExpanded} path={entry.path} />
+              <div
+                ref={(node) => {
+                  if (node) rowLeftElementsRef.current.set(entry.path, node);
+                  else rowLeftElementsRef.current.delete(entry.path);
+                }}
+                data-slot="file-tree-row-content"
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+                style={{ paddingLeft: 8 + item.getItemMeta().level * 14 }}
+              >
+                {renderLeading?.(entry, isVisuallyExpanded) ?? (
+                  <FileTreeEntryLeading isFolder={isFolder} expanded={isVisuallyExpanded} path={entry.path} />
+                )}
+                <span data-slot="file-tree-entry-name" className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]">
+                  {renderName ? renderName(entry) : entry.name}
+                </span>
+              </div>
+              <div className="min-w-2 flex-1" aria-hidden="true" />
+              {hasRightRail ? (
+                <div
+                  ref={(node) => {
+                    if (node) rowRightElementsRef.current.set(entry.path, node);
+                    else rowRightElementsRef.current.delete(entry.path);
+                  }}
+                  data-slot="file-tree-row-right-rail"
+                  className={cn(
+                    'sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2',
+                    isRowSelected
+                      ? 'bg-accent'
+                      : isSteppingFolder
+                        ? 'bg-[color-mix(in_srgb,var(--accent)_70%,var(--card))]'
+                        : isRevealArrived
+                          ? 'bg-[color-mix(in_srgb,var(--emphasis)_12%,var(--card))]'
+                          : hasAlwaysVisibleRight
+                            ? 'bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]'
+                            : 'bg-transparent group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]',
+                    horizontalMetrics.overflowing &&
+                      hasAlwaysVisibleRight &&
+                      !isRowSelected &&
+                      'shadow-[-10px_0_10px_-6px_var(--card)]',
+                  )}
+                >
+                  {actionsNode}
+                  <FileGitStatusBadge
+                    status={rawGitStatus}
+                    filePath={isFolder ? undefined : entry.path}
+                    onClick={!isFolder && onOpenDiff ? () => {
+                      item.setFocused();
+                      onOpenDiff(entry);
+                    } : undefined}
+                  />
+                </div>
+              ) : (
+                <span className="w-2 shrink-0" aria-hidden="true" />
               )}
-              <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">
-                {renderName ? renderName(entry) : entry.name}
-              </span>
-              {renderActions?.(entry)}
-              <FileGitStatusBadge
-                status={rawGitStatus}
-                filePath={isFolder ? undefined : entry.path}
-                onClick={!isFolder && onOpenDiff ? () => {
-                  item.setFocused();
-                  onOpenDiff(entry);
-                } : undefined}
-              />
             </div>
           );
         })}

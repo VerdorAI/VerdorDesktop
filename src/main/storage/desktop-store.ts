@@ -11,6 +11,9 @@ import fs from 'node:fs';
 import {
   DEFAULT_COLOR_PALETTE,
   DEFAULT_TIMELINE_PREFERENCES,
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
   isAmbientBackgroundMode,
   isColorPalette,
   resolveTimelinePreferences,
@@ -117,6 +120,7 @@ export class DesktopStore {
       markdownAutoSave: true,
       sourceAutoSave: false,
       filesTreeCollapsed: false,
+      filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
       colorPalette: DEFAULT_COLOR_PALETTE,
@@ -231,6 +235,20 @@ export class DesktopStore {
           : typeof current.filesTreeCollapsed === 'boolean'
             ? current.filesTreeCollapsed
             : false;
+    }
+    if ('filesTreeWidthPx' in patch) {
+      merged.filesTreeWidthPx =
+        typeof patch.filesTreeWidthPx === 'number' && Number.isFinite(patch.filesTreeWidthPx)
+          ? Math.max(
+              FILES_TREE_WIDTH_MIN,
+              Math.min(FILES_TREE_WIDTH_MAX, Math.round(patch.filesTreeWidthPx)),
+            )
+          : typeof current.filesTreeWidthPx === 'number' && Number.isFinite(current.filesTreeWidthPx)
+            ? Math.max(
+                FILES_TREE_WIDTH_MIN,
+                Math.min(FILES_TREE_WIDTH_MAX, Math.round(current.filesTreeWidthPx)),
+              )
+            : FILES_TREE_WIDTH_DEFAULT;
     }
     if ('renderFrameRateMode' in patch) {
       merged.renderFrameRateMode =

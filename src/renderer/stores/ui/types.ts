@@ -477,6 +477,8 @@ export interface UiStoreState {
   filesTreeCollapsed: boolean;
   /** 网页类产物沙箱是否开启纯离线模式（`true` 时切断全部外部静态资源访问，默认 `false`）。 */
   artifactWebOfflineOnly: boolean;
+  /** 文件预览打开时右侧「工作区项目」文件树面板持久化宽度（像素，限幅 `[220, 560]`，默认 `280`，见 `VerdorDesktop#25`）。 */
+  filesTreeWidthPx: number;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
   /** 工作台背景光影模式（`'dynamic'` 动态光影 / `'static'` 静态柔光 / `'off'` 完全关闭）。 */
@@ -552,6 +554,10 @@ export interface UiStoreState {
   toggleFilesTreeCollapsed: () => void;
   /** 切换网页类产物纯离线模式并异步持久化至宿主偏好（主进程网络守卫与沙箱策略即时生效）。 */
   setArtifactWebOfflineOnly: (offlineOnly: boolean) => void;
+  /** 设置右侧「工作区项目」文件树面板宽度（限幅 `[220, 560]`，拖拽中可传 `{ persist: false }` 仅更新内存态）。 */
+  setFilesTreeWidthPx: (widthPx: number, options?: { readonly persist?: boolean }) => void;
+  /** 将右侧「工作区项目」文件树面板宽度重置回默认值（`280px`）并异步持久化。 */
+  resetFilesTreeWidthPx: () => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
   setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */

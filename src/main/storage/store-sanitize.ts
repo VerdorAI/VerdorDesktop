@@ -23,6 +23,9 @@ import {
 } from '../../shared/types/connection';
 import {
   DEFAULT_COLOR_PALETTE,
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
   isAmbientBackgroundMode,
   isColorPalette,
   resolveTimelinePreferences,
@@ -360,6 +363,18 @@ export function sanitizePreferences(
     renderFrameRateMode:
       input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
         ? input.renderFrameRateMode
+    filesTreeWidthPx:
+      typeof input.filesTreeWidthPx === 'number' && Number.isFinite(input.filesTreeWidthPx)
+        ? Math.max(
+            FILES_TREE_WIDTH_MIN,
+            Math.min(FILES_TREE_WIDTH_MAX, Math.round(input.filesTreeWidthPx)),
+          )
+        : typeof defaults.filesTreeWidthPx === 'number' && Number.isFinite(defaults.filesTreeWidthPx)
+          ? Math.max(
+              FILES_TREE_WIDTH_MIN,
+              Math.min(FILES_TREE_WIDTH_MAX, Math.round(defaults.filesTreeWidthPx)),
+            )
+          : FILES_TREE_WIDTH_DEFAULT,
         : defaults.renderFrameRateMode ?? 'native',
     ambientBackgroundMode: isAmbientBackgroundMode(input.ambientBackgroundMode)
       ? input.ambientBackgroundMode

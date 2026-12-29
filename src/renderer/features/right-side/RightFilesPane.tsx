@@ -28,7 +28,6 @@ import {
   X,
 } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
-import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   buildFileLabelDragDescriptor,
@@ -41,6 +40,7 @@ import {
   AnchoredContextMenu,
   type ContextMenuActionItem,
 } from '@/components/ui/local-file-actions-menu';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
@@ -81,15 +81,32 @@ import { cn } from '@/lib/utils';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FileLoadError } from './FileLoadError';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
+import { FileTreeSearchControls } from './files/FileTreeSearchControls';
 import { getFilePreviewKind } from './files/filePreview';
+import {
+  collectExplicitlyMentionedExcludedDirs,
+  DEFAULT_EXCLUDED_DEPENDENCY_DIRS,
+  DEFAULT_FILE_SEARCH_OPTIONS,
+  evaluateWorkspaceFileSearch,
+  extractBackendSearchQueries,
+  parseWorkspaceFileSearchQuery,
+  resolveBackendQueryForMount,
+  type WorkspaceFileSearchOptions,
+} from './files/fileSearchQuery';
 import {
   buildSearchResultTree,
   collectSearchEntriesForRoot,
   computeMatchHighlightSegments,
   type SearchResultEntry,
 } from './files/fileSearchTree';
+import {
+  clampFilesTreeWidth,
+  computeFilesTreeMaxWidth,
+  FILES_TREE_WIDTH_MIN,
+} from './files/fileTreeLayout';
 import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { getFileBasename } from './rightPaneUtils';
+import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
 // ==============================
 // 导出 Props 接口
@@ -121,6 +138,134 @@ interface MountTreeItem {
   readonly label: string;
   readonly branch: string;
   readonly isMissing: boolean;
+}
+
+/** 忽略与依赖目录穿透扫描的安全预算，避免在大型 `node_modules` 中无限遍历。 */
+const IGNORED_SUPPLEMENT_MAX_DIRS = 48;
+const IGNORED_SUPPLEMENT_MAX_DEPTH = 4;
+const IGNORED_SUPPLEMENT_MAX_ENTRIES = 2_000;
+
+/**
+ * 当用户关闭「排除忽略与依赖目录」或显式输入 `path:vendor/` / `path:dist/` 等路径时，
+ * 利用 `loadDirectory(..., includeIgnored = true)` 对被 `CompleteMention` 服务端跳过的子树执行受限广度补充扫描。
+ */
+async function collectIgnoredSupplementEntries(params: {
+  readonly root: string;
+  readonly mountId?: string;
+  readonly mountLabel?: string;
+  readonly includeAllIgnoredAndDeps: boolean;
+  readonly explicitExcludedDirs: ReadonlySet<string>;
+  readonly explicitPathPrefixes: readonly string[];
+  readonly getCachedDir: (root: string, dir: string) => readonly DirectoryEntry__Output[] | undefined;
+  readonly loadDirectory: (root: string, dir: string, includeIgnored: boolean) => Promise<DirectoryEntry__Output[]>;
+  readonly isCancelled: () => boolean;
+}): Promise<SearchResultEntry[]> {
+  const {
+    root,
+    mountId,
+    mountLabel,
+    includeAllIgnoredAndDeps,
+    explicitExcludedDirs,
+    explicitPathPrefixes,
+    getCachedDir,
+    loadDirectory,
+    isCancelled,
+  } = params;
+
+  const readDirSafe = async (relDir: string): Promise<readonly DirectoryEntry__Output[]> => {
+    const cached = getCachedDir(root, relDir);
+    if (cached) return cached;
+    try {
+      return await loadDirectory(root, relDir, true);
+    } catch {
+      return [];
+    }
+  };
+
+  if (isCancelled()) return [];
+  const rootEntries = await readDirSafe('');
+  if (isCancelled()) return [];
+
+  const queue: Array<{ readonly dir: string; readonly depth: number; readonly inheritedIgnored: boolean }> = [];
+  const queuedDirs = new Set<string>();
+  const collected: SearchResultEntry[] = [];
+  const seenPaths = new Set<string>();
+
+  const pushEntry = (entryPath: string, isDir: boolean, isIgnored: boolean) => {
+    const rel = workspaceRelativePath(root, entryPath).replace(/^\/+|\/+$/g, '');
+    if (!rel || seenPaths.has(rel)) return;
+    seenPaths.add(rel);
+    collected.push({
+      root,
+      mountId,
+      mountLabel,
+      path: rel,
+      isDir,
+      ...(isIgnored ? { isIgnored: true } : {}),
+    });
+  };
+
+  const enqueueDir = (relDir: string, depth: number, inheritedIgnored: boolean) => {
+    const clean = relDir.replace(/^\/+|\/+$/g, '');
+    if (!clean || queuedDirs.has(clean)) return;
+    const firstSeg = clean.split('/')[0]?.toLowerCase() ?? '';
+    if (firstSeg === '.git') return;
+    queuedDirs.add(clean);
+    queue.push({ dir: clean, depth, inheritedIgnored });
+  };
+
+  for (const entry of rootEntries) {
+    const nameLow = entry.name.toLowerCase();
+    if (nameLow === '.git') continue;
+    const isExcludedDep = DEFAULT_EXCLUDED_DEPENDENCY_DIRS.has(nameLow);
+    const matchesExplicit = explicitExcludedDirs.has(nameLow);
+    if (entry.isIgnored || isExcludedDep) {
+      if (includeAllIgnoredAndDeps || matchesExplicit) {
+        pushEntry(entry.path, entry.isDir, Boolean(entry.isIgnored));
+        if (entry.isDir) {
+          enqueueDir(entry.path, 1, Boolean(entry.isIgnored));
+        }
+      }
+    }
+  }
+
+  // 针对显式深层路径前缀（如 `packages/vendor`、`path:third_party/legacy`）直接补充种子目录
+  for (const rawPrefix of explicitPathPrefixes) {
+    let clean = rawPrefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (mountLabel && clean.toLowerCase().startsWith(`${mountLabel.toLowerCase()}/`)) {
+      clean = clean.slice(mountLabel.length + 1);
+    }
+    if (!clean || clean.includes('*') || clean.includes('?')) continue;
+    const segs = clean.split('/').filter(Boolean);
+    if (segs.some((seg) => explicitExcludedDirs.has(seg.toLowerCase()))) {
+      enqueueDir(clean, 1, false);
+    }
+  }
+
+  let scannedDirs = 0;
+  while (
+    queue.length > 0 &&
+    scannedDirs < IGNORED_SUPPLEMENT_MAX_DIRS &&
+    collected.length < IGNORED_SUPPLEMENT_MAX_ENTRIES
+  ) {
+    if (isCancelled()) return [];
+    const current = queue.shift()!;
+    scannedDirs += 1;
+    const children = await readDirSafe(current.dir);
+    if (isCancelled()) return [];
+
+    for (const child of children) {
+      if (child.name.toLowerCase() === '.git') continue;
+      const childIgnored = current.inheritedIgnored || Boolean(child.isIgnored);
+      pushEntry(child.path, child.isDir, childIgnored);
+      if (collected.length >= IGNORED_SUPPLEMENT_MAX_ENTRIES) break;
+      if (child.isDir && current.depth < IGNORED_SUPPLEMENT_MAX_DEPTH) {
+        enqueueDir(child.path, current.depth + 1, childIgnored);
+      }
+    }
+  }
+
+  return collected;
 }
 
 const EMPTY_DIRS: string[] = [];
@@ -265,10 +410,42 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
   const filesTreeCollapsed = useUiStore((state) => state.filesTreeCollapsed);
+  const filesTreeWidthPx = useUiStore((state) => state.filesTreeWidthPx);
+  const rightDragging = useUiStore((state) => state.rightDragging);
   const filePreviewMaximizedPane = useUiStore((state) => state.filePreviewMaximizedPane);
+  const { isExpanding: isSheetExpanding } = useSheetExpandPhaseContext();
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const isPaneMaximized = !isMobileViewport && filePreviewMaximizedPane === paneIdx;
   const [zenTreeOverrideOpen, setZenTreeOverrideOpen] = React.useState(false);
+  const paneRef = React.useRef<HTMLDivElement | null>(null);
+  const [paneContainerWidthPx, setPaneContainerWidthPx] = React.useState(0);
+  const [dragTreeWidthPx, setDragTreeWidthPx] = React.useState<number | null>(null);
+  const [isResizingTree, setIsResizingTree] = React.useState(false);
+  const treeResizeCleanupRef = React.useRef<((shouldPersist?: boolean) => void) | null>(null);
+
+  // 监测「文件」面板容器宽度以动态钳制右侧文件树上限（Sheet 缩放 / 窗口变窄防溢出，VerdorDesktop#25）。
+  React.useEffect(() => {
+    const el = paneRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) {
+        setPaneContainerWidthPx((prev) => (prev === next ? prev : next));
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      // 卸载清理严禁覆盖用户持久化宽度偏好
+      treeResizeCleanupRef.current?.(false);
+    };
+  }, []);
 
   // 进入或退出最大化预览时重置禅模式临时文件树覆写态，确保退出后严格还原用户的持久化折叠偏好（BUG 0178）。
   React.useEffect(() => {
@@ -348,7 +525,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const gitStatus = gitStatusByRoot[root];
 
   const [query, setQuery] = React.useState(pane.fsFilter.trim());
-  const [foundEntries, setFoundEntries] = React.useState<SearchResultEntry[]>([]);
+  const [searchOptions, setSearchOptions] = React.useState<WorkspaceFileSearchOptions>(() => ({
+    ...DEFAULT_FILE_SEARCH_OPTIONS,
+  }));
+  const [rawFoundEntries, setRawFoundEntries] = React.useState<SearchResultEntry[]>([]);
   const [searching, setSearching] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [searchError, setSearchError] = React.useState<string | null>(null);
@@ -418,10 +598,41 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const activeSheetRoot = isExternalSheet ? EXTERNAL_WORKSPACE_ROOT : selectedWorkspaceRoot;
   const activeSheetPath = isExternalSheet ? activeExternalTab!.path : selected;
 
-  const search = Boolean(pane.fsFilter.trim());
+  const paneFilterTrimmed = pane.fsFilter.trim();
+  const hasActiveTargetFilter = searchOptions.targetType !== 'all';
+  const search = Boolean(paneFilterTrimmed) || hasActiveTargetFilter;
   const flat = search || unsupported;
-  const term = search ? query : '';
-  const limit = search ? 200 : 300;
+  const term = paneFilterTrimmed ? query : '';
+  const isDebouncePending = Boolean(paneFilterTrimmed) && term !== paneFilterTrimmed;
+  const normalizedSearchTerm = term.normalize('NFC');
+  const parsedSearchQuery = React.useMemo(
+    () => parseWorkspaceFileSearchQuery(normalizedSearchTerm, searchOptions.patternMode),
+    [normalizedSearchTerm, searchOptions.patternMode],
+  );
+  const explicitExcludedDirs = React.useMemo(
+    () => collectExplicitlyMentionedExcludedDirs(parsedSearchQuery),
+    [parsedSearchQuery],
+  );
+  const needsIgnoredSupplement =
+    search &&
+    !unsupported &&
+    (!searchOptions.excludeIgnoredAndDeps || explicitExcludedDirs.size > 0);
+  const needsExpandedRecall =
+    search &&
+    (searchOptions.caseSensitive ||
+      searchOptions.exactMatch ||
+      !searchOptions.excludeIgnoredAndDeps ||
+      searchOptions.patternMode !== 'plain' ||
+      searchOptions.targetType !== 'all' ||
+      parsedSearchQuery.extensionGroups.length > 0 ||
+      parsedSearchQuery.paths.length > 0 ||
+      parsedSearchQuery.names.length > 0 ||
+      parsedSearchQuery.excludeTerms.length > 0 ||
+      parsedSearchQuery.excludePaths.length > 0 ||
+      parsedSearchQuery.excludeNames.length > 0 ||
+      parsedSearchQuery.excludeExtensions.length > 0 ||
+      parsedSearchQuery.explicitTargetType !== null);
+  const limit = search ? (needsExpandedRecall ? 500 : 200) : 300;
   // 仅在搜索/扁平模式下订阅 mentionsCache，避免常规文件树随 Composer `@` 补全缓存更新而重渲染（BUG 0087）。
   const mentionsCache = useWorkspaceStore((state) => (flat ? state.mentionsCache : EMPTY_MENTIONS_CACHE));
   const ws = useWorkspaceStore.getState;
@@ -487,11 +698,31 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ws().revealFileInTree(selectedWorkspaceRoot, selected);
   }, [isExternalSheet, rightOpen, selected, selectedWorkspaceRoot, ws]);
 
+  // 同步受控 `pane.fsFilter`（含清空与外部 Store 恢复/写入），防止外部改写 `pane.fsFilter` 后 `query` 失步死锁。
   React.useEffect(() => {
-    if (!pane.fsFilter.trim() && query) {
-      setQuery('');
+    if (!paneFilterTrimmed) {
+      if (query) setQuery('');
+      return;
     }
-  }, [pane.fsFilter, query]);
+    if (query === paneFilterTrimmed) return;
+    if (typeof window === 'undefined') {
+      setQuery(paneFilterTrimmed);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setQuery(paneFilterTrimmed);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [paneFilterTrimmed, query]);
+
+  // 退出搜索/扁平态时同步清空上一轮原始候选集，杜绝二次键入前 160ms 闪现旧结果树。
+  React.useEffect(() => {
+    if (!flat) {
+      setRawFoundEntries([]);
+      setSearchError(null);
+      setSearching(false);
+    }
+  }, [flat]);
 
   const openPathsByRoot = React.useMemo(() => {
     const map = new Map<string, string[]>();
@@ -606,17 +837,50 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ws,
   ]);
 
-  // 树形文件/目录搜索（支持跨所有已挂载仓库并行检索，保留目录独立命中，BUG 0139 / BUG 0173）。
+  // 树形文件/目录三阶段搜索（支持跨多仓别名剥离、限定词锚点提取、忽略/依赖目录穿透补齐与严格过滤，VerdorDesktop#26）。
   // 仅在已有非空缓存条目被外部驱逐（1 -> 0）时递增序号触发重拉，防止多仓检索中一仓回写缓存、另一仓为空时
-  // 意外触发 cleanup 取消在途 Promise.all 导致永久停留在加载态。
-  const normalizedSearchTerm = term.normalize('NFC');
+  // 意外触发 cleanup 取消在途 Promise.all 导致永久停留在加载态（BUG 0173）。
+  const allMountLabels = React.useMemo(() => mountItems.map((m) => m.label), [mountItems]);
+  const backendSearchQueries = React.useMemo(
+    () =>
+      search
+        ? extractBackendSearchQueries(parsedSearchQuery, searchOptions)
+        : [''],
+    [parsedSearchQuery, search, searchOptions],
+  );
+  const backendQueriesKey = backendSearchQueries.join('\u0000');
+  const explicitExcludedDirsKey = React.useMemo(
+    () => Array.from(explicitExcludedDirs).sort().join('\u0000'),
+    [explicitExcludedDirs],
+  );
+
+  const resolveQueriesForRoot = React.useCallback(
+    (targetRoot: string): readonly string[] => {
+      if (!isMultiMount) return backendSearchQueries;
+      const mountLabel = mountByRoot.get(targetRoot)?.label;
+      const out: string[] = [];
+      for (const bq of backendSearchQueries) {
+        const resolved = resolveBackendQueryForMount(bq, mountLabel, allMountLabels);
+        if (!resolved.skipMount) {
+          out.push(resolved.query);
+        }
+      }
+      return Array.from(new Set(out));
+    },
+    [allMountLabels, backendSearchQueries, isMultiMount, mountByRoot],
+  );
+
   const mentionEvictionSeqRef = React.useRef(0);
   const prevSearchCacheStateRef = React.useRef<{ readonly sig: string; readonly mask: string } | null>(
     null,
   );
-  const currentSearchSig = `${activeRootsKey}::${normalizedSearchTerm}::${limit}::${searchAttempt}`;
+  const currentSearchSig = `${activeRootsKey}::${backendQueriesKey}::${limit}::${searchAttempt}::${needsIgnoredSupplement ? '1' : '0'}::${explicitExcludedDirsKey}`;
   const currentSearchCacheMask = activeRoots
-    .map((r) => (mentionsCache[`${r}::${normalizedSearchTerm}::${limit}`]?.length ? '1' : '0'))
+    .flatMap((r) =>
+      resolveQueriesForRoot(r).map((bq) =>
+        mentionsCache[`${r}::${bq.normalize('NFC')}::${limit}`]?.length ? '1' : '0',
+      ),
+    )
     .join('');
   if (
     prevSearchCacheStateRef.current &&
@@ -634,7 +898,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const mentionEvictionSeq = mentionEvictionSeqRef.current;
 
   React.useEffect(() => {
-    if (activeRoots.length === 0 || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) {
+    if (activeRoots.length === 0 || !rightOpen || !flat || isDebouncePending) {
       return;
     }
 
@@ -642,26 +906,54 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     const toSearchEntries = (
       targetRoot: string,
       candidates: readonly MentionCandidate__Output[],
+      extraEntries: readonly SearchResultEntry[] = [],
     ): SearchResultEntry[] => {
       const mount = mountByRoot.get(targetRoot);
-      return collectSearchEntriesForRoot({
+      const base = collectSearchEntriesForRoot({
         root: targetRoot,
         term: normalizedSearchTerm,
         candidates,
         directoryCache,
         mountId: mount?.mountId,
         mountLabel: isMultiMount ? mount?.label : undefined,
+        includeAllCachedEntries: search,
       });
+      if (extraEntries.length === 0) return base;
+      const byPath = new Map<string, SearchResultEntry>();
+      for (const item of base) byPath.set(item.path, item);
+      for (const item of extraEntries) {
+        const prev = byPath.get(item.path);
+        if (!prev) {
+          byPath.set(item.path, item);
+        } else {
+          byPath.set(item.path, {
+            ...prev,
+            isDir: prev.isDir || item.isDir,
+            ...(prev.isIgnored || item.isIgnored ? { isIgnored: true } : {}),
+          });
+        }
+      }
+      return Array.from(byPath.values());
     };
 
-    const allCached = activeRoots.every((r) =>
-      Boolean(latestMentionsCache[`${r}::${normalizedSearchTerm}::${limit}`]?.length),
-    );
+    const allCached =
+      !needsIgnoredSupplement &&
+      activeRoots.every((r) => {
+        const rootQueries = resolveQueriesForRoot(r);
+        return rootQueries.every((bq) =>
+          Boolean(latestMentionsCache[`${r}::${bq.normalize('NFC')}::${limit}`]?.length),
+        );
+      });
     if (allCached) {
-      const merged = activeRoots.flatMap((r) =>
-        toSearchEntries(r, latestMentionsCache[`${r}::${normalizedSearchTerm}::${limit}`] ?? []),
-      );
-      setFoundEntries(merged);
+      const merged = activeRoots.flatMap((r) => {
+        const rootQueries = resolveQueriesForRoot(r);
+        if (rootQueries.length === 0) return [];
+        const rootCandidates = rootQueries.flatMap(
+          (bq) => latestMentionsCache[`${r}::${bq.normalize('NFC')}::${limit}`] ?? [],
+        );
+        return toSearchEntries(r, rootCandidates);
+      });
+      setRawFoundEntries(merged);
       setSearching(false);
       setSearchError(null);
       return;
@@ -670,19 +962,76 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     setSearching(true);
     setSearchError(null);
     let active = true;
+    const secondaryExtAnchor =
+      search &&
+      parsedSearchQuery.terms.length === 0 &&
+      parsedSearchQuery.names.length === 0 &&
+      parsedSearchQuery.paths.length > 0 &&
+      parsedSearchQuery.extensionGroups.length > 0 &&
+      parsedSearchQuery.extensionGroups[0]![0]
+        ? `.${parsedSearchQuery.extensionGroups[0]![0]!.toLowerCase()}`
+        : null;
+    const explicitPathPrefixes = [
+      ...parsedSearchQuery.paths.map((p) => p.text),
+      ...parsedSearchQuery.terms.filter((t) => t.scope === 'path').map((t) => t.text),
+    ];
+
     void Promise.all(
       activeRoots.map(async (targetRoot) => {
-        const items = await ws().completeMention(targetRoot, normalizedSearchTerm, limit);
-        return toSearchEntries(targetRoot, items);
+        const mount = mountByRoot.get(targetRoot);
+        const rootQueries = resolveQueriesForRoot(targetRoot);
+        if (rootQueries.length === 0) return [];
+        const groups = await Promise.all(
+          rootQueries.map((bq) => ws().completeMention(targetRoot, bq.normalize('NFC'), limit)),
+        );
+        let mergedCandidates = groups.flat();
+        // 当仅用 `path:` 与 `ext:` 组合且路径初筛触顶时，补充按扩展名锚点召回并集，避免大目录下漏检。
+        if (
+          secondaryExtAnchor &&
+          !rootQueries.includes(secondaryExtAnchor) &&
+          groups.some((items) => items.length >= limit)
+        ) {
+          const extra = await ws().completeMention(targetRoot, secondaryExtAnchor, limit);
+          mergedCandidates = [...mergedCandidates, ...extra];
+        }
+        let ignoredSupplement: SearchResultEntry[] = [];
+        if (needsIgnoredSupplement && active) {
+          const baseClient = getVerdorClient();
+          const scopedNodeId = (targetLocalNodeId ?? ws().activeNodeId ?? '').trim();
+          const fsClient =
+            scopedNodeId && scopedNodeId !== 'default' && typeof baseClient.forNode === 'function'
+              ? baseClient.forNode(scopedNodeId)
+              : baseClient;
+          ignoredSupplement = await collectIgnoredSupplementEntries({
+            root: targetRoot,
+            mountId: mount?.mountId,
+            mountLabel: isMultiMount ? mount?.label : undefined,
+            includeAllIgnoredAndDeps: !searchOptions.excludeIgnoredAndDeps,
+            explicitExcludedDirs,
+            explicitPathPrefixes,
+            getCachedDir: (r, dir) => ws().directoryCache[`${r}::${dir}`],
+            loadDirectory: async (r, dir, includeIgnored) => {
+              if (typeof fsClient.listDirectory !== 'function') return [];
+              const res = await fsClient.listDirectory({
+                workspaceRoot: r,
+                relativeDir: dir,
+                includeIgnored,
+              });
+              return res?.entries ?? [];
+            },
+            isCancelled: () => !active,
+          });
+        }
+        return toSearchEntries(targetRoot, mergedCandidates, ignoredSupplement);
       }),
     )
       .then(
         (groups) => {
-          if (active) setFoundEntries(groups.flat());
+          if (active) setRawFoundEntries(groups.flat());
         },
         (error: unknown) => {
           if (active) {
-            setFoundEntries([]);
+            setRawFoundEntries([]);
             setSearchError(String(error));
           }
         },
@@ -696,20 +1045,52 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   }, [
     activeRoots,
     activeRootsKey,
+    backendQueriesKey,
     directoryCache,
+    explicitExcludedDirs,
+    explicitExcludedDirsKey,
     flat,
+    isDebouncePending,
     isMultiMount,
     limit,
     mentionEvictionSeq,
     mountByRoot,
+    needsIgnoredSupplement,
     normalizedSearchTerm,
-    pane.fsFilter,
+    parsedSearchQuery,
+    resolveQueriesForRoot,
     rightOpen,
     search,
     searchAttempt,
-    term,
+    searchOptions.excludeIgnoredAndDeps,
+    targetLocalNodeId,
     ws,
   ]);
+
+  const searchEvaluation = React.useMemo(() => {
+    if (!search) {
+      return {
+        entries: rawFoundEntries,
+        usedFuzzyFallback: false,
+        syntaxError: null,
+        parsed: parsedSearchQuery,
+        effectiveOptions: searchOptions,
+      };
+    }
+    // 首次键入防抖窗口期内禁止向视图透出上一轮旧缓存或未过滤项。
+    if (isDebouncePending && !normalizedSearchTerm) {
+      return {
+        entries: [] as readonly SearchResultEntry[],
+        usedFuzzyFallback: false,
+        syntaxError: null,
+        parsed: parsedSearchQuery,
+        effectiveOptions: searchOptions,
+      };
+    }
+    return evaluateWorkspaceFileSearch(rawFoundEntries, normalizedSearchTerm, searchOptions);
+  }, [isDebouncePending, normalizedSearchTerm, parsedSearchQuery, rawFoundEntries, search, searchOptions]);
+  const foundEntries = searchEvaluation.entries;
+  const effectiveSearching = searching || isDebouncePending;
 
   // 单挂载目录映射。
   const singleDirectories = React.useMemo(() => {
@@ -904,6 +1285,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ws().revealFileInTree(targetRoot, relPath);
     ui().setPaneFsFilter(paneIdx, '');
     setQuery('');
+    setSearchOptions((prev) => (prev.targetType === 'all' ? prev : { ...prev, targetType: 'all' }));
   };
 
   const selectedGitStatus = selectedWorkspaceRoot ? gitStatusByRoot[selectedWorkspaceRoot] : gitStatus;
@@ -1366,7 +1748,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 
   const renderSearchHighlightedName = React.useCallback(
     (entry: DirectoryEntry__Output) => {
-      const segments = computeMatchHighlightSegments(entry.name, term);
+      const segments = computeMatchHighlightSegments(entry.name, term, {
+        ...searchOptions,
+        fuzzy: searchEvaluation.usedFuzzyFallback,
+      });
       if (segments.length <= 1 && !segments[0]?.matched) {
         return entry.name;
       }
@@ -1388,7 +1773,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         </>
       );
     },
-    [term],
+    [searchEvaluation.usedFuzzyFallback, searchOptions, term],
   );
 
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
@@ -1396,8 +1781,125 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const canCollapseFilesTree = !isMobileViewport && showDetail && Boolean(activeSheetPath);
   const effectiveFilesTreeCollapsed =
     canCollapseFilesTree && (isPaneMaximized ? !zenTreeOverrideOpen : filesTreeCollapsed);
+  const canResizeFilesTree = !isMobileViewport && showDetail && !effectiveFilesTreeCollapsed;
+  const maxFilesTreeWidthPx = computeFilesTreeMaxWidth(paneContainerWidthPx);
+  const effectiveTreeWidthPx = clampFilesTreeWidth(
+    dragTreeWidthPx ?? filesTreeWidthPx,
+    paneContainerWidthPx,
+  );
   const treeCollapseTransitionClass =
-    effectiveMotionMode === 'off' ? '' : 'transition-[width,opacity] duration-200 ease-out';
+    effectiveMotionMode === 'off' || isResizingTree || rightDragging || isSheetExpanding
+      ? ''
+      : 'transition-[width,opacity] duration-200 ease-out';
+
+  // 右侧文件树左缘拖拽调宽（rAF 合并、零位移点击不误覆写偏好、松手单次持久化，VerdorDesktop#25）。
+  const handleTreeResizeMouseDown = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !canResizeFilesTree) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (typeof document === 'undefined' || typeof window === 'undefined') return;
+      treeResizeCleanupRef.current?.(false);
+      document.body.classList.add('resizing-col');
+      setIsResizingTree(true);
+
+      const startClientX = event.clientX;
+      const startWidth = effectiveTreeWidthPx;
+      let lastDraggedWidth: number | null = null;
+      let pendingClientX: number | null = null;
+      let rafId: number | null = null;
+
+      const applyAtClientX = (clientX: number) => {
+        const liveContainerWidth =
+          paneRef.current?.getBoundingClientRect().width || paneContainerWidthPx;
+        const clamped = clampFilesTreeWidth(startWidth + (startClientX - clientX), liveContainerWidth);
+        lastDraggedWidth = clamped;
+        setDragTreeWidthPx(clamped);
+      };
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        pendingClientX = moveEvent.clientX;
+        if (typeof window.requestAnimationFrame !== 'function') {
+          applyAtClientX(pendingClientX);
+          pendingClientX = null;
+          return;
+        }
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (pendingClientX !== null) {
+            const x = pendingClientX;
+            pendingClientX = null;
+            applyAtClientX(x);
+          }
+        });
+      };
+
+      const finish = (shouldPersist = true) => {
+        if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (pendingClientX !== null) {
+          applyAtClientX(pendingClientX);
+          pendingClientX = null;
+        }
+        document.body.classList.remove('resizing-col');
+        setIsResizingTree(false);
+        setDragTreeWidthPx(null);
+        // 仅真实发生拖拽位移时才持久化，防止窄屏单击/双击或卸载覆写用户的宽屏偏好宽度。
+        if (shouldPersist && lastDraggedWidth !== null) {
+          ui().setFilesTreeWidthPx(lastDraggedWidth, { persist: true });
+        }
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', onPointerEnd);
+        window.removeEventListener('blur', onPointerEnd);
+        treeResizeCleanupRef.current = null;
+      };
+
+      const onPointerEnd = () => finish(true);
+
+      treeResizeCleanupRef.current = finish;
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', onPointerEnd);
+      window.addEventListener('blur', onPointerEnd);
+    },
+    [canResizeFilesTree, effectiveTreeWidthPx, paneContainerWidthPx, ui],
+  );
+
+  const handleTreeResizeDoubleClick = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!canResizeFilesTree) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ui().resetFilesTreeWidthPx();
+    },
+    [canResizeFilesTree, ui],
+  );
+
+  const handleTreeResizeKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!canResizeFilesTree) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        ui().setFilesTreeWidthPx(
+          clampFilesTreeWidth(effectiveTreeWidthPx + 16, paneContainerWidthPx),
+          { persist: true },
+        );
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        ui().setFilesTreeWidthPx(
+          clampFilesTreeWidth(effectiveTreeWidthPx - 16, paneContainerWidthPx),
+          { persist: true },
+        );
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        ui().resetFilesTreeWidthPx();
+      }
+    },
+    [canResizeFilesTree, effectiveTreeWidthPx, paneContainerWidthPx, ui],
+  );
 
   const handleCollapseFilesTree = React.useCallback(() => {
     if (isPaneMaximized) {
@@ -1430,6 +1932,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 
   return (
     <div
+      ref={paneRef}
       data-slot="right-files-pane"
       data-inline-detail={inlineDetail ? 'true' : 'false'}
       data-files-tree-collapsed={effectiveFilesTreeCollapsed ? 'true' : 'false'}
@@ -1484,23 +1987,49 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           </div>
         )
       )}
+      {canResizeFilesTree ? (
+        <div className="relative z-[var(--z-local-float)] w-0 shrink-0 self-stretch">
+          <ResizeHandle
+            orientation="vertical"
+            active={isResizingTree}
+            tabIndex={0}
+            data-slot="files-tree-resize-handle"
+            aria-label={t('files.tree.resizeHandleAria')}
+            aria-valuemin={Math.min(FILES_TREE_WIDTH_MIN, maxFilesTreeWidthPx)}
+            aria-valuemax={maxFilesTreeWidthPx}
+            aria-valuenow={effectiveTreeWidthPx}
+            title={t('files.tree.resizeHandleTitle')}
+            onMouseDown={handleTreeResizeMouseDown}
+            onDoubleClick={handleTreeResizeDoubleClick}
+            onKeyDown={handleTreeResizeKeyDown}
+            className="absolute top-3 bottom-3 -left-[3px] w-[7px]"
+          />
+        </div>
+      ) : null}
       <div
         data-slot="right-files-list-shell"
         data-collapsed={effectiveFilesTreeCollapsed ? 'true' : 'false'}
+        data-tree-width={showDetail ? String(effectiveTreeWidthPx) : undefined}
         aria-hidden={effectiveFilesTreeCollapsed || undefined}
         inert={effectiveFilesTreeCollapsed}
+        style={
+          showDetail
+            ? { width: effectiveFilesTreeCollapsed ? 0 : effectiveTreeWidthPx }
+            : undefined
+        }
         className={cn(
           'flex min-h-0 overflow-hidden',
           treeCollapseTransitionClass,
           showDetail
             ? effectiveFilesTreeCollapsed
               ? 'w-0 shrink-0 border-l-0 opacity-0 pointer-events-none'
-              : 'w-[280px] shrink-0 border-l border-border opacity-100'
+              : 'shrink-0 border-l border-border opacity-100'
             : 'min-w-0 flex-1 opacity-100',
         )}
       >
       <div
         data-slot="right-files-list"
+        style={showDetail ? { width: effectiveTreeWidthPx } : undefined}
         className={cn(
           'flex min-w-0 flex-col overflow-hidden',
           showDetail ? 'w-[280px] shrink-0' : 'flex-1',
@@ -1594,25 +2123,25 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           />
         ) : (
           <>
-            <div className="px-2 pb-2">
-              <SearchFilterInput
-                aria-label={t('files.tree.searchAria')}
-                placeholder={t('files.tree.searchPlaceholder')}
-                value={pane.fsFilter}
-                debounceMs={160}
-                onChange={(value) => {
-                  const hadSearch = Boolean(pane.fsFilter.trim());
-                  const willSearch = Boolean(value.trim());
-                  if (!hadSearch && willSearch && normalTreeScrollRef.current) {
-                    savedNormalScrollTopRef.current = normalTreeScrollRef.current.scrollTop;
-                  }
-                  ui().setPaneFsFilter(paneIdx, value);
-                  if (!willSearch) setQuery('');
-                }}
-                onDebouncedChange={(value) => setQuery(value.trim())}
-                disabled={!hasWorkspace}
-              />
-            </div>
+            <FileTreeSearchControls
+              value={pane.fsFilter}
+              debounceMs={160}
+              options={searchOptions}
+              onOptionsChange={setSearchOptions}
+              syntaxError={searchEvaluation.syntaxError}
+              usedFuzzyFallback={searchEvaluation.usedFuzzyFallback}
+              onChange={(value) => {
+                const hadSearch = Boolean(pane.fsFilter.trim());
+                const willSearch = Boolean(value.trim());
+                if (!hadSearch && willSearch && normalTreeScrollRef.current) {
+                  savedNormalScrollTopRef.current = normalTreeScrollRef.current.scrollTop;
+                }
+                ui().setPaneFsFilter(paneIdx, value);
+                if (!willSearch) setQuery('');
+              }}
+              onDebouncedChange={(value) => setQuery(value.trim())}
+              disabled={!hasWorkspace}
+            />
             {unsupported && (
               <p className="px-3 pb-2 text-xs text-muted-foreground">
                 {t('files.tree.daemonFallbackNotice')}
@@ -1631,10 +2160,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     onRetry={() => setSearchAttempt((id) => id + 1)}
                   />
                 )}
-                {searching && !foundEntries.length && (
+                {effectiveSearching && !foundEntries.length && !searchEvaluation.syntaxError && (
                   <p className="p-3 text-xs text-muted-foreground">{t('files.tree.searchingFilesAndDirs')}</p>
                 )}
-                {!searching && searchError === null && !foundEntries.length && (
+                {!effectiveSearching && searchError === null && !searchEvaluation.syntaxError && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">{t('files.tree.noMatchingFilesOrDirs')}</p>
                 )}
                 {searchTreeModel && foundEntries.length > 0 ? (
@@ -1645,6 +2174,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     selectedPath={treeSelectedPath}
                     gitStatusByPath={isMultiMount ? multiGitStatusByPath : singleGitStatusByPath}
                     preserveRootOrder={isMultiMount}
+                    estimatedActionsWidthPx={56}
+                    actionsOnDirs
                     getEntryTitle={(entry) => {
                       if (!isMultiMount) return entry.path;
                       const decoded = decodeMountNodeId(entry.path);
@@ -1810,12 +2341,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     onRetry={() => setSearchAttempt((id) => id + 1)}
                   />
                 )}
-                {searching && !foundEntries.length && (
+                {effectiveSearching && !foundEntries.length && !searchEvaluation.syntaxError && (
                   <p className="p-3 text-xs text-muted-foreground">{t('files.tree.searchingFiles')}</p>
                 )}
-                {!searching && searchError === null && !foundEntries.length && (
+                {!effectiveSearching && searchError === null && !searchEvaluation.syntaxError && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">{t('files.tree.noMatchingFiles')}</p>
                 )}
+                <div className="min-w-full w-max">
                 {renderedFoundEntries.map((item) => {
                   const isRowSelected =
                     selected === item.path && selectedWorkspaceRoot === item.root;
@@ -1842,7 +2374,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         });
                       }}
                       className={cn(
-                        'group relative flex items-center gap-1.5 rounded-md px-2 text-xs',
+                        'group relative flex w-full items-center rounded-md text-xs',
                         isRowSelected &&
                           "bg-accent before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-[2.5px] before:content-[''] before:rounded-full before:bg-primary",
                       )}
@@ -1851,7 +2383,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       <button
                         type="button"
                         data-slot="right-files-search-open-btn"
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                        className="flex min-w-max flex-1 cursor-pointer items-center gap-1.5 pl-2 pr-2 text-left whitespace-nowrap"
                         onPointerDown={(event) => {
                           const descriptor = buildFileLabelDragDescriptor({
                             sourceId: `file-search:${paneIdx}:${item.root}:${item.path}`,
@@ -1877,12 +2409,21 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       >
                         <FileTypeColorIcon filePath={item.path} size={14} className="shrink-0" />
                         <span
-                          className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+                          className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]"
                           title={displayPath}
                         >
                           {displayPath}
                         </span>
                       </button>
+                      <div
+                        data-slot="right-files-search-row-right-rail"
+                        className={cn(
+                          'sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 rounded-r-md pl-1.5 pr-2',
+                          isRowSelected
+                            ? 'bg-accent'
+                            : 'bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]',
+                        )}
+                      >
                       {!unsupported && (
                         <button
                           type="button"
@@ -1931,9 +2472,11 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         filePath={item.path}
                         onClick={() => openDiffInRoot(item.root, item.path)}
                       />
+                      </div>
                     </div>
                   );
                 })}
+                </div>
               </div>
             ) : (() => {
               const mountLabelsByRoot = new Map<string, string>();

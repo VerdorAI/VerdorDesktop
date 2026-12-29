@@ -10,6 +10,10 @@
 
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { workspaceRelativePath } from '@/stores/workspace.store';
+import {
+  computeFileSearchHighlightSegments,
+  type WorkspaceFileSearchOptions,
+} from './fileSearchQuery';
 
 // ==============================
 // 导出数据结构与辅助判断
@@ -23,6 +27,8 @@ export interface SearchResultEntry {
   /** 相对于 `root` 的 POSIX 路径（不含前导 `/`）。 */
   readonly path: string;
   readonly isDir: boolean;
+  /** 是否来源于被忽略的目录条目（供排除忽略目录开关过滤及视觉弱化使用）。 */
+  readonly isIgnored?: boolean;
 }
 
 /** 参与构建搜索树的多仓挂载元信息。 */
@@ -68,10 +74,23 @@ export function collectSearchEntriesForRoot(params: {
   readonly directoryCache: Readonly<Record<string, readonly DirectoryEntry__Output[]>>;
   readonly mountId?: string;
   readonly mountLabel?: string;
+  /**
+   * 为 `true` 时将已缓存目录中的全部条目（含 `isIgnored` 元数据）并入候选集合，
+   * 交由上层三阶段搜索引擎统一执行 `ext:` / `path:` / 通配符 / 正则与忽略目录开关过滤。
+   */
+  readonly includeAllCachedEntries?: boolean;
 }): SearchResultEntry[] {
-  const { root, term, candidates, directoryCache, mountId, mountLabel } = params;
+  const {
+    root,
+    term,
+    candidates,
+    directoryCache,
+    mountId,
+    mountLabel,
+    includeAllCachedEntries = false,
+  } = params;
   const trimmedTerm = term.trim().toLowerCase();
-  const byPath = new Map<string, boolean>();
+  const byPath = new Map<string, { isDir: boolean; isIgnored: boolean }>();
 
   const normalizeRelPath = (rawPath: string): string => {
     const rel = workspaceRelativePath(root, rawPath).replace(/\/+$/, '');
@@ -84,37 +103,48 @@ export function collectSearchEntriesForRoot(params: {
     if (!rel) continue;
     const isDir = isDirectoryCandidateKind(candidate.kind);
     const prev = byPath.get(rel);
-    if (prev === undefined || isDir) {
-      byPath.set(rel, isDir);
+    if (!prev) {
+      byPath.set(rel, { isDir, isIgnored: false });
+    } else if (isDir && !prev.isDir) {
+      byPath.set(rel, { ...prev, isDir: true });
     }
   }
 
-  // 融合已缓存目录（兜底空目录与已被用户浏览过的目录节点），支持按目录名或相对路径子串匹配。
-  if (trimmedTerm) {
+  // 融合已缓存目录（兜底空目录、已浏览目录及被忽略目录元数据）。
+  if (includeAllCachedEntries || trimmedTerm) {
     const prefix = `${root}::`;
     for (const [cacheKey, list] of Object.entries(directoryCache)) {
       if (!cacheKey.startsWith(prefix)) continue;
       for (const entry of list) {
         const rel = normalizeRelPath(entry.path);
         if (!rel) continue;
-        const lowerRel = rel.toLowerCase();
-        const lowerName = entry.name.toLowerCase();
-        if (lowerRel.includes(trimmedTerm) || lowerName.includes(trimmedTerm)) {
-          const prev = byPath.get(rel);
-          if (prev === undefined || entry.isDir) {
-            byPath.set(rel, entry.isDir);
+        if (!includeAllCachedEntries) {
+          const lowerRel = rel.toLowerCase();
+          const lowerName = entry.name.toLowerCase();
+          if (!lowerRel.includes(trimmedTerm) && !lowerName.includes(trimmedTerm)) {
+            continue;
           }
+        }
+        const prev = byPath.get(rel);
+        if (!prev) {
+          byPath.set(rel, { isDir: entry.isDir, isIgnored: Boolean(entry.isIgnored) });
+        } else {
+          byPath.set(rel, {
+            isDir: prev.isDir || entry.isDir,
+            isIgnored: prev.isIgnored || Boolean(entry.isIgnored),
+          });
         }
       }
     }
   }
 
-  return Array.from(byPath.entries()).map(([path, isDir]) => ({
+  return Array.from(byPath.entries()).map(([path, meta]) => ({
     root,
     mountId,
     mountLabel,
     path,
-    isDir,
+    isDir: meta.isDir,
+    ...(meta.isIgnored ? { isIgnored: true } : {}),
   }));
 }
 
@@ -156,13 +186,18 @@ export function buildSearchResultTree(params: {
     }
   };
 
-  const makeEntry = (name: string, nodePath: string, isDir: boolean): DirectoryEntry__Output => ({
+  const makeEntry = (
+    name: string,
+    nodePath: string,
+    isDir: boolean,
+    isIgnored = false,
+  ): DirectoryEntry__Output => ({
     name,
     path: nodePath,
     isDir,
     sizeBytes: '0',
     modTimeUnixMs: '0',
-    isIgnored: false,
+    isIgnored,
     gitStatus: '',
   });
 
@@ -199,7 +234,7 @@ export function buildSearchResultTree(params: {
       const nodeId = toNodeId(accPath);
       const isDir = isLast ? item.isDir : true;
 
-      ensureChild(parentKey, makeEntry(seg, nodeId, isDir));
+      ensureChild(parentKey, makeEntry(seg, nodeId, isDir, isLast ? Boolean(item.isIgnored) : false));
 
       if (!isLast) {
         autoExpandedSet.add(nodeId);
@@ -289,59 +324,17 @@ export function buildSearchResultTree(params: {
 }
 
 /**
- * 计算当前节点名称的高亮分段（大小写不敏感）。
+ * 计算当前节点名称的高亮分段（支持大小写、引号字面量、限定词、通配符、正则与模糊回退）。
  *
  * @remarks
- * - 优先匹配完整查询词；
- * - 若查询词含路径分隔符（例如 `plan/read`），依次尝试各非空路径片段匹配当前节点名；
- * - 若仍无子串命中（如仅父目录命中而当前为子文件），返回未高亮原文。
+ * - 默认模式优先匹配完整查询词或路径片段；
+ * - 传入 `options` 时同步遵循三阶段搜索配置（`caseSensitive` / `patternMode` / `fuzzy`）；
+ * - 若无匹配片段（如仅祖先目录命中），返回未高亮原文。
  */
 export function computeMatchHighlightSegments(
   name: string,
   rawQuery: string,
+  options?: Partial<WorkspaceFileSearchOptions> & { readonly fuzzy?: boolean },
 ): HighlightSegment[] {
-  const query = rawQuery.trim();
-  if (!name || !query) {
-    return name ? [{ text: name, matched: false }] : [];
-  }
-
-  const lowerName = name.toLowerCase();
-  const candidates = [
-    query.toLowerCase(),
-    ...query
-      .split(/[\\/\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.length > 0),
-  ];
-
-  // 去重并优先匹配较长片段
-  const uniqueTokens = Array.from(new Set(candidates)).sort((a, b) => b.length - a.length);
-
-  for (const token of uniqueTokens) {
-    const ranges: Array<{ start: number; end: number }> = [];
-    let cursor = 0;
-    while (cursor < lowerName.length) {
-      const idx = lowerName.indexOf(token, cursor);
-      if (idx < 0) break;
-      ranges.push({ start: idx, end: idx + token.length });
-      cursor = idx + token.length;
-    }
-    if (ranges.length > 0) {
-      const segments: HighlightSegment[] = [];
-      let pos = 0;
-      for (const r of ranges) {
-        if (r.start > pos) {
-          segments.push({ text: name.slice(pos, r.start), matched: false });
-        }
-        segments.push({ text: name.slice(r.start, r.end), matched: true });
-        pos = r.end;
-      }
-      if (pos < name.length) {
-        segments.push({ text: name.slice(pos), matched: false });
-      }
-      return segments;
-    }
-  }
-
-  return [{ text: name, matched: false }];
+  return computeFileSearchHighlightSegments(name, rawQuery, options);
 }

@@ -36,6 +36,7 @@ export const GitChangeRow = React.memo(function GitChangeRow({
   file,
   active,
   rowHeight: rowHeightProp,
+  horizontallyOverflowing = false,
   onSelect,
   children,
   className,
@@ -46,6 +47,8 @@ export const GitChangeRow = React.memo(function GitChangeRow({
   active: boolean;
   /** 由父级统一读取传入的行高（px），避免数百行各自订阅 `useUiStore`。 */
   rowHeight?: number;
+  /** 列表当前是否发生水平溢出（为 `true` 时在右侧固定栏左缘施加柔隐遮罩）。 */
+  horizontallyOverflowing?: boolean;
   onSelect: (event: React.MouseEvent<HTMLButtonElement>) => void;
 } & Omit<React.ComponentPropsWithRef<"div">, "onSelect">) {
   const storeRowHeight = useUiStore((state) =>
@@ -64,7 +67,7 @@ export const GitChangeRow = React.memo(function GitChangeRow({
       data-slot="git-file-row"
       style={{ height: rowHeight, ...style }}
       className={cn(
-        "group relative flex items-center gap-1 rounded-md px-2 text-xs select-none",
+        "group relative flex w-full items-center rounded-md text-xs select-none",
         active && "bg-accent",
         // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（圆角行上会弯成弧），改独立 2px 直条元素
         conflict &&
@@ -78,7 +81,7 @@ export const GitChangeRow = React.memo(function GitChangeRow({
       <button
         type="button"
         data-slot="git-file-select-btn"
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+        className="flex min-w-max flex-1 cursor-pointer items-center gap-1.5 pl-2 pr-2 text-left whitespace-nowrap"
         aria-pressed={active}
         onClick={onSelect}
       >
@@ -89,21 +92,32 @@ export const GitChangeRow = React.memo(function GitChangeRow({
         />
         <span
           data-slot="git-file-name"
-          className="truncate font-mono text-[length:var(--code-font-size)]"
+          className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]"
         >
           {getFileBasename(file.path)}
         </span>
       </button>
-      {children}
-      <span
-        data-slot="git-file-status"
+      <div
+        data-slot="git-file-right-rail"
         className={cn(
-          "inline-flex size-[18px] shrink-0 items-center justify-center rounded-sm p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums",
-          statusTone,
+          "sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 rounded-r-md pl-2 pr-2",
+          active
+            ? "bg-accent"
+            : "bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]",
+          horizontallyOverflowing && !active && "shadow-[-10px_0_10px_-6px_var(--card)]",
         )}
       >
-        {gitStatusLetter(file.status)}
-      </span>
+        {children}
+        <span
+          data-slot="git-file-status"
+          className={cn(
+            "inline-flex size-[18px] shrink-0 items-center justify-center rounded-sm p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums",
+            statusTone,
+          )}
+        >
+          {gitStatusLetter(file.status)}
+        </span>
+      </div>
     </div>
   );
 });

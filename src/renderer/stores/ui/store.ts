@@ -12,6 +12,7 @@ import {
 import { getActiveRendererLocale } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
+  FILES_TREE_WIDTH_DEFAULT,
   INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_TIMELINE_PREFERENCES,
@@ -143,6 +144,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
   filesTreeCollapsed: INITIAL_FILES_TREE_COLLAPSED,
   artifactWebOfflineOnly: INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
+  filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
   renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
   ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
   ...INITIAL_TIMELINE_PREFERENCES,
@@ -253,6 +255,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       filesTreeCollapsed: INITIAL_FILES_TREE_COLLAPSED,
       artifactWebOfflineOnly: INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
       renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
+      filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
       ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
       ...INITIAL_TIMELINE_PREFERENCES,
       runningSendMode: INITIAL_RUNNING_SEND_MODE,

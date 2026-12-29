@@ -47,6 +47,9 @@ import {
   INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_CODE_WRAP,
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
   INITIAL_COLOR_PALETTE,
   INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
@@ -516,6 +519,8 @@ type PreferencesSidebarActions = Pick<
   | 'setArtifactWebOfflineOnly'
   | 'setRenderFrameRateMode'
   | 'setAmbientBackgroundMode'
+  | 'setFilesTreeWidthPx'
+  | 'resetFilesTreeWidthPx'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
   | 'setRunningSendMode'
@@ -661,6 +666,10 @@ export const createPreferencesSidebarSlice: StateCreator<
           ? prefs.artifactWebOfflineOnly
           : INITIAL_ARTIFACT_WEB_OFFLINE_ONLY;
       const renderFrameRateMode =
+      const filesTreeWidthPx =
+        typeof prefs.filesTreeWidthPx === 'number' && Number.isFinite(prefs.filesTreeWidthPx)
+          ? Math.round(clamp(prefs.filesTreeWidthPx, FILES_TREE_WIDTH_MIN, FILES_TREE_WIDTH_MAX))
+          : FILES_TREE_WIDTH_DEFAULT;
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
           : INITIAL_RENDER_FRAME_RATE_MODE;
@@ -694,6 +703,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         ambientBackgroundMode,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
+        filesTreeWidthPx,
         realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled !== false,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
@@ -945,6 +955,23 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ artifactWebOfflineOnly: offlineOnly })
       .catch(() => {});
+  setFilesTreeWidthPx: (widthPx, options) => {
+    if (!Number.isFinite(widthPx)) return;
+    const filesTreeWidthPx = Math.round(
+      clamp(widthPx, FILES_TREE_WIDTH_MIN, FILES_TREE_WIDTH_MAX),
+    );
+    set({ filesTreeWidthPx });
+    if (options?.persist !== false) {
+      void getVerdorClient()
+        .updatePreferences({ filesTreeWidthPx })
+        .catch(() => {});
+    }
+  },
+
+  resetFilesTreeWidthPx: () => {
+    get().setFilesTreeWidthPx(FILES_TREE_WIDTH_DEFAULT, { persist: true });
+  },
+
   },
 
   setRenderFrameRateMode: (renderFrameRateMode) => {

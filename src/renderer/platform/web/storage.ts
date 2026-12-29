@@ -11,6 +11,9 @@
 import {
   DEFAULT_COLOR_PALETTE,
   DEFAULT_TIMELINE_PREFERENCES,
+  FILES_TREE_WIDTH_DEFAULT,
+  FILES_TREE_WIDTH_MAX,
+  FILES_TREE_WIDTH_MIN,
   isAmbientBackgroundMode,
   isColorPalette,
   resolveTimelinePreferences,
@@ -107,6 +110,7 @@ function createDefaultPreferences(): DesktopPreferences {
     artifactWebOfflineOnly: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
+    filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
     colorPalette: DEFAULT_COLOR_PALETTE,
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
     routing: DEFAULT_ROUTING_POLICY,
@@ -416,6 +420,18 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       artifactWebOfflineOnly:
         typeof candidate.artifactWebOfflineOnly === 'boolean'
           ? candidate.artifactWebOfflineOnly
+      filesTreeWidthPx:
+        typeof candidate.filesTreeWidthPx === 'number' && Number.isFinite(candidate.filesTreeWidthPx)
+          ? Math.max(
+              FILES_TREE_WIDTH_MIN,
+              Math.min(FILES_TREE_WIDTH_MAX, Math.round(candidate.filesTreeWidthPx)),
+            )
+          : typeof fallback.filesTreeWidthPx === 'number' && Number.isFinite(fallback.filesTreeWidthPx)
+            ? Math.max(
+                FILES_TREE_WIDTH_MIN,
+                Math.min(FILES_TREE_WIDTH_MAX, Math.round(fallback.filesTreeWidthPx)),
+              )
+            : FILES_TREE_WIDTH_DEFAULT,
           : (fallback.artifactWebOfflineOnly ?? false),
       renderFrameRateMode:
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
@@ -668,6 +684,20 @@ export function patchPreferencesInStorage(
       patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
         ? patch.renderFrameRateMode
         : (current.renderFrameRateMode ?? 'native');
+  if ('filesTreeWidthPx' in patch) {
+    merged.filesTreeWidthPx =
+      typeof patch.filesTreeWidthPx === 'number' && Number.isFinite(patch.filesTreeWidthPx)
+        ? Math.max(
+            FILES_TREE_WIDTH_MIN,
+            Math.min(FILES_TREE_WIDTH_MAX, Math.round(patch.filesTreeWidthPx)),
+          )
+        : typeof current.filesTreeWidthPx === 'number' && Number.isFinite(current.filesTreeWidthPx)
+          ? Math.max(
+              FILES_TREE_WIDTH_MIN,
+              Math.min(FILES_TREE_WIDTH_MAX, Math.round(current.filesTreeWidthPx)),
+            )
+          : FILES_TREE_WIDTH_DEFAULT;
+  }
   }
   if ('ambientBackgroundMode' in patch) {
     merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
