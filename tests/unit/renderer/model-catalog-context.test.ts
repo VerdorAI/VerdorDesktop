@@ -390,7 +390,7 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
           thoughtTokens: '2031',
           cacheReadTokens: '126000',
           cacheWriteTokens: '0',
-          compacted: false,
+          compacted: false, composition: null,
         },
       },
     });
@@ -432,7 +432,7 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
           thoughtTokens: '0',
           cacheReadTokens: '0',
           cacheWriteTokens: '0',
-          compacted: true,
+          compacted: true, composition: null,
         },
       },
     });

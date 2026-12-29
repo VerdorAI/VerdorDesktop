@@ -36,7 +36,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
     composerDraft: null,
     rightSideState: null,
     plans: [],
-    sessionTasks: [],
+    sessionTasks: [], latestContextWindow: null,
     messages: ['a', 'b'].map((key, i) => ({
       requestedModel: null,
       messageId: key, sessionId: 'sess-1', seq: String(i + 1), turnId: 'turn-2',

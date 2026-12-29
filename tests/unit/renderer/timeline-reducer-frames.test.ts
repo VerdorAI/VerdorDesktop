@@ -101,7 +101,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       messages: [
         {
           messageId: 'm1',
@@ -207,7 +207,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       recentEvents: [
         makeFrame({
           seq: '10',
@@ -264,7 +264,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       messages: [
         {
           messageId: 'm1',
@@ -527,7 +527,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           accountId: 'default',
           accountLabel: '',
           plans: [],
-          sessionTasks: [],
+          sessionTasks: [], latestContextWindow: null,
         },
       }),
     );
@@ -743,7 +743,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       messages: [
         {
           messageId: 'm1',
@@ -929,7 +929,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       messages: [
         {
           requestedModel: null,

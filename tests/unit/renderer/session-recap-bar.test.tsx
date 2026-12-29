@@ -144,7 +144,7 @@ function makeSnapshot(
     composerDraft: null,
     rightSideState: null,
     plans: [],
-    sessionTasks: [],
+    sessionTasks: [], latestContextWindow: null,
   };
 }
 

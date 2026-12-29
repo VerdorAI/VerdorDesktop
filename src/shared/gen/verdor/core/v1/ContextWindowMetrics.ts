@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/session.proto
 
+import type { ContextCompositionBreakdown as _verdor_core_v1_ContextCompositionBreakdown, ContextCompositionBreakdown__Output as _verdor_core_v1_ContextCompositionBreakdown__Output } from '../../../verdor/core/v1/ContextCompositionBreakdown';
 import type { Long } from '@grpc/proto-loader';
 
 export interface ContextWindowMetrics {
@@ -11,6 +12,7 @@ export interface ContextWindowMetrics {
   'cacheReadTokens'?: (number | string | Long);
   'cacheWriteTokens'?: (number | string | Long);
   'compacted'?: (boolean);
+  'composition'?: (_verdor_core_v1_ContextCompositionBreakdown | null);
 }
 
 export interface ContextWindowMetrics__Output {
@@ -22,4 +24,5 @@ export interface ContextWindowMetrics__Output {
   'cacheReadTokens': (string);
   'cacheWriteTokens': (string);
   'compacted': (boolean);
+  'composition': (_verdor_core_v1_ContextCompositionBreakdown__Output | null);
 }

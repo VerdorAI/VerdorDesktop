@@ -17,6 +17,7 @@ import type { SessionRightSideState as _verdor_core_v1_SessionRightSideState, Se
 import type { SessionRecapStatus as _verdor_core_v1_SessionRecapStatus, SessionRecapStatus__Output as _verdor_core_v1_SessionRecapStatus__Output } from '../../../verdor/core/v1/SessionRecapStatus';
 import type { SessionPlanSnapshot as _verdor_core_v1_SessionPlanSnapshot, SessionPlanSnapshot__Output as _verdor_core_v1_SessionPlanSnapshot__Output } from '../../../verdor/core/v1/SessionPlanSnapshot';
 import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
+import type { ContextWindowMetrics as _verdor_core_v1_ContextWindowMetrics, ContextWindowMetrics__Output as _verdor_core_v1_ContextWindowMetrics__Output } from '../../../verdor/core/v1/ContextWindowMetrics';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -40,6 +41,7 @@ export interface GetSessionSnapshotResponse {
   'recapStatus'?: (_verdor_core_v1_SessionRecapStatus | null);
   'plans'?: (_verdor_core_v1_SessionPlanSnapshot)[];
   'sessionTasks'?: (_verdor_core_v1_BackgroundTaskSummary)[];
+  'latestContextWindow'?: (_verdor_core_v1_ContextWindowMetrics | null);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -63,4 +65,5 @@ export interface GetSessionSnapshotResponse__Output {
   'recapStatus': (_verdor_core_v1_SessionRecapStatus__Output | null);
   'plans': (_verdor_core_v1_SessionPlanSnapshot__Output)[];
   'sessionTasks': (_verdor_core_v1_BackgroundTaskSummary__Output)[];
+  'latestContextWindow': (_verdor_core_v1_ContextWindowMetrics__Output | null);
 }

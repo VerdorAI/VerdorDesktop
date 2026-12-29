@@ -37,6 +37,14 @@ import type { CheckpointFileChange, CheckpointFileChange__Output } from '../gen/
 import type { CommitContinuationRequest, CommitContinuationRequest__Output } from '../gen/verdor/core/v1/CommitContinuationRequest';
 import type { CommitContinuationResponse, CommitContinuationResponse__Output } from '../gen/verdor/core/v1/CommitContinuationResponse';
 import type { ComposerDraft, ComposerDraft__Output } from '../gen/verdor/core/v1/ComposerDraft';
+import type { ContextBreakdownMode, ContextBreakdownMode__Output } from '../gen/verdor/core/v1/ContextBreakdownMode';
+import type { ContextBreakdownSubItem, ContextBreakdownSubItem__Output } from '../gen/verdor/core/v1/ContextBreakdownSubItem';
+import type { ContextCategory, ContextCategory__Output } from '../gen/verdor/core/v1/ContextCategory';
+import type { ContextCategoryBreakdown, ContextCategoryBreakdown__Output } from '../gen/verdor/core/v1/ContextCategoryBreakdown';
+import type { ContextCompositionBreakdown, ContextCompositionBreakdown__Output } from '../gen/verdor/core/v1/ContextCompositionBreakdown';
+import type { ContextWindowMetrics, ContextWindowMetrics__Output } from '../gen/verdor/core/v1/ContextWindowMetrics';
+import type { ToolSchemaLoadMode, ToolSchemaLoadMode__Output } from '../gen/verdor/core/v1/ToolSchemaLoadMode';
+import type { UsageMetrics, UsageMetrics__Output } from '../gen/verdor/core/v1/UsageMetrics';
 import type { ContinuationAttachmentCandidate, ContinuationAttachmentCandidate__Output } from '../gen/verdor/core/v1/ContinuationAttachmentCandidate';
 import type { ContinuationBudget, ContinuationBudget__Output } from '../gen/verdor/core/v1/ContinuationBudget';
 import type { ContinuationCommittedEvent, ContinuationCommittedEvent__Output } from '../gen/verdor/core/v1/ContinuationCommittedEvent';
@@ -168,6 +176,22 @@ export type {
   BootstrapAuthRequiredEvent__Output,
   ComposerDraft,
   ComposerDraft__Output,
+  ContextBreakdownMode,
+  ContextBreakdownMode__Output,
+  ContextBreakdownSubItem,
+  ContextBreakdownSubItem__Output,
+  ContextCategory,
+  ContextCategory__Output,
+  ContextCategoryBreakdown,
+  ContextCategoryBreakdown__Output,
+  ContextCompositionBreakdown,
+  ContextCompositionBreakdown__Output,
+  ContextWindowMetrics,
+  ContextWindowMetrics__Output,
+  ToolSchemaLoadMode,
+  ToolSchemaLoadMode__Output,
+  UsageMetrics,
+  UsageMetrics__Output,
   BootstrapReadyEvent,
   BootstrapReadyEvent__Output,
   BootstrapStepEvent,
@@ -2433,5 +2457,260 @@ export function normalizePlanUpdatedEvent(raw: unknown): PlanUpdatedEvent__Outpu
   return {
     plan: normalizeSessionPlanSnapshot(rec.plan),
     removed: rec.removed === true,
+  };
+}
+
+// ==============================
+// 上下文窗口与六大分类构成双运行时归一化（design/0095）
+// ==============================
+
+const CONTEXT_CATEGORY_BY_NUM: readonly ContextCategory__Output[] = [
+  'CONTEXT_CATEGORY_UNSPECIFIED',
+  'CONTEXT_CATEGORY_SYSTEM_INSTRUCTIONS',
+  'CONTEXT_CATEGORY_SKILLS',
+  'CONTEXT_CATEGORY_TOOLS_AND_MCP',
+  'CONTEXT_CATEGORY_CONVERSATION',
+  'CONTEXT_CATEGORY_TOOL_ACTIVITY',
+  'CONTEXT_CATEGORY_HOST_AND_OTHER',
+];
+
+const CONTEXT_BREAKDOWN_MODE_BY_NUM: readonly ContextBreakdownMode__Output[] = [
+  'CONTEXT_BREAKDOWN_MODE_UNSPECIFIED',
+  'CONTEXT_BREAKDOWN_MODE_HYBRID_ANCHORED',
+  'CONTEXT_BREAKDOWN_MODE_TRANSPARENT_CALIBRATED',
+  'CONTEXT_BREAKDOWN_MODE_ESTIMATED_ONLY',
+  'CONTEXT_BREAKDOWN_MODE_SCALED_TO_TOTAL',
+];
+
+const TOOL_SCHEMA_LOAD_MODE_BY_NUM: readonly ToolSchemaLoadMode__Output[] = [
+  'TOOL_SCHEMA_LOAD_MODE_UNSPECIFIED',
+  'TOOL_SCHEMA_LOAD_MODE_EAGER',
+  'TOOL_SCHEMA_LOAD_MODE_LAZY',
+];
+
+function readContextUint64String(
+  rec: Record<string, unknown>,
+  camel: string,
+  snake: string,
+): string {
+  const val = rec[camel] ?? rec[snake];
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^\d+$/.test(trimmed)) return trimmed;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? String(Math.trunc(parsed)) : '0';
+  }
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return String(Math.trunc(val));
+  }
+  if (typeof val === 'bigint' && val >= 0n) {
+    return val.toString();
+  }
+  return '0';
+}
+
+function readContextUint32Number(
+  rec: Record<string, unknown>,
+  camel: string,
+  snake: string,
+): number {
+  const val = rec[camel] ?? rec[snake];
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Math.max(0, Math.floor(val));
+  }
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, Math.floor(parsed));
+    }
+  }
+  return 0;
+}
+
+function normalizeContextEnum<T extends string>(
+  raw: unknown,
+  byNum: readonly T[],
+  fallback: T,
+  prefix?: string,
+): T {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < byNum.length) {
+    return byNum[raw] ?? fallback;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    if (/^\d+$/.test(trimmed)) {
+      const idx = Number.parseInt(trimmed, 10);
+      return byNum[idx] ?? fallback;
+    }
+    const upper = trimmed.toUpperCase();
+    if (byNum.includes(upper as T)) {
+      return upper as T;
+    }
+    if (prefix) {
+      const prefixed = `${prefix}${upper}` as T;
+      if (byNum.includes(prefixed)) {
+        return prefixed;
+      }
+    }
+  }
+  return fallback;
+}
+
+/**
+ * 归一化协议级 `ContextCategory__Output`（兼容 Electron 字符串枚举、无前缀简写与 Connect-Web 数字枚举，`design/0095`）。
+ */
+export function normalizeContextCategory(raw: unknown): ContextCategory__Output {
+  return normalizeContextEnum(
+    raw,
+    CONTEXT_CATEGORY_BY_NUM,
+    'CONTEXT_CATEGORY_UNSPECIFIED',
+    'CONTEXT_CATEGORY_',
+  );
+}
+
+/**
+ * 归一化协议级 `ContextBreakdownMode__Output`（兼容 Electron 字符串枚举、无前缀简写与 Connect-Web 数字枚举，`design/0095`）。
+ */
+export function normalizeContextBreakdownMode(raw: unknown): ContextBreakdownMode__Output {
+  return normalizeContextEnum(
+    raw,
+    CONTEXT_BREAKDOWN_MODE_BY_NUM,
+    'CONTEXT_BREAKDOWN_MODE_UNSPECIFIED',
+    'CONTEXT_BREAKDOWN_MODE_',
+  );
+}
+
+/**
+ * 归一化协议级 `ToolSchemaLoadMode__Output`（兼容 Electron 字符串枚举、无前缀简写与 Connect-Web 数字枚举，`design/0095`）。
+ */
+export function normalizeToolSchemaLoadMode(raw: unknown): ToolSchemaLoadMode__Output {
+  return normalizeContextEnum(
+    raw,
+    TOOL_SCHEMA_LOAD_MODE_BY_NUM,
+    'TOOL_SCHEMA_LOAD_MODE_UNSPECIFIED',
+    'TOOL_SCHEMA_LOAD_MODE_',
+  );
+}
+
+/**
+ * 归一化协议级会话 `UsageMetrics__Output`（兼容 camelCase 与 snake_case、`uint64` string/number，`design/0095`）。
+ */
+export function normalizeSessionUsageMetrics(raw: unknown): UsageMetrics__Output | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawCost = rec.costUsd ?? rec.cost_usd;
+  const costUsd =
+    typeof rawCost === 'number' && Number.isFinite(rawCost)
+      ? rawCost
+      : Number.isFinite(Number(rawCost))
+        ? Number(rawCost)
+        : 0;
+  return {
+    inputTokens: readContextUint64String(rec, 'inputTokens', 'input_tokens'),
+    outputTokens: readContextUint64String(rec, 'outputTokens', 'output_tokens'),
+    cacheReadTokens: readContextUint64String(rec, 'cacheReadTokens', 'cache_read_tokens'),
+    cacheWriteTokens: readContextUint64String(rec, 'cacheWriteTokens', 'cache_write_tokens'),
+    thoughtTokens: readContextUint64String(rec, 'thoughtTokens', 'thought_tokens'),
+    costUsd,
+  };
+}
+
+/**
+ * 归一化单条上下文构成二级明细 `ContextBreakdownSubItem__Output`（`design/0095`）。
+ */
+export function normalizeContextBreakdownSubItem(raw: unknown): ContextBreakdownSubItem__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    key: String(rec.key ?? ''),
+    label: String(rec.label ?? ''),
+    kind: String(rec.kind ?? ''),
+    tokens: readContextUint64String(rec, 'tokens', 'tokens'),
+    itemCount: readContextUint32Number(rec, 'itemCount', 'item_count'),
+    activeCount: readContextUint32Number(rec, 'activeCount', 'active_count'),
+  };
+}
+
+/**
+ * 归一化单条上下文一级分类构成 `ContextCategoryBreakdown__Output`（`design/0095`）。
+ */
+export function normalizeContextCategoryBreakdown(raw: unknown): ContextCategoryBreakdown__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawSubs = rec.subItems ?? rec.sub_items;
+  return {
+    category: normalizeContextCategory(rec.category),
+    tokens: readContextUint64String(rec, 'tokens', 'tokens'),
+    estimated: Boolean(rec.estimated),
+    toolLoadMode: normalizeToolSchemaLoadMode(rec.toolLoadMode ?? rec.tool_load_mode),
+    itemCount: readContextUint32Number(rec, 'itemCount', 'item_count'),
+    activeCount: readContextUint32Number(rec, 'activeCount', 'active_count'),
+    subItems: Array.isArray(rawSubs)
+      ? rawSubs
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item) => normalizeContextBreakdownSubItem(item))
+      : [],
+  };
+}
+
+/**
+ * 归一化协议级 `ContextCompositionBreakdown__Output`（兼容 Electron gRPC 与 Connect-Web Proto3 JSON，`design/0095`）。
+ */
+export function normalizeContextCompositionBreakdown(
+  raw: unknown,
+): ContextCompositionBreakdown__Output | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawCategories = rec.categories;
+  const mode = normalizeContextBreakdownMode(rec.mode);
+  const categories = Array.isArray(rawCategories)
+    ? rawCategories
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => normalizeContextCategoryBreakdown(item))
+    : [];
+  const anchoredTotalTokens = readContextUint64String(
+    rec,
+    'anchoredTotalTokens',
+    'anchored_total_tokens',
+  );
+  const rawEstimatedTokens = readContextUint64String(
+    rec,
+    'rawEstimatedTokens',
+    'raw_estimated_tokens',
+  );
+  if (
+    mode === 'CONTEXT_BREAKDOWN_MODE_UNSPECIFIED' &&
+    categories.length === 0 &&
+    anchoredTotalTokens === '0' &&
+    rawEstimatedTokens === '0'
+  ) {
+    return null;
+  }
+  return {
+    mode,
+    anchoredTotalTokens,
+    rawEstimatedTokens,
+    categories,
+  };
+}
+
+/**
+ * 归一化协议级 `ContextWindowMetrics__Output`（兼容 Electron `@grpc/proto-loader` 与纯 Web SPA Connect-JSON，`design/0095`）。
+ *
+ * @param raw - 原始上下文窗口指标载荷（支持 camelCase / snake_case、字符串/数字枚举与 `uint64` string）
+ * @returns 规范化的 {@link ContextWindowMetrics__Output}；输入为空或非对象时返回 `null`
+ */
+export function normalizeContextWindowMetrics(raw: unknown): ContextWindowMetrics__Output | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    usedTokens: readContextUint64String(rec, 'usedTokens', 'used_tokens'),
+    maxTokens: readContextUint64String(rec, 'maxTokens', 'max_tokens'),
+    inputTokens: readContextUint64String(rec, 'inputTokens', 'input_tokens'),
+    outputTokens: readContextUint64String(rec, 'outputTokens', 'output_tokens'),
+    thoughtTokens: readContextUint64String(rec, 'thoughtTokens', 'thought_tokens'),
+    cacheReadTokens: readContextUint64String(rec, 'cacheReadTokens', 'cache_read_tokens'),
+    cacheWriteTokens: readContextUint64String(rec, 'cacheWriteTokens', 'cache_write_tokens'),
+    compacted: Boolean(rec.compacted),
+    composition: normalizeContextCompositionBreakdown(rec.composition),
   };
 }

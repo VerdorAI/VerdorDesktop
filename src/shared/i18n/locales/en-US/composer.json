@@ -367,14 +367,68 @@
     "unifiedAriaLabel": "Plan quota and context window",
     "contextTitle": "Context",
     "detailsToggle": "Details",
-    "thisSession": "This session",
-    "lastRequest": "Last request",
+    "thisSession": "Session total",
+    "lastRequest": "This turn",
+    "usageDetailsTitle": "Usage & cache details",
+    "usageInlineSummary": "Session {{total}}",
+    "usageInlineSummaryWithCache": "Session {{total}} · Cache {{percent}}%",
+    "turnInlineSummary": "This turn {{total}}",
+    "turnInlineSummaryWithCache": "This turn {{total}} · Cache {{percent}}%",
     "tokensUnit": "{{count}} tokens",
     "cacheHitRate": "Cache {{percent}}%",
     "quotaSectionTitle": "Plan quota",
     "quotaModeRemaining": "Left",
     "quotaModeUsed": "Used",
-    "currentModelPoolBadge": "Active"
+    "currentModelPoolBadge": "Active",
+    "composition": {
+      "estimatedBadge": "Est.",
+      "estimatedValue": "Est. {{used}}",
+      "hostAndOtherHint": "Includes the engine's built-in prompts, native tools, auto-loaded rules, image content, and estimation variance.",
+      "categories": {
+        "system_instructions": "System Instructions",
+        "skills": "Skills",
+        "tools_and_mcp": "Tools & MCP",
+        "conversation": "Conversation",
+        "tool_activity": "Tool Calls & Reasoning",
+        "host_and_other": "Runtime & Other"
+      },
+      "subKinds": {
+        "instruction": "Custom instructions",
+        "repos": "Project library summary",
+        "env_preamble": "Environment & permissions",
+        "skill_index": "Skill index",
+        "skill_delta": "Skill updates",
+        "skill_body": "Skill guide",
+        "skill_bodyNamed": "{{name}} · guide",
+        "builtin_tools": "Built-in tools",
+        "plugin_tools": "Plugin tools",
+        "plugin_toolsNamed": "{{name}} plugin tools",
+        "external_mcp": "External MCP tools",
+        "external_mcpNamed": "{{name}} MCP server",
+        "messages": "Chat messages",
+        "summary": "Compacted summary",
+        "tool_output": "Tool outputs",
+        "tool_outputNamed": "{{name}} output",
+        "tool_input": "Tool inputs",
+        "tool_inputNamed": "{{name}} input",
+        "reasoning": "Reasoning",
+        "other": "Other items"
+      },
+      "meta": {
+        "itemsCount": "{{count}} items",
+        "itemsLazy": "{{count}} items · on demand",
+        "itemsLazyWithActive": "{{count}} items · on demand ({{active}} active)",
+        "skillsReadSummary": "{{total}} items · {{active}} read",
+        "readRatio": "Read {{active}}/{{total}}",
+        "activeRatio": "{{active}}/{{total}} active"
+      },
+      "notes": {
+        "hybrid_anchored": "Total reflects the engine reading; category shares are locally estimated and aligned.",
+        "transparent_calibrated": "Measured from active session contents and calibrated to the current total.",
+        "estimated_only": "Estimated baseline of content ready to load before the first turn.",
+        "scaled_to_total": "Category estimates exceeded the engine total and were scaled proportionally."
+      }
+    }
   },
   "continuationDock": {
     "defaultEmptyDraftSuggestion": "Please continue from where we left off.",

@@ -132,6 +132,31 @@ export type {
   SetSessionConfigOptionCommand__Output,
 } from './gen/verdor/core/v1/SetSessionConfigOptionCommand';
 export type { UsageMetrics, UsageMetrics__Output } from './gen/verdor/core/v1/UsageMetrics';
+export type { ContextCategory, ContextCategory__Output } from './gen/verdor/core/v1/ContextCategory';
+export type {
+  ContextBreakdownMode,
+  ContextBreakdownMode__Output,
+} from './gen/verdor/core/v1/ContextBreakdownMode';
+export type {
+  ToolSchemaLoadMode,
+  ToolSchemaLoadMode__Output,
+} from './gen/verdor/core/v1/ToolSchemaLoadMode';
+export type {
+  ContextBreakdownSubItem,
+  ContextBreakdownSubItem__Output,
+} from './gen/verdor/core/v1/ContextBreakdownSubItem';
+export type {
+  ContextCategoryBreakdown,
+  ContextCategoryBreakdown__Output,
+} from './gen/verdor/core/v1/ContextCategoryBreakdown';
+export type {
+  ContextCompositionBreakdown,
+  ContextCompositionBreakdown__Output,
+} from './gen/verdor/core/v1/ContextCompositionBreakdown';
+export type {
+  ContextWindowMetrics,
+  ContextWindowMetrics__Output,
+} from './gen/verdor/core/v1/ContextWindowMetrics';
 
 export type { HandshakeRequest, HandshakeRequest__Output } from './gen/verdor/core/v1/HandshakeRequest';
 export type { HandshakeResponse, HandshakeResponse__Output } from './gen/verdor/core/v1/HandshakeResponse';

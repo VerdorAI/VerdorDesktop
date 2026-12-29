@@ -11,6 +11,12 @@ import { rendererI18n } from '@/i18n';
 import {
   isOptimisticTurnId,
   tChat,
+  type ContextBreakdownMode,
+  type ContextBreakdownSubItemSummary,
+  type ContextCategoryBreakdownSummary,
+  type ContextCategoryKey,
+  type ContextCompositionSummary,
+  type ContextToolLoadMode,
   type ContextWindowSummary,
   type RepoContext,
   type SessionUsageSummary,
@@ -266,29 +272,210 @@ export function deriveNextRepoContext(
 export function buildUsage(
   raw:
     | {
-        inputTokens?: string;
-        outputTokens?: string;
-        cacheReadTokens?: string;
-        cacheWriteTokens?: string;
-        thoughtTokens?: string;
-        costUsd?: number;
+        inputTokens?: string | number;
+        input_tokens?: string | number;
+        outputTokens?: string | number;
+        output_tokens?: string | number;
+        cacheReadTokens?: string | number;
+        cache_read_tokens?: string | number;
+        cacheWriteTokens?: string | number;
+        cache_write_tokens?: string | number;
+        thoughtTokens?: string | number;
+        thought_tokens?: string | number;
+        costUsd?: number | string;
+        cost_usd?: number | string;
       }
     | null
     | undefined,
 ): SessionUsageSummary | null {
   if (!raw) return null;
+  const parseCount = (camel: string | number | undefined, snake: string | number | undefined): number => {
+    const val = camel ?? snake;
+    if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+    const parsed = Number.parseInt(val || '0', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  const rawCost = raw.costUsd ?? raw.cost_usd;
+  const costUsd = typeof rawCost === 'number' && Number.isFinite(rawCost) ? rawCost : Number(rawCost ?? 0) || 0;
   return {
-    inputTokens: Number.parseInt(raw.inputTokens || '0', 10) || 0,
-    outputTokens: Number.parseInt(raw.outputTokens || '0', 10) || 0,
-    cacheReadTokens: Number.parseInt(raw.cacheReadTokens || '0', 10) || 0,
-    cacheWriteTokens: Number.parseInt(raw.cacheWriteTokens || '0', 10) || 0,
-    thoughtTokens: Number.parseInt(raw.thoughtTokens || '0', 10) || 0,
-    costUsd: raw.costUsd || 0,
+    inputTokens: parseCount(raw.inputTokens, raw.input_tokens),
+    outputTokens: parseCount(raw.outputTokens, raw.output_tokens),
+    cacheReadTokens: parseCount(raw.cacheReadTokens, raw.cache_read_tokens),
+    cacheWriteTokens: parseCount(raw.cacheWriteTokens, raw.cache_write_tokens),
+    thoughtTokens: parseCount(raw.thoughtTokens, raw.thought_tokens),
+    costUsd,
+  };
+}
+
+function parseNonNegInt(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  }
+  if (typeof raw === 'string') {
+    const parsed = Number.parseInt(raw.trim() || '0', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  if (typeof raw === 'bigint' && raw > 0n) {
+    return Number(raw);
+  }
+  return 0;
+}
+
+function parseContextCategoryKey(raw: unknown): ContextCategoryKey | null {
+  if (typeof raw === 'number') {
+    switch (raw) {
+      case 1:
+        return 'system_instructions';
+      case 2:
+        return 'skills';
+      case 3:
+        return 'tools_and_mcp';
+      case 4:
+        return 'conversation';
+      case 5:
+        return 'tool_activity';
+      case 6:
+        return 'host_and_other';
+      default:
+        return null;
+    }
+  }
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toUpperCase();
+  if (/^\d+$/.test(normalized)) {
+    return parseContextCategoryKey(Number.parseInt(normalized, 10));
+  }
+  switch (normalized) {
+    case 'CONTEXT_CATEGORY_SYSTEM_INSTRUCTIONS':
+    case 'SYSTEM_INSTRUCTIONS':
+      return 'system_instructions';
+    case 'CONTEXT_CATEGORY_SKILLS':
+    case 'SKILLS':
+      return 'skills';
+    case 'CONTEXT_CATEGORY_TOOLS_AND_MCP':
+    case 'TOOLS_AND_MCP':
+      return 'tools_and_mcp';
+    case 'CONTEXT_CATEGORY_CONVERSATION':
+    case 'CONVERSATION':
+      return 'conversation';
+    case 'CONTEXT_CATEGORY_TOOL_ACTIVITY':
+    case 'TOOL_ACTIVITY':
+      return 'tool_activity';
+    case 'CONTEXT_CATEGORY_HOST_AND_OTHER':
+    case 'HOST_AND_OTHER':
+      return 'host_and_other';
+    default:
+      return null;
+  }
+}
+
+function parseContextBreakdownMode(raw: unknown): ContextBreakdownMode | null {
+  if (typeof raw === 'number') {
+    switch (raw) {
+      case 1:
+        return 'hybrid_anchored';
+      case 2:
+        return 'transparent_calibrated';
+      case 3:
+        return 'estimated_only';
+      case 4:
+        return 'scaled_to_total';
+      default:
+        return null;
+    }
+  }
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toUpperCase();
+  if (/^\d+$/.test(normalized)) {
+    return parseContextBreakdownMode(Number.parseInt(normalized, 10));
+  }
+  switch (normalized) {
+    case 'CONTEXT_BREAKDOWN_MODE_HYBRID_ANCHORED':
+    case 'HYBRID_ANCHORED':
+      return 'hybrid_anchored';
+    case 'CONTEXT_BREAKDOWN_MODE_TRANSPARENT_CALIBRATED':
+    case 'TRANSPARENT_CALIBRATED':
+      return 'transparent_calibrated';
+    case 'CONTEXT_BREAKDOWN_MODE_ESTIMATED_ONLY':
+    case 'ESTIMATED_ONLY':
+      return 'estimated_only';
+    case 'CONTEXT_BREAKDOWN_MODE_SCALED_TO_TOTAL':
+    case 'SCALED_TO_TOTAL':
+      return 'scaled_to_total';
+    default:
+      return null;
+  }
+}
+
+function parseContextToolLoadMode(raw: unknown): ContextToolLoadMode {
+  if (typeof raw === 'number') {
+    if (raw === 1) return 'eager';
+    if (raw === 2) return 'lazy';
+    return 'unspecified';
+  }
+  if (typeof raw !== 'string') return 'unspecified';
+  const normalized = raw.trim().toUpperCase();
+  if (/^\d+$/.test(normalized)) {
+    return parseContextToolLoadMode(Number.parseInt(normalized, 10));
+  }
+  if (normalized === 'TOOL_SCHEMA_LOAD_MODE_EAGER' || normalized === 'EAGER') return 'eager';
+  if (normalized === 'TOOL_SCHEMA_LOAD_MODE_LAZY' || normalized === 'LAZY') return 'lazy';
+  return 'unspecified';
+}
+
+function buildContextComposition(raw: unknown): ContextCompositionSummary | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawCategories = Array.isArray(rec.categories) ? rec.categories : [];
+  const categories: ContextCategoryBreakdownSummary[] = [];
+  for (const entry of rawCategories) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const catRec = entry as Record<string, unknown>;
+    const category = parseContextCategoryKey(catRec.category);
+    if (!category) continue;
+    const rawSubs = catRec.subItems ?? catRec.sub_items;
+    const subItems: ContextBreakdownSubItemSummary[] = Array.isArray(rawSubs)
+      ? rawSubs
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((sub) => ({
+            key: String(sub.key ?? ''),
+            label: String(sub.label ?? ''),
+            kind: String(sub.kind ?? ''),
+            tokens: parseNonNegInt(sub.tokens),
+            itemCount: parseNonNegInt(sub.itemCount ?? sub.item_count),
+            activeCount: parseNonNegInt(sub.activeCount ?? sub.active_count),
+          }))
+      : [];
+    categories.push({
+      category,
+      tokens: parseNonNegInt(catRec.tokens),
+      estimated: Boolean(catRec.estimated),
+      toolLoadMode: parseContextToolLoadMode(catRec.toolLoadMode ?? catRec.tool_load_mode),
+      itemCount: parseNonNegInt(catRec.itemCount ?? catRec.item_count),
+      activeCount: parseNonNegInt(catRec.activeCount ?? catRec.active_count),
+      subItems,
+    });
+  }
+
+  const parsedMode = parseContextBreakdownMode(rec.mode);
+  const anchoredTotalTokens = parseNonNegInt(
+    rec.anchoredTotalTokens ?? rec.anchored_total_tokens,
+  );
+  const rawEstimatedTokens = parseNonNegInt(rec.rawEstimatedTokens ?? rec.raw_estimated_tokens);
+  if (!parsedMode && categories.length === 0) {
+    return null;
+  }
+  return {
+    mode: parsedMode ?? 'hybrid_anchored',
+    anchoredTotalTokens,
+    rawEstimatedTokens,
+    categories,
   };
 }
 
 /**
- * 将服务端 Proto `ContextWindowMetrics` 转换为渲染层数字结构 {@link ContextWindowSummary}。
+ * 将服务端 Proto `ContextWindowMetrics`（兼容 Electron 字符串枚举与 Web SPA 数字枚举/蛇形字段）
+ * 转换为渲染层数字结构 {@link ContextWindowSummary}（`design/0095`）。
  *
  * @internal
  */
@@ -296,32 +483,37 @@ export function buildContextWindow(
   raw:
     | {
         usedTokens?: string | number;
+        used_tokens?: string | number;
         maxTokens?: string | number;
+        max_tokens?: string | number;
         inputTokens?: string | number;
+        input_tokens?: string | number;
         outputTokens?: string | number;
+        output_tokens?: string | number;
         thoughtTokens?: string | number;
+        thought_tokens?: string | number;
         cacheReadTokens?: string | number;
+        cache_read_tokens?: string | number;
         cacheWriteTokens?: string | number;
+        cache_write_tokens?: string | number;
         compacted?: boolean;
+        composition?: unknown;
       }
     | null
     | undefined,
 ): ContextWindowSummary | null {
   if (!raw) return null;
-  const parseNum = (v: string | number | undefined): number => {
-    if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
-    const parsed = Number.parseInt(v || '0', 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-  };
+  const composition = buildContextComposition(raw.composition);
   return {
-    usedTokens: parseNum(raw.usedTokens),
-    maxTokens: parseNum(raw.maxTokens),
-    inputTokens: parseNum(raw.inputTokens),
-    outputTokens: parseNum(raw.outputTokens),
-    thoughtTokens: parseNum(raw.thoughtTokens),
-    cacheReadTokens: parseNum(raw.cacheReadTokens),
-    cacheWriteTokens: parseNum(raw.cacheWriteTokens),
+    usedTokens: parseNonNegInt(raw.usedTokens ?? raw.used_tokens),
+    maxTokens: parseNonNegInt(raw.maxTokens ?? raw.max_tokens),
+    inputTokens: parseNonNegInt(raw.inputTokens ?? raw.input_tokens),
+    outputTokens: parseNonNegInt(raw.outputTokens ?? raw.output_tokens),
+    thoughtTokens: parseNonNegInt(raw.thoughtTokens ?? raw.thought_tokens),
+    cacheReadTokens: parseNonNegInt(raw.cacheReadTokens ?? raw.cache_read_tokens),
+    cacheWriteTokens: parseNonNegInt(raw.cacheWriteTokens ?? raw.cache_write_tokens),
     compacted: Boolean(raw.compacted),
+    ...(composition ? { composition } : {}),
   };
 }
 

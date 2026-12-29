@@ -298,7 +298,7 @@ describe('自动化暂停态文案、未水合切换恢复、WatchAttached 空�
         accountId: '',
         accountLabel: '',
         plans: [],
-        sessionTasks: [],
+        sessionTasks: [], latestContextWindow: null,
       },
     });
 

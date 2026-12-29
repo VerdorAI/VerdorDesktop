@@ -161,7 +161,7 @@ describe('分桶隔离与代次防迟到响应', () => {
         accountId: '',
         accountLabel: '',
         plans: [],
-        sessionTasks: [attachedTask],
+        sessionTasks: [attachedTask], latestContextWindow: null,
       },
     });
     expect(useTerminalStore.getState().sessionTasksBySessionId['s-live']?.map((t) => t.taskId)).toEqual(['ext-1']);

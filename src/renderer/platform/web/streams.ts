@@ -17,6 +17,7 @@ import {
   normalizeContinuationMarkerProto,
   normalizeContinuationOperationProto,
   normalizeContinuationSummaryFrame,
+  normalizeContextWindowMetrics,
   normalizeCreateSessionStreamFrame,
   normalizeExternalSubagentSnapshot,
   normalizeDeliveryQueue,
@@ -29,6 +30,7 @@ import {
   normalizeSessionPlanSnapshots,
   normalizeSessionRuntimeState,
   normalizeSessionSummary,
+  normalizeSessionUsageMetrics,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
   normalizeTaskScope,
@@ -2892,9 +2894,11 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['nativeToolUpdated', 'native_tool_updated'],
 ];
 
+export { normalizeContextWindowMetrics };
+
 /**
  * 归一化 Connect-Web / Proto3 JSON `SessionServerFrame`（兼容 camelCase 与 snake_case 载荷，
- * 自动补齐 `oneof` 判别字段 `event` 及 `watchAttached` / `approvalRequested` 等嵌套默认数组字段）。
+ * 自动补齐 `oneof` 判别字段 `event` 及 `watchAttached` / `approvalRequested` / `usageUpdated` / `turnSettled` 等嵌套默认字段）。
  */
 export function normalizeSessionServerFrame(
   raw: SessionServerFrame__Output | Record<string, unknown>,
@@ -2967,6 +2971,16 @@ export function normalizeSessionServerFrame(
                 normalizeBackgroundTaskSummary(item),
               )
             : [],
+          latestContextWindow: normalizeContextWindowMetrics(
+            wa.latestContextWindow ?? wa.latest_context_window,
+          ),
+        };
+      } else if (camelKey === 'usageUpdated') {
+        const uu = val as Record<string, unknown>;
+        normalized.usageUpdated = {
+          turnUsage: normalizeSessionUsageMetrics(uu.turnUsage ?? uu.turn_usage),
+          sessionTotal: normalizeSessionUsageMetrics(uu.sessionTotal ?? uu.session_total),
+          contextWindow: normalizeContextWindowMetrics(uu.contextWindow ?? uu.context_window),
         };
       } else if (camelKey === 'planUpdated') {
         normalized.planUpdated = normalizePlanUpdatedEvent(val);
@@ -2993,9 +3007,9 @@ export function normalizeSessionServerFrame(
           ...ts,
           status: ts.status ?? 'TURN_STATUS_UNSPECIFIED',
           errorMessage: String(ts.errorMessage ?? ts.error_message ?? ''),
-          turnUsage: ts.turnUsage ?? ts.turn_usage ?? null,
+          turnUsage: normalizeSessionUsageMetrics(ts.turnUsage ?? ts.turn_usage),
           undoCount: Number(ts.undoCount ?? ts.undo_count ?? 0) || 0,
-          contextWindow: ts.contextWindow ?? ts.context_window ?? null,
+          contextWindow: normalizeContextWindowMetrics(ts.contextWindow ?? ts.context_window),
           errorReason: String(ts.errorReason ?? ts.error_reason ?? ''),
           errorMetadata:
             rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)

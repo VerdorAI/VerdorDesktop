@@ -274,6 +274,13 @@ export function dispatchSessionFrameEvent(
           ? true
           : prev.turnDispatchedAsyncWaiter;
 
+      const watchLatestContextWindow = buildContextWindow(
+        ev.latestContextWindow ??
+          ((ev as unknown as Record<string, unknown>).latest_context_window as Parameters<
+            typeof buildContextWindow
+          >[0]),
+      );
+
       const patch: Partial<SessionViewState> = {
         session: syncedWatchSession,
         latestSeq: watchLatestSeq,
@@ -288,6 +295,7 @@ export function dispatchSessionFrameEvent(
           : {}),
         externalSubagents: nextExternalSubagents,
         ...(nextRuntimeState !== undefined ? { runtimeState: nextRuntimeState } : {}),
+        ...(watchLatestContextWindow ? { contextWindow: watchLatestContextWindow } : {}),
         ...(nextPlans !== prev.plans ? { plans: nextPlans } : {}),
         ...(nextHasServerPlans !== prev.hasServerPlans
           ? { hasServerPlans: nextHasServerPlans }
@@ -1276,6 +1284,7 @@ export function dispatchSessionFrameEvent(
       return withUpdatedActiveTurn(prev, nextCommitted, nextActive, {
         latestSeq: nextLatestSeq,
         session: nextSession,
+        ...(!isFilesOnly && removedIds.size > 0 ? { latestTurnUsage: null } : {}),
         ...(nextRuntimeState !== prev.runtimeState ? { runtimeState: nextRuntimeState } : {}),
         lastError: null,
         lastErrorReason: null,

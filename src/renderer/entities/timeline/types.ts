@@ -1091,6 +1091,83 @@ export interface SessionUsageSummary {
 }
 
 /**
+ * 上下文窗口六大互斥一级分类键（对应 `design/0095` `ContextCategory`）。
+ */
+export type ContextCategoryKey =
+  | 'system_instructions'
+  | 'skills'
+  | 'tools_and_mcp'
+  | 'conversation'
+  | 'tool_activity'
+  | 'host_and_other';
+
+/**
+ * 上下文窗口构成拆解口径模式（对应 `design/0095` `ContextBreakdownMode`）。
+ */
+export type ContextBreakdownMode =
+  | 'hybrid_anchored'
+  | 'transparent_calibrated'
+  | 'estimated_only'
+  | 'scaled_to_total';
+
+/**
+ * 工具定义加载模式（对应 `design/0095` `ToolSchemaLoadMode`）。
+ */
+export type ContextToolLoadMode = 'eager' | 'lazy' | 'unspecified';
+
+/**
+ * 单个上下文分类下的有界二级细项摘要（对应 `design/0095` `ContextBreakdownSubItem`）。
+ */
+export interface ContextBreakdownSubItemSummary {
+  /** 稳定机器键（如 `'skill:verdor-github-help'`、`'plugin:verdor-github'`、`'mcp:stitch'`）。 */
+  readonly key: string;
+  /** 仅放语言无关专有名词；结构性名称由前端按 `kind` 走 i18n 渲染。 */
+  readonly label: string;
+  /** 结构性细项类别（如 `'instruction'`、`'skill_body'`、`'plugin_tools'` 等）。 */
+  readonly kind: string;
+  /** 该细项占用的 Token 数。 */
+  readonly tokens: number;
+  /** 关联条目总数（如技能总数或工具总数）。 */
+  readonly itemCount: number;
+  /** 当前压缩周期内已读或已激活条目数。 */
+  readonly activeCount: number;
+}
+
+/**
+ * 上下文窗口单个一级分类的构成明细（对应 `design/0095` `ContextCategoryBreakdown`）。
+ */
+export interface ContextCategoryBreakdownSummary {
+  /** 归一化后的六大分类键。 */
+  readonly category: ContextCategoryKey;
+  /** 该分类当前占用的 Token 数。 */
+  readonly tokens: number;
+  /** 该分类数值是否包含本地估算成分。 */
+  readonly estimated: boolean;
+  /** 工具加载模式（主要作用于 `tools_and_mcp` 分类）。 */
+  readonly toolLoadMode: ContextToolLoadMode;
+  /** 关联条目总数。 */
+  readonly itemCount: number;
+  /** 当前已读或已激活条目数。 */
+  readonly activeCount: number;
+  /** 有界二级细项列表（Top 8 + 可选 `'other'`）。 */
+  readonly subItems: readonly ContextBreakdownSubItemSummary[];
+}
+
+/**
+ * 上下文窗口六大分类内容构成快照（对应 `design/0095` `ContextCompositionBreakdown`）。
+ */
+export interface ContextCompositionSummary {
+  /** 当前拆解口径模式。 */
+  readonly mode: ContextBreakdownMode;
+  /** 对齐的权威总水位 Token 数（`estimated_only` 态可为 `0`）。 */
+  readonly anchoredTotalTokens: number;
+  /** 校准前原始估算总 Token 数。 */
+  readonly rawEstimatedTokens: number;
+  /** 六大互斥一级分类构成列表。 */
+  readonly categories: readonly ContextCategoryBreakdownSummary[];
+}
+
+/**
  * 当前单步或 Compact 校准后的真实上下文窗口占用快照（严格与会话累计计费解耦）。
  */
 export interface ContextWindowSummary {
@@ -1110,6 +1187,8 @@ export interface ContextWindowSummary {
   readonly cacheWriteTokens: number;
   /** 本次快照是否由自动或手动 Compact 触发重置校准。 */
   readonly compacted: boolean;
+  /** 六大分类上下文内容构成拆解（旧版守护进程未下发时为 `null` 或 `undefined`）。 */
+  readonly composition?: ContextCompositionSummary | null;
 }
 
 /**

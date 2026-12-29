@@ -18,7 +18,11 @@ import {
   type ModelCatalogCandidate__Output,
   type ProviderQuotaSnapshotDto,
 } from '@shared/types/index';
-import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
+import type {
+  ContextCompositionSummary,
+  ContextWindowSummary,
+  SessionUsageSummary,
+} from '@/entities/timeline';
 import { isConfigRpcUnimplemented } from '@/features/settings/components/modelProviderUtils';
 import {
   buildEngineModelRowId,
@@ -89,6 +93,8 @@ export interface ContextWindowUsageInfo {
   readonly isUnmatched?: boolean;
   /** 本次水位是否已由自动或手动上下文压缩重置校准。 */
   readonly compacted?: boolean;
+  /** 六大分类上下文内容构成拆解（`design/0095`，旧版守护进程未下发时为空）。 */
+  readonly composition?: ContextCompositionSummary | null;
 }
 
 /**
@@ -265,6 +271,7 @@ export function deriveEffectiveContextWindowUsage(params: {
       isEstimatedMax: false,
       isUnmatched,
       compacted: contextWindow.compacted,
+      ...(contextWindow.composition ? { composition: contextWindow.composition } : {}),
     };
   }
 

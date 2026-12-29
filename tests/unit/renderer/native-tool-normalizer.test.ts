@@ -297,7 +297,7 @@ describe('终态单调锁、nativeToolUpdated 路由与子代理隔离', () => {
       session: makeSessionSummary({ latestSeq: '20', activeTurnId: 'turn-2', turnStatus: 'TURN_STATUS_RUNNING' }),
       latestSeq: '20', pendingApprovals: [], hasMoreMessages: false, oldestMessageSeq: '1',
       externalSubagents: [], availableCommands: [], continuationMarkers: [], activeContinuation: null,
-      approvalExecutions: [], runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [],
+      approvalExecutions: [], runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [], latestContextWindow: null,
       messages: [
         normalizeStoredMessage({
           message_id: 'm1', session_id: 'sess-1', seq: '1', turn_id: 'turn-1',

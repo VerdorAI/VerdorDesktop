@@ -415,6 +415,10 @@ export function hydrateSessionSnapshot(
       : fallbackOldestSeq;
 
   const rawSnapshot = snapshot as unknown as Record<string, unknown>;
+  const snapshotLatestContextWindow = buildContextWindow(
+    snapshot.latestContextWindow ??
+      (rawSnapshot.latest_context_window as Parameters<typeof buildContextWindow>[0]),
+  );
   const initialMarkers = mergeContinuationMarkers(
     [],
     (snapshot.continuationMarkers ?? rawSnapshot.continuation_markers) as readonly unknown[] | undefined,
@@ -514,7 +518,7 @@ export function hydrateSessionSnapshot(
     lastErrorTurnId: null,
     sessionUsage: null,
     latestTurnUsage: null,
-    contextWindow: null,
+    contextWindow: snapshotLatestContextWindow,
     subSessionCompletions,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
@@ -607,6 +611,38 @@ export function hydrateSessionSnapshot(
     const sortedEvents = [...snapshot.recentEvents].sort((a, b) =>
       compareSeq(a.seq || '0', b.seq || '0'),
     );
+    // 当会话全部轮次已被 /undo 撤回（flatItems.length === 0）时，snapshot.messages 为空但
+    // recentEvents 仍可能包含被撤回轮次的内容帧与 usageUpdated；预收集权威快照窗口内处于
+    // 已回退态的 turnId，确保其仍命中 isExcludedHistoricalTurn 拦截，绝不倒灌复活。
+    const rolledBackTurnIdsInSnapshot = new Set<string>();
+    for (const frame of sortedEvents) {
+      const seq = frame.seq || '0';
+      if (
+        authoritativeSnapshotSeq === '0' ||
+        seq === '0' ||
+        compareSeq(seq, authoritativeSnapshotSeq) > 0
+      ) {
+        continue;
+      }
+      if (frame.event === 'sessionRolledBack' && frame.sessionRolledBack) {
+        const rbMode = frame.sessionRolledBack.mode;
+        const isFilesOnly =
+          rbMode === 'ROLLBACK_MODE_FILES_ONLY' || (rbMode as unknown) === 3;
+        if (!isFilesOnly) {
+          for (const tid of frame.sessionRolledBack.rolledBackTurnIds ?? []) {
+            if (tid && !persistedTurnIds.has(tid)) {
+              rolledBackTurnIdsInSnapshot.add(tid);
+            }
+          }
+        }
+      } else if (frame.event === 'sessionRedone' && frame.sessionRedone) {
+        for (const msg of frame.sessionRedone.restoredMessages ?? []) {
+          if (msg.turnId) {
+            rolledBackTurnIdsInSnapshot.delete(msg.turnId);
+          }
+        }
+      }
+    }
     let replayedRollbackInSnapshot = false;
     for (const frame of sortedEvents) {
       const frameTurnId = frame.turnId || '';
@@ -633,7 +669,10 @@ export function hydrateSessionSnapshot(
         continue;
       }
 
-      if (flatItems.length > 0) {
+      if (
+        flatItems.length > 0 ||
+        (Boolean(frameTurnId) && rolledBackTurnIdsInSnapshot.has(frameTurnId))
+      ) {
         // 外部子代理隔离流（subagentUpdated / subagentMessage 及带 subagentId 的思考/文本/工具帧）
         // 仅写入 externalSubagents，严禁触碰父会话 activeTurn 或 turnStatus；
         // 必须先于窗口外历史过滤与无 turnId 孤立帧过滤放行，确保后端 loadHistoricalSubagentEventsTx
@@ -657,6 +696,28 @@ export function hydrateSessionSnapshot(
         // 严格隔离早于当前持久化消息窗口（seq < oldestMessageSeq）或已在快照内被软归档的非活跃轮次事件：
         // 严禁将其对话内容帧或窗口外审批/压缩/子会话通知重放成新的活跃回合，避免切入空闲会话时侧栏闪现「进行中」。
         if (isBeforePersistedWindow || isExcludedHistoricalTurn) {
+          if (frame.event === 'compactionUpdated' && frame.compactionUpdated) {
+            const status = (frame.compactionUpdated.status || '').trim().toLowerCase();
+            if (status === 'completed' || status === 'done') {
+              state = {
+                ...state,
+                latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+                contextWindow: state.contextWindow?.compacted
+                  ? state.contextWindow
+                  : {
+                      usedTokens: 0,
+                      maxTokens: state.contextWindow?.maxTokens ?? 0,
+                      inputTokens: 0,
+                      outputTokens: 0,
+                      thoughtTokens: 0,
+                      cacheReadTokens: 0,
+                      cacheWriteTokens: 0,
+                      compacted: true,
+                    },
+              };
+              continue;
+            }
+          }
           if (
             frame.event === 'systemNotice' &&
             frame.systemNotice &&
@@ -717,7 +778,11 @@ export function hydrateSessionSnapshot(
             };
             continue;
           }
-          if (frame.event === 'approvalRequested' || isHistoricalTurnContentEvent(frame.event)) {
+          if (
+            frame.event === 'approvalRequested' ||
+            isHistoricalTurnContentEvent(frame.event) ||
+            (isExcludedHistoricalTurn && frame.event === 'usageUpdated')
+          ) {
             if (compareSeq(frameSeq, state.latestSeq) > 0) {
               state = { ...state, latestSeq: frameSeq };
             }
@@ -790,6 +855,7 @@ export function hydrateSessionSnapshot(
               (frame.systemNotice?.code?.startsWith('subsession_') ||
                 (!frame.systemNotice?.code && completedSubSessionId(frame.systemNotice?.message ?? '')))) ||
             frame.event === 'usageUpdated' ||
+            frame.event === 'compactionUpdated' ||
             frame.event === 'configOptionsUpdated' ||
             frame.event === 'availableCommandsUpdated' ||
             frame.event === 'continuationUpdated' ||
@@ -1168,6 +1234,15 @@ export function hydrateSessionSnapshot(
         lastFrameReceivedUnixMs: Date.now(),
       };
     }
+  }
+
+  // `GetSessionSnapshotResponse.latestContextWindow`（design/0095）作为快照水位单一权威源优先保留，
+  // 防止 recentEvents 中较早的旧帧覆盖回退/休眠/新会话 ESTIMATED_ONLY 水位。
+  if (snapshotLatestContextWindow && state.contextWindow !== snapshotLatestContextWindow) {
+    state = {
+      ...state,
+      contextWindow: snapshotLatestContextWindow,
+    };
   }
 
   // 利用已水合的 externalSubagents[].parentToolCallId 反向回填已提交历史轮次中缺失 linkedSubagentId 的父工具卡片，

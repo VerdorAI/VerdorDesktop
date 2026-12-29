@@ -509,6 +509,7 @@ function normalizeSkillDetail(raw: unknown): SkillToolDetail__Output | null {
     action: readStr(obj, 'action', 'action'),
     skillName: readStr(obj, 'skillName', 'skill_name'),
     skillCount: readUint32(obj, 'skillCount', 'skill_count'),
+    contentBytes: readUint64Str(obj, 'contentBytes', 'content_bytes'),
   };
 }
 

@@ -1,11 +1,11 @@
 /**
- * `[Renderer]` 对话输入舱右下角统一「上下文 + 当前模型套餐限额」合并浮卡主体。
+ * `[Renderer]` 对话输入舱右下角统一「上下文 + 当前模型套餐限额」合并浮卡主体（`design/0056`、`design/0066`、`design/0069`、`design/0095`）。
  *
  * @remarks
- * - 采用上下双域分段视觉设计：上半区呈现上下文占用多色分段条、本会话与上次请求用量、
- *   可展开模型明细及 `/compact` 压缩（含未识别上限原地匹配闭环）；下半区仅呈现当前模型
- *   对应的套餐限额池（以液态进度填充感双列卡片展示，支持「剩余 / 已用」即时切换）；
- * - 100% 语义 Token 与 CSS 渐变（严禁硬编码 Hex、严禁 `transition-all`、严禁引入 `echarts`），
+ * - 采用上下双域分段视觉设计：上半区呈现四主题零撞色六色内容构成进度条（旧版守护进程无 `composition` 时无缝回退
+ *   4 色传输条）、六大互斥分类清单与手风琴单开二级细项、单行收口「消耗与缓存明细」（含首轮去重与「本轮累计」）
+ *   及 `/compact` 压缩与未识别上限原地匹配闭环；下半区仅呈现当前模型对应的套餐限额池；
+ * - 100% 语义 Token 与 CSS 渐变（严禁硬编码 Hex、严禁 `transition-all`、严禁入场 `ease-in`、严禁引入 `echarts`），
  *   严格遵守 `spec/0007` 与 `spec/0008`。
  */
 
@@ -23,7 +23,12 @@ import type {
   ProviderQuotaSnapshotDto,
   QuotaWindowDto,
 } from '@shared/types/index';
-import type { SessionUsageSummary } from '@/entities/timeline';
+import type {
+  ContextBreakdownSubItemSummary,
+  ContextCategoryBreakdownSummary,
+  ContextCategoryKey,
+  SessionUsageSummary,
+} from '@/entities/timeline';
 import { ModelBrandIcon } from '@/components/icons/index';
 import { InlineContextWindowEditor } from '@/features/settings/components/InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from '@/features/settings/components/ModelCatalogMatchPopover';
@@ -176,6 +181,164 @@ function computeCacheHitPercent(inputTokens = 0, cacheReadTokens = 0): number | 
   const denom = Math.max(0, inputTokens) + Math.max(0, cacheReadTokens);
   if (denom <= 0 || cacheReadTokens <= 0) return null;
   return Math.min(100, Math.round((cacheReadTokens / denom) * 100));
+}
+
+function isSameUsageBreakdown(
+  a: SessionUsageSummary | null | undefined,
+  b:
+    | {
+        readonly inputTokens?: number;
+        readonly outputTokens?: number;
+        readonly cacheReadTokens?: number;
+        readonly cacheWriteTokens?: number;
+        readonly thoughtTokens?: number;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!a || !b) return false;
+  return (
+    Math.max(0, a.inputTokens ?? 0) === Math.max(0, b.inputTokens ?? 0) &&
+    Math.max(0, a.outputTokens ?? 0) === Math.max(0, b.outputTokens ?? 0) &&
+    Math.max(0, a.cacheReadTokens ?? 0) === Math.max(0, b.cacheReadTokens ?? 0) &&
+    Math.max(0, a.cacheWriteTokens ?? 0) === Math.max(0, b.cacheWriteTokens ?? 0) &&
+    Math.max(0, a.thoughtTokens ?? 0) === Math.max(0, b.thoughtTokens ?? 0)
+  );
+}
+
+/** 六大互斥上下文分类的固定展示顺序（对应 `design/0095`）。 */
+const CONTEXT_CATEGORY_ORDER: readonly ContextCategoryKey[] = [
+  'system_instructions',
+  'skills',
+  'tools_and_mcp',
+  'conversation',
+  'tool_activity',
+  'host_and_other',
+];
+
+/** 四套主题 100% 互不撞色的六大分类语义色映射表（零硬编码 Hex，`design/0095`）。 */
+const CONTEXT_CATEGORY_COLOR_CLASS: Readonly<Record<ContextCategoryKey, string>> = {
+  system_instructions: 'bg-[var(--verdor-plum)]',
+  skills: 'bg-[var(--verdor-done)]',
+  tools_and_mcp: 'bg-[var(--verdor-amber)]',
+  conversation: 'bg-primary',
+  tool_activity: 'bg-[var(--verdor-lapis)]',
+  host_and_other: 'bg-muted-foreground/45',
+};
+
+const NAMED_SUB_ITEM_KINDS = new Set<string>([
+  'skill_body',
+  'plugin_tools',
+  'external_mcp',
+  'tool_output',
+  'tool_input',
+]);
+
+const STRUCTURAL_SUB_ITEM_KINDS = new Set<string>([
+  'instruction',
+  'repos',
+  'env_preamble',
+  'skill_index',
+  'skill_delta',
+  'builtin_tools',
+  'messages',
+  'summary',
+  'reasoning',
+  'other',
+]);
+
+type ComposerTranslator = (key: string, options?: Record<string, unknown>) => string;
+
+function formatCategoryMetaSuffix(
+  cat: ContextCategoryBreakdownSummary,
+  t: ComposerTranslator,
+): string {
+  if (cat.category === 'skills') {
+    if (cat.itemCount > 0 && cat.activeCount > 0) {
+      return t('contextStrip.composition.meta.skillsReadSummary', {
+        total: cat.itemCount,
+        active: cat.activeCount,
+      });
+    }
+    if (cat.itemCount > 0) {
+      return t('contextStrip.composition.meta.itemsCount', { count: cat.itemCount });
+    }
+    return '';
+  }
+  if (cat.category === 'tools_and_mcp') {
+    if (cat.toolLoadMode === 'lazy' && cat.itemCount > 0) {
+      return cat.activeCount > 0
+        ? t('contextStrip.composition.meta.itemsLazyWithActive', {
+            count: cat.itemCount,
+            active: cat.activeCount,
+          })
+        : t('contextStrip.composition.meta.itemsLazy', { count: cat.itemCount });
+    }
+    if (cat.itemCount > 0) {
+      return t('contextStrip.composition.meta.itemsCount', { count: cat.itemCount });
+    }
+    return '';
+  }
+  if (cat.itemCount > 0) {
+    return t('contextStrip.composition.meta.itemsCount', { count: cat.itemCount });
+  }
+  return '';
+}
+
+function formatSubItemLabel(sub: ContextBreakdownSubItemSummary, t: ComposerTranslator): string {
+  const kind = sub.kind.trim().toLowerCase();
+  const properName = sub.label.trim();
+  if (NAMED_SUB_ITEM_KINDS.has(kind)) {
+    return properName
+      ? t(`contextStrip.composition.subKinds.${kind}Named`, { name: properName })
+      : t(`contextStrip.composition.subKinds.${kind}`);
+  }
+  if (STRUCTURAL_SUB_ITEM_KINDS.has(kind)) {
+    return t(`contextStrip.composition.subKinds.${kind}`);
+  }
+  return properName || t('contextStrip.composition.subKinds.other');
+}
+
+function formatSubItemMetaSuffix(
+  sub: ContextBreakdownSubItemSummary,
+  t: ComposerTranslator,
+): string {
+  const kind = sub.kind.trim().toLowerCase();
+  if (kind === 'skill_index') {
+    if (sub.itemCount > 0 && sub.activeCount > 0) {
+      return t('contextStrip.composition.meta.readRatio', {
+        active: sub.activeCount,
+        total: sub.itemCount,
+      });
+    }
+    if (sub.itemCount > 0) {
+      return t('contextStrip.composition.meta.itemsCount', { count: sub.itemCount });
+    }
+    return '';
+  }
+  if (kind === 'builtin_tools' || kind === 'plugin_tools' || kind === 'external_mcp') {
+    if (sub.itemCount > 0 && sub.activeCount > 0 && sub.activeCount < sub.itemCount) {
+      return t('contextStrip.composition.meta.activeRatio', {
+        active: sub.activeCount,
+        total: sub.itemCount,
+      });
+    }
+    if (sub.itemCount > 0) {
+      return t('contextStrip.composition.meta.itemsCount', { count: sub.itemCount });
+    }
+    return '';
+  }
+  if (sub.itemCount > 0) {
+    return t('contextStrip.composition.meta.itemsCount', { count: sub.itemCount });
+  }
+  return '';
+}
+
+function formatSharePercent(tokens: number, denominator: number): string {
+  if (tokens <= 0 || denominator <= 0) return '0%';
+  const pct = (tokens / denominator) * 100;
+  if (pct > 0 && pct < 1) return '<1%';
+  return `${Math.min(100, Math.round(pct))}%`;
 }
 
 interface QuotaLiquidCardProps {
@@ -348,6 +511,8 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
 }) => {
   const { t, locale } = useAppTranslation('composer');
   const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [expandedCategory, setExpandedCategory] = React.useState<ContextCategoryKey | null>(null);
+  const [hoveredCategory, setHoveredCategory] = React.useState<ContextCategoryKey | null>(null);
   const [quotaMode, setQuotaMode] = React.useState<'remaining' | 'used'>('remaining');
   const resolvedCtxSeverity = resolveContextUsageSeverity(ctxPct, isCtxUnmatched);
   const ctxSeverity =
@@ -362,9 +527,46 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
     effectiveModelId ||
     '';
 
-  // 多色分段上下文色带构成
-  const ctxSegments = React.useMemo(() => {
-    if (!effectiveContextUsage || isCtxUnmatched || ctxPct <= 0) return [];
+  const composition = effectiveContextUsage?.composition ?? null;
+  const compositionCategories = React.useMemo(() => {
+    if (!composition || composition.categories.length === 0) return [];
+    const orderMap = new Map(CONTEXT_CATEGORY_ORDER.map((key, idx) => [key, idx]));
+    return composition.categories
+      .filter((cat) => cat.tokens > 0)
+      .slice()
+      .sort((a, b) => (orderMap.get(a.category) ?? 99) - (orderMap.get(b.category) ?? 99));
+  }, [composition]);
+
+  const compositionTotalTokens = React.useMemo(
+    () => compositionCategories.reduce((acc, cat) => acc + cat.tokens, 0),
+    [compositionCategories],
+  );
+  const hasComposition = Boolean(composition && compositionCategories.length > 0);
+  const isEstimatedOnly = Boolean(
+    hasComposition &&
+      composition?.mode === 'estimated_only' &&
+      (effectiveContextUsage?.usedTokens ?? 0) <= 0,
+  );
+  const showCompositionBreakdown = Boolean(
+    hasComposition &&
+      effectiveContextUsage &&
+      (effectiveContextUsage.usedTokens > 0 || isEstimatedOnly),
+  );
+
+  // 六色内容构成色带（新 Daemon `composition` 非空时启用）
+  const compositionSegments = React.useMemo(() => {
+    if (!showCompositionBreakdown || compositionTotalTokens <= 0) return [];
+    return compositionCategories.map((cat) => ({
+      category: cat.category,
+      className: CONTEXT_CATEGORY_COLOR_CLASS[cat.category],
+      pctOfUsed: (cat.tokens / compositionTotalTokens) * 100,
+    }));
+  }, [compositionCategories, compositionTotalTokens, showCompositionBreakdown]);
+
+  // 旧 Daemon 4 色传输构成回退（无 `composition` 时无缝回退）
+  const legacyCtxSegments = React.useMemo(() => {
+    if (hasComposition || !effectiveContextUsage || isCtxUnmatched) return [];
+    if (ctxPct <= 0 && effectiveContextUsage.usedTokens <= 0) return [];
     const cacheRead = Math.max(0, effectiveContextUsage.cacheReadTokens ?? 0);
     const input = Math.max(0, effectiveContextUsage.inputTokens ?? 0);
     const output = Math.max(0, effectiveContextUsage.outputTokens ?? 0);
@@ -385,20 +587,55 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
         className: s.className,
         pctOfUsed: (s.val / total) * 100,
       }));
-  }, [ctxPct, effectiveContextUsage, isCtxUnmatched]);
+  }, [ctxPct, effectiveContextUsage, hasComposition, isCtxUnmatched]);
+
+  const effectiveBarPct = React.useMemo(() => {
+    if (!effectiveContextUsage || isCtxUnmatched) return 0;
+    if (effectiveContextUsage.usedTokens > 0) return ctxPct;
+    if (isEstimatedOnly && effectiveContextUsage.maxTokens > 0 && compositionTotalTokens > 0) {
+      return Math.min(
+        100,
+        Math.max(0, Math.round((compositionTotalTokens / effectiveContextUsage.maxTokens) * 100)),
+      );
+    }
+    return 0;
+  }, [compositionTotalTokens, ctxPct, effectiveContextUsage, isCtxUnmatched, isEstimatedOnly]);
+
+  const hasOpticalFloor = Boolean(
+    effectiveContextUsage &&
+      !isCtxUnmatched &&
+      effectiveBarPct === 0 &&
+      (effectiveContextUsage.usedTokens > 0 || (isEstimatedOnly && compositionTotalTokens > 0)),
+  );
+
+  const shareDenominator =
+    effectiveContextUsage && effectiveContextUsage.usedTokens > 0
+      ? effectiveContextUsage.usedTokens
+      : compositionTotalTokens;
 
   const sessionTotalTokens = sumUsageRowTokens(sessionUsage);
-  const lastReqSource = latestTurnUsage ?? (effectiveContextUsage
-    ? {
-        inputTokens: effectiveContextUsage.inputTokens ?? 0,
-        outputTokens: effectiveContextUsage.outputTokens ?? 0,
-        cacheReadTokens: effectiveContextUsage.cacheReadTokens ?? 0,
-        cacheWriteTokens: effectiveContextUsage.cacheWriteTokens ?? 0,
-        thoughtTokens: effectiveContextUsage.thoughtTokens ?? 0,
-      }
-    : null);
+  const lastReqSource =
+    latestTurnUsage ??
+    (effectiveContextUsage
+      ? {
+          inputTokens: effectiveContextUsage.inputTokens ?? 0,
+          outputTokens: effectiveContextUsage.outputTokens ?? 0,
+          cacheReadTokens: effectiveContextUsage.cacheReadTokens ?? 0,
+          cacheWriteTokens: effectiveContextUsage.cacheWriteTokens ?? 0,
+          thoughtTokens: effectiveContextUsage.thoughtTokens ?? 0,
+        }
+      : null);
   const lastReqTotalTokens = sumUsageRowTokens(lastReqSource);
-  const hasUsageOverviewRows = sessionTotalTokens > 0 || lastReqTotalTokens > 0;
+  const isFirstTurnDuplicate = Boolean(
+    sessionTotalTokens > 0 &&
+      lastReqTotalTokens > 0 &&
+      isSameUsageBreakdown(sessionUsage, lastReqSource),
+  );
+  const showSessionUsageRow = Boolean(sessionTotalTokens > 0 && sessionUsage);
+  const showTurnUsageRow = Boolean(
+    lastReqTotalTokens > 0 && lastReqSource && !isFirstTurnDuplicate,
+  );
+  const hasUsageOverviewRows = showSessionUsageRow || showTurnUsageRow;
 
   const hasDetailBreakdown = Boolean(
     effectiveContextUsage &&
@@ -408,6 +645,43 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
         effectiveContextUsage.cacheReadTokens !== undefined ||
         resolvedModelMeta),
   );
+
+  const inlineUsageSummaryText = React.useMemo(() => {
+    if (showSessionUsageRow && sessionUsage) {
+      const hitPct = computeCacheHitPercent(sessionUsage.inputTokens, sessionUsage.cacheReadTokens);
+      return hitPct !== null
+        ? t('contextStrip.usageInlineSummaryWithCache', {
+            total: formatCompactTokensLocal(sessionTotalTokens),
+            percent: hitPct,
+          })
+        : t('contextStrip.usageInlineSummary', {
+            total: formatCompactTokensLocal(sessionTotalTokens),
+          });
+    }
+    if (showTurnUsageRow && lastReqSource) {
+      const hitPct = computeCacheHitPercent(
+        lastReqSource.inputTokens,
+        lastReqSource.cacheReadTokens,
+      );
+      return hitPct !== null
+        ? t('contextStrip.turnInlineSummaryWithCache', {
+            total: formatCompactTokensLocal(lastReqTotalTokens),
+            percent: hitPct,
+          })
+        : t('contextStrip.turnInlineSummary', {
+            total: formatCompactTokensLocal(lastReqTotalTokens),
+          });
+    }
+    return t('contextStrip.usageDetailsTitle');
+  }, [
+    lastReqSource,
+    lastReqTotalTokens,
+    sessionTotalTokens,
+    sessionUsage,
+    showSessionUsageRow,
+    showTurnUsageRow,
+    t,
+  ]);
 
   const staleSnapshot = Boolean(
     providerSnapshot &&
@@ -451,6 +725,14 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                   {t('contextStrip.compactedBadge').replace(/^·\s*/, '')}
                 </span>
               ) : null}
+              {isEstimatedOnly ? (
+                <span
+                  data-slot="context-strip-estimated-badge"
+                  className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+                >
+                  {t('contextStrip.composition.estimatedBadge')}
+                </span>
+              ) : null}
             </div>
             {modelBadgeLabel ? (
               <span
@@ -477,14 +759,51 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
             ) : null}
           </div>
 
-          {/* 进度条 + 百分比/Token 分数 + 详情展开开关 */}
+          {/* 进度条 + 百分比/Token 分数 */}
           {isCtxUnmatched ? (
             <div className="space-y-2">
+              {showCompositionBreakdown ? (
+                <div
+                  data-slot="context-strip-segmented-bar"
+                  data-bar-mode="composition"
+                  className="h-2 w-full overflow-hidden rounded-full bg-muted/80"
+                >
+                  <div
+                    className={cn(
+                      'flex h-full w-full overflow-hidden rounded-full',
+                      compositionSegments.length > 1 && 'gap-[1px]',
+                      isEstimatedOnly && 'opacity-80',
+                    )}
+                  >
+                    {compositionSegments.map((seg) => (
+                      <span
+                        key={seg.category}
+                        data-slot="context-strip-composition-segment"
+                        data-category={seg.category}
+                        onMouseEnter={() => setHoveredCategory(seg.category)}
+                        onMouseLeave={() =>
+                          setHoveredCategory((cur) => (cur === seg.category ? null : cur))
+                        }
+                        className={cn(
+                          'h-full transition-opacity duration-150 ease-out first:rounded-l-full last:rounded-r-full',
+                          seg.className,
+                          hoveredCategory && hoveredCategory !== seg.category && 'opacity-40',
+                        )}
+                        style={{ width: `${seg.pctOfUsed}%` }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2 font-mono text-[11.5px] tabular">
                 <span data-slot="context-strip-unmatched-used" className="text-foreground/90">
-                  {t('contextStrip.unmatchedUsed', {
-                    used: formatNumberIntl(effectiveContextUsage.usedTokens, { locale }),
-                  })}
+                  {isEstimatedOnly
+                    ? t('contextStrip.composition.estimatedValue', {
+                        used: formatCompactTokensLocal(compositionTotalTokens),
+                      })
+                    : t('contextStrip.unmatchedUsed', {
+                        used: formatNumberIntl(effectiveContextUsage.usedTokens, { locale }),
+                      })}
                 </span>
                 <span
                   data-slot="context-strip-unmatched-badge"
@@ -502,24 +821,55 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
             </div>
           ) : (
             <div className="space-y-2">
-              {/* 多色分段上下文进度条 */}
+              {/* 六色内容构成进度条（无 composition 时无缝回退旧 4 色传输条） */}
               <div
                 data-slot="context-strip-segmented-bar"
+                data-bar-mode={showCompositionBreakdown ? 'composition' : 'legacy'}
                 className="h-2 w-full overflow-hidden rounded-full bg-muted/80"
               >
                 <div
-                  className="flex h-full overflow-hidden rounded-full"
-                  style={{ width: `${ctxPct}%` }}
+                  data-slot="context-strip-bar-fill"
+                  data-optical-floor={hasOpticalFloor ? 'true' : undefined}
+                  className={cn(
+                    'flex h-full overflow-hidden rounded-full',
+                    !hasOpticalFloor &&
+                      showCompositionBreakdown &&
+                      compositionSegments.length > 1 &&
+                      'gap-[1px]',
+                    hasOpticalFloor && 'min-w-[6px]',
+                    isEstimatedOnly && 'opacity-80',
+                  )}
+                  style={{ width: `${effectiveBarPct}%` }}
                 >
-                  {ctxSegments.length > 0 ? (
-                    ctxSegments.map((seg) => (
+                  {showCompositionBreakdown ? (
+                    compositionSegments.map((seg) => (
+                      <span
+                        key={seg.category}
+                        data-slot="context-strip-composition-segment"
+                        data-category={seg.category}
+                        onMouseEnter={() => setHoveredCategory(seg.category)}
+                        onMouseLeave={() =>
+                          setHoveredCategory((cur) => (cur === seg.category ? null : cur))
+                        }
+                        className={cn(
+                          'h-full transition-opacity duration-150 ease-out first:rounded-l-full last:rounded-r-full',
+                          seg.className,
+                          hoveredCategory && hoveredCategory !== seg.category && 'opacity-40',
+                        )}
+                        style={{ width: `${seg.pctOfUsed}%` }}
+                      />
+                    ))
+                  ) : legacyCtxSegments.length > 0 ? (
+                    legacyCtxSegments.map((seg) => (
                       <span
                         key={seg.key}
+                        data-slot="context-strip-legacy-segment"
+                        data-segment-key={seg.key}
                         className={cn('h-full first:rounded-l-full last:rounded-r-full', seg.className)}
                         style={{ width: `${seg.pctOfUsed}%` }}
                       />
                     ))
-                  ) : (
+                  ) : effectiveBarPct > 0 || hasOpticalFloor ? (
                     <span
                       className={cn(
                         'h-full w-full rounded-full',
@@ -530,7 +880,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                             : 'bg-primary',
                       )}
                     />
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -548,228 +898,415 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                           : 'text-foreground',
                     )}
                   >
-                    {ctxPct}%
+                    {effectiveBarPct}%
                   </span>
                   <span className="text-[11.5px] text-muted-foreground">·</span>
                   <span className="truncate text-[12px] text-muted-foreground">
-                    {formatCompactTokensLocal(effectiveContextUsage.usedTokens)} /{' '}
-                    {formatCompactTokensLocal(effectiveContextUsage.maxTokens)}
+                    {isEstimatedOnly
+                      ? t('contextStrip.composition.estimatedValue', {
+                          used: formatCompactTokensLocal(compositionTotalTokens),
+                        })
+                      : formatCompactTokensLocal(effectiveContextUsage.usedTokens)}{' '}
+                    / {formatCompactTokensLocal(effectiveContextUsage.maxTokens)}
                   </span>
                 </div>
-                {hasDetailBreakdown ? (
-                  <button
-                    type="button"
-                    data-slot="context-strip-details-toggle"
-                    aria-expanded={detailsOpen}
-                    onClick={() => setDetailsOpen((prev) => !prev)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
-                  >
-                    <span>{t('contextStrip.detailsToggle')}</span>
-                    <ChevronDown
-                      className={cn(
-                        'size-3 transition-transform duration-150 ease-out',
-                        detailsOpen && 'rotate-180',
-                      )}
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                  </button>
-                ) : null}
               </div>
             </div>
           )}
 
-          {/* 本会话 & 上次请求两行精简统计（对齐图2清爽信息层级） */}
-          {hasUsageOverviewRows ? (
+          {/* 六大分类内容构成清单 + 手风琴单开二级细项（design/0095） */}
+          {showCompositionBreakdown && composition ? (
             <div
-              data-slot="context-strip-usage-summary"
-              className="space-y-2.5 border-t border-border/55 pt-2.5"
+              data-slot="context-strip-composition-list"
+              data-composition-mode={composition.mode}
+              className="space-y-1 border-t border-border/55 pt-2"
             >
-              {sessionTotalTokens > 0 && sessionUsage ? (
-                <div className="space-y-0.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12px] font-medium text-foreground/90">
-                      {t('contextStrip.thisSession')}
-                    </span>
-                    <span className="font-mono text-[12px] font-medium text-foreground/90 tabular">
-                      {t('contextStrip.tokensUnit', {
-                        count: formatCompactTokensLocal(sessionTotalTokens),
-                      })}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular">
-                    <span>
-                      {t('contextStrip.breakdownInput')}{' '}
-                      <span className="font-mono text-foreground/80">
-                        {formatCompactTokensLocal(sessionUsage.inputTokens)}
-                      </span>
-                    </span>
-                    <span>
-                      {t('contextStrip.breakdownOutput')}{' '}
-                      <span className="font-mono text-foreground/80">
-                        {formatCompactTokensLocal(sessionUsage.outputTokens)}
-                      </span>
-                    </span>
-                    {(() => {
-                      const hitPct = computeCacheHitPercent(
-                        sessionUsage.inputTokens,
-                        sessionUsage.cacheReadTokens,
-                      );
-                      if (hitPct !== null) {
-                        return (
-                          <span className="font-mono text-muted-foreground">
-                            {t('contextStrip.cacheHitRate', { percent: hitPct })}
-                          </span>
-                        );
-                      }
-                      if (typeof sessionUsage.costUsd === 'number' && sessionUsage.costUsd > 0) {
-                        return (
-                          <span className="font-mono text-foreground/80">
-                            ${sessionUsage.costUsd.toFixed(4)}
-                          </span>
-                        );
-                      }
-                      return null;
-                    })()}
-                  </div>
-                </div>
-              ) : null}
+              {compositionCategories.map((cat) => {
+                const isExpandable = cat.subItems.length > 0 || cat.category === 'host_and_other';
+                const isExpanded = isExpandable && expandedCategory === cat.category;
+                const isHighlighted = hoveredCategory === cat.category;
+                const metaSuffix = formatCategoryMetaSuffix(cat, t);
+                const shareText = formatSharePercent(cat.tokens, shareDenominator);
 
-              {lastReqTotalTokens > 0 && lastReqSource ? (
-                <div className="space-y-0.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12px] font-medium text-foreground/90">
-                      {t('contextStrip.lastRequest')}
-                    </span>
-                    <span className="font-mono text-[12px] font-medium text-foreground/90 tabular">
-                      {t('contextStrip.tokensUnit', {
-                        count: formatCompactTokensLocal(lastReqTotalTokens),
-                      })}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular">
-                    <span>
-                      {t('contextStrip.breakdownInput')}{' '}
-                      <span className="font-mono text-foreground/80">
-                        {formatCompactTokensLocal(lastReqSource.inputTokens)}
+                const rowContent = (
+                  <>
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          CONTEXT_CATEGORY_COLOR_CLASS[cat.category],
+                        )}
+                      />
+                      <span className="truncate text-[12px] text-foreground/90">
+                        {t(`contextStrip.composition.categories.${cat.category}`)}
                       </span>
+                      {metaSuffix ? (
+                        <span className="truncate text-[10.5px] text-muted-foreground">
+                          {metaSuffix}
+                        </span>
+                      ) : null}
                     </span>
-                    <span>
-                      {t('contextStrip.breakdownOutput')}{' '}
-                      <span className="font-mono text-foreground/80">
-                        {formatCompactTokensLocal(lastReqSource.outputTokens)}
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] tabular">
+                      <span className="font-medium text-foreground/90">
+                        {formatCompactTokensLocal(cat.tokens)}
                       </span>
+                      <span className="w-8 text-right text-[10.5px] text-muted-foreground">
+                        {shareText}
+                      </span>
+                      {isExpandable ? (
+                        <ChevronRight
+                          className={cn(
+                            'size-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+                            isExpanded && 'rotate-90 text-foreground',
+                          )}
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span aria-hidden="true" className="size-3 shrink-0" />
+                      )}
                     </span>
-                    {(() => {
-                      const hitPct = computeCacheHitPercent(
-                        lastReqSource.inputTokens,
-                        lastReqSource.cacheReadTokens,
-                      );
-                      if (hitPct !== null) {
-                        return (
-                          <span className="font-mono text-muted-foreground">
-                            {t('contextStrip.cacheHitRate', { percent: hitPct })}
-                          </span>
-                        );
-                      }
-                      if ((lastReqSource.thoughtTokens ?? 0) > 0) {
-                        return (
-                          <span>
-                            {t('contextStrip.breakdownThought')}{' '}
-                            <span className="font-mono text-emphasis">
-                              {formatCompactTokensLocal(lastReqSource.thoughtTokens ?? 0)}
-                            </span>
-                          </span>
-                        );
-                      }
-                      return null;
-                    })()}
+                  </>
+                );
+
+                return (
+                  <div
+                    key={cat.category}
+                    data-slot="context-strip-composition-item"
+                    data-category={cat.category}
+                  >
+                    {isExpandable ? (
+                      <button
+                        type="button"
+                        data-slot="context-strip-composition-row"
+                        data-category={cat.category}
+                        aria-expanded={isExpanded}
+                        onMouseEnter={() => setHoveredCategory(cat.category)}
+                        onMouseLeave={() =>
+                          setHoveredCategory((cur) => (cur === cat.category ? null : cur))
+                        }
+                        onClick={() =>
+                          setExpandedCategory((prev) =>
+                            prev === cat.category ? null : cat.category,
+                          )
+                        }
+                        className={cn(
+                          'flex h-6 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 text-left tx-fast hover:bg-accent/65',
+                          (isHighlighted || isExpanded) && 'bg-accent/55',
+                        )}
+                      >
+                        {rowContent}
+                      </button>
+                    ) : (
+                      <div
+                        data-slot="context-strip-composition-row"
+                        data-category={cat.category}
+                        onMouseEnter={() => setHoveredCategory(cat.category)}
+                        onMouseLeave={() =>
+                          setHoveredCategory((cur) => (cur === cat.category ? null : cur))
+                        }
+                        className={cn(
+                          'flex h-6 w-full items-center justify-between gap-2 rounded-md px-1.5',
+                          isHighlighted && 'bg-accent/55',
+                        )}
+                      >
+                        {rowContent}
+                      </div>
+                    )}
+
+                    {isExpandable ? (
+                      <div
+                        data-slot="context-strip-composition-subpanel"
+                        data-category={cat.category}
+                        data-expanded={isExpanded ? 'true' : 'false'}
+                        aria-hidden={!isExpanded}
+                        className={cn(
+                          'grid transition-[grid-template-rows,opacity] duration-150 ease-out',
+                          isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+                        )}
+                      >
+                        <div className="overflow-hidden">
+                          <div className="mt-1 mb-1 ml-3.5 space-y-1 border-l border-border/70 pl-2.5">
+                            {cat.category === 'host_and_other' ? (
+                              <p
+                                data-slot="context-strip-host-other-hint"
+                                className="text-[11px] leading-snug text-muted-foreground"
+                              >
+                                {t('contextStrip.composition.hostAndOtherHint')}
+                              </p>
+                            ) : null}
+                            {cat.subItems.map((sub, idx) => {
+                              const subMeta = formatSubItemMetaSuffix(sub, t);
+                              return (
+                                <div
+                                  key={sub.key || `${sub.kind}-${idx}`}
+                                  data-slot="context-strip-composition-subitem"
+                                  data-subitem-kind={sub.kind}
+                                  className="flex items-center justify-between gap-2 text-[11px] tabular"
+                                >
+                                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    <span className="truncate text-foreground/85">
+                                      {formatSubItemLabel(sub, t)}
+                                    </span>
+                                    {subMeta ? (
+                                      <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                                        {subMeta}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                                    {formatCompactTokensLocal(sub.tokens)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                </div>
-              ) : null}
+                );
+              })}
+
+              <p
+                data-slot="context-strip-composition-note"
+                className="pt-1 text-[10.5px] leading-snug text-muted-foreground"
+              >
+                {t(`contextStrip.composition.notes.${composition.mode}`)}
+              </p>
             </div>
           ) : null}
 
-          {/* 按需展开的详细构成与模型能力标签 */}
-          {detailsOpen ? (
+          {/* 消耗与缓存明细收口：单行汇总 + 可展开详表（本轮累计与本会话累计首轮自动去重） */}
+          {hasUsageOverviewRows || hasDetailBreakdown ? (
             <div
-              data-slot="context-strip-details-panel"
-              className="space-y-2 rounded-xl border border-border/60 bg-muted/35 p-2.5"
+              data-slot="context-strip-usage-summary"
+              className="space-y-2 border-t border-border/55 pt-2"
             >
-              {(() => {
-                const metaParts: string[] = [];
-                if (resolvedModelMeta) {
-                  if (resolvedModelMeta.reasoning) metaParts.push(t('contextStrip.capReasoning'));
-                  if (resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')) {
-                    metaParts.push(t('contextStrip.capVision'));
-                  }
-                  if (resolvedModelMeta.attachment) metaParts.push(t('contextStrip.capAttachment'));
-                  if (resolvedModelMeta.toolCall) metaParts.push(t('contextStrip.capTool'));
-                  if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
-                    metaParts.push(
-                      t('contextStrip.maxOutputSuffix', {
-                        limit: formatContextBadgeText(resolvedModelMeta.maxOutputTokens),
-                      }),
-                    );
-                  }
-                }
-                if (metaParts.length === 0) return null;
-                return (
-                  <div
-                    data-slot="context-strip-model-capabilities"
-                    className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground"
-                  >
-                    {metaParts.map((part) => (
-                      <span
-                        key={part}
-                        className="rounded-md bg-background/70 px-1.5 py-0.5 text-foreground/80"
-                      >
-                        {part}
-                      </span>
-                    ))}
-                  </div>
-                );
-              })()}
-
-              <div
-                data-slot="context-strip-token-breakdown"
-                className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] tabular"
+              <button
+                type="button"
+                data-slot="context-strip-details-toggle"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((prev) => !prev)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground tx-fast hover:bg-accent/65 hover:text-foreground"
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-muted-foreground">{t('contextStrip.breakdownInput')}</span>
-                  <span className="font-mono font-medium text-foreground">
-                    {formatNumberIntl(effectiveContextUsage.inputTokens ?? 0, { locale })}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-muted-foreground">{t('contextStrip.breakdownOutput')}</span>
-                  <span className="font-mono font-medium text-foreground">
-                    {formatNumberIntl(effectiveContextUsage.outputTokens ?? 0, { locale })}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-muted-foreground">{t('contextStrip.breakdownThought')}</span>
-                  <span
-                    data-slot="context-strip-thought-tokens"
+                <span className="truncate font-mono text-[11.5px] text-foreground/85 tabular">
+                  {inlineUsageSummaryText}
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground">
+                  <span>{t('contextStrip.detailsToggle')}</span>
+                  <ChevronDown
                     className={cn(
-                      'font-mono font-medium',
-                      (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                        ? 'text-emphasis'
-                        : 'text-foreground',
+                      'size-3 transition-transform duration-150 ease-out',
+                      detailsOpen && 'rotate-180',
                     )}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                </span>
+              </button>
+
+              {detailsOpen ? (
+                <div
+                  data-slot="context-strip-details-panel"
+                  className="space-y-2.5 rounded-xl border border-border/60 bg-muted/35 p-2.5"
+                >
+                  {showSessionUsageRow && sessionUsage ? (
+                    <div
+                      data-slot="context-strip-session-usage-row"
+                      className="space-y-0.5"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11.5px] font-medium text-foreground/90">
+                          {t('contextStrip.thisSession')}
+                        </span>
+                        <span className="font-mono text-[11.5px] font-medium text-foreground/90 tabular">
+                          {t('contextStrip.tokensUnit', {
+                            count: formatCompactTokensLocal(sessionTotalTokens),
+                          })}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular">
+                        <span>
+                          {t('contextStrip.breakdownInput')}{' '}
+                          <span className="font-mono text-foreground/80">
+                            {formatCompactTokensLocal(sessionUsage.inputTokens)}
+                          </span>
+                        </span>
+                        <span>
+                          {t('contextStrip.breakdownOutput')}{' '}
+                          <span className="font-mono text-foreground/80">
+                            {formatCompactTokensLocal(sessionUsage.outputTokens)}
+                          </span>
+                        </span>
+                        {(() => {
+                          const hitPct = computeCacheHitPercent(
+                            sessionUsage.inputTokens,
+                            sessionUsage.cacheReadTokens,
+                          );
+                          if (hitPct !== null) {
+                            return (
+                              <span className="font-mono text-muted-foreground">
+                                {t('contextStrip.cacheHitRate', { percent: hitPct })}
+                              </span>
+                            );
+                          }
+                          if (typeof sessionUsage.costUsd === 'number' && sessionUsage.costUsd > 0) {
+                            return (
+                              <span className="font-mono text-foreground/80">
+                                ${sessionUsage.costUsd.toFixed(4)}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {showTurnUsageRow && lastReqSource ? (
+                    <div
+                      data-slot="context-strip-turn-usage-row"
+                      className="space-y-0.5"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11.5px] font-medium text-foreground/90">
+                          {t('contextStrip.lastRequest')}
+                        </span>
+                        <span className="font-mono text-[11.5px] font-medium text-foreground/90 tabular">
+                          {t('contextStrip.tokensUnit', {
+                            count: formatCompactTokensLocal(lastReqTotalTokens),
+                          })}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular">
+                        <span>
+                          {t('contextStrip.breakdownInput')}{' '}
+                          <span className="font-mono text-foreground/80">
+                            {formatCompactTokensLocal(lastReqSource.inputTokens)}
+                          </span>
+                        </span>
+                        <span>
+                          {t('contextStrip.breakdownOutput')}{' '}
+                          <span className="font-mono text-foreground/80">
+                            {formatCompactTokensLocal(lastReqSource.outputTokens)}
+                          </span>
+                        </span>
+                        {(() => {
+                          const hitPct = computeCacheHitPercent(
+                            lastReqSource.inputTokens,
+                            lastReqSource.cacheReadTokens,
+                          );
+                          if (hitPct !== null) {
+                            return (
+                              <span className="font-mono text-muted-foreground">
+                                {t('contextStrip.cacheHitRate', { percent: hitPct })}
+                              </span>
+                            );
+                          }
+                          if ((lastReqSource.thoughtTokens ?? 0) > 0) {
+                            return (
+                              <span>
+                                {t('contextStrip.breakdownThought')}{' '}
+                                <span className="font-mono text-emphasis">
+                                  {formatCompactTokensLocal(lastReqSource.thoughtTokens ?? 0)}
+                                </span>
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {(() => {
+                    const metaParts: string[] = [];
+                    if (resolvedModelMeta) {
+                      if (resolvedModelMeta.reasoning) metaParts.push(t('contextStrip.capReasoning'));
+                      if (
+                        resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
+                      ) {
+                        metaParts.push(t('contextStrip.capVision'));
+                      }
+                      if (resolvedModelMeta.attachment) {
+                        metaParts.push(t('contextStrip.capAttachment'));
+                      }
+                      if (resolvedModelMeta.toolCall) metaParts.push(t('contextStrip.capTool'));
+                      if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
+                        metaParts.push(
+                          t('contextStrip.maxOutputSuffix', {
+                            limit: formatContextBadgeText(resolvedModelMeta.maxOutputTokens),
+                          }),
+                        );
+                      }
+                    }
+                    if (metaParts.length === 0) return null;
+                    return (
+                      <div
+                        data-slot="context-strip-model-capabilities"
+                        className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground"
+                      >
+                        {metaParts.map((part) => (
+                          <span
+                            key={part}
+                            className="rounded-md bg-background/70 px-1.5 py-0.5 text-foreground/80"
+                          >
+                            {part}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
+
+                  <div
+                    data-slot="context-strip-token-breakdown"
+                    className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] tabular"
                   >
-                    {formatNumberIntl(effectiveContextUsage.thoughtTokens ?? 0, { locale })}
-                  </span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-muted-foreground">
+                        {t('contextStrip.breakdownInput')}
+                      </span>
+                      <span className="font-mono font-medium text-foreground">
+                        {formatNumberIntl(effectiveContextUsage.inputTokens ?? 0, { locale })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-muted-foreground">
+                        {t('contextStrip.breakdownOutput')}
+                      </span>
+                      <span className="font-mono font-medium text-foreground">
+                        {formatNumberIntl(effectiveContextUsage.outputTokens ?? 0, { locale })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-muted-foreground">
+                        {t('contextStrip.breakdownThought')}
+                      </span>
+                      <span
+                        data-slot="context-strip-thought-tokens"
+                        className={cn(
+                          'font-mono font-medium',
+                          (effectiveContextUsage.thoughtTokens ?? 0) > 0
+                            ? 'text-emphasis'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {formatNumberIntl(effectiveContextUsage.thoughtTokens ?? 0, { locale })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-muted-foreground">
+                        {t('contextStrip.breakdownCacheRead')}
+                      </span>
+                      <span className="font-mono font-medium text-foreground">
+                        {formatNumberIntl(effectiveContextUsage.cacheReadTokens ?? 0, { locale })}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-muted-foreground">
-                    {t('contextStrip.breakdownCacheRead')}
-                  </span>
-                  <span className="font-mono font-medium text-foreground">
-                    {formatNumberIntl(effectiveContextUsage.cacheReadTokens ?? 0, { locale })}
-                  </span>
-                </div>
-              </div>
+              ) : null}
             </div>
           ) : null}
 

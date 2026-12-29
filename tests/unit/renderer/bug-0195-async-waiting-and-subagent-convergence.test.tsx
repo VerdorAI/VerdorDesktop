@@ -315,7 +315,7 @@ describe('BUG 0195 · 前景静默双轨态、主活动隔离与子代理状态�
         },
       ],
       availableCommands: [], continuationMarkers: [], activeContinuation: null, approvalExecutions: [],
-      runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [],
+      runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [], latestContextWindow: null,
       deliveryQueue: null, recap: null, recapStatus: null,
     });
 

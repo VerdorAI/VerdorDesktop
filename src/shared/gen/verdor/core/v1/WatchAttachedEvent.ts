@@ -13,6 +13,7 @@ import type { StreamRecoveryInfo as _verdor_core_v1_StreamRecoveryInfo, StreamRe
 import type { SessionRuntimeState as _verdor_core_v1_SessionRuntimeState, SessionRuntimeState__Output as _verdor_core_v1_SessionRuntimeState__Output } from '../../../verdor/core/v1/SessionRuntimeState';
 import type { SessionPlanSnapshot as _verdor_core_v1_SessionPlanSnapshot, SessionPlanSnapshot__Output as _verdor_core_v1_SessionPlanSnapshot__Output } from '../../../verdor/core/v1/SessionPlanSnapshot';
 import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
+import type { ContextWindowMetrics as _verdor_core_v1_ContextWindowMetrics, ContextWindowMetrics__Output as _verdor_core_v1_ContextWindowMetrics__Output } from '../../../verdor/core/v1/ContextWindowMetrics';
 import type { Long } from '@grpc/proto-loader';
 
 export interface WatchAttachedEvent {
@@ -36,6 +37,7 @@ export interface WatchAttachedEvent {
   'accountLabel'?: (string);
   'plans'?: (_verdor_core_v1_SessionPlanSnapshot)[];
   'sessionTasks'?: (_verdor_core_v1_BackgroundTaskSummary)[];
+  'latestContextWindow'?: (_verdor_core_v1_ContextWindowMetrics | null);
 }
 
 export interface WatchAttachedEvent__Output {
@@ -59,4 +61,5 @@ export interface WatchAttachedEvent__Output {
   'accountLabel': (string);
   'plans': (_verdor_core_v1_SessionPlanSnapshot__Output)[];
   'sessionTasks': (_verdor_core_v1_BackgroundTaskSummary__Output)[];
+  'latestContextWindow': (_verdor_core_v1_ContextWindowMetrics__Output | null);
 }

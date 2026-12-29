@@ -90,7 +90,7 @@ function makeRunningSnapshot(latestSeq = '10', turnId = 'turn_stale_1'): GetSess
     composerDraft: null,
     rightSideState: null,
     plans: [],
-    sessionTasks: [],
+    sessionTasks: [], latestContextWindow: null,
   };
 }
 
@@ -145,7 +145,7 @@ function makeWatchAttachedFrame(overrides: {
       accountId: 'default',
       accountLabel: '',
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
     },
   } as SessionServerFrame__Output;
 }

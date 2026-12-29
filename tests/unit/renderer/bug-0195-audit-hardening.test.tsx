@@ -85,7 +85,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
       composerDraft: null,
       rightSideState: null,
       plans: [],
-      sessionTasks: [],
+      sessionTasks: [], latestContextWindow: null,
       deliveryQueue: null,
       recap: null,
       recapStatus: null,

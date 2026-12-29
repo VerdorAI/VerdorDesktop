@@ -315,7 +315,10 @@ import {
   invokeConnectUnary,
   type ConnectEndpointConfig,
 } from './rpc';
-import { normalizeSessionServerFrame } from './streams';
+import {
+  normalizeContextWindowMetrics,
+  normalizeSessionServerFrame,
+} from './streams';
 
 // ==============================
 // Connect-Web Proto3 JSON 归一化辅助（incidents/0004 防回归红线）
@@ -462,6 +465,8 @@ export function normalizeConnectSessionSnapshot(
   const rawRecapStatus = res.recapStatus ?? rec.recap_status;
   const rawMarkers = res.continuationMarkers ?? rec.continuation_markers;
   const rawActiveContinuation = res.activeContinuation ?? rec.active_continuation;
+  const rawRecentEvents = res.recentEvents ?? rec.recent_events;
+  const rawPendingApprovals = res.pendingApprovals ?? rec.pending_approvals;
   return {
     recap: normalizeConnectSessionRecap(recap),
     recapStatus: normalizeConnectSessionRecapStatus(rawRecapStatus),
@@ -470,15 +475,17 @@ export function normalizeConnectSessionSnapshot(
     deliveryQueue: normalizeDeliveryQueue(
       res.deliveryQueue ?? rec.delivery_queue,
     ),
-    recentEvents: Array.isArray(res.recentEvents)
-      ? res.recentEvents.map((ev) => normalizeSessionServerFrame(ev))
+    recentEvents: Array.isArray(rawRecentEvents)
+      ? (rawRecentEvents as Record<string, unknown>[]).map((ev) => normalizeSessionServerFrame(ev))
       : [],
-    pendingApprovals: Array.isArray(res.pendingApprovals)
-      ? res.pendingApprovals.map((item) => normalizeConnectPendingApproval(item))
+    pendingApprovals: Array.isArray(rawPendingApprovals)
+      ? (rawPendingApprovals as Parameters<typeof normalizeConnectPendingApproval>[0][]).map(
+          (item) => normalizeConnectPendingApproval(item),
+        )
       : [],
-    latestSeq: String(res.latestSeq ?? '0'),
-    hasMoreMessages: Boolean(res.hasMoreMessages),
-    oldestMessageSeq: String(res.oldestMessageSeq ?? '0'),
+    latestSeq: String(res.latestSeq ?? rec.latest_seq ?? '0'),
+    hasMoreMessages: Boolean(res.hasMoreMessages ?? rec.has_more_messages),
+    oldestMessageSeq: String(res.oldestMessageSeq ?? rec.oldest_message_seq ?? '0'),
     externalSubagents: normalizeExternalSubagentSnapshots(
       rec.externalSubagents ?? rec.external_subagents,
     ),
@@ -505,6 +512,9 @@ export function normalizeConnectSessionSnapshot(
           normalizeBackgroundTaskSummary(item),
         )
       : [],
+    latestContextWindow: normalizeContextWindowMetrics(
+      rec.latestContextWindow ?? rec.latest_context_window,
+    ),
   };
 }
 

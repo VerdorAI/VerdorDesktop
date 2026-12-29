@@ -51,7 +51,7 @@ function makeSnapshot(overrides: Partial<GetSessionSnapshotResponse__Output> = {
     hasMoreMessages: false, oldestMessageSeq: '1', externalSubagents: [], availableCommands: [],
     recap: null, recapStatus: null, deliveryQueue: null, continuationMarkers: [],
     activeContinuation: null, approvalExecutions: [], runtimeState: null,
-    composerDraft: null, rightSideState: null, plans: [], sessionTasks: [],
+    composerDraft: null, rightSideState: null, plans: [], sessionTasks: [], latestContextWindow: null,
     ...overrides,
   };
 }
@@ -79,7 +79,7 @@ function makeWatchAttachedFrame(
       pendingApprovals: [], configOptions: [], externalSubagents: [], availableCommands: [],
       controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD', providerId: 'antigravity',
       deliveryQueue: null, recovery: null, runtimeState: null, accountId: '', accountLabel: '',
-      plans, sessionTasks: [],
+      plans, sessionTasks: [], latestContextWindow: null,
     },
   });
 }

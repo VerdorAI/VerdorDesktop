@@ -72,7 +72,7 @@ function makeSnapshot(
     deliveryQueue: null, session: makeSession(), latestSeq: '120', hasMoreMessages: false,
     oldestMessageSeq: '1', pendingApprovals: [], recap: null, recapStatus: null, externalSubagents: [],
     availableCommands: [], continuationMarkers: [], activeContinuation: null, approvalExecutions: [],
-    runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [],
+    runtimeState: null, composerDraft: null, rightSideState: null, plans: [], sessionTasks: [], latestContextWindow: null,
     messages: [], recentEvents: [], ...overrides,
   };
 }

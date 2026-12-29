@@ -64,7 +64,7 @@ function makeIdleSnapshot(
     composerDraft: null,
     rightSideState: null,
     plans: [],
-    sessionTasks: [],
+    sessionTasks: [], latestContextWindow: null,
     messages: [
       {
         messageId: 'm-user-30',

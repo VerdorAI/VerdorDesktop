@@ -83,16 +83,19 @@ export function applySessionFrame(
         (item) => item.approvalId === frame.approvalResolved?.approvalId,
       ));
   const seqCmp = compareSeq(seq, prev.latestSeq);
-  // 允许与 sessionRolledBack / sessionRedone 共用同一 out.EventSeq 的 planUpdated 伴随帧
-  // 进入下方槽位 revision 单调去重裁决；重复同 revision 帧会在槽位层原引用丢弃。
+  // 允许与 sessionRolledBack / sessionRedone 共用同一 out.EventSeq 的 planUpdated 或
+  // 伴随 contextWindow 的 usageUpdated（design/0095）进入后续幂等刷新。
   const isSameSeqPlanUpdate = frame.event === 'planUpdated' && seqCmp === 0;
+  const isSameSeqContextWindowUpdate =
+    frame.event === 'usageUpdated' && seqCmp === 0 && Boolean(frame.usageUpdated?.contextWindow);
   if (!allowReplay && seq !== '0' && seqCmp <= 0) {
     if (
       frame.event !== 'watchAttached' &&
       frame.event !== 'heartbeat' &&
       frame.event !== 'streamGap' &&
       !isForwardedSubSessionApproval &&
-      !isSameSeqPlanUpdate
+      !isSameSeqPlanUpdate &&
+      !isSameSeqContextWindowUpdate
     ) {
       return prev;
     }

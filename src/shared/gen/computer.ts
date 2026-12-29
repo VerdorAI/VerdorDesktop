@@ -109,6 +109,11 @@ export interface ProtoGrpcType {
         ComputerToolDetail: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
+        ContextBreakdownMode: EnumTypeDefinition
+        ContextBreakdownSubItem: MessageTypeDefinition
+        ContextCategory: EnumTypeDefinition
+        ContextCategoryBreakdown: MessageTypeDefinition
+        ContextCompositionBreakdown: MessageTypeDefinition
         ContextWindowMetrics: MessageTypeDefinition
         ContinuationAttachmentCandidate: MessageTypeDefinition
         ContinuationBudget: MessageTypeDefinition
@@ -345,6 +350,7 @@ export interface ProtoGrpcType {
         ToolInvocationMeta: MessageTypeDefinition
         ToolOrigin: EnumTypeDefinition
         ToolResultContentBlock: MessageTypeDefinition
+        ToolSchemaLoadMode: EnumTypeDefinition
         ToolUseContentBlock: MessageTypeDefinition
         TranslateProjectPathsRequest: MessageTypeDefinition
         TranslateProjectPathsResponse: MessageTypeDefinition
