@@ -550,6 +550,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mac-workbench={macWorkbench || undefined}
+      data-mac-window-chrome={hasMacTrafficLights || undefined}
       data-compact-navigation={
         (hasMacTrafficLights && hasOwnTitleBar && navigationWidth === ACTIVITY_BAR_WIDTH) ||
         undefined

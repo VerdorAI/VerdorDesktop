@@ -194,4 +194,16 @@ html[data-theme="light"],
     #55524c 63%,
     #55524c 100%
   );
+  --step-shimmer-peak: #2b2925;
+  --step-shimmer-muted-peak: #55524c;
+  --step-shimmer-mask: linear-gradient(
+    105deg,
+    #000000 0%,
+    #000000 38%,
+    rgba(0, 0, 0, 0.58) 46%,
+    rgba(0, 0, 0, 0.30) 50%,
+    rgba(0, 0, 0, 0.58) 54%,
+    #000000 62%,
+    #000000 100%
+  );
 }

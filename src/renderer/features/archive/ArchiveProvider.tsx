@@ -5,7 +5,9 @@
  * - 保持 {@link useArchiveActions} 导出签名 `{ archive, restore, reclaim }` 不变，确保侧栏菜单、
  *   快捷键 `⌘⇧A`、「更早」批量归档与 AI MCP 入口零改造无缝接入四阶段确认弹窗；
  * - 所有手动归档均先调用只读 `preview` 拉起 {@link ArchiveConfirmModal}，旧版 Daemon 自动降级；
- * - 归档提交期遇 TOCTOU 状态漂移时绝不关闭弹窗、绝不踢出当前会话，原地展示漂移横幅并自动重拉预检；
+ * - 用户在确认弹窗点击确认后立即关闭弹窗、对当前正在查看的会话即刻退回欢迎舞台，并将归档执行转入后台异步推进
+ *   （侧栏对应条目同步呈现「归档中…」加载态与防重入）；
+ * - 后台提交遇 TOCTOU 状态漂移时若无其他归档弹窗打开则自动重新唤起弹窗展示漂移横幅并刷新预检，其余失败弹错误提示并恢复侧栏常态；
  * - 恢复向导按现场收敛为零弹窗原位恢复（主项目直挂/`PRESENT`）、三模恢复（`RECLAIMED` 快照有效）与
  *   二模恢复（`SNAPSHOT_EXPIRED`/`REMOVED_WITHOUT_SNAPSHOT` 严禁提供 1:1 还原快照选项）。
  */
@@ -156,6 +158,43 @@ function isMultiNodeConnected(nodeId?: string): boolean {
   }
   return conn.devices.some((d) => isDeviceConnected(d));
 }
+
+function isSessionArchivingOnNode(sessionId: string, nodeId?: string): boolean {
+  const state = useArchiveStore.getState();
+  if (state.archivingSessionIds?.[sessionId]) return true;
+  if (nodeId && state.byNode[nodeId]?.archivingSessionIds?.[sessionId]) return true;
+  return false;
+}
+
+function isArchiveConnectionStillValid(
+  targetNodeId: string | undefined,
+  startNode: string | null,
+  startEndpoint: string | null,
+): boolean {
+  const conn = useConnectionStore.getState();
+  if (conn.devices.length > 0) {
+    return isMultiNodeConnected(targetNodeId);
+  }
+  if (conn.connection.status !== 'connected') return false;
+  if (conn.activeNodeId !== startNode) return false;
+  if (!conn.activeNodeId && conn.connection.endpointAddress !== startEndpoint) return false;
+  return true;
+}
+
+function resolveCurrentRouteSession(): {
+  readonly routeNodeId: string | null;
+  readonly routeSessionId: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { routeNodeId: null, routeSessionId: null };
+  }
+  const routeSource = window.location.hash || window.location.pathname || '';
+  const routeMatch = /\/nodes\/([^/]+)\/sessions\/([^/?#]+)/.exec(routeSource);
+  return {
+    routeNodeId: routeMatch ? decodeURIComponent(routeMatch[1]) : null,
+    routeSessionId: routeMatch ? decodeURIComponent(routeMatch[2]) : null,
+  };
+}
 function resolveRestoreMountLabel(session: Session): string {
   const wtMount = session.mountedRepos.find((m) => m.isWorktree);
   return wtMount?.mountAlias || session.title || tArchive('untitled');
@@ -274,8 +313,16 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   const resolveQuestionRef = React.useRef<((answer?: string) => void) | null>(null);
   const resolveModalRef = React.useRef<(() => void) | null>(null);
   const modalGenRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
   const modalStateRef = React.useRef<ArchiveModalState>(modal);
   modalStateRef.current = modal;
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const answer = React.useCallback((value?: string) => {
     resolveQuestionRef.current?.(value);
@@ -304,15 +351,18 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   const exitActiveSession = React.useCallback(
     (sessionId: string) => {
       const sessionState = useSessionStore.getState();
-      const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-      const routeMatch = /\/nodes\/([^/]+)\/sessions\/([^/]+)/.exec(pathname);
-      const routeNodeId = routeMatch ? decodeURIComponent(routeMatch[1]) : null;
-      const routeSessionId = routeMatch ? decodeURIComponent(routeMatch[2]) : null;
+      const { routeNodeId, routeSessionId } = resolveCurrentRouteSession();
       if (sessionState.activeSessionId !== sessionId && routeSessionId !== sessionId) return;
       if (sessionState.activeSessionId === sessionId) {
         sessionState.openNewSessionDraft();
       }
-      const targetNodeId = node ?? routeNodeId;
+      const conn = useConnectionStore.getState();
+      const targetNodeId =
+        conn.devices.length > 0
+          ? conn.viewScope === 'all'
+            ? 'all'
+            : conn.viewScope || conn.activeNodeId || routeNodeId
+          : node ?? conn.activeNodeId ?? routeNodeId;
       if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId',
@@ -428,6 +478,8 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         const seen = new Set<string>();
         for (const raw of inputSessions) {
           if (!raw.sessionId || seen.has(raw.sessionId)) continue;
+          const targetNodeId = resolveSessionArchiveNodeId(raw.sessionId);
+          if (isSessionArchivingOnNode(raw.sessionId, targetNodeId)) continue;
           seen.add(raw.sessionId);
           deduped.push(latestById.get(raw.sessionId) ?? raw);
         }
@@ -465,13 +517,13 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   }, [loadModalPreview]);
 
   const handleConfirmArchiveModal = React.useCallback(
-    async (decision: ArchiveConfirmDecision) => {
+    (decision: ArchiveConfirmDecision) => {
       const currentModal = modalStateRef.current;
       if (!currentModal.open || currentModal.submitting) return;
-      const submitGen = modalGenRef.current;
-      setModal((prev) => ({ ...prev, submitting: true, submitError: null }));
 
       const archiveStore = useArchiveStore.getState();
+      const startNode = node;
+      const startEndpoint = endpoint;
 
       if (!currentModal.batch) {
         const target = currentModal.sessions[0];
@@ -480,85 +532,129 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
           return;
         }
         const targetNodeId = resolveSessionArchiveNodeId(target.sessionId);
-        try {
-          const response = decision.legacyMode
-            ? await archiveStore.archive(target.sessionId, Boolean(decision.request.force), targetNodeId)
-            : await archiveStore.archive(decision.request, undefined, targetNodeId);
-          if (modalGenRef.current !== submitGen) return;
-
-          for (const queuedSession of decision.clearLocalQueues) {
-            clearLocalSessionQueues(queuedSession);
-          }
+        if (isSessionArchivingOnNode(target.sessionId, targetNodeId)) {
           closeArchiveModal();
-          exitActiveSession(target.sessionId);
-          pushOutcomeToast(decision, response);
-          setUndo(target);
-        } catch (error) {
-          if (modalGenRef.current !== submitGen) return;
-          const message = presentError(error).message;
-          // 严禁关闭弹窗或踢出当前对话：TOCTOU 漂移原地刷新四阶段预检供重新选择。
-          if (isArchiveDriftError(error)) {
-            const refreshGen = ++modalGenRef.current;
-            setModal((prev) => ({
-              ...prev,
-              submitting: false,
-              loading: true,
-              driftError: message,
-              submitError: null,
-            }));
-            void loadModalPreview(currentModal.sessions, refreshGen, {
-              preserveDriftBanner: true,
-            });
-            return;
-          }
-          setModal((prev) => ({
-            ...prev,
-            submitting: false,
-            submitError: message,
-          }));
+          return;
         }
+
+        // 先同步发起后台归档（进入第一个 await 前即置入 archivingSessionIds），随后立即关窗并退回欢迎页，零阻塞等待。
+        let archivePromise: ReturnType<typeof archiveStore.archive>;
+        try {
+          archivePromise = decision.legacyMode
+            ? archiveStore.archive(target.sessionId, Boolean(decision.request.force), targetNodeId)
+            : archiveStore.archive(decision.request, undefined, targetNodeId);
+        } catch (syncError) {
+          archivePromise = Promise.reject(syncError);
+        }
+
+        closeArchiveModal();
+        exitActiveSession(target.sessionId);
+
+        void archivePromise
+          .then((response) => {
+            if (!mountedRef.current || !isArchiveConnectionStillValid(targetNodeId, startNode, startEndpoint)) {
+              return;
+            }
+            for (const queuedSession of decision.clearLocalQueues) {
+              clearLocalSessionQueues(queuedSession);
+            }
+            pushOutcomeToast(decision, response);
+            setUndo(target);
+          })
+          .catch((error: unknown) => {
+            if (!mountedRef.current || !isArchiveConnectionStillValid(targetNodeId, startNode, startEndpoint)) {
+              return;
+            }
+            const message = presentError(error).message;
+            // 后台提交期若遇 TOCTOU 状态漂移且当前无其他归档弹窗打开，自动重新唤起弹窗展示漂移横幅并刷新预检。
+            if (isArchiveDriftError(error) && !modalStateRef.current.open) {
+              const refreshGen = ++modalGenRef.current;
+              setModal({
+                open: true,
+                batch: false,
+                sessions: [target],
+                loading: true,
+                submitting: false,
+                legacyMode: decision.legacyMode,
+                previewItems: [],
+                snapshotRetentionDays: decision.snapshotRetentionDays,
+                driftError: message,
+                submitError: null,
+              });
+              void loadModalPreview([target], refreshGen, {
+                preserveDriftBanner: true,
+              });
+              return;
+            }
+            fail(error);
+          });
         return;
       }
 
-      // 批量归档执行：逐条按安全计划提交，仅成功后退出对应活跃会话并清理已确认队列。
-      const plan = decision.batchPlan ?? [];
+      // 批量归档执行：立即关闭弹窗并退出待归档活跃会话，后台并发推进每条归档计划。
+      const plan = (decision.batchPlan ?? []).filter(
+        (entry) =>
+          !isSessionArchivingOnNode(
+            entry.session.sessionId,
+            resolveSessionArchiveNodeId(entry.session.sessionId),
+          ),
+      );
+      if (plan.length === 0) {
+        closeArchiveModal();
+        return;
+      }
+
+      const pinnedCount = decision.batchPinnedCount ?? 0;
+      const skippedCount = decision.batchSkippedRiskyCount ?? 0;
       let success = 0;
       let failed = 0;
-      await Promise.all(
-        plan.map(async (entry) => {
-          const entryNodeId = resolveSessionArchiveNodeId(entry.session.sessionId);
-          try {
-            if (decision.legacyMode) {
-              await archiveStore.archive(
+
+      const tasks = plan.map((entry) => {
+        const entryNodeId = resolveSessionArchiveNodeId(entry.session.sessionId);
+        let entryPromise: ReturnType<typeof archiveStore.archive>;
+        try {
+          entryPromise = decision.legacyMode
+            ? archiveStore.archive(
                 entry.session.sessionId,
                 Boolean(entry.request.force),
                 entryNodeId,
-              );
-            } else {
-              await archiveStore.archive(entry.request, undefined, entryNodeId);
-            }
+              )
+            : archiveStore.archive(entry.request, undefined, entryNodeId);
+        } catch (syncError) {
+          entryPromise = Promise.reject(syncError);
+        }
+        return entryPromise
+          .then(() => {
             if (entry.clearLocalQueue) {
               clearLocalSessionQueues(entry.session);
             }
-            exitActiveSession(entry.session.sessionId);
             success += 1;
-          } catch {
+          })
+          .catch(() => {
             failed += 1;
-          }
-        }),
-      );
-      if (modalGenRef.current !== submitGen) return;
+          });
+      });
+
       closeArchiveModal();
-      toast(
-        tArchive('modal.batch.resultToast', {
-          success,
-          pinned: decision.batchPinnedCount ?? 0,
-          skipped: decision.batchSkippedRiskyCount ?? 0,
-          failed,
-        }),
-      );
+      for (const entry of plan) {
+        exitActiveSession(entry.session.sessionId);
+      }
+
+      void Promise.all(tasks).then(() => {
+        if (!mountedRef.current || !isArchiveConnectionStillValid(undefined, startNode, startEndpoint)) {
+          return;
+        }
+        toast(
+          tArchive('modal.batch.resultToast', {
+            success,
+            pinned: pinnedCount,
+            skipped: skippedCount,
+            failed,
+          }),
+        );
+      });
     },
-    [closeArchiveModal, exitActiveSession, loadModalPreview],
+    [closeArchiveModal, endpoint, exitActiveSession, loadModalPreview, node],
   );
 
   const connectedDeviceIdsKey = useConnectionStore((s) =>
@@ -590,8 +686,8 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
 
   React.useEffect(() => {
     if (!undo) return;
-    const timer = window.setTimeout(() => setUndo(null), 8000);
-    return () => window.clearTimeout(timer);
+    const timer = globalThis.setTimeout(() => setUndo(null), 8000);
+    return () => globalThis.clearTimeout(timer);
   }, [undo]);
 
   const actions = React.useMemo(
@@ -654,7 +750,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         submitError={modal.submitError}
         onRefreshPreview={handleRefreshModalPreview}
         onCancel={closeArchiveModal}
-        onConfirm={(decision) => void handleConfirmArchiveModal(decision)}
+        onConfirm={handleConfirmArchiveModal}
       />
 
       <Dialog

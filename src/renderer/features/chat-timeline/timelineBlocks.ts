@@ -1498,20 +1498,20 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
       return Math.min(480, Math.max(48, Math.ceil(block.cleanedText.length / 42) * 24 + 24));
     case 'activity_segment_toggle':
       return block.projection.expanded && block.inlineHiddenNodes?.length
-        ? 34 + block.inlineHiddenNodes.length * 32
-        : 34;
+        ? 30 + block.inlineHiddenNodes.length * 28
+        : 30;
     case 'tool_group_header':
-      return 34;
+      return 30;
     case 'tool_group_inline':
-      return block.collapsed ? 34 : 34 + block.group.nodes.length * 32;
+      return block.collapsed ? 30 : 30 + block.group.nodes.length * 28;
     case 'browser_group':
-      return block.expanded ? 34 + block.group.nodes.length * 32 : 34;
+      return block.expanded ? 30 + block.group.nodes.length * 28 : 30;
     case 'activity_step':
-      return 32;
+      return 28;
     case 'slash_output':
       return 84;
     case 'system_notice':
-      return 30;
+      return 28;
     case 'turn_failed_notice':
       return 64;
     case 'turn_footer_actions':

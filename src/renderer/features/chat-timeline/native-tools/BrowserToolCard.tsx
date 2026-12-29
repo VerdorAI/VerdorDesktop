@@ -262,38 +262,45 @@ export const BrowserToolCard: React.FC<BrowserToolCardProps> = React.memo(functi
           data-slot="browser-screenshot-row"
           data-browser-action={detail.action}
           data-step-running={isRunning ? 'true' : undefined}
-          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1 text-[13px]"
+          className="flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px]"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center" aria-hidden="true">
-                {icon}
-              </span>
-            ) : null}
-            <BlurSwapText
-              text={actionLabel}
+            <span
               className={cn(
-                'shrink-0 font-medium',
-                isFailed
-                  ? 'text-destructive'
-                  : isRunning
-                    ? 'verdor-step-text-shimmer'
-                    : 'text-foreground/90',
+                'inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden',
+                isRunning && !isFailed && 'verdor-step-shimmer-group',
               )}
-            />
-            {detail.displayHost ? (
-              <span
-                data-slot="browser-host-pill"
-                className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-              >
-                {detail.displayHost}
-              </span>
-            ) : null}
-            {detail.pageTitle ? (
-              <span className="min-w-0 truncate text-[12px] text-muted-foreground">
-                {detail.pageTitle}
-              </span>
-            ) : null}
+            >
+              {isSemanticRail ? (
+                <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+                  {icon}
+                </span>
+              ) : null}
+              <BlurSwapText
+                text={actionLabel}
+                className={cn(
+                  'shrink-0 font-medium',
+                  isFailed
+                    ? 'text-destructive'
+                    : isRunning
+                      ? 'verdor-step-text-shimmer'
+                      : 'text-foreground/90',
+                )}
+              />
+              {detail.displayHost ? (
+                <span
+                  data-slot="browser-host-pill"
+                  className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                >
+                  {detail.displayHost}
+                </span>
+              ) : null}
+              {detail.pageTitle ? (
+                <span className="min-w-0 truncate text-[12px] text-muted-foreground">
+                  {detail.pageTitle}
+                </span>
+              ) : null}
+            </span>
             <NativePhaseStatusTag tool={tool} phase={meta.phase} />
           </div>
 
@@ -345,21 +352,51 @@ export const BrowserToolCard: React.FC<BrowserToolCardProps> = React.memo(functi
         data-slot="browser-tool-card"
         data-browser-action={detail.action}
         data-step-running={isRunning ? 'true' : undefined}
-        className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1 text-[13px]"
+        className={cn(
+          'group/step-row flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px] tx-fast',
+          hasExpandableSummary && 'hover:bg-accent/70',
+        )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          {isSemanticRail ? (
-            <span className="inline-flex shrink-0 items-center" aria-hidden="true">
-              {icon}
-            </span>
-          ) : null}
-          {hasExpandableSummary ? (
-            <button
-              type="button"
-              onClick={toggleExpanded}
-              aria-expanded={expanded}
-              className="flex min-w-0 items-center gap-1.5 text-left tx-fast cursor-pointer hover:text-foreground"
-            >
+          <span
+            className={cn(
+              'inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden',
+              isRunning && !isFailed && 'verdor-step-shimmer-group',
+            )}
+          >
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+                {icon}
+              </span>
+            ) : null}
+            {hasExpandableSummary ? (
+              <button
+                type="button"
+                onClick={toggleExpanded}
+                aria-expanded={expanded}
+                className="flex min-w-0 items-center gap-1.5 text-left tx-fast cursor-pointer group-hover/step-row:text-foreground"
+              >
+                <BlurSwapText
+                  text={actionLabel}
+                  className={cn(
+                    'shrink-0 font-medium',
+                    isFailed
+                      ? 'text-destructive'
+                      : isRunning
+                        ? 'verdor-step-text-shimmer'
+                        : 'text-foreground/90',
+                  )}
+                />
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 shrink-0 text-muted-foreground/80 transition-transform duration-150',
+                    expanded && 'rotate-180',
+                  )}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
+            ) : (
               <BlurSwapText
                 text={actionLabel}
                 className={cn(
@@ -371,67 +408,47 @@ export const BrowserToolCard: React.FC<BrowserToolCardProps> = React.memo(functi
                       : 'text-foreground/90',
                 )}
               />
-              <ChevronDown
+            )}
+
+            {detail.displayHost ? (
+              <span
+                data-slot="browser-host-pill"
+                className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground group-hover/step-row:bg-background/60"
+              >
+                {detail.displayHost}
+              </span>
+            ) : null}
+
+            {detail.previewOnly ? (
+              <span
+                data-slot="browser-preview-only-badge"
+                className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground group-hover/step-row:bg-background/60"
+              >
+                {t('nativeTools.browser.previewOnlyBadge')}
+              </span>
+            ) : null}
+
+            {detail.action === 'BROWSER_TOOL_ACTION_LIST_TABS' && detail.tabCount > 0 ? (
+              <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular group-hover/step-row:bg-background/60">
+                {t('nativeTools.browser.tabCountBadge', { count: detail.tabCount })}
+              </span>
+            ) : null}
+
+            {subLabel ? (
+              <span
+                title={subLabel}
                 className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground/80 transition-transform duration-150',
-                  expanded && 'rotate-180',
+                  'min-w-0 truncate text-[12px]',
+                  detail.action === 'BROWSER_TOOL_ACTION_CDP_COMMAND' && 'font-mono',
+                  isRunning && !isFailed
+                    ? 'verdor-step-text-shimmer-muted'
+                    : 'text-muted-foreground',
                 )}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </button>
-          ) : (
-            <BlurSwapText
-              text={actionLabel}
-              className={cn(
-                'shrink-0 font-medium',
-                isFailed
-                  ? 'text-destructive'
-                  : isRunning
-                    ? 'verdor-step-text-shimmer'
-                    : 'text-foreground/90',
-              )}
-            />
-          )}
-
-          {detail.displayHost ? (
-            <span
-              data-slot="browser-host-pill"
-              className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-            >
-              {detail.displayHost}
-            </span>
-          ) : null}
-
-          {detail.previewOnly ? (
-            <span
-              data-slot="browser-preview-only-badge"
-              className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-            >
-              {t('nativeTools.browser.previewOnlyBadge')}
-            </span>
-          ) : null}
-
-          {detail.action === 'BROWSER_TOOL_ACTION_LIST_TABS' && detail.tabCount > 0 ? (
-            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
-              {t('nativeTools.browser.tabCountBadge', { count: detail.tabCount })}
-            </span>
-          ) : null}
-
-          {subLabel ? (
-            <span
-              title={subLabel}
-              className={cn(
-                'min-w-0 truncate text-[12px]',
-                detail.action === 'BROWSER_TOOL_ACTION_CDP_COMMAND' && 'font-mono',
-                isRunning && !isFailed
-                  ? 'verdor-step-text-shimmer-muted'
-                  : 'text-muted-foreground',
-              )}
-            >
-              {subLabel}
-            </span>
-          ) : null}
+              >
+                {subLabel}
+              </span>
+            ) : null}
+          </span>
 
           <NativePhaseStatusTag tool={tool} phase={meta.phase} />
         </div>

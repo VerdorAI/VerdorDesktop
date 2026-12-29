@@ -232,9 +232,6 @@
       "approvalGranted": "已授权",
       "approvalWaiting": "等待确认",
       "approxSeconds": "{{seconds}} 秒",
-      "openTerminal": "在右侧查看终端",
-      "previewFile": "在右侧预览 {{path}}",
-      "viewDiff": "在右侧查看 {{path}} 变更",
       "viewFileDiff": "点击查看 {{path}} 完整 Diff",
       "openRightDiff": "点击打开右侧完整 Diff",
       "attachmentFallback": "附件"

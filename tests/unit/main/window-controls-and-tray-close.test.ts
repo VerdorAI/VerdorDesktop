@@ -108,7 +108,7 @@ describe('WindowManager 跨平台无边框标题栏与关闭隐藏至托盘策�
     new WindowManager({ store: createStubStore() }).createMainWindow();
     expect(electronMock.createdOptions.at(-1)?.frame).toBe(true);
     expect(electronMock.createdOptions.at(-1)?.titleBarStyle).toBe('hiddenInset');
-    expect(electronMock.createdOptions.at(-1)?.trafficLightPosition).toEqual({ x: 20, y: 19 });
+    expect(electronMock.createdOptions.at(-1)?.trafficLightPosition).toEqual({ x: 20, y: 20 });
   });
 
   it('首帧窗口底色按配色方案与浅深基调匹配，未知配色与读取失败回落琴漆朱批深色', () => {

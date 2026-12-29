@@ -679,7 +679,11 @@ export function createVerdorRouter(
         });
       }
 
-      if (isSessionRecentlyDeleted(params.sessionId) || useArchiveStore.getState().archivingSessionIds[params.sessionId]) {
+      const archiveState = useArchiveStore.getState();
+      const isArchivingTarget =
+        Boolean(archiveState.archivingSessionIds[params.sessionId]) ||
+        Boolean(archiveState.byNode[params.nodeId]?.archivingSessionIds?.[params.sessionId]);
+      if (isSessionRecentlyDeleted(params.sessionId) || isArchivingTarget) {
         throw redirect({
           to: '/nodes/$nodeId',
           params: { nodeId: params.nodeId },

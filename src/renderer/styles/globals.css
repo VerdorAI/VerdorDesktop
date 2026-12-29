@@ -286,6 +286,32 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   top: 52px;
 }
 
+/* macOS 窗口态顶边存在 1px 原生高光内边（y=0..1px），暗色/浅色顶栏可见区为 y=1..52px；统一施加 2px 顶部光学补偿使 52px 顶栏内容（中心 y=27px）与红绿灯（y=20、高 14px，中心 y=27px）及上下留白严格对称。 */
+[data-mac-window-chrome]
+  :is(
+    [data-slot="title-bar"],
+    [data-slot="sidebar-header"],
+    [data-slot="workspace-sidebar-header"],
+    [data-slot="artifacts-sidebar-header"],
+    [data-slot="automation-sidebar-header"],
+    [data-slot="market-sidebar-header"],
+    [data-slot="usage-sidebar-header"],
+    [data-slot="market-topbar"],
+    [data-slot="usage-topbar"],
+    [data-slot="projects-topbar"],
+    [data-slot="project-detail-topbar"],
+    [data-slot="projects-library-topbar"],
+    [data-slot="artifacts-topbar"],
+    [data-slot="automation-topbar"],
+    [data-file-preview-maximized="true"]
+  ).verdor-drag-region {
+  padding-top: 2px;
+}
+
+[data-mac-window-chrome] [data-slot="workbench-sidebar-toggle"] {
+  top: 11px;
+}
+
 /* Electron 无边框窗口顶栏拖拽区：空白与标题文字均可拖拽，内部可交互控件自动豁免 */
 .verdor-drag-region {
   -webkit-app-region: drag;
@@ -1097,12 +1123,14 @@ html[data-motion="off"] .settings-row-focus-pulse {
  * ========================================================================== */
 
 .verdor-brand-script {
+  display: inline-block;
   font-family: "Verdor Brand Script", "Allura", Georgia, cursive;
   font-size: 21px;
   font-weight: 400;
   line-height: 1;
   letter-spacing: 0.02em;
-  transform: translateY(1px);
+  /* Allura 花体上伸部度量偏高且「Verdor」无降部，字形视觉中心天然偏下约 2.5px；上移 2.5px 使顶栏上下留白与红绿灯/图标光学中线严格对称 */
+  transform: translateY(-2.5px);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1977,7 +2005,7 @@ html[data-motion='off'] .verdor-conveyor-slot .verdor-conveyor-body {
   --seg-from: var(--rail-bamboo-line);
   --seg-to: var(--rail-bamboo-line);
   --dot-top: 11px;
-  --item-gap: 12px;
+  --item-gap: 10px;
   padding-bottom: var(--item-gap);
 }
 
@@ -2252,7 +2280,7 @@ html[data-motion='off'] .st-dot[data-kind='amber-spin']::after {
   display: none;
 }
 
-/* 过程组展开态专属轨道零重叠两段桥接（头行自底颈线 + 12px 尾桥） */
+/* 过程组展开态专属轨道零重叠两段桥接（头行自底颈线 + 尾桥） */
 .st-head-wrap {
   position: relative;
 }
@@ -2350,7 +2378,7 @@ html[data-motion='off'] .st-tail-bridge {
   --sub-from: var(--rail-bamboo-line);
   --sub-next: var(--rail-bamboo-line);
   --dot-top: 11px;
-  padding-bottom: 10px;
+  padding-bottom: 6px;
 }
 
 .st-sub-step[data-first-step='true'] {
@@ -2648,6 +2676,37 @@ html[data-motion='off'] .verdor-svg-bar-3 {
   color: var(--step-text-shimmer-muted-base);
 }
 
+/* 进行中步骤内容级一体化流光：图标 + 动词 + MountLabel 徽章 + 路径/命令作为单一整体从左向右连续扫过，无矩形背景遮罩 */
+.verdor-step-shimmer-group {
+  -webkit-mask-image: var(--step-shimmer-mask);
+  mask-image: var(--step-shimmer-mask);
+  -webkit-mask-size: 280% 100%;
+  mask-size: 280% 100%;
+  -webkit-mask-position: 100% 50%;
+  mask-position: 100% 50%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: verdor-step-shimmer-group-sweep 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.verdor-step-shimmer-group .verdor-step-text-shimmer,
+.verdor-step-shimmer-group .verdor-step-text-shimmer-muted {
+  animation: none;
+  background-image: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+
+.verdor-step-shimmer-group .verdor-step-text-shimmer {
+  color: var(--step-shimmer-peak);
+}
+
+.verdor-step-shimmer-group .verdor-step-text-shimmer-muted,
+.verdor-step-shimmer-group .verdor-step-running-icon {
+  color: var(--step-shimmer-muted-peak);
+}
+
 @keyframes verdor-text-shimmer-sweep {
   0% {
     background-position: 100% 50%;
@@ -2657,9 +2716,39 @@ html[data-motion='off'] .verdor-svg-bar-3 {
   }
 }
 
+@keyframes verdor-step-shimmer-group-sweep {
+  0% {
+    -webkit-mask-position: 100% 50%;
+    mask-position: 100% 50%;
+  }
+  100% {
+    -webkit-mask-position: 0% 50%;
+    mask-position: 0% 50%;
+  }
+}
+
 html[data-motion='reduced'] .verdor-group-head-live::after,
 html[data-motion='off'] .verdor-group-head-live::after {
   display: none;
+}
+
+html[data-motion='reduced'] .verdor-step-shimmer-group,
+html[data-motion='off'] .verdor-step-shimmer-group {
+  animation: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+html[data-motion='reduced'] .verdor-step-shimmer-group .verdor-step-text-shimmer,
+html[data-motion='off'] .verdor-step-shimmer-group .verdor-step-text-shimmer {
+  color: var(--step-text-shimmer-base);
+}
+
+html[data-motion='reduced'] .verdor-step-shimmer-group .verdor-step-text-shimmer-muted,
+html[data-motion='off'] .verdor-step-shimmer-group .verdor-step-text-shimmer-muted,
+html[data-motion='reduced'] .verdor-step-shimmer-group .verdor-step-running-icon,
+html[data-motion='off'] .verdor-step-shimmer-group .verdor-step-running-icon {
+  color: var(--step-text-shimmer-muted-base);
 }
 
 html[data-motion='reduced'] .verdor-step-text-shimmer,

@@ -219,7 +219,7 @@ describe('Stage 3A · 四阶段归档确认 Modal、归档箱 30 天生命周期
     harness.unmount();
   });
 
-  it('ArchiveProvider：TOCTOU 漂移不关弹窗不踢出会话并自动刷新预检；旧版 Daemon 自动降级', async () => {
+  it('ArchiveProvider：确认后立即关窗退回欢迎页，后台 TOCTOU 漂移重开弹窗刷新预检；旧版 Daemon 自动降级', async () => {
     const sess = makeSessionSummary({ sessionId: 's-drift', title: '漂移测试' });
     const openNewSessionDraft = vi.fn();
     const preview = vi.fn()
@@ -241,11 +241,14 @@ describe('Stage 3A · 四阶段归档确认 Modal、归档箱 30 天生命周期
       request: { sessionId: 's-drift', worktreeAction: 'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE' },
       clearLocalQueues: [], snapshotRetentionDays: 30, legacyMode: false, hasWorktrees: true,
     });
+    harness.rerender();
+    expect(findElement(harness.getTree(), (el) => el.type === ArchiveConfirmModal)?.props.open).toBe(false);
+    expect(openNewSessionDraft).toHaveBeenCalledTimes(1);
+
     await flush();
     harness.rerender();
 
     const afterDrift = findElement(harness.getTree(), (el) => el.type === ArchiveConfirmModal);
-    expect(openNewSessionDraft).not.toHaveBeenCalled();
     expect(afterDrift?.props.open).toBe(true);
     expect(afterDrift?.props.driftError).toBeTruthy();
     expect(preview).toHaveBeenCalledTimes(2);

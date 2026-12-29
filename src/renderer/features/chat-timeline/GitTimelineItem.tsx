@@ -176,31 +176,37 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       <>
         <div
           data-step-running={isRunning ? 'true' : undefined}
-          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
+          className="flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
-            {isSemanticRail ? (
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center',
-                  isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
-                )}
-                aria-hidden="true"
-              >
-                {commitIcon}
-              </span>
-            ) : null}
-            <BlurSwapText
-              text={verbText}
+            <span
               className={cn(
-                'shrink-0 font-medium',
-                item.isError
-                  ? 'text-destructive'
-                  : isRunning
-                    ? 'verdor-step-text-shimmer'
-                    : 'text-foreground/90',
+                'inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden',
+                isRunning && !item.isError && 'verdor-step-shimmer-group',
               )}
-            />
+            >
+              {isSemanticRail ? (
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 items-center',
+                    isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                  )}
+                  aria-hidden="true"
+                >
+                  {commitIcon}
+                </span>
+              ) : null}
+              <BlurSwapText
+                text={verbText}
+                className={cn(
+                  'shrink-0 font-medium',
+                  item.isError
+                    ? 'text-destructive'
+                    : isRunning
+                      ? 'verdor-step-text-shimmer'
+                      : 'text-foreground/90',
+                )}
+              />
               {batchEntries ? (
                 <span
                   className={cn(
@@ -228,10 +234,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   ) : null}
                 </>
               )}
-              {item.approvalGranted ? <ApprovalGrantedTag /> : null}
-            </div>
-            <OpenGitButton />
+            </span>
+            {item.approvalGranted ? <ApprovalGrantedTag /> : null}
           </div>
+          <OpenGitButton />
+        </div>
 
           {hasBody ? (
             <div className="mt-1.5 space-y-1.5 pl-0.5 text-[12px] text-muted-foreground">
@@ -416,31 +423,37 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       <>
         <div
           data-step-running={isRunning ? 'true' : undefined}
-          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
+          className="flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5"
         >
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[13px]">
-            {isSemanticRail ? (
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center',
-                  isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
-                )}
-                aria-hidden="true"
-              >
-                {pushIcon}
-              </span>
-            ) : null}
-            <BlurSwapText
-              text={verbText}
+            <span
               className={cn(
-                'shrink-0 font-medium',
-                item.isError
-                  ? 'text-destructive'
-                  : isRunning
-                    ? 'verdor-step-text-shimmer'
-                    : 'text-foreground/90',
+                'inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 overflow-hidden',
+                isRunning && !item.isError && 'verdor-step-shimmer-group',
               )}
-            />
+            >
+              {isSemanticRail ? (
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 items-center',
+                    isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                  )}
+                  aria-hidden="true"
+                >
+                  {pushIcon}
+                </span>
+              ) : null}
+              <BlurSwapText
+                text={verbText}
+                className={cn(
+                  'shrink-0 font-medium',
+                  item.isError
+                    ? 'text-destructive'
+                    : isRunning
+                      ? 'verdor-step-text-shimmer'
+                      : 'text-foreground/90',
+                )}
+              />
               {pushEntries ? (
                 <>
                   <span
@@ -491,10 +504,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   ) : null}
                 </>
               )}
-              {item.approvalGranted ? <ApprovalGrantedTag /> : null}
-            </div>
-            <OpenGitButton />
+            </span>
+            {item.approvalGranted ? <ApprovalGrantedTag /> : null}
           </div>
+          <OpenGitButton />
+        </div>
 
           {pushEntries ? (
             <div className="mt-1.5 space-y-1 pl-0.5 text-[12px] text-muted-foreground">
@@ -602,62 +616,69 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   const switchContent = (
     <div
       data-step-running={isRunning ? 'true' : undefined}
-      className="flex min-h-[22px] flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 -ml-1 text-[13px]"
+      className="flex min-h-6 w-[calc(100%+0.375rem)] flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px]"
     >
-      {isSemanticRail ? (
-        <span
-          className={cn(
-            'inline-flex shrink-0 items-center',
-            isRunning ? 'verdor-step-running-icon' : 'text-muted-foreground',
-          )}
-          aria-hidden="true"
-        >
-          {switchIcon}
-        </span>
-      ) : null}
-      <BlurSwapText
-        text={verbText}
+      <span
         className={cn(
-          'font-medium',
-          isRunning ? 'verdor-step-text-shimmer' : 'text-foreground/85',
+          'inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5',
+          isRunning && 'verdor-step-shimmer-group',
         )}
-      />
-      {showArrow ? (
-        <>
+      >
+        {isSemanticRail ? (
           <span
             className={cn(
-              'font-mono text-[12px]',
+              'inline-flex shrink-0 items-center',
+              isRunning ? 'verdor-step-running-icon' : 'text-muted-foreground',
+            )}
+            aria-hidden="true"
+          >
+            {switchIcon}
+          </span>
+        ) : null}
+        <BlurSwapText
+          text={verbText}
+          className={cn(
+            'font-medium',
+            isRunning ? 'verdor-step-text-shimmer' : 'text-foreground/85',
+          )}
+        />
+        {showArrow ? (
+          <>
+            <span
+              className={cn(
+                'font-mono text-[12px]',
+                isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+              )}
+            >
+              {switchRepo.fromRepo}
+            </span>
+            <span
+              className={cn(isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground/70')}
+              aria-hidden="true"
+            >
+              →
+            </span>
+          </>
+        ) : null}
+        <span
+          className={cn(
+            'font-mono text-[12px]',
+            isRunning ? 'verdor-step-text-shimmer' : 'text-foreground',
+          )}
+        >
+          {switchRepo.toRepo}
+        </span>
+        {switchRepo.toBranch ? (
+          <span
+            className={cn(
+              'font-mono text-[11.5px]',
               isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
             )}
           >
-            {switchRepo.fromRepo}
+            ({switchRepo.toBranch})
           </span>
-          <span
-            className={cn(isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground/70')}
-            aria-hidden="true"
-          >
-            →
-          </span>
-        </>
-      ) : null}
-      <span
-        className={cn(
-          'font-mono text-[12px]',
-          isRunning ? 'verdor-step-text-shimmer' : 'text-foreground',
-        )}
-      >
-        {switchRepo.toRepo}
+        ) : null}
       </span>
-      {switchRepo.toBranch ? (
-        <span
-          className={cn(
-            'font-mono text-[11.5px]',
-            isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
-          )}
-        >
-          ({switchRepo.toBranch})
-        </span>
-      ) : null}
       {item.approvalGranted ? <ApprovalGrantedTag /> : null}
     </div>
   );

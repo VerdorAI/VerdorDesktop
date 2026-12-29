@@ -77,13 +77,13 @@ export interface SemanticRailItemProps {
   readonly neckToTone?: SemanticRailTone;
   /** 过程组展开态颈线是否以虚线样式渲染（用于 `recent` 传送带「展开更早的 M 条」头）。 */
   readonly neckDashed?: boolean;
-  /** 过程组展开态底部 12px 尾桥承接色（末子步语义色）。 */
+  /** 过程组展开态底部尾桥承接色（末子步语义色，高度自动继承 `--item-gap`）。 */
   readonly tailBridgeFromTone?: SemanticRailTone;
   /** 是否为实时新到节点触发因果入链动效；历史快照/虚拟滚动回挂严禁传 `true`。 */
   readonly animateCausal?: boolean;
   /** 仅首次从孤立态升级为入链态时，执行完整 4 步（右滑→弹点→绘线→显形）；否则为链内加速追加。 */
   readonly causalFromIsolated?: boolean;
-  /** 可选自定义底距（px，默认 `12`）。 */
+  /** 可选自定义底距（px，默认 `10`）。 */
   readonly itemGapPx?: number;
   /** 显式覆写动效档位。 */
   readonly motionMode?: ResolvedMotionMode;
@@ -521,7 +521,7 @@ export const SemanticCollapsibleGroup: React.FC<SemanticCollapsibleGroupProps> =
           data-slot="semantic-group-header"
           data-live={isLive ? 'true' : 'false'}
           className={cn(
-            'relative flex min-h-6 w-full items-center justify-between gap-2.5 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground',
+            'relative flex min-h-6 w-[calc(100%+0.5rem)] items-center justify-between gap-2.5 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground',
             isLive && 'verdor-group-head-live',
             absorbFlash && 'verdor-group-head-absorb',
             sticky && open && 'sticky top-0 z-[var(--z-local-float)] bg-background pb-1.5',

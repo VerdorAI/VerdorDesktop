@@ -66,6 +66,7 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
     );
     expect(runningSearchHtml).not.toContain('verdor-step-row-shimmer');
     expect(runningSearchHtml).toContain('data-step-running="true"');
+    expect(runningSearchHtml).toContain('verdor-step-shimmer-group');
     expect(runningSearchHtml).toContain('verdor-step-text-shimmer');
     expect(runningSearchHtml).toContain('verdor-step-text-shimmer-muted');
     expect(runningSearchHtml).toContain('verdor-step-running-icon');
@@ -78,8 +79,10 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
         enterDelayMs={0}
       />,
     );
+    expect(completedSearchHtml).not.toContain('verdor-step-shimmer-group');
     expect(completedSearchHtml).not.toContain('verdor-step-text-shimmer');
     expect(completedSearchHtml).not.toContain('verdor-step-row-shimmer');
+    expect(completedSearchHtml).toMatch(/group\/step-row[^"]*hover:bg-accent\/70/);
 
     const runningReadHtml = renderToStaticMarkup(
       <TimelineStep
@@ -90,8 +93,12 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
       />,
     );
     expect(runningReadHtml).not.toContain('verdor-step-row-shimmer');
+    expect(runningReadHtml).toContain('verdor-step-shimmer-group');
     expect(runningReadHtml).toContain('verdor-step-text-shimmer');
     expect(runningReadHtml).toContain('verdor-step-text-shimmer-muted');
+    // 读取行整行高亮落在外层 step-row（含 has-[[data-popup-open]] 悬停态保持），不再只高亮路径单段
+    expect(runningReadHtml).toMatch(/group\/step-row[^"]*hover:bg-accent\/70[^"]*has-\[\[data-popup-open\]\]:bg-accent\/70/);
+    expect(runningReadHtml.match(/hover:bg-accent\/70/g) ?? []).toHaveLength(1);
 
     const runningThinkingHtml = renderToStaticMarkup(
       <TimelineStep
@@ -112,7 +119,9 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
       />,
     );
     expect(runningThinkingHtml).not.toContain('verdor-step-row-shimmer');
+    expect(runningThinkingHtml).toContain('verdor-step-shimmer-group');
     expect(runningThinkingHtml).toContain('verdor-step-text-shimmer');
+    expect(runningThinkingHtml).toMatch(/group\/step-row[^"]*hover:bg-accent\/70/);
   });
 
   it('进行中 Git 操作（commit / push / switch_repo）仅对文字节点应用绿色扫光，不再扫过整行 div', () => {
@@ -155,6 +164,7 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
       );
       expect(html).not.toContain('verdor-step-row-shimmer');
       expect(html).toContain('data-step-running="true"');
+      expect(html).toContain('verdor-step-shimmer-group');
       expect(html).toContain('verdor-step-text-shimmer');
     }
   });
@@ -173,6 +183,8 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
 
     expect(globalsCss).not.toContain('.verdor-step-row-shimmer');
     expect(globalsCss).not.toContain('--step-row-shimmer');
+    expect(globalsCss).toContain('.verdor-step-shimmer-group');
+    expect(globalsCss).toContain('verdor-step-shimmer-group-sweep');
     expect(globalsCss).toContain('.verdor-step-text-shimmer');
     expect(globalsCss).toContain('.verdor-step-text-shimmer-muted');
     expect(globalsCss).toContain('verdor-text-shimmer-sweep');
@@ -193,6 +205,9 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
       '--step-text-shimmer-gradient:',
       '--step-text-shimmer-muted-base:',
       '--step-text-shimmer-muted-gradient:',
+      '--step-shimmer-peak:',
+      '--step-shimmer-muted-peak:',
+      '--step-shimmer-mask:',
     ]) {
       for (const themeCss of themeCssList) {
         expect(themeCss).toContain(token);

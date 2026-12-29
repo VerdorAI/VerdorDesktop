@@ -38,7 +38,10 @@ import { resolveSystemNoticeMessage } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
-import type { ActivityTimelineNode } from './ActivityTimeline';
+import {
+  resolveAggregatableEditDiffStats,
+  type ActivityTimelineNode,
+} from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -291,7 +294,7 @@ function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[], hid
   let removed = 0;
   for (const [index, node] of nodes.entries()) {
     if (node.kind === 'tool_call') {
-      // 摘要只描述已折叠的前缀，右侧 Diff 仍汇总整段。按调用而非动词保留最近三个图标。
+      // 摘要只描述已折叠的前缀，右侧 Diff 汇总整段成功（或进行中）的代码编辑，排除 git_commit 与失败/中止编辑。按调用而非动词保留最近三个图标。
       if (index < hiddenCount) {
         tools.push(node);
         if (tools.length > 3) tools.shift();
@@ -300,7 +303,7 @@ function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[], hid
           counts.set(label, (counts.get(label) ?? 0) + 1);
         }
       }
-      const stats = node.diffStats ?? node.activity.diffStats;
+      const stats = resolveAggregatableEditDiffStats(node);
       if (stats) {
         added += stats.added;
         removed += stats.removed;
@@ -623,7 +626,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           aria-label={showFoldedTools ? `${primaryTitle}，${countLabel}${agg.summary ? `，${agg.summary}` : ''}` : undefined}
           onClick={handleClick}
           className={cn(
-            'group relative flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:bg-muted hover:text-foreground',
+            'group relative flex min-h-6 w-[calc(100%+0.5rem)] cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:bg-muted hover:text-foreground',
             isLiveCollapsed && 'verdor-group-head-live',
             !hasInlineHidden && segExpanded && 'sticky top-0 z-[var(--z-local-float)] bg-background',
           )}
@@ -759,7 +762,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           neckToTone={block.neckToTone ?? block.rail.fromTone}
           neckDashed={false}
           tailBridgeFromTone={block.tailBridgeFromTone ?? block.rail.fromTone}
-          itemGapPx={hasFollowingChainNode ? 10 : 0}
+          itemGapPx={hasFollowingChainNode ? 6 : 0}
           groupBody={hiddenBody}
           dataSlot="activity-segment-toggle-rail"
         >
@@ -905,7 +908,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
             onToggleToolGroup?.(block.turnId, group.id, currentTarget);
           }}
           className={cn(
-            'flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:bg-muted hover:text-foreground',
+            'flex min-h-6 w-[calc(100%+0.5rem)] cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:bg-muted hover:text-foreground',
             sticky && 'sticky top-0 z-[var(--z-local-float)] bg-background pb-1.5',
           )}
         >
@@ -965,7 +968,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           rail={block.rail}
           isChainEnd={block.rail.toTone === null}
           animateCausal={animateLive && isStreamingTail}
-          itemGapPx={block.insideGroupId ? 10 : 12}
+          itemGapPx={6}
           dataSlot="activity-step-rail"
         >
           {stepEl}

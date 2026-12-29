@@ -10,6 +10,7 @@ import { AnimatePresence, m } from 'motion/react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
 import type {
   ApprovalResolvedBannerItem,
+  DiffStats,
   MessageTimelineItem,
   ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -76,6 +77,25 @@ export const MAX_ANIMATED_STEPS_PER_BATCH = 10;
 
 /** 同批连续入场节点之间的交错递增延迟步长（毫秒）。 */
 export const TIMELINE_STAGGER_STEP_MS = 55;
+
+/**
+ * 提取工具调用可计入时间线过程段/过程组汇总的行级编辑 Diff 统计。
+ *
+ * @remarks
+ * 仅统计未失败、未中止的代码编辑步骤（`activity.verb === 'edit'` 且非 Git 专项事件），
+ * 排除 `git_commit` 等提交记录（避免将跨轮累积提交量算入当前段编辑量，或同段「先编辑再提交」重复叠加）
+ * 以及执行失败/已中止的编辑调用。
+ *
+ * @param item - 待参与汇总的工具调用时间轴节点
+ * @returns 可累加的编辑 {@link DiffStats}；不满足条件或无统计时返回 `null`
+ */
+export function resolveAggregatableEditDiffStats(
+  item: ToolCallTimelineItem,
+): DiffStats | null {
+  if (item.gitEvent || item.activity.verb !== 'edit') return null;
+  if (item.isError || item.status === 'aborted') return null;
+  return item.diffStats ?? item.activity.diffStats ?? null;
+}
 
 /**
  * 判断工具调用是否属于不可折叠的交付态或高信号里程碑（`design/0093` §6.1）：
@@ -257,7 +277,7 @@ export function partitionActivityTimelineNodes(
       let hasRunning = false;
       for (const item of routineBuffer) {
         if (item.kind === 'tool_call') {
-          const stats = item.diffStats ?? item.activity.diffStats;
+          const stats = resolveAggregatableEditDiffStats(item);
           if (stats) {
             added += stats.added;
             removed += stats.removed;

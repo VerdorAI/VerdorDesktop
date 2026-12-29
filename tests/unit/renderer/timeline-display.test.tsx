@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline';
+import { classifyActivityStep, type TimelineTurn, type ToolCallTimelineItem } from '@/entities/timeline';
+import { partitionActivityTimelineNodes } from '@/features/chat-timeline/ActivityTimeline';
 import { FlowTimelineViewport } from '@/features/chat-timeline/FlowTimelineViewport';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
 import { TimelineStep } from '@/features/chat-timeline/TimelineStep';
@@ -197,6 +198,175 @@ it('0063：跨正文的历史思考不重新激活，只有当前轮末项可显
   const render = (turn: TimelineTurn) => renderToStaticMarkup(<MessageTurn turn={turn} isActiveTurn />);
   expect(render(input).match(/思考中/g)).toHaveLength(1);
   expect(render({ ...input, items: [...input.items, { ...body, id: 'end' }] })).not.toContain('思考中');
+});
+
+it('折叠摘要栏右侧总编辑 Diff 排除 git_commit 与失败/中止编辑，仅统计有效代码编辑', () => {
+  const commitInput = JSON.stringify({ command: 'git commit -m "docs(kling): 完善文档"' });
+  const commitOutput =
+    '[feat/kling a987279] docs(kling): 完善文档\n 15 files changed, 532 insertions(+), 326 deletions(-)';
+  const commitMeta = classifyActivityStep('bash', commitInput, commitOutput, {
+    repo: 'switchboard',
+    branch: 'feat/kling',
+  });
+  expect(commitMeta.diffStats).toEqual({ added: 532, removed: 326 });
+
+  const commitNode: ToolCallTimelineItem = {
+    id: 'step-commit',
+    turnId: 'turn',
+    timestampUnixMs: 1,
+    kind: 'tool_call',
+    toolName: 'bash',
+    toolCallId: 'tc-commit',
+    inputJson: commitInput,
+    output: commitOutput,
+    status: 'completed',
+    isError: false,
+    activity: commitMeta,
+    diffStats: commitMeta.diffStats,
+    gitEvent: commitMeta.git,
+  };
+  const makeEdit = (
+    id: string,
+    added: number,
+    removed: number,
+    overrides?: Partial<ToolCallTimelineItem>,
+  ): ToolCallTimelineItem => ({
+    id,
+    turnId: 'turn',
+    timestampUnixMs: 2,
+    kind: 'tool_call',
+    toolName: 'edit_file',
+    toolCallId: `tc-${id}`,
+    inputJson: '{}',
+    output: '',
+    status: 'completed',
+    isError: false,
+    diffStats: { added, removed },
+    activity: {
+      verb: 'edit',
+      verbLabel: { active: '编辑中', done: '已编辑' },
+      target: 'src/a.ts',
+      filePath: 'src/a.ts',
+      diffStats: { added, removed },
+    },
+    ...overrides,
+  });
+
+  const nodes: ToolCallTimelineItem[] = [
+    commitNode,
+    makeEdit('edit-ok', 114, 24),
+    makeEdit('edit-err', 99, 11, { isError: true }),
+    makeEdit('edit-aborted', 77, 9, { status: 'aborted' }),
+    ...steps(5),
+    makeEdit('edit-live', 6, 1, { status: 'running' }),
+  ];
+
+  const renderToggle = (mode: 'recent' | 'collapsed', items: ToolCallTimelineItem[]) => {
+    useUiStore.setState({ timelineDisplayMode: mode, timelineRecentCount: 5 });
+    const turn: TimelineTurn = { turnId: 'turn', startedUnixMs: 1, status: 'running', items };
+    const html = renderToStaticMarkup(<MessageTurn turn={turn} isActiveTurn />);
+    return html.match(/data-slot="activity-segment-toggle-rail"[\s\S]*?<\/button>/)?.[0] ?? '';
+  };
+
+  // recent 半折叠：摘要照常计数「已提交 1 次」，但右侧 Diff 仅含成功与进行中编辑（114+6, 24+1），排除 commit +532 -326 与失败/中止编辑
+  const recentToggle = renderToggle('recent', nodes);
+  expect(recentToggle).toContain('已提交 1 次');
+  expect(recentToggle).toContain('已编辑 1 次');
+  expect(recentToggle).toContain('+120');
+  expect(recentToggle).toContain('-25');
+  expect(recentToggle).not.toContain('+646');
+  expect(recentToggle).not.toContain('+532');
+
+  // collapsed 全折叠：同样排除 git_commit 与失败/中止编辑
+  const collapsedToggle = renderToggle('collapsed', nodes);
+  expect(collapsedToggle).toContain('+120');
+  expect(collapsedToggle).toContain('-25');
+  expect(collapsedToggle).not.toContain('+532');
+
+  // 仅包含 git_commit 与读取（无代码编辑）时，折叠头右侧不渲染任何编辑 Diff 统计
+  const commitOnlyToggle = renderToggle('collapsed', [commitNode, ...steps(2)]);
+  expect(commitOnlyToggle).not.toContain('data-slot="diff-flip-counter"');
+  expect(commitOnlyToggle).not.toContain('+532');
+
+  // all 模式 tool_group 汇总同样排除失败与中止编辑，仅计入有效编辑
+  const segments = partitionActivityTimelineNodes([
+    makeEdit('g-ok', 10, 2),
+    makeEdit('g-err', 40, 8, { isError: true }),
+    makeEdit('g-abort', 30, 5, { status: 'aborted' }),
+    makeEdit('g-live', 4, 1, { status: 'running' }),
+  ]);
+  expect(segments).toHaveLength(1);
+  expect(segments[0]?.kind === 'tool_group' ? segments[0].diffStats : null).toEqual({
+    added: 14,
+    removed: 3,
+  });
+});
+
+it('时间线步骤统一采用 6px 紧致纵向步距，过程步骤与思考头按钮右缘零内缩对齐', () => {
+  useUiStore.setState({ timelineDisplayMode: 'recent', timelineRecentCount: 5 });
+  const recentHtml = renderToStaticMarkup(<MessageTurn turn={splitTurn()} isHydrated />);
+  const toggleRail = recentHtml.match(/data-slot="activity-segment-toggle-rail"[^>]*>/)?.[0] ?? '';
+  expect(toggleRail).toContain('--item-gap:6px');
+  expect(recentHtml).toMatch(/data-slot="timeline-display-toggle"[^>]*w-\[calc\(100%\+0\.5rem\)\]/);
+
+  const stepRails = recentHtml.match(/data-slot="activity-step-rail"[^>]*>/g) ?? [];
+  expect(stepRails.length).toBeGreaterThan(0);
+  for (const rail of stepRails) {
+    expect(rail).toContain('--item-gap:6px');
+  }
+
+  useUiStore.setState({ timelineDisplayMode: 'all', timelineRecentCount: 5 });
+  const allHtml = renderToStaticMarkup(<MessageTurn turn={splitTurn()} isHydrated />);
+  expect(allHtml).toMatch(/data-slot="semantic-group-header"[^>]*w-\[calc\(100%\+0\.5rem\)\]/);
+
+  const thoughtHtml = renderToStaticMarkup(
+    <TimelineStep
+      step={{ kind: 'thinking', isActive: false, item: { kind: 'thinking', turnId: 'turn', id: 'thought-align', text: '思考内容', timestampUnixMs: 1 } }}
+      railMode="semantic"
+      enterDelayMs={null}
+      showConnector={false}
+    />,
+  );
+  expect(thoughtHtml).toContain('w-[calc(100%+0.375rem)]');
+});
+
+it('读取、无统计编辑与执行步骤不再渲染行尾多余的文件夹/Diff/终端快捷图标', () => {
+  const renderTool = (item: ToolCallTimelineItem) =>
+    renderToStaticMarkup(
+      <TimelineStep
+        step={{ kind: 'tool_call', item }}
+        railMode="semantic"
+        enterDelayMs={null}
+        showConnector={false}
+      />,
+    );
+
+  const readHtml = renderTool({
+    id: 'step-read-clean', turnId: 'turn', timestampUnixMs: 1, kind: 'tool_call',
+    toolName: 'read_file', toolCallId: 'tc-read-clean',
+    inputJson: JSON.stringify({ path: 'src/app.ts' }), output: '', status: 'completed', isError: false,
+    activity: { verb: 'read', verbLabel: { active: '读取中', done: '已读取' }, target: 'src/app.ts', filePath: 'src/app.ts' },
+  });
+  expect(readHtml).not.toContain('data-open-file="true"');
+  expect(readHtml).not.toContain('data-slot="timeline-step-meta"');
+
+  const editNoDiffHtml = renderTool({
+    id: 'step-edit-clean', turnId: 'turn', timestampUnixMs: 2, kind: 'tool_call',
+    toolName: 'edit_file', toolCallId: 'tc-edit-clean',
+    inputJson: JSON.stringify({ path: 'src/app.ts' }), output: '', status: 'completed', isError: false,
+    activity: { verb: 'edit', verbLabel: { active: '编辑中', done: '已编辑' }, target: 'src/app.ts', filePath: 'src/app.ts' },
+  });
+  expect(editNoDiffHtml).not.toContain('data-open-diff="true"');
+  expect(editNoDiffHtml).not.toContain('data-slot="timeline-step-meta"');
+
+  const execHtml = renderTool({
+    id: 'step-exec-clean', turnId: 'turn', timestampUnixMs: 3, kind: 'tool_call',
+    toolName: 'bash', toolCallId: 'tc-exec-clean',
+    inputJson: JSON.stringify({ command: 'ls -la' }), output: 'README.md', status: 'completed', isError: false,
+    activity: { verb: 'exec', verbLabel: { active: '执行中', done: '已执行' }, target: 'ls -la' },
+  });
+  expect(execHtml).not.toContain('data-slot="timeline-step-meta"');
+  expect(execHtml).not.toContain('在右侧查看终端');
 });
 
 it('同视口并发名额优先给末尾新步骤，降级时不会积压', () => {

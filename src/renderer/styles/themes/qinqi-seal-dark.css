@@ -193,4 +193,16 @@ html[data-theme="dark"],
     #9d9a93 63%,
     #9d9a93 100%
   );
+  --step-shimmer-peak: #ffffff;
+  --step-shimmer-muted-peak: #e8e5de;
+  --step-shimmer-mask: linear-gradient(
+    105deg,
+    rgba(0, 0, 0, 0.54) 0%,
+    rgba(0, 0, 0, 0.54) 38%,
+    rgba(0, 0, 0, 0.88) 46%,
+    #000000 50%,
+    rgba(0, 0, 0, 0.88) 54%,
+    rgba(0, 0, 0, 0.54) 62%,
+    rgba(0, 0, 0, 0.54) 100%
+  );
 }

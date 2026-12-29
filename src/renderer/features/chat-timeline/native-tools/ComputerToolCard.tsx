@@ -125,39 +125,46 @@ export const ComputerToolCard: React.FC<ComputerToolCardProps> = React.memo(
           data-computer-action={action}
           data-computer-redacted="true"
           data-step-running={isRunning ? 'true' : undefined}
-          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1 text-[13px]"
+          className="flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px]"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center" aria-hidden="true">
-                {icon}
-              </span>
-            ) : null}
-            <BlurSwapText
-              text={actionLabel}
-              className={cn(
-                'shrink-0 font-medium',
-                isFailed
-                  ? 'text-destructive'
-                  : isRunning
-                    ? 'verdor-step-text-shimmer'
-                    : 'text-foreground/90',
-              )}
-            />
-            {appDisplayName ? (
-              <span
-                data-slot="computer-app-name"
-                className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 text-[11.5px] text-foreground/85"
-              >
-                {appDisplayName}
-              </span>
-            ) : null}
             <span
-              data-slot="computer-privacy-badge"
-              className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+              className={cn(
+                'inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden',
+                isRunning && !isFailed && 'verdor-step-shimmer-group',
+              )}
             >
-              <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('nativeTools.computer.privacyProtected')}</span>
+              {isSemanticRail ? (
+                <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+                  {icon}
+                </span>
+              ) : null}
+              <BlurSwapText
+                text={actionLabel}
+                className={cn(
+                  'shrink-0 font-medium',
+                  isFailed
+                    ? 'text-destructive'
+                    : isRunning
+                      ? 'verdor-step-text-shimmer'
+                      : 'text-foreground/90',
+                )}
+              />
+              {appDisplayName ? (
+                <span
+                  data-slot="computer-app-name"
+                  className="max-w-[180px] shrink-0 truncate rounded-sm bg-muted/75 px-1.5 py-0.5 text-[11.5px] text-foreground/85"
+                >
+                  {appDisplayName}
+                </span>
+              ) : null}
+              <span
+                data-slot="computer-privacy-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+              >
+                <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{t('nativeTools.computer.privacyProtected')}</span>
+              </span>
             </span>
             <NativePhaseStatusTag tool={tool} phase={meta.phase} />
           </div>

@@ -563,6 +563,305 @@ export function extractSessionPlanEntries(
 }
 
 /**
+ * 从单次计划类工具调用（`update_steps` / `update_plan` / `TodoWrite` / `TaskCreate` / `TaskUpdate` / `todo`）
+ * 的入参与输出中提取结构化计划快照，供时间轴步骤折叠头摘要与展开五态清单复用。
+ */
+export interface ParsedPlanToolSnapshot {
+  /** 结构化形态：全量/列表清单（`checklist`）或单条任务增改（`single_step`）。 */
+  readonly kind: 'checklist' | 'single_step';
+  /** 归一化后的五态步骤条目列表（显式清空时为空数组）。 */
+  readonly entries: readonly FloatingPlanEntry[];
+  /** 是否显式清空执行计划（如 `steps: []` 或 `action: "clear"`）。 */
+  readonly cleared: boolean;
+  /** 可选计划级说明文案（如 `explanation`）。 */
+  readonly explanation?: string;
+  /** 可选计划标题。 */
+  readonly title?: string;
+  /** 解析结果是否来源于工具输出（用于在展开区避免把已渲染的清单原文再次当成裸输出重复打印）。 */
+  readonly fromOutput: boolean;
+}
+
+function tryParseSinglePlanStepObject(
+  raw: Record<string, unknown>,
+): ParsedPlanToolSnapshot | null {
+  const action =
+    typeof raw.action === 'string' ? raw.action.trim().toLowerCase() : '';
+  if (action === 'clear' || action === 'reset') {
+    return { kind: 'checklist', entries: [], cleared: true, fromOutput: false };
+  }
+  const content =
+    typeof raw.subject === 'string' && raw.subject.trim()
+      ? raw.subject.trim()
+      : typeof raw.title === 'string' && raw.title.trim()
+        ? raw.title.trim()
+        : typeof raw.text === 'string' && raw.text.trim()
+          ? raw.text.trim()
+          : typeof raw.content === 'string' && raw.content.trim()
+            ? raw.content.trim()
+            : '';
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim()
+      : undefined;
+  const activeLabel =
+    typeof raw.activeForm === 'string' && raw.activeForm.trim()
+      ? raw.activeForm.trim()
+      : typeof raw.active_form === 'string' && raw.active_form.trim()
+        ? raw.active_form.trim()
+        : undefined;
+  const rawStatus = raw.status ?? raw.state ?? (action === 'complete' ? 'completed' : undefined);
+  const taskId =
+    typeof raw.taskId === 'string' && raw.taskId.trim()
+      ? raw.taskId.trim()
+      : typeof raw.task_id === 'string' && raw.task_id.trim()
+        ? raw.task_id.trim()
+        : typeof raw.id === 'string' && raw.id.trim()
+          ? raw.id.trim()
+          : undefined;
+  if (!content && !description) return null;
+  const status: FloatingPlanEntryStatus =
+    typeof rawStatus === 'string' && rawStatus.trim().toLowerCase() === 'deleted'
+      ? 'skipped'
+      : normalizePlanStatus(rawStatus);
+  return {
+    kind: 'single_step',
+    entries: [
+      {
+        id: taskId || 'plan-single-0',
+        content: content || description || '',
+        ...(activeLabel ? { activeLabel } : {}),
+        ...(content && description ? { description } : {}),
+        status,
+      },
+    ],
+    cleared: false,
+    fromOutput: false,
+  };
+}
+
+/**
+ * 解析单次 `plan` 类工具调用的入参/输出，提取可用于时间轴可视化展示的结构化计划快照。
+ *
+ * @param inputJson - 工具入参 JSON 字符串
+ * @param output - 工具累计输出文本
+ * @returns 结构化计划快照；流式未闭合或无法识别结构时返回 `null`
+ */
+export function parsePlanToolSnapshot(
+  inputJson: string,
+  output: string,
+): ParsedPlanToolSnapshot | null {
+  const tryParseJson = (rawText: string, fromOutput: boolean): ParsedPlanToolSnapshot | null => {
+    const trimmed = (rawText || '').trim();
+    if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return null;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      const candidate = parsePlanEntriesCandidate(parsed);
+      if (candidate.recognized) {
+        const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+        const explanation =
+          typeof obj?.explanation === 'string' && obj.explanation.trim()
+            ? obj.explanation.trim()
+            : undefined;
+        const title =
+          typeof obj?.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
+        return {
+          kind: 'checklist',
+          entries: candidate.entries,
+          cleared: candidate.entries.length === 0,
+          ...(explanation ? { explanation } : {}),
+          ...(title ? { title } : {}),
+          fromOutput,
+        };
+      }
+      if (!fromOutput && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return tryParseSinglePlanStepObject(parsed as Record<string, unknown>);
+      }
+    } catch {
+      // 流式半截 JSON 安全跳过
+    }
+    return null;
+  };
+
+  // 优先解析入参（全量计划与单步增改都携带完整结构化字段），其次解析输出（兼容 TaskList / todo list）
+  const fromInput = tryParseJson(inputJson, false);
+  if (fromInput) return fromInput;
+
+  const fromOutputJson = tryParseJson(output, true);
+  if (fromOutputJson) return fromOutputJson;
+
+  const trimmedOutput = (output || '').trim();
+  if (trimmedOutput) {
+    const textEntries = parsePlanEntriesFromPlainText(trimmedOutput);
+    if (textEntries.length > 0) {
+      return {
+        kind: 'checklist',
+        entries: textEntries,
+        cleared: false,
+        fromOutput: true,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * 为时间轴单行 `plan` 步骤生成精炼不叠词的目标摘要（消除「已更新计划 更新执行计划 · 3/3」重复）。
+ */
+export function formatPlanToolInlineSummary(
+  snapshot: ParsedPlanToolSnapshot,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string | null {
+  if (snapshot.kind !== 'checklist') return null;
+  if (snapshot.cleared) return t('activity.targets.planClear');
+  if (snapshot.entries.length === 0) return null;
+  const summary = summarizePlanEntries(snapshot.entries);
+  if (summary.allSkipped) return t('plan.allSkipped');
+  const progress = `${summary.doneCount}/${summary.totalCount}`;
+  if (summary.allDone) {
+    return `${t('plan.allDone')} · ${progress}`;
+  }
+  const headline = formatCollapsedPlanSummary(summary, t);
+  if (summary.hasFailed && summary.currentStep?.status !== 'failed') {
+    return `${t('plan.hasFailed')} · ${progress}`;
+  }
+  return headline ? `${headline} · ${progress}` : progress;
+}
+
+/**
+ * 判断计划类工具的输出文本是否仅为无信息量的成功回执（如 `OK` / `done` / `{}`），避免在结构化清单下方冗余打印代码块。
+ */
+export function isTrivialPlanAckOutput(output: string): boolean {
+  const trimmed = (output || '').trim();
+  if (!trimmed) return true;
+  if (/^(?:ok|done|success|succeeded|updated|saved|cleared|true|\{\}|\[\])$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * `[Renderer]` 时间轴步骤内联展开的轻量五态执行计划清单（复用 {@link FloatingPlanListContent} 同源五态视觉）。
+ */
+export const InlinePlanStepChecklist = React.memo(function InlinePlanStepChecklist({
+  snapshot,
+}: {
+  readonly snapshot: ParsedPlanToolSnapshot;
+}) {
+  const { t } = useAppTranslation('chat');
+  const statusById = React.useMemo(() => {
+    const map = new Map<string, FloatingPlanEntryStatus>();
+    for (const entry of snapshot.entries) {
+      const id = entry.id?.trim();
+      if (id) map.set(id, entry.status);
+    }
+    return map;
+  }, [snapshot.entries]);
+
+  if (snapshot.cleared || snapshot.entries.length === 0) {
+    return (
+      <div
+        data-slot="timeline-plan-checklist"
+        data-plan-cleared="true"
+        className="rounded-lg bg-muted/40 px-3 py-2 text-[12px] text-muted-foreground select-text"
+      >
+        {t('activity.targets.planClear')}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-slot="timeline-plan-checklist"
+      className="space-y-2 rounded-lg bg-muted/40 px-3 py-2 text-[12.5px] select-text"
+    >
+      {snapshot.explanation ? (
+        <p
+          data-slot="timeline-plan-explanation"
+          className="text-[11.5px] leading-snug text-muted-foreground/85 break-words"
+        >
+          {snapshot.explanation}
+        </p>
+      ) : null}
+
+      <div
+        role="list"
+        aria-label={t('plan.stepsAria')}
+        className="space-y-1.5"
+      >
+        {snapshot.entries.map((entry, idx) => {
+          const isCompleted = entry.status === 'completed';
+          const isInProgress = entry.status === 'in_progress';
+          const isSkipped = entry.status === 'skipped';
+          const isFailed = entry.status === 'failed';
+          const isBlocked = hasUnresolvedBlockedBy(entry, statusById);
+          return (
+            <div
+              key={entry.id || `plan-step-${idx}`}
+              role="listitem"
+              data-slot="timeline-plan-step"
+              data-step-status={entry.status}
+              className={cn(
+                'flex items-start gap-2 leading-snug',
+                isCompleted
+                  ? 'text-muted-foreground line-through decoration-muted-foreground/45'
+                  : isSkipped
+                    ? 'italic text-muted-foreground/70'
+                    : isFailed
+                      ? 'font-medium text-destructive'
+                      : isInProgress
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground/90',
+              )}
+            >
+              <span
+                className="mt-0.5 flex size-4 shrink-0 items-center justify-center"
+                aria-hidden="true"
+              >
+                {isCompleted ? (
+                  <Check className="size-3.5 text-emphasis" strokeWidth={2.2} />
+                ) : isSkipped ? (
+                  <Minus className="size-3.5 text-muted-foreground/65" strokeWidth={2} />
+                ) : isFailed ? (
+                  <AlertCircle className="size-3.5 text-destructive" strokeWidth={2} />
+                ) : isInProgress ? (
+                  <span className="size-2 rounded-full bg-primary dot-running" />
+                ) : (
+                  <span className="size-2 rounded-full border border-muted-foreground/50" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span className="block break-words">{entry.content}</span>
+                {entry.description ? (
+                  <span className="block text-[11.5px] font-normal not-italic no-underline text-muted-foreground/80 break-words">
+                    {entry.description}
+                  </span>
+                ) : null}
+                {isBlocked ? (
+                  <span className="block text-[10.5px] font-normal not-italic no-underline text-muted-foreground/70">
+                    {t('plan.blockedBy')}
+                  </span>
+                ) : null}
+              </div>
+              {isSkipped ? (
+                <span className="shrink-0 text-[10.5px] not-italic no-underline text-muted-foreground/75">
+                  {t('plan.stepSkipped')}
+                </span>
+              ) : isFailed ? (
+                <span className="shrink-0 text-[10.5px] no-underline text-destructive/90">
+                  {t('plan.stepFailed')}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
+/**
  * {@link FloatingPlanListContent} 计划 Popover 内部清单组件属性。
  */
 export interface FloatingPlanListContentProps {

@@ -232,9 +232,6 @@
       "approvalGranted": "Approved",
       "approvalWaiting": "Awaiting confirmation",
       "approxSeconds": "{{seconds}}s",
-      "openTerminal": "Open terminal on right",
-      "previewFile": "Preview {{path}} on right",
-      "viewDiff": "View changes to {{path}} on right",
       "viewFileDiff": "View full diff for {{path}}",
       "openRightDiff": "Open full diff on right",
       "attachmentFallback": "Attachment"

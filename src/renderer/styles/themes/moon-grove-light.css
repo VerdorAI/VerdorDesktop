@@ -187,4 +187,16 @@ html[data-palette="moon"][data-theme="light"],
     #4a6280 63%,
     #4a6280 100%
   );
+  --step-shimmer-peak: #2d4a6b;
+  --step-shimmer-muted-peak: #4a6280;
+  --step-shimmer-mask: linear-gradient(
+    105deg,
+    #000000 0%,
+    #000000 38%,
+    rgba(0, 0, 0, 0.58) 46%,
+    rgba(0, 0, 0, 0.34) 50%,
+    rgba(0, 0, 0, 0.58) 54%,
+    #000000 62%,
+    #000000 100%
+  );
 }

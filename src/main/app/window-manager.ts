@@ -330,12 +330,12 @@ export class WindowManager {
       icon: this.windowIconPath,
       backgroundColor: initialBgColor,
       // 跨平台无系统原生大标题栏策略：
-      // - macOS：`hiddenInset` 保留原生圆角与左上角红绿灯（中心与 52px 顶栏同为 y=26px）；
+      // - macOS：`hiddenInset` 保留原生圆角与左上角红绿灯（y=20、高 14px，中心 y=27px，补偿顶边 1px 亮边后与 52px 顶栏视觉居中且与 x=20 同心）；
       // - Windows：`titleBarStyle: 'hidden'` 去掉系统标题栏横条，同时保留 Win11 原生圆角、阴影与边缘缩放；
       // - Linux：`frame: false` 在 X11 / Wayland 下彻底去除系统原生标题栏装饰条，由渲染层自绘右上角窗口控制三键。
       frame: !isLinux,
       titleBarStyle: isMac ? 'hiddenInset' : isLinux ? undefined : 'hidden',
-      trafficLightPosition: isMac ? { x: 20, y: 19 } : undefined,
+      trafficLightPosition: isMac ? { x: 20, y: 20 } : undefined,
       autoHideMenuBar: !isMac,
       webPreferences: this.createStrictWebPreferences(),
     });
