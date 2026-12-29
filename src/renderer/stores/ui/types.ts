@@ -373,6 +373,8 @@ export interface UiStoreState {
   sidebarViewMode: SidebarViewMode;
   /** 侧边栏「分组」视图每个分组默认先展示的对话条数上限（`0` 表示全部显示，`3`–`20` 为分批载入条数，默认 `5`）。 */
   sidebarWorkspaceGroupLimit: number;
+  /** 侧边栏「分组」视图用户自定义拖拽排列的工作区/项目分组顺序列表。 */
+  sidebarWorkspaceOrder: string[];
   /** 左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
   sidebarKindFilter: SidebarKindFilter;
   /** 左侧边栏按特定仓库细筛的仓库名或标识（空表示全部项目）。 */
@@ -475,10 +477,10 @@ export interface UiStoreState {
   sourceAutoSave: boolean;
   /** 文件预览打开时右侧文件树是否折叠收纳（`BUG 0178`，默认 `false`，关闭最后文件标签时自动显出不改偏好）。 */
   filesTreeCollapsed: boolean;
-  /** 网页类产物沙箱是否开启纯离线模式（`true` 时切断全部外部静态资源访问，默认 `false`）。 */
-  artifactWebOfflineOnly: boolean;
   /** 文件预览打开时右侧「工作区项目」文件树面板持久化宽度（像素，限幅 `[220, 560]`，默认 `280`，见 `VerdorDesktop#25`）。 */
   filesTreeWidthPx: number;
+  /** 网页类产物沙箱是否开启纯离线模式（`true` 时切断全部外部静态资源访问，默认 `false`）。 */
+  artifactWebOfflineOnly: boolean;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
   /** 工作台背景光影模式（`'dynamic'` 动态光影 / `'static'` 静态柔光 / `'off'` 完全关闭）。 */
@@ -552,12 +554,12 @@ export interface UiStoreState {
   setFilesTreeCollapsed: (collapsed: boolean) => void;
   /** 反转文件预览打开时右侧文件树的折叠收纳偏好并异步持久化。 */
   toggleFilesTreeCollapsed: () => void;
-  /** 切换网页类产物纯离线模式并异步持久化至宿主偏好（主进程网络守卫与沙箱策略即时生效）。 */
-  setArtifactWebOfflineOnly: (offlineOnly: boolean) => void;
   /** 设置右侧「工作区项目」文件树面板宽度（限幅 `[220, 560]`，拖拽中可传 `{ persist: false }` 仅更新内存态）。 */
   setFilesTreeWidthPx: (widthPx: number, options?: { readonly persist?: boolean }) => void;
   /** 将右侧「工作区项目」文件树面板宽度重置回默认值（`280px`）并异步持久化。 */
   resetFilesTreeWidthPx: () => void;
+  /** 切换网页类产物纯离线模式并异步持久化至宿主偏好（主进程网络守卫与沙箱策略即时生效）。 */
+  setArtifactWebOfflineOnly: (offlineOnly: boolean) => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
   setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */
@@ -610,12 +612,16 @@ export interface UiStoreState {
   setSidebarViewMode: (mode: SidebarViewMode) => void;
   /** 设置侧边栏「分组」视图每组默认展示对话条数上限（`0` 表示不限，`3`–`20` 自动限幅）并异步持久化。 */
   setSidebarWorkspaceGroupLimit: (limit: number) => void;
+  /** 更新侧边栏「分组」视图自定义项目/工作区分组顺序并异步持久化（自动去重清洗）。 */
+  setSidebarWorkspaceOrder: (order: readonly string[]) => void;
   /** 切换左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
   setSidebarKindFilter: (kind: SidebarKindFilter) => void;
   /** 切换左侧边栏按特定项目仓库细筛（传 `null` 清除）。 */
   setSidebarRepoFilter: (repoName: string | null) => void;
   /** 切换指定对话的置顶状态并异步持久化（忽略空白 ID；提供 `nodeId` 时按 `${nodeId}::${sessionId}` 隔离存储）。 */
   togglePinSession: (sessionId: string, nodeId?: string | null) => void;
+  /** 直接写入规范化后的已置顶对话顺序表并异步持久化至本地偏好（用于拖拽重排与跨区置顶精确落位，不重复触发服务端元数据 RPC）。 */
+  setPinnedSessionIds: (pinnedSessionIds: readonly string[]) => void;
   /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化（支持多设备复合键）。 */
   setLocalSessionAlias: (sessionId: string, alias: string, nodeId?: string | null) => void;
   /** 单调递增记录指定会话的已读序号并节流持久化，彻底消除重启回跳与高频流式写盘风暴（支持多设备复合键，BUG 0198）。 */

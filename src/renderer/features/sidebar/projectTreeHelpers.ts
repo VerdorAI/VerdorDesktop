@@ -40,6 +40,7 @@ import {
   matchSessionWorkspacePresets,
   type SessionWorkspaceMatch,
 } from './workspaceGrouping';
+import { orderWorkspaceSectionsByCustomOrder } from './sidebarDragHelpers';
 
 export {
   buildRepoIdByPathMap,
@@ -153,6 +154,10 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly sessionReadSeq?: Readonly<Record<string, number>>;
   /** 已置顶对话 ID 列表。 */
   readonly pinnedSessionIds?: readonly string[];
+  /** 可选：侧栏「分组」视图用户自定义的工作区/项目分组顺序列表。 */
+  readonly sidebarWorkspaceOrder?: readonly string[];
+  /** 可选：拖拽跨区实时预览或异步提交窗口期使用的置顶覆盖映射（键为 `scopedKey` 或 `sessionId`）。 */
+  readonly pinOverrides?: Readonly<Record<string, boolean>>;
   /** 本机对话别名映射表。 */
   readonly localSessionAliases?: Readonly<Record<string, string>>;
   /** 虚拟项目详情缓存表。 */
@@ -683,7 +688,8 @@ export function sortSessionsWithPins<
       pinRank.set(rawKey, index);
     }
     const parsed = parseScopedSessionKey(rawKey);
-    if (parsed.sessionId && !pinRank.has(parsed.sessionId)) {
+    // 仅当持久化键本身为无节点裸键时填充裸 ID 回退，严禁多设备同名会话跨节点串秩。
+    if (!parsed.nodeId && parsed.sessionId && !pinRank.has(parsed.sessionId)) {
       pinRank.set(parsed.sessionId, index);
     }
   });
@@ -731,6 +737,7 @@ function deriveFilteredSidebarItems(
     pendingDecisionBySession = {},
     sessionReadSeq = {},
     pinnedSessionIds = [],
+    pinOverrides,
     localSessionAliases = {},
     projectsById = {},
     projectsByNode,
@@ -890,9 +897,15 @@ function deriveFilteredSidebarItems(
       lastReadSeq: effectiveReadSeq,
     });
 
+    const explicitPinOverride =
+      pinOverrides !== undefined
+        ? (pinOverrides[scopedKey] ?? pinOverrides[session.sessionId])
+        : undefined;
     const isPinned =
-      Boolean(session.pinned) ||
-      isSessionPinned(pinnedSessionIds, sessionNodeId, session.sessionId);
+      explicitPinOverride !== undefined
+        ? explicitPinOverride
+        : Boolean(session.pinned) ||
+          isSessionPinned(pinnedSessionIds, sessionNodeId, session.sessionId);
     const tsMs = parseSessionTimestamp(session);
     const timeBucket = resolveSessionTimeBucket(tsMs, nowUnixMs);
     const group = deriveSidebarStatusGroup(indicator, isPinned, timeBucket);
@@ -918,7 +931,8 @@ function deriveFilteredSidebarItems(
   pinnedSessionIds.forEach((rawKey, index) => {
     if (!pinRank.has(rawKey)) pinRank.set(rawKey, index);
     const parsed = parseScopedSessionKey(rawKey);
-    if (parsed.sessionId && !pinRank.has(parsed.sessionId)) {
+    // 仅当持久化键本身为无节点裸键时填充裸 ID 回退，严禁 node1::s1 的排序位次泄漏至 node2 的同 ID 服务端置顶会话。
+    if (!parsed.nodeId && parsed.sessionId && !pinRank.has(parsed.sessionId)) {
       pinRank.set(parsed.sessionId, index);
     }
   });
@@ -1098,11 +1112,11 @@ export function buildSidebarWorkspaceSections(
     return a.id.localeCompare(b.id);
   });
 
-  const sections: SidebarStatusSection[] = [];
+  const workspaceSections: SidebarStatusSection[] = [];
   for (const bucket of orderedWorkspaceBuckets) {
     if (bucket.items.length === 0) continue;
     sortWorkspaceGroupItems(bucket.items);
-    sections.push({
+    workspaceSections.push({
       id: bucket.id,
       kind: 'workspace',
       label: bucket.preset.name.trim(),
@@ -1112,9 +1126,10 @@ export function buildSidebarWorkspaceSections(
     });
   }
 
+  const fallbackSections: SidebarStatusSection[] = [];
   if (ungroupedProjectItems.length > 0) {
     sortWorkspaceGroupItems(ungroupedProjectItems);
-    sections.push({
+    fallbackSections.push({
       id: 'ungrouped_projects',
       kind: 'fallback',
       label: translateNav('sidebar.projectTree.sections.ungrouped_projects'),
@@ -1124,7 +1139,7 @@ export function buildSidebarWorkspaceSections(
 
   if (freeChatItems.length > 0) {
     sortWorkspaceGroupItems(freeChatItems);
-    sections.push({
+    fallbackSections.push({
       id: 'free_chats',
       kind: 'fallback',
       label: translateNav('sidebar.projectTree.sections.free_chats'),
@@ -1132,7 +1147,11 @@ export function buildSidebarWorkspaceSections(
     });
   }
 
-  return sections;
+  return orderWorkspaceSectionsByCustomOrder(
+    workspaceSections,
+    fallbackSections,
+    options.sidebarWorkspaceOrder,
+  );
 }
 
 /**

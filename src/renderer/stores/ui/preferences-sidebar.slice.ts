@@ -3,7 +3,10 @@
  */
 
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
-import { normalizeSidebarGroupLimit } from '@shared/sidebar-preferences';
+import {
+  normalizeSidebarGroupLimit,
+  normalizeSidebarWorkspaceOrder,
+} from '@shared/sidebar-preferences';
 import type { StateCreator } from 'zustand';
 import {
   isAmbientBackgroundMode,
@@ -44,12 +47,12 @@ import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
-  INITIAL_AMBIENT_BACKGROUND_MODE,
-  INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
-  INITIAL_CODE_WRAP,
   FILES_TREE_WIDTH_DEFAULT,
   FILES_TREE_WIDTH_MAX,
   FILES_TREE_WIDTH_MIN,
+  INITIAL_AMBIENT_BACKGROUND_MODE,
+  INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
+  INITIAL_CODE_WRAP,
   INITIAL_COLOR_PALETTE,
   INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
@@ -516,11 +519,11 @@ type PreferencesSidebarActions = Pick<
   | 'setSourceAutoSave'
   | 'setFilesTreeCollapsed'
   | 'toggleFilesTreeCollapsed'
+  | 'setFilesTreeWidthPx'
+  | 'resetFilesTreeWidthPx'
   | 'setArtifactWebOfflineOnly'
   | 'setRenderFrameRateMode'
   | 'setAmbientBackgroundMode'
-  | 'setFilesTreeWidthPx'
-  | 'resetFilesTreeWidthPx'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
   | 'setRunningSendMode'
@@ -548,9 +551,11 @@ type PreferencesSidebarActions = Pick<
   | 'setSidebarQuery'
   | 'setSidebarViewMode'
   | 'setSidebarWorkspaceGroupLimit'
+  | 'setSidebarWorkspaceOrder'
   | 'setSidebarKindFilter'
   | 'setSidebarRepoFilter'
   | 'togglePinSession'
+  | 'setPinnedSessionIds'
   | 'setLocalSessionAlias'
   | 'markSessionRead'
   | 'flushPendingSessionReadSync'
@@ -661,15 +666,15 @@ export const createPreferencesSidebarSlice: StateCreator<
         typeof prefs.filesTreeCollapsed === 'boolean'
           ? prefs.filesTreeCollapsed
           : INITIAL_FILES_TREE_COLLAPSED;
+      const filesTreeWidthPx =
+        typeof prefs.filesTreeWidthPx === 'number' && Number.isFinite(prefs.filesTreeWidthPx)
+          ? Math.round(clamp(prefs.filesTreeWidthPx, FILES_TREE_WIDTH_MIN, FILES_TREE_WIDTH_MAX))
+          : FILES_TREE_WIDTH_DEFAULT;
       const artifactWebOfflineOnly =
         typeof prefs.artifactWebOfflineOnly === 'boolean'
           ? prefs.artifactWebOfflineOnly
           : INITIAL_ARTIFACT_WEB_OFFLINE_ONLY;
       const renderFrameRateMode =
-      const filesTreeWidthPx =
-        typeof prefs.filesTreeWidthPx === 'number' && Number.isFinite(prefs.filesTreeWidthPx)
-          ? Math.round(clamp(prefs.filesTreeWidthPx, FILES_TREE_WIDTH_MIN, FILES_TREE_WIDTH_MAX))
-          : FILES_TREE_WIDTH_DEFAULT;
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
           : INITIAL_RENDER_FRAME_RATE_MODE;
@@ -698,12 +703,12 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownAutoSave,
         sourceAutoSave,
         filesTreeCollapsed,
+        filesTreeWidthPx,
         artifactWebOfflineOnly,
         renderFrameRateMode,
         ambientBackgroundMode,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
-        filesTreeWidthPx,
         realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled !== false,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
@@ -750,6 +755,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         boardCardOrder: normalizeBoardOrder(prefs.boardCardOrder),
         boardStatusLimit: normalizeBoardLimit(prefs.boardStatusLimit),
         sidebarWorkspaceGroupLimit: normalizeSidebarGroupLimit(prefs.sidebarWorkspaceGroupLimit),
+        sidebarWorkspaceOrder: normalizeSidebarWorkspaceOrder(prefs.sidebarWorkspaceOrder),
         floatingBoardWidthPx: Math.round(clamp(prefs.floatingBoardWidthPx ?? 356, 300, 520)),
         panes,
         inspectorOpen: rightOpen,
@@ -949,12 +955,6 @@ export const createPreferencesSidebarSlice: StateCreator<
     get().setFilesTreeCollapsed(!get().filesTreeCollapsed);
   },
 
-  setArtifactWebOfflineOnly: (offlineOnly) => {
-    if (typeof offlineOnly !== 'boolean') return;
-    set({ artifactWebOfflineOnly: offlineOnly });
-    void getVerdorClient()
-      .updatePreferences({ artifactWebOfflineOnly: offlineOnly })
-      .catch(() => {});
   setFilesTreeWidthPx: (widthPx, options) => {
     if (!Number.isFinite(widthPx)) return;
     const filesTreeWidthPx = Math.round(
@@ -972,6 +972,12 @@ export const createPreferencesSidebarSlice: StateCreator<
     get().setFilesTreeWidthPx(FILES_TREE_WIDTH_DEFAULT, { persist: true });
   },
 
+  setArtifactWebOfflineOnly: (offlineOnly) => {
+    if (typeof offlineOnly !== 'boolean') return;
+    set({ artifactWebOfflineOnly: offlineOnly });
+    void getVerdorClient()
+      .updatePreferences({ artifactWebOfflineOnly: offlineOnly })
+      .catch(() => {});
   },
 
   setRenderFrameRateMode: (renderFrameRateMode) => {
@@ -1241,6 +1247,21 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
+  setSidebarWorkspaceOrder: (order) => {
+    const sidebarWorkspaceOrder = normalizeSidebarWorkspaceOrder(order);
+    const prev = get().sidebarWorkspaceOrder;
+    if (
+      prev.length === sidebarWorkspaceOrder.length &&
+      prev.every((item, idx) => item === sidebarWorkspaceOrder[idx])
+    ) {
+      return;
+    }
+    set({ sidebarWorkspaceOrder });
+    void getVerdorClient()
+      .updatePreferences({ sidebarWorkspaceOrder })
+      .catch(() => {});
+  },
+
   setSidebarKindFilter: (sidebarKindFilter) => {
     set((prev) => ({
       sidebarKindFilter,
@@ -1280,6 +1301,27 @@ export const createPreferencesSidebarSlice: StateCreator<
         .updateSessionMetadata({ sessionId: bareSessionId, pinned: nextPinned })
         .catch(() => {});
     }
+  },
+
+  setPinnedSessionIds: (rawIds) => {
+    const seen = new Set<string>();
+    const pinnedSessionIds: string[] = [];
+    for (const raw of rawIds) {
+      if (typeof raw !== 'string') continue;
+      const trimmed = raw.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      pinnedSessionIds.push(trimmed);
+    }
+    const prev = get().pinnedSessionIds;
+    if (
+      prev.length === pinnedSessionIds.length &&
+      prev.every((item, idx) => item === pinnedSessionIds[idx])
+    ) {
+      return;
+    }
+    set({ pinnedSessionIds });
+    void getVerdorClient().updatePreferences({ pinnedSessionIds }).catch(() => {});
   },
 
   setLocalSessionAlias: (sessionId, alias, nodeId) => {

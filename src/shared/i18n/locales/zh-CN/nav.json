@@ -161,6 +161,8 @@
         "free_chats": "自由对话"
       },
       "newChatInWorkspace": "在「{{name}}」中新建对话",
+      "dragPinDropReady": "拖到此处置顶",
+      "dragPinDropArmed": "松手置顶此对话",
       "groupLoadMore": "载入更多（剩余 {{remaining}} 条）",
       "groupLoadMoreTitle": "再载入 {{batch}} 条对话",
       "listLoadMore": "载入更早对话",

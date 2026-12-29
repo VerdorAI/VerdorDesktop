@@ -1194,6 +1194,92 @@ html[data-motion="off"] .verdor-spine-running {
   box-shadow: var(--shadow-float-composer);
 }
 
+/* 侧栏实体组件淡化拖拽（置顶排序、跨区置顶/取消置顶与项目分组重排，零 Label 胶囊） */
+body[data-sidebar-reordering="true"],
+body[data-sidebar-reordering="true"] * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.verdor-sidebar-drag-ghost {
+  border-radius: var(--verdor-radius-lg);
+  background-color: color-mix(in srgb, var(--card) 86%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--border) 92%, transparent),
+    var(--shadow-float-composer);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  transition:
+    box-shadow 140ms var(--ease-standard),
+    background-color 140ms var(--ease-standard);
+}
+
+.verdor-sidebar-drag-ghost .session-row > button {
+  height: 100%;
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.verdor-sidebar-drag-ghost[data-drag-kind="workspace"] {
+  border-radius: var(--verdor-radius-md);
+  background-color: color-mix(in srgb, var(--card) 92%, transparent);
+}
+
+.verdor-sidebar-drag-ghost[data-drag-intent="pin"] {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--emphasis) 58%, transparent),
+    var(--shadow-float-composer);
+  background-color: color-mix(in srgb, var(--emphasis) 7%, var(--card));
+}
+
+.verdor-sidebar-drag-ghost[data-drag-intent="unpin"] {
+  outline: 1px dashed color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  outline-offset: -1px;
+  box-shadow: var(--shadow-float-composer);
+  background-color: color-mix(in srgb, var(--sidebar) 84%, transparent);
+}
+
+html[data-motion="reduced"] .verdor-sidebar-drag-ghost,
+html[data-motion="off"] .verdor-sidebar-drag-ghost {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.session-row[data-sidebar-drag-source="true"] {
+  opacity: 0.26;
+  transition: opacity 140ms var(--ease-standard);
+}
+
+.session-row[data-sidebar-drag-source="true"] > button {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--emphasis) 42%, transparent);
+  background-color: color-mix(in srgb, var(--emphasis) 5%, transparent);
+}
+
+.session-row[data-sidebar-drag-unpinning="true"] {
+  opacity: 0.14;
+}
+
+[data-slot="sidebar-status-section"][data-sidebar-drag-source="true"] [data-slot="sidebar-section-header"] {
+  opacity: 0.3;
+  border-radius: var(--verdor-radius-md);
+  border: 1px dashed color-mix(in srgb, var(--emphasis) 45%, transparent);
+  background-color: color-mix(in srgb, var(--emphasis) 5%, transparent);
+}
+
+[data-slot="sidebar-status-section"][data-sidebar-draggable="workspace"] [data-slot="sidebar-section-header"] {
+  cursor: grab;
+}
+
+[data-slot="sidebar-status-section"][data-sidebar-draggable="workspace"] [data-slot="sidebar-section-header"]:active {
+  cursor: grabbing;
+}
+
 .verdor-tag-pill {
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
 }
@@ -2826,7 +2912,8 @@ html[data-motion='off'] .verdor-live-ticker-in {
   }
 }
 
-/* 滚动静默期冻结 .session-row:hover 淡换与全部状态行主按钮非合成 color / background 瞬变，保持 pointer-events: auto 零吞点击（BUG 0191） */
+/* 侧栏拖拽排序期冻结 .session-row:hover 时间/置顶位移动效，防止源槽位与兄弟行悬停跳动 */
+body[data-sidebar-reordering='true'] .session-row:hover .session-row-time,
 [data-scrolling='true'] .session-row:hover .session-row-time {
   opacity: 1;
   transform: translate3d(0, 0, 0);
@@ -2870,10 +2957,12 @@ html[data-motion='off'] .verdor-live-ticker-in {
 }
 
 /* 未读行静态预留三按钮宽度（已读 + 置顶 + 更多），Hover 期间零 min-width 重排 */
+body[data-sidebar-reordering='true'] .session-row:hover .session-row-pin,
 .session-row-meta-unread {
   min-width: 64px;
 }
 
+body[data-sidebar-reordering='true'] .session-row:hover .session-row-actions,
 html[data-motion='reduced'] .session-row-time,
 html[data-motion='reduced'] .session-row-actions {
   transform: none;

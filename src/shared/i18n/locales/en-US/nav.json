@@ -161,6 +161,8 @@
         "free_chats": "Free Chats"
       },
       "newChatInWorkspace": "New chat in \"{{name}}\"",
+      "dragPinDropReady": "Drop here to pin",
+      "dragPinDropArmed": "Release to pin chat",
       "groupLoadMore": "Load more ({{remaining}} left)",
       "groupLoadMoreTitle": "Show {{batch}} more chats",
       "listLoadMore": "Load earlier chats",

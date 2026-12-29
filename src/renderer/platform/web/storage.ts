@@ -29,7 +29,10 @@ import {
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import { sanitizePluginWindowPreferences } from '@shared/types/plugin/window';
-import { normalizeSidebarGroupLimit } from '@shared/sidebar-preferences';
+import {
+  normalizeSidebarGroupLimit,
+  normalizeSidebarWorkspaceOrder,
+} from '@shared/sidebar-preferences';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -107,10 +110,10 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownAutoSave: true,
     sourceAutoSave: false,
     filesTreeCollapsed: false,
+    filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
     artifactWebOfflineOnly: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
-    filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
     colorPalette: DEFAULT_COLOR_PALETTE,
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
     routing: DEFAULT_ROUTING_POLICY,
@@ -417,9 +420,6 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         typeof candidate.filesTreeCollapsed === 'boolean'
           ? candidate.filesTreeCollapsed
           : (fallback.filesTreeCollapsed ?? false),
-      artifactWebOfflineOnly:
-        typeof candidate.artifactWebOfflineOnly === 'boolean'
-          ? candidate.artifactWebOfflineOnly
       filesTreeWidthPx:
         typeof candidate.filesTreeWidthPx === 'number' && Number.isFinite(candidate.filesTreeWidthPx)
           ? Math.max(
@@ -432,6 +432,9 @@ export function readPreferencesFromStorage(): DesktopPreferences {
                 Math.min(FILES_TREE_WIDTH_MAX, Math.round(fallback.filesTreeWidthPx)),
               )
             : FILES_TREE_WIDTH_DEFAULT,
+      artifactWebOfflineOnly:
+        typeof candidate.artifactWebOfflineOnly === 'boolean'
+          ? candidate.artifactWebOfflineOnly
           : (fallback.artifactWebOfflineOnly ?? false),
       renderFrameRateMode:
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
@@ -516,6 +519,13 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       result.pluginWindows = sanitizePluginWindowPreferences(candidate.pluginWindows);
     } else {
       delete result.pluginWindows;
+    }
+    if (candidate.sidebarWorkspaceOrder !== undefined) {
+      result.sidebarWorkspaceOrder = normalizeSidebarWorkspaceOrder(
+        candidate.sidebarWorkspaceOrder,
+      );
+    } else {
+      delete result.sidebarWorkspaceOrder;
     }
     return stripForbiddenSecretFields(result);
   } catch {
@@ -644,6 +654,9 @@ export function patchPreferencesInStorage(
       patch.sidebarWorkspaceGroupLimit,
     );
   }
+  if ('sidebarWorkspaceOrder' in patch) {
+    merged.sidebarWorkspaceOrder = normalizeSidebarWorkspaceOrder(patch.sidebarWorkspaceOrder);
+  }
   if ('realtimeDeliveryEnabled' in patch) {
     merged.realtimeDeliveryEnabled = patch.realtimeDeliveryEnabled === true;
   }
@@ -671,19 +684,6 @@ export function patchPreferencesInStorage(
           ? current.filesTreeCollapsed
           : false;
   }
-  if ('artifactWebOfflineOnly' in patch) {
-    merged.artifactWebOfflineOnly =
-      typeof patch.artifactWebOfflineOnly === 'boolean'
-        ? patch.artifactWebOfflineOnly
-        : typeof current.artifactWebOfflineOnly === 'boolean'
-          ? current.artifactWebOfflineOnly
-          : false;
-  }
-  if ('renderFrameRateMode' in patch) {
-    merged.renderFrameRateMode =
-      patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
-        ? patch.renderFrameRateMode
-        : (current.renderFrameRateMode ?? 'native');
   if ('filesTreeWidthPx' in patch) {
     merged.filesTreeWidthPx =
       typeof patch.filesTreeWidthPx === 'number' && Number.isFinite(patch.filesTreeWidthPx)
@@ -698,6 +698,19 @@ export function patchPreferencesInStorage(
             )
           : FILES_TREE_WIDTH_DEFAULT;
   }
+  if ('artifactWebOfflineOnly' in patch) {
+    merged.artifactWebOfflineOnly =
+      typeof patch.artifactWebOfflineOnly === 'boolean'
+        ? patch.artifactWebOfflineOnly
+        : typeof current.artifactWebOfflineOnly === 'boolean'
+          ? current.artifactWebOfflineOnly
+          : false;
+  }
+  if ('renderFrameRateMode' in patch) {
+    merged.renderFrameRateMode =
+      patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
+        ? patch.renderFrameRateMode
+        : (current.renderFrameRateMode ?? 'native');
   }
   if ('ambientBackgroundMode' in patch) {
     merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)

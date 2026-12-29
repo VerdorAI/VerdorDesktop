@@ -128,5 +128,27 @@ export {
   type SidebarRowStaticStrings,
   type SidebarSessionRowProps,
 } from './SidebarSessionRow';
+export {
+  computeSidebarCardSwayState,
+  computeStatusPinnedDropTarget,
+  computeWorkspaceSectionPinnedDropTarget,
+  computeWorkspaceSectionReorderTarget,
+  extractBareWorkspaceSectionId,
+  mergeVisiblePinnedOrder,
+  mergeVisibleWorkspaceOrder,
+  orderWorkspaceSectionsByCustomOrder,
+  sanitizeSidebarDragClone,
+  type OrderableWorkspaceSection,
+  type SidebarDragKind,
+  type SidebarPinnedDropTarget,
+  type SidebarPinnedRowGeometry,
+  type SidebarSectionGeometry,
+  type SidebarSessionDragIntent,
+} from './sidebarDragHelpers';
+export {
+  SidebarDragOverlay,
+  type SidebarDragOverlayProps,
+  type SidebarDragOverlaySession,
+} from './SidebarDragOverlay';
 export { NodeSwitcher, type NodeSwitcherProps } from './NodeSwitcher';
 export { WorktreeList, type WorktreeListProps } from './WorktreeList';

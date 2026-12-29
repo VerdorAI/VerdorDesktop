@@ -1561,6 +1561,8 @@ export interface DesktopPreferences {
   boardStatusLimit?: number;
   /** 侧边栏「分组」视图每个工作区分组默认展示的对话条数上限（`0` 表示不限，`3`–`20` 表示分批条数，缺省为 `5`）。 */
   sidebarWorkspaceGroupLimit?: number;
+  /** 侧边栏「分组」视图用户自定义拖拽排列的工作区/项目分组 ID 顺序（含跨设备前缀 `ws:${nodeId}::${wsId}` 与兜底组 ID）。 */
+  sidebarWorkspaceOrder?: string[];
   /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */
   markdownScale?: MarkdownReadingScale;
   /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（`design/0055`，默认 `true`）。 */
@@ -1569,10 +1571,10 @@ export interface DesktopPreferences {
   sourceAutoSave?: boolean;
   /** 文件预览打开时右侧文件树是否默认折叠收纳（`BUG 0178`，默认 `false`）。 */
   filesTreeCollapsed?: boolean;
-  /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
-  renderFrameRateMode?: RenderFrameRateMode;
   /** 文件预览打开时右侧「工作区项目」文件树面板持久化宽度（像素，限幅 `220`–`560`，默认 `280`，见 `VerdorDesktop#25`）。 */
   filesTreeWidthPx?: number;
+  /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
+  renderFrameRateMode?: RenderFrameRateMode;
   /** 工作台背景光影模式：`'dynamic'`（动态光影，默认）、`'static'`（静态柔光）或 `'off'`（完全关闭）。 */
   ambientBackgroundMode?: AmbientBackgroundMode;
   /** 界面配色方案：`'qinqi'`（琴漆朱批，默认）或 `'moon'`（月下竹影），与 `theme` 正交组合。 */

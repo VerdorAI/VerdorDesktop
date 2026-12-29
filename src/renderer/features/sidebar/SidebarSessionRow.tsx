@@ -361,6 +361,10 @@ export interface SidebarSessionRowProps {
   readonly actionsActive?: boolean;
   /** 可选：父级预取的静态文案快照（零行级 `t()` 调用）。 */
   readonly strings?: SidebarRowStaticStrings;
+  /** 当前行是否正作为侧栏拖拽源处于原位淡化占位态。 */
+  readonly isDragSource?: boolean;
+  /** 当前拖拽源是否已拖出置顶区进入「取消置顶」预览态（进一步柔隐原占位槽）。 */
+  readonly dragSourceUnpinning?: boolean;
   /** 将行间高亮滑板移动至目标 DOM 节点。 */
   readonly onHoverTarget: (target: HTMLElement | null) => void;
   /** 可选：基于虚拟列表预计算顶部偏移的 O(1) 悬停滑板定位回调（免 `target.getBoundingClientRect()`）。 */
@@ -439,6 +443,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   strings,
   onHoverTarget,
   onHoverRowOffset,
+  isDragSource = false,
+  dragSourceUnpinning = false,
   onSelectSession,
   onStartInlineRename,
   onCommitInlineRename,
@@ -768,9 +774,11 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       data-status-group={sectionId}
       data-section-index={sectionIndex}
       data-actions-active={actionsActive ? 'true' : undefined}
-      data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
-      data-hover-session-key={isArchiving || isEditing ? undefined : resolvedScopedKey}
-      data-hover-row-key={isArchiving || isEditing ? undefined : resolvedRowKey}
+      data-sidebar-drag-source={isDragSource ? 'true' : undefined}
+      data-sidebar-drag-unpinning={isDragSource && dragSourceUnpinning ? 'true' : undefined}
+      data-hover-session-id={isArchiving || isEditing || isDragSource ? undefined : session.sessionId}
+      data-hover-session-key={isArchiving || isEditing || isDragSource ? undefined : resolvedScopedKey}
+      data-hover-row-key={isArchiving || isEditing || isDragSource ? undefined : resolvedRowKey}
       className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {
         if (!isArchiving && !isEditing) {

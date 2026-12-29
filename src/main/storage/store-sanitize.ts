@@ -43,7 +43,10 @@ import {
   type ProxyEndpointDto,
 } from '../../shared/types/proxy';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
-import { normalizeSidebarGroupLimit } from '../../shared/sidebar-preferences';
+import {
+  normalizeSidebarGroupLimit,
+  normalizeSidebarWorkspaceOrder,
+} from '../../shared/sidebar-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import { sanitizePluginWindowPreferences } from '../../shared/types/plugin/window';
 
@@ -360,9 +363,6 @@ export function sanitizePreferences(
         : typeof defaults.filesTreeCollapsed === 'boolean'
           ? defaults.filesTreeCollapsed
           : false,
-    renderFrameRateMode:
-      input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
-        ? input.renderFrameRateMode
     filesTreeWidthPx:
       typeof input.filesTreeWidthPx === 'number' && Number.isFinite(input.filesTreeWidthPx)
         ? Math.max(
@@ -375,6 +375,9 @@ export function sanitizePreferences(
               Math.min(FILES_TREE_WIDTH_MAX, Math.round(defaults.filesTreeWidthPx)),
             )
           : FILES_TREE_WIDTH_DEFAULT,
+    renderFrameRateMode:
+      input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
+        ? input.renderFrameRateMode
         : defaults.renderFrameRateMode ?? 'native',
     ambientBackgroundMode: isAmbientBackgroundMode(input.ambientBackgroundMode)
       ? input.ambientBackgroundMode
@@ -530,6 +533,9 @@ export function sanitizePreferences(
     sanitized.sidebarWorkspaceGroupLimit = normalizeSidebarGroupLimit(
       input.sidebarWorkspaceGroupLimit,
     );
+  }
+  if (input.sidebarWorkspaceOrder !== undefined) {
+    sanitized.sidebarWorkspaceOrder = normalizeSidebarWorkspaceOrder(input.sidebarWorkspaceOrder);
   }
   if (input.boardPlacement === 'embedded' || input.boardPlacement === 'floating') {
     sanitized.boardPlacement = input.boardPlacement;

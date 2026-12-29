@@ -216,6 +216,10 @@ export interface UseSidebarCardChoreographyOptions {
   readonly scrollElementRef?: React.RefObject<HTMLDivElement | null>;
   /** 可选：当前是否正在滚动中（滚动期间跳过业务重排动画，保证 120Hz 零干扰）。 */
   readonly isScrollingRef?: React.RefObject<boolean>;
+  /** 可选：当前正在执行侧栏拖拽重排时的源行键（跳过源占位行本身并让兄弟行平滑走 `queue-shift` 让位）。 */
+  readonly dragSourceKey?: string | null;
+  /** 可选：当前是否处于侧栏内部拖拽排序期间（统一采用纯垂直 `queue-shift` 避免兄弟卡意外抽出提浮）。 */
+  readonly isDragReordering?: boolean;
 }
 
 /** {@link useSidebarCardChoreography} 返回的状态与供选中滑板协同的引用。 */
@@ -282,6 +286,8 @@ export function useSidebarCardChoreography({
   layoutOrderKey: externalLayoutOrderKey,
   scrollElementRef,
   isScrollingRef,
+  dragSourceKey = null,
+  isDragReordering = false,
 }: UseSidebarCardChoreographyOptions): SidebarCardChoreographyResult {
   const prevCardsRef = React.useRef<Map<string, SidebarCardLayoutSnapshot>>(new Map());
   const prevResetKeyRef = React.useRef<string | null>(null);
@@ -448,11 +454,16 @@ export function useSidebarCardChoreography({
         '[data-slot="sidebar-session-row"][data-session-id]',
       );
       rowEls.forEach((rowEl) => {
-        const key = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
-        if (key) mountedByKey.set(key, rowEl);
+        const rowKey = rowEl.dataset.rowKey;
+        const sessionKey = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
+        if (rowKey) mountedByKey.set(rowKey, rowEl);
+        if (sessionKey && !mountedByKey.has(sessionKey)) {
+          mountedByKey.set(sessionKey, rowEl);
+        }
       });
 
       const visibleMovablePlans = movablePlans.filter((plan) => {
+        if (dragSourceKey && plan.sessionId === dragSourceKey) return false;
         if (!mountedByKey.has(plan.sessionId)) return false;
         const snap = nextCardMap.get(plan.sessionId);
         if (!snap) return false;
@@ -509,8 +520,9 @@ export function useSidebarCardChoreography({
       for (const plan of visibleMovablePlans) {
         const el = mountedByKey.get(plan.sessionId);
         if (!el) continue;
+        const effectiveRole = isDragReordering ? 'queue-shift' : plan.role;
 
-        if (plan.role === 'lifted-move') {
+        if (effectiveRole === 'lifted-move') {
           liftedIds.add(plan.sessionId);
           const rawId = el.dataset.sessionId;
           if (rawId) liftedIds.add(rawId);
@@ -569,7 +581,7 @@ export function useSidebarCardChoreography({
             window.clearTimeout(timer);
             done();
           }
-        } else if (plan.role === 'queue-shift') {
+        } else if (effectiveRole === 'queue-shift') {
           anyMotion = true;
           el.style.opacity = '';
           el.style.willChange = 'transform';
@@ -762,10 +774,12 @@ export function useSidebarCardChoreography({
       };
 
       for (const plan of plans) {
+        if (dragSourceKey && plan.sessionId === dragSourceKey) continue;
         const el = rowElementsById.get(plan.sessionId);
         if (!el) continue;
+        const effectiveRole = isDragReordering ? 'queue-shift' : plan.role;
 
-        if (plan.role === 'lifted-move') {
+        if (effectiveRole === 'lifted-move') {
           liftedIds.add(plan.sessionId);
           const rawId = el.dataset.sessionId;
           if (rawId) liftedIds.add(rawId);
@@ -824,7 +838,7 @@ export function useSidebarCardChoreography({
             window.clearTimeout(timer);
             done();
           }
-        } else if (plan.role === 'queue-shift') {
+        } else if (effectiveRole === 'queue-shift') {
           anyMotion = true;
           el.style.opacity = '';
           el.style.willChange = 'transform';
@@ -871,6 +885,8 @@ export function useSidebarCardChoreography({
     bumpElementGen,
     containerRef,
     disabled,
+    dragSourceKey,
+    isDragReordering,
     isScrollingRef,
     isWindowVisible,
     layoutOrderKey,
