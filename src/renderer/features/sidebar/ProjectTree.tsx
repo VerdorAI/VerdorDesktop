@@ -97,7 +97,14 @@ import {
   type SidebarRowStaticStrings,
 } from './SidebarSessionRow';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
+import { SidebarDragOverlay } from './SidebarDragOverlay';
+import {
+  useSidebarDragReorder,
+  type SidebarCrossZonePinCommit,
+} from './useSidebarDragReorder';
+import type { SidebarSessionDragIntent } from './sidebarDragHelpers';
 import {
   resolveSpineFadeTone,
   useSidebarActivePlate,
@@ -106,12 +113,6 @@ import {
 } from './useSidebarMotion';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
 import { makeScopedSessionKey } from '@/stores/ui.store';
-import { SidebarDragOverlay } from './SidebarDragOverlay';
-import {
-  useSidebarDragReorder,
-  type SidebarCrossZonePinCommit,
-} from './useSidebarDragReorder';
-import type { SidebarSessionDragIntent } from './sidebarDragHelpers';
 
 export {
   buildSidebarStatusSections,
@@ -151,14 +152,6 @@ const EMPTY_PENDING_DECISIONS: Readonly<Record<string, number>> = {};
 /** 常态无淡出书脊/改名动画时复用的冻结空 Map，避免新建实例击穿 `SidebarVirtualViewport` 的 `React.memo`（BUG 0191 P1-1）。 */
 const EMPTY_EXITING_SPINE_MAP: ReadonlyMap<string, StatusSpineTone> = new Map();
 const EMPTY_TITLE_SWAP_MAP: ReadonlyMap<string, string> = new Map();
-/** 超过该可见会话条数时标记 `data-large-list`（兼容既有测试与样式钩子，BUG 0167 / BUG 0189）。 */
-const LARGE_SESSION_LIST_THRESHOLD = 60;
-
-/** 侧边栏虚拟列表分组标题行高度（像素，对应 `h-[22px]`）。 */
-export const SIDEBAR_GROUP_HEADER_HEIGHT_PX = 22;
-/** 侧边栏虚拟列表分组标题与首条会话行间距（像素，对应 `space-y-1`）。 */
-export const SIDEBAR_GROUP_HEADER_GAP_PX = 4;
-/** 侧边栏虚拟列表相邻状态分组之间的垂直间距（像素，对应 `space-y-3`）。 */
 const EMPTY_PIN_OVERRIDES: Readonly<Record<string, boolean>> = {};
 const EMPTY_FLAT_LAYOUT: FlattenedSidebarVirtualLayout = {
   rows: [],
@@ -173,6 +166,14 @@ const EMPTY_FLAT_LAYOUT: FlattenedSidebarVirtualLayout = {
   sessionRowTopByKey: new Map(),
   sessionRowTopById: new Map(),
 };
+/** 超过该可见会话条数时标记 `data-large-list`（兼容既有测试与样式钩子，BUG 0167 / BUG 0189）。 */
+const LARGE_SESSION_LIST_THRESHOLD = 60;
+
+/** 侧边栏虚拟列表分组标题行高度（像素，对应 `h-[22px]`）。 */
+export const SIDEBAR_GROUP_HEADER_HEIGHT_PX = 22;
+/** 侧边栏虚拟列表分组标题与首条会话行间距（像素，对应 `space-y-1`）。 */
+export const SIDEBAR_GROUP_HEADER_GAP_PX = 4;
+/** 侧边栏虚拟列表相邻状态分组之间的垂直间距（像素，对应 `space-y-3`）。 */
 export const SIDEBAR_SECTION_GAP_PX = 12;
 /** 侧边栏单条恒高会话卡片高度（像素，对应 `h-[54px]`）。 */
 export const SIDEBAR_SESSION_ROW_HEIGHT_PX = 54;
@@ -744,21 +745,21 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const sidebarWorkspaceGroupLimit = useUiStore(
     (s) => s.sidebarWorkspaceGroupLimit ?? SIDEBAR_GROUP_LIMIT_DEFAULT,
   );
+  const sidebarWorkspaceOrder = useUiStore((s) => s.sidebarWorkspaceOrder);
+  const setSidebarWorkspaceOrder = useUiStore((s) => s.setSidebarWorkspaceOrder);
   const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
   const setSidebarKindFilter = useUiStore((s) => s.setSidebarKindFilter);
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
+  const setPinnedSessionIds = useUiStore((s) => s.setPinnedSessionIds);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const togglePinSession = useUiStore((s) => s.togglePinSession);
   const markSessionRead = useUiStore((s) => s.markSessionRead);
   const markSessionsReadBatch = useUiStore((s) => s.markSessionsReadBatch);
-  const sidebarWorkspaceOrder = useUiStore((s) => s.sidebarWorkspaceOrder);
-  const setSidebarWorkspaceOrder = useUiStore((s) => s.setSidebarWorkspaceOrder);
   const mergeRemoteReadSeqs = useUiStore((s) => s.mergeRemoteReadSeqs);
   const pushToast = useUiStore((s) => s.pushToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const setPinnedSessionIds = useUiStore((s) => s.setPinnedSessionIds);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const isSidebarDragging = useUiStore((s) => s.sidebarDragging);
 
@@ -1061,15 +1062,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     return merged;
   }, [activePendingDecisionState, activeSessionId, storePendingDecisionBySession]);
 
-  const sections = React.useMemo(() => {
-    const options: BuildSidebarStatusSectionsOptions = {
-      sessions,
-      sessionEntries,
-      activeSessionId,
-      activeSessionKey,
-      isActiveTurnRunning: syncedActiveTurnRunning,
-      pendingApprovalBySession,
-      pendingDecisionBySession,
   // BUG 0167：与 RSide 文件树/Git 列表对齐，消除非合成层重排与 activeTurn 高频重渲染后恢复当帧即时启动（零帧延迟跟手）。
   const hoverPlate = useHoverPlate();
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -1215,6 +1207,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const effectivePinnedSessionIds = dragReorder.livePinnedPreviewIds ?? pinnedSessionIds;
   const effectiveWorkspaceOrder = dragReorder.liveWorkspaceOrderPreview ?? sidebarWorkspaceOrder;
 
+  const sections = React.useMemo(() => {
+    const options: BuildSidebarStatusSectionsOptions = {
+      sessions,
+      sessionEntries,
+      activeSessionId,
+      activeSessionKey,
+      isActiveTurnRunning: syncedActiveTurnRunning,
+      pendingApprovalBySession,
+      pendingDecisionBySession,
       sessionReadSeq,
       pinnedSessionIds: effectivePinnedSessionIds,
       sidebarWorkspaceOrder: effectiveWorkspaceOrder,
@@ -1244,6 +1245,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     clockMinute,
     deviceAliasByNodeId,
     effectiveNodeIdBySessionId,
+    effectivePinOverrides,
+    effectivePinnedSessionIds,
+    effectiveWorkspaceOrder,
     locale,
     localSessionAliases,
     mergedProjectsById,
@@ -1252,9 +1256,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     projectsByNodeMap,
     registeredRepos,
     registeredReposByNodeMap,
-    effectivePinOverrides,
-    effectivePinnedSessionIds,
-    effectiveWorkspaceOrder,
     selectedFilterRepo,
     sessionEntries,
     sessionReadSeq,
@@ -1268,6 +1269,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     workspacePresets,
     workspacePresetsByNodeMap,
   ]);
+  sectionsForDragRef.current = sections;
 
   // 汇总各状态分组计数供对应组头状态颜色说明 HoverCard 展示（仅统计非置顶状态分组，保持与组头数字一致）
   const statusCounts = React.useMemo(() => {
@@ -1277,7 +1279,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     let unread = 0;
     for (const sec of sections) {
       if (sec.id !== 'attention' && sec.id !== 'running' && sec.id !== 'completed_unread') {
-  sectionsForDragRef.current = sections;
         continue;
       }
       for (const item of sec.items) {
@@ -1871,6 +1872,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     };
   }, []);
 
+  // 拖拽项目/工作区分组头期间临时折叠被拖分组的子行，让占位槽保持紧凑单行便于跨组拖放，松手或取消自动复原。
+  const effectiveCollapsedGroups = React.useMemo<
+    Readonly<Partial<Record<SidebarSectionId, boolean>>>
+  >(() => {
+    if (!dragReorder.draggingSectionId) return collapsedGroups;
+    if (collapsedGroups[dragReorder.draggingSectionId]) return collapsedGroups;
+    return { ...collapsedGroups, [dragReorder.draggingSectionId]: true };
+  }, [collapsedGroups, dragReorder.draggingSectionId]);
+
   const flatLayout = React.useMemo(
     () =>
       flattenSidebarSectionsToVirtualRows(
@@ -1901,6 +1911,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       totalRemoteSessionCount,
     ],
   );
+  flatLayoutForDragRef.current = flatLayout;
 
   const activeSessionScopedKey = React.useMemo<string | null>(() => {
     if (!activeSessionId) return null;
@@ -1974,15 +1985,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     return map;
   }, [devicesById, flatLayout.rows, harnesses, localDeviceFallbackTitle]);
 
-  // 拖拽项目/工作区分组头期间临时折叠被拖分组的子行，让占位槽保持紧凑单行便于跨组拖放，松手或取消自动复原。
-  const effectiveCollapsedGroups = React.useMemo<
-    Readonly<Partial<Record<SidebarSectionId, boolean>>>
-  >(() => {
-    if (!dragReorder.draggingSectionId) return collapsedGroups;
-    if (collapsedGroups[dragReorder.draggingSectionId]) return collapsedGroups;
-    return { ...collapsedGroups, [dragReorder.draggingSectionId]: true };
-  }, [collapsedGroups, dragReorder.draggingSectionId]);
-
   const rowStaticStrings = React.useMemo<SidebarRowStaticStrings>(
     () => buildSidebarRowStaticStrings(t),
     [t],
@@ -2013,7 +2015,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       void archive(items.map((item) => item.session), true);
     },
     [archive],
-  flatLayoutForDragRef.current = flatLayout;
   );
 
   React.useEffect(() => {
@@ -2022,23 +2023,64 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   return (
     <div
-      ref={listRef}
-      data-slot="project-tree"
-      data-view-mode={
-        sidebarViewMode === 'workspace'
-          ? 'workspace-grouped'
-          : sidebarViewMode === 'free'
-            ? 'free-only'
-            : 'status-three-tier-v2'
-      }
-      onFocusCapture={handleFocusCapture}
-      onBlurCapture={handleBlurCapture}
-      className={cn(
-        'min-h-0 flex-1 overflow-y-auto no-scrollbar px-2.5 py-2',
-        className,
-      )}
+      data-slot="project-tree-shell"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      {sections.length === 0 ? (
+      {/* 尚无已置顶对话时，拖拽未置顶会话以零弹跳 VelvetCollapse（0fr ↔ 1fr）在列表上方丝绒展开落槽，将下方列表整体平滑下移腾出空间 */}
+      <VelvetCollapse
+        open={dragReorder.showEmptyPinDropZone}
+        dataSlot="sidebar-pin-drop-collapse"
+        className="pointer-events-none shrink-0"
+      >
+        <div className={cn('px-2.5 pt-2 pb-0.5', className)}>
+          <div
+            ref={dragReorder.emptyPinDropZoneRef}
+            data-slot="sidebar-pin-drop-zone"
+            data-armed={dragReorder.emptyPinDropZoneArmed ? 'true' : 'false'}
+            aria-label={
+              dragReorder.emptyPinDropZoneArmed
+                ? t('sidebar.projectTree.dragPinDropArmed')
+                : t('sidebar.projectTree.dragPinDropReady')
+            }
+            className={cn(
+              'flex h-11 items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 text-[12px] font-medium transition-[border-color,background-color,color] duration-150 ease-out',
+              dragReorder.emptyPinDropZoneArmed
+                ? 'border-emphasis bg-emphasis/[0.10] text-emphasis'
+                : 'border-border/90 bg-sidebar-accent/35 text-muted-foreground',
+            )}
+          >
+            <Pin className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+            <span>
+              {dragReorder.emptyPinDropZoneArmed
+                ? t('sidebar.projectTree.dragPinDropArmed')
+                : t('sidebar.projectTree.dragPinDropReady')}
+            </span>
+          </div>
+        </div>
+      </VelvetCollapse>
+
+      <div
+        ref={listRef}
+        data-slot="project-tree"
+        data-view-mode={
+          sidebarViewMode === 'workspace'
+            ? 'workspace-grouped'
+            : sidebarViewMode === 'free'
+              ? 'free-only'
+              : 'status-three-tier-v2'
+        }
+        data-reordering={dragReorder.isDragging ? 'true' : undefined}
+        onPointerDown={dragReorder.handlePointerDown}
+        onClickCapture={dragReorder.handleClickCapture}
+        onKeyDown={dragReorder.handleKeyDown}
+        onFocusCapture={handleFocusCapture}
+        onBlurCapture={handleBlurCapture}
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto no-scrollbar px-2.5 py-2',
+          className,
+        )}
+      >
+        {sections.length === 0 ? (
         <div className="rounded-lg px-2.5 py-4 text-[12.5px] leading-relaxed text-muted-foreground/85">
           {hasQuery ? (
             remoteSearchLoading ? (
@@ -2113,6 +2155,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           resolvedMotionMode={resolvedMotionMode}
           isWindowVisible={isWindowVisible}
           isSidebarDragging={isSidebarDragging}
+          isDragReordering={dragReorder.isDragging}
+          draggingRowKey={dragReorder.draggingRowKey}
+          suppressFlipRowKey={dragReorder.suppressFlipRowKey}
+          draggingSectionId={dragReorder.draggingSectionId}
+          dragIntent={dragReorder.dragIntent}
           activeSessionId={activeSessionId}
           activeSessionKey={activeSessionKey}
           activeSessionScopedKey={activeSessionScopedKey}
@@ -2135,10 +2182,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           earlierGroupArchiving={earlierGroupArchiving}
           hasMoreRemoteSessions={!hasQuery && hasMoreRemoteSessions}
           loadingMoreRemoteSessions={!hasQuery && loadingMoreRemoteSessions}
-      data-reordering={dragReorder.isDragging ? 'true' : undefined}
-      onPointerDown={dragReorder.handlePointerDown}
-      onClickCapture={dragReorder.handleClickCapture}
-      onKeyDown={dragReorder.handleKeyDown}
           statusCounts={statusCounts}
           isSessionArchiving={isSessionArchiving}
           toggleGroupCollapsed={toggleGroupCollapsed}
@@ -2146,33 +2189,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           onLoadMoreRemoteSessions={handleLoadMoreRemoteSessions}
           onNewChatInWorkspace={handleNewChatInWorkspace}
           onArchiveEarlier={handleArchiveEarlier}
-      {dragReorder.showEmptyPinDropZone ? (
-        <div className="pointer-events-none sticky top-0 z-[var(--z-local-float)] h-0 overflow-visible">
-          <div
-            ref={dragReorder.emptyPinDropZoneRef}
-            data-slot="sidebar-pin-drop-zone"
-            data-armed={dragReorder.emptyPinDropZoneArmed ? 'true' : 'false'}
-            aria-label={
-              dragReorder.emptyPinDropZoneArmed
-                ? t('sidebar.projectTree.dragPinDropArmed')
-                : t('sidebar.projectTree.dragPinDropReady')
-            }
-            className={cn(
-              'flex h-11 items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 text-[12px] font-medium shadow-xs backdrop-blur-sm transition-[border-color,background-color,color] duration-150 ease-out',
-              dragReorder.emptyPinDropZoneArmed
-                ? 'border-emphasis bg-emphasis/[0.10] text-emphasis'
-                : 'border-border/90 bg-sidebar/92 text-muted-foreground',
-            )}
-          >
-            <Pin className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-            <span>
-              {dragReorder.emptyPinDropZoneArmed
-                ? t('sidebar.projectTree.dragPinDropArmed')
-                : t('sidebar.projectTree.dragPinDropReady')}
-            </span>
-          </div>
-        </div>
-      ) : null}
           onMarkAllUnreadRead={handleMarkAllUnreadRead}
           onCloseContextMenu={handleCloseContextMenu}
           onSelectSession={handleSelectSession}
@@ -2199,6 +2215,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         onClose={handleCloseContextMenu}
         onOverlayLockChange={setMenuOverlayLocked}
       />
+      <SidebarDragOverlay
+        session={dragReorder.activeDrag}
+        pointerBridgeRef={dragReorder.pointerBridgeRef}
+        resolvedMotionMode={resolvedMotionMode}
+        isWindowVisible={isWindowVisible}
+      />
+      </div>
     </div>
   );
 };
@@ -2225,11 +2248,17 @@ interface SidebarVirtualViewportProps {
   readonly hoverPlate: ReturnType<typeof useHoverPlate>;
   readonly flatLayout: FlattenedSidebarVirtualLayout;
   readonly sections: readonly SidebarStatusSection[];
+  readonly sidebarViewMode: ReturnType<typeof useUiStore.getState>['sidebarViewMode'];
   readonly collapsedGroups: Readonly<Partial<Record<SidebarSectionId, boolean>>>;
   readonly contextResetKey: string;
   readonly resolvedMotionMode: ReturnType<typeof useUiStore.getState>['resolvedMotionMode'];
   readonly isWindowVisible: boolean;
   readonly isSidebarDragging: boolean;
+  readonly isDragReordering: boolean;
+  readonly draggingRowKey: string | null;
+  readonly suppressFlipRowKey: string | null;
+  readonly draggingSectionId: SidebarSectionId | null;
+  readonly dragIntent: SidebarSessionDragIntent | 'reorder-workspace' | null;
   readonly activeSessionId: string | null;
   readonly activeSessionKey: { readonly nodeId: string; readonly sessionId: string } | null;
   readonly activeSessionScopedKey: string | null;
@@ -2247,11 +2276,6 @@ interface SidebarVirtualViewportProps {
   readonly exitingSpineToneByKey: ReadonlyMap<string, StatusSpineTone>;
   readonly titleSwapFromByKey: ReadonlyMap<string, string>;
   readonly rowMetaByKey: ReadonlyMap<string, PrecomputedSidebarRowMeta>;
-          isDragReordering={dragReorder.isDragging}
-          draggingRowKey={dragReorder.draggingRowKey}
-          suppressFlipRowKey={dragReorder.suppressFlipRowKey}
-          draggingSectionId={dragReorder.draggingSectionId}
-          dragIntent={dragReorder.dragIntent}
   readonly rowStaticStrings: SidebarRowStaticStrings;
   readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
   readonly showDeviceBadge: boolean;
@@ -2305,17 +2329,17 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   hoverPlate,
   flatLayout,
   sections,
+  sidebarViewMode,
   collapsedGroups,
   contextResetKey,
   resolvedMotionMode,
-      <SidebarDragOverlay
-        session={dragReorder.activeDrag}
-        pointerBridgeRef={dragReorder.pointerBridgeRef}
-        resolvedMotionMode={resolvedMotionMode}
-        isWindowVisible={isWindowVisible}
-      />
   isWindowVisible,
   isSidebarDragging,
+  isDragReordering,
+  draggingRowKey,
+  suppressFlipRowKey,
+  draggingSectionId,
+  dragIntent,
   activeSessionId,
   activeSessionKey,
   activeSessionScopedKey,
@@ -2340,17 +2364,11 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   loadingMoreRemoteSessions,
   statusCounts,
   isSessionArchiving,
-  readonly sidebarViewMode: ReturnType<typeof useUiStore.getState>['sidebarViewMode'];
   toggleGroupCollapsed,
   onLoadMoreInGroup,
   onLoadMoreRemoteSessions,
   onNewChatInWorkspace,
   onArchiveEarlier,
-  readonly isDragReordering: boolean;
-  readonly draggingRowKey: string | null;
-  readonly suppressFlipRowKey: string | null;
-  readonly draggingSectionId: SidebarSectionId | null;
-  readonly dragIntent: SidebarSessionDragIntent | 'reorder-workspace' | null;
   onMarkAllUnreadRead,
   onCloseContextMenu,
   onSelectSession,
@@ -2367,6 +2385,10 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   flatLayoutRef.current = flatLayout;
   const editingKeyRef = React.useRef<string | null>(null);
   editingKeyRef.current = editingSession?.scopedKey ?? editingSession?.sessionId ?? null;
+  const draggingRowKeyRef = React.useRef<string | null>(null);
+  draggingRowKeyRef.current = draggingRowKey;
+  const isDragReorderingRef = React.useRef(false);
+  isDragReorderingRef.current = isDragReordering;
   const isScrollingRef = React.useRef(false);
 
   // 通过 ResizeObserver 缓存容器宽度并主动绑定 useHoverPlate 滚动监听（消除冷启动空列表异步挂载盲区与 .clientWidth 同步回流，BUG 0191）。
@@ -2406,6 +2428,15 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   onLoadMoreRemoteRef.current = onLoadMoreRemoteSessions;
 
   React.useEffect(() => {
+    if (!isDragReordering) return;
+    hoverPlate.hide();
+    if (hoveredRowKeyRef.current !== null) {
+      hoveredRowKeyRef.current = null;
+      setHoveredRowKey(null);
+    }
+  }, [hoverPlate, isDragReordering]);
+
+  React.useEffect(() => {
     const scrollEl = listRef.current;
     if (!scrollEl || typeof scrollEl.addEventListener !== 'function') return;
     const doc = scrollEl.ownerDocument;
@@ -2421,18 +2452,13 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
     };
 
     const restoreHoveredUnderPointer = (x: number, y: number) => {
+      if (isDragReorderingRef.current) return;
       const container = hoverPlate.containerRef.current;
-  sidebarViewMode,
       if (!container || typeof doc?.elementFromPoint !== 'function') return;
       const hit = doc.elementFromPoint(x, y);
       if (!hit || !container.contains(hit)) return;
       const hitRow =
         hit instanceof Element
-  isDragReordering,
-  draggingRowKey,
-  suppressFlipRowKey,
-  draggingSectionId,
-  dragIntent,
           ? hit.closest<HTMLElement>('[data-hover-row-key], [data-hover-session-key]')
           : null;
       const nextKey = hitRow?.dataset.hoverRowKey ?? hitRow?.dataset.hoverSessionKey ?? null;
@@ -2479,10 +2505,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
       // 滚动前未记录过指针基准点时仅落盘基准坐标，防触控板首点微抖误唤醒操作区（BUG 0191 P1-2）。
       if (!prev || Math.hypot(next.x - prev.x, next.y - prev.y) < SCROLL_ACTIONS_WAKE_DISTANCE_PX) {
         return;
-  const draggingRowKeyRef = React.useRef<string | null>(null);
-  draggingRowKeyRef.current = draggingRowKey;
-  const isDragReorderingRef = React.useRef(false);
-  isDragReorderingRef.current = isDragReordering;
       }
       scrolling = false;
       clearResumeTimer();
@@ -2500,6 +2522,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
 
   const handleHoverRowOffset = React.useCallback(
     (top: number, target: HTMLElement, scopedKey?: string) => {
+      if (isDragReorderingRef.current) return;
       // 滚动静默期直接复用缓存宽度记录抑制目标：0 次 .clientWidth 读取、0 次强制同步回流、0 次 setState（BUG 0191）。
       const inScrollSilence =
         hoverPlate.isScrolling() ||
@@ -2521,15 +2544,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
         cachedWidth > 0
           ? cachedWidth
           : (containerWidthRef.current = hoverPlate.containerRef.current?.clientWidth ?? 0);
-  React.useEffect(() => {
-    if (!isDragReordering) return;
-    hoverPlate.hide();
-    if (hoveredRowKeyRef.current !== null) {
-      hoveredRowKeyRef.current = null;
-      setHoveredRowKey(null);
-    }
-  }, [hoverPlate, isDragReordering]);
-
       if (width > 0) {
         hoverPlate.moveToRect(0, top, width, SIDEBAR_SESSION_ROW_HEIGHT_PX, target);
       } else {
@@ -2546,7 +2560,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
       setHoveredRowKey(null);
     }
   }, [hoverPlate]);
-      if (isDragReorderingRef.current) return;
 
   const handleHeaderMouseEnter = React.useCallback(() => {
     hoverPlate.hide();
@@ -2586,6 +2599,12 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
           layout.sessionRowIndexByKey.get(kbKey) ?? layout.sessionRowIndexById.get(kbKey);
         if (idx !== undefined) extraIndices.push(idx);
       }
+      const dragKey = draggingRowKeyRef.current;
+      if (dragKey) {
+        const idx =
+          layout.sessionRowIndexByKey.get(dragKey) ?? layout.sessionRowIndexById.get(dragKey);
+        if (idx !== undefined) extraIndices.push(idx);
+      }
       if (extraIndices.length === 0) return base;
       const merged = new Set(base);
       for (const idx of extraIndices) {
@@ -2616,7 +2635,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   // 仅当各下标高度分布（geometrySignature）真实变化时才刷新估高表，同高卡片换序或纯滚动 0 次触发（P1-01）。
   const prevGeomSigRef = React.useRef<string | null>(null);
   useIsoLayoutEffect(() => {
-      if (isDragReorderingRef.current) return;
     if (prevGeomSigRef.current === null) {
       prevGeomSigRef.current = flatLayout.geometrySignature;
       return;
@@ -2640,7 +2658,30 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
     layoutOrderKey: flatLayout.orderSignature,
     scrollElementRef: listRef,
     isScrollingRef,
+    dragSourceKey: suppressFlipRowKey,
+    isDragReordering: isDragReordering || Boolean(suppressFlipRowKey),
   });
+
+  // 拖拽工作区分组头导致临时折叠时锁定列表最小高度，防止浏览器钳制 scrollTop 引发分组向上瞬移。
+  const latchedWorkspaceDragHeightRef = React.useRef<number>(0);
+  const currentContentHeight = Math.max(virtualizer.getTotalSize(), flatLayout.totalHeight);
+  if (draggingSectionId === null) {
+    latchedWorkspaceDragHeightRef.current = currentContentHeight;
+  } else if (currentContentHeight > latchedWorkspaceDragHeightRef.current) {
+    latchedWorkspaceDragHeightRef.current = currentContentHeight;
+  }
+  const effectiveViewportHeight =
+    draggingSectionId !== null
+      ? Math.max(currentContentHeight, latchedWorkspaceDragHeightRef.current)
+      : currentContentHeight;
+
+  const isDraggingActiveRow = Boolean(
+    isDragReordering &&
+      draggingRowKey &&
+      activeSessionScopedKey &&
+      (draggingRowKey === activeSessionScopedKey ||
+        draggingRowKey.endsWith(`::${activeSessionScopedKey}`)),
+  );
 
   const activePlate = useSidebarActivePlate({
     containerRef: hoverPlate.containerRef,
@@ -2693,12 +2734,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
             isFallbackSection ||
             section.id === 'attention' ||
             section.id === 'running' ||
-      const dragKey = draggingRowKeyRef.current;
-      if (dragKey) {
-        const idx =
-          layout.sessionRowIndexByKey.get(dragKey) ?? layout.sessionRowIndexById.get(dragKey);
-        if (idx !== undefined) extraIndices.push(idx);
-      }
             section.id === 'completed_unread' ||
             section.id === 'earlier';
           const isCollapsed = Boolean(collapsedGroups[section.id]);
@@ -2710,6 +2745,9 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
             ? resolveDeviceColorTone(wsOwnerDevice.colorToken)
             : null;
 
+          const isWorkspaceDraggable = sidebarViewMode === 'workspace' && sections.length > 1;
+          const isSectionDragSource = draggingSectionId === section.id;
+
           return (
             <div
               key={flatRow.key}
@@ -2718,6 +2756,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               data-slot="sidebar-status-section"
               data-status-group={section.id}
               data-section-kind={section.kind ?? 'status'}
+              data-sidebar-draggable={isWorkspaceDraggable ? 'workspace' : undefined}
+              data-sidebar-drag-source={isSectionDragSource ? 'true' : undefined}
               onMouseEnter={handleHeaderMouseEnter}
               style={flatRow.slotStyle}
               className="absolute top-0 left-0 right-0 z-[2]"
@@ -2752,31 +2792,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
                         style={{ backgroundColor: wsDeviceTone.dotColor }}
                         className="size-[5px] shrink-0 rounded-full opacity-85"
                       />
-    dragSourceKey: suppressFlipRowKey,
-    isDragReordering: isDragReordering || Boolean(suppressFlipRowKey),
                     ) : null}
                   </button>
-  // 拖拽工作区分组头导致临时折叠时锁定列表最小高度，防止浏览器钳制 scrollTop 引发分组向上瞬移。
-  const latchedWorkspaceDragHeightRef = React.useRef<number>(0);
-  const currentContentHeight = Math.max(virtualizer.getTotalSize(), flatLayout.totalHeight);
-  if (draggingSectionId === null) {
-    latchedWorkspaceDragHeightRef.current = currentContentHeight;
-  } else if (currentContentHeight > latchedWorkspaceDragHeightRef.current) {
-    latchedWorkspaceDragHeightRef.current = currentContentHeight;
-  }
-  const effectiveViewportHeight =
-    draggingSectionId !== null
-      ? Math.max(currentContentHeight, latchedWorkspaceDragHeightRef.current)
-      : currentContentHeight;
-
-  const isDraggingActiveRow = Boolean(
-    isDragReordering &&
-      draggingRowKey &&
-      activeSessionScopedKey &&
-      (draggingRowKey === activeSessionScopedKey ||
-        draggingRowKey.endsWith(`::${activeSessionScopedKey}`)),
-  );
-
                 ) : (
                   <span className="truncate">{section.label}</span>
                 )}
@@ -2839,9 +2856,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
                       className="rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
                       title={t('sidebar.projectTree.markAllReadTitle')}
                     >
-          const isWorkspaceDraggable = sidebarViewMode === 'workspace' && sections.length > 1;
-          const isSectionDragSource = draggingSectionId === section.id;
-
                       {t('sidebar.projectTree.markAllRead')}
                     </button>
                   ) : null}
@@ -2850,8 +2864,6 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
                     <StatusColorLegendHoverCard scope="attention" counts={statusCounts}>
                       <span
                         data-slot="sidebar-status-legend-trigger"
-              data-sidebar-draggable={isWorkspaceDraggable ? 'workspace' : undefined}
-              data-sidebar-drag-source={isSectionDragSource ? 'true' : undefined}
                         className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
                       >
                         <span className="inline-flex items-center gap-1" aria-hidden="true">
@@ -3029,7 +3041,9 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
         const exitingSpineTone = exitingSpineToneByKey.get(scopedKey) ?? null;
         const titleSwapFrom = titleSwapFromByKey.get(scopedKey) ?? null;
         const isMenuOpenOnRow = contextMenuScopedKey === scopedKey;
+        const isRowDragSource = Boolean(draggingRowKey && draggingRowKey === rowKey);
         const hoverActionsMounted =
+          !isDragReordering &&
           !isArchiving &&
           !isEditing &&
           (hoveredRowKey === rowKey || kbFocusedSessionKey === rowKey || isMenuOpenOnRow);
@@ -3078,6 +3092,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               agentLabel={meta?.agentLabel}
               hoverActionsMounted={hoverActionsMounted}
               actionsActive={isMenuOpenOnRow}
+              isDragSource={isRowDragSource}
+              dragSourceUnpinning={isRowDragSource && dragIntent === 'unpin'}
               strings={rowStaticStrings}
               onHoverTarget={hoverPlate.moveTo}
               onHoverRowOffset={handleHoverRowOffset}
@@ -3098,7 +3114,3 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   );
 });
 SidebarVirtualViewport.displayName = 'SidebarVirtualViewport';
-        const isRowDragSource = Boolean(draggingRowKey && draggingRowKey === rowKey);
-          !isDragReordering &&
-              isDragSource={isRowDragSource}
-              dragSourceUnpinning={isRowDragSource && dragIntent === 'unpin'}

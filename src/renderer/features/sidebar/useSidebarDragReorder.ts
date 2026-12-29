@@ -816,11 +816,19 @@ export function useSidebarDragReorder({
           setSettlingRowKey(descriptor.rowKey);
         }
 
-        // 下一帧采样提交后的真实槽位矩形，让淡化实体平滑落回目标卡片。
+        // 下一帧采样提交后的真实槽位矩形，并扣除顶部空置顶落槽尚未完全收拢的高度位移，让淡化实体精准落回终态坐标（连续快拖/窗口缩放下亦零漂移）。
         const settleNow = () => {
-          const destRect =
-            querySettleTargetRect(listEl, descriptor.kind, targetLookupKey) ??
-            (didCommit ? null : sourceRect);
+          const rawDestRect = querySettleTargetRect(listEl, descriptor.kind, targetLookupKey);
+          const collapseEl = listEl.previousElementSibling;
+          const collapseShiftPx =
+            collapseEl?.getAttribute('data-slot') === 'sidebar-pin-drop-collapse'
+              ? Math.max(0, collapseEl.getBoundingClientRect().height)
+              : 0;
+          const destRect = rawDestRect
+            ? { ...rawDestRect, top: rawDestRect.top - collapseShiftPx }
+            : didCommit
+              ? null
+              : sourceRect;
           setActiveDrag((prev) =>
             prev && prev.dragId === activeDragId
               ? {

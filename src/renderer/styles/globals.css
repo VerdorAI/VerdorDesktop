@@ -2919,10 +2919,12 @@ body[data-sidebar-reordering='true'] .session-row:hover .session-row-time,
   transform: translate3d(0, 0, 0);
 }
 
+body[data-sidebar-reordering='true'] .session-row:hover .session-row-pin,
 [data-scrolling='true'] .session-row:hover .session-row-pin {
   transform: translate3d(0, 0, 0);
 }
 
+body[data-sidebar-reordering='true'] .session-row:hover .session-row-actions,
 [data-scrolling='true'] .session-row:hover .session-row-actions {
   opacity: 0;
   transform: translate3d(6px, 0, 0);
@@ -2957,12 +2959,10 @@ body[data-sidebar-reordering='true'] .session-row:hover .session-row-time,
 }
 
 /* 未读行静态预留三按钮宽度（已读 + 置顶 + 更多），Hover 期间零 min-width 重排 */
-body[data-sidebar-reordering='true'] .session-row:hover .session-row-pin,
 .session-row-meta-unread {
   min-width: 64px;
 }
 
-body[data-sidebar-reordering='true'] .session-row:hover .session-row-actions,
 html[data-motion='reduced'] .session-row-time,
 html[data-motion='reduced'] .session-row-actions {
   transform: none;

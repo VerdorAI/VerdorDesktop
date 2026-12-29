@@ -326,8 +326,12 @@ describe('Sidebar 实体淡化拖拽排序与跨区置顶', () => {
     useProjectStore.setState({ workspacePresets: presets });
     useSessionStore.setState({ sessions: [sA, sB], sessionsByNode: { local: [sA, sB] } });
     const treeHtml = renderToStaticMarkup(<ProjectTree />);
+    expect(treeHtml).toContain('data-slot="sidebar-pin-drop-collapse"');
     expect(treeHtml).toContain('data-sidebar-draggable="workspace"');
     expect(treeHtml).not.toContain('verdor-drag-label-card');
+    expect(treeHtml.indexOf('data-slot="sidebar-pin-drop-collapse"')).toBeLessThan(
+      treeHtml.indexOf('data-slot="project-tree"'),
+    );
     expect(treeHtml.indexOf('工作区 B')).toBeLessThan(treeHtml.indexOf('工作区 A'));
 
     const noop = () => {};

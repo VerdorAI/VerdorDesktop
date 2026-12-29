@@ -40,6 +40,7 @@ interface FakeEl {
   attrs: Map<string, string>;
   children: FakeEl[];
   parentElement: FakeEl | null;
+  previousElementSibling: FakeEl | null;
   scrollTop: number;
   scrollHeight: number;
   clientHeight: number;
@@ -86,38 +87,24 @@ function makeEl(
     {},
     {
       get: (_t, p: string) => attrMap.get(toAttr(p)),
-      set: (_t, p: string, v: string | undefined) => {
-        if (v === undefined) attrMap.delete(toAttr(p));
-        else attrMap.set(toAttr(p), v);
-        return true;
-      },
-      deleteProperty: (_t, p: string) => {
-        attrMap.delete(toAttr(p));
-        return true;
-      },
+      set: (_t, p: string, v: string | undefined) => { if (v === undefined) attrMap.delete(toAttr(p)); else attrMap.set(toAttr(p), v); return true; },
+      deleteProperty: (_t, p: string) => { attrMap.delete(toAttr(p)); return true; },
     },
   );
   const el: FakeEl = {
-    tagName,
-    dataset,
-    attrs: attrMap,
-    children: [],
-    parentElement: null,
-    scrollTop: 0,
-    scrollHeight: 600,
-    clientHeight: 500,
+    tagName, dataset, attrs: attrMap, children: [], parentElement: null,
+    get previousElementSibling() {
+      if (!el.parentElement) return null;
+      const idx = el.parentElement.children.indexOf(el);
+      return idx > 0 ? el.parentElement.children[idx - 1]! : null;
+    },
+    scrollTop: 0, scrollHeight: 600, clientHeight: 500,
     rect: { ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height },
-    focused: false,
-    scrolledIntoView: false,
-    capturedPointerIds: new Set<number>(),
+    focused: false, scrolledIntoView: false, capturedPointerIds: new Set<number>(),
     getAttribute: (n) => attrMap.get(n) ?? null,
     setAttribute: (n, v) => void attrMap.set(n, v),
     removeAttribute: (n) => void attrMap.delete(n),
-    remove: () => {
-      if (!el.parentElement) return;
-      el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
-      el.parentElement = null;
-    },
+    remove: () => { if (!el.parentElement) return; el.parentElement.children = el.parentElement.children.filter((c) => c !== el); el.parentElement = null; },
     getBoundingClientRect: () => el.rect,
     setPointerCapture: (id) => void el.capturedPointerIds.add(id),
     hasPointerCapture: (id) => el.capturedPointerIds.has(id),
@@ -126,9 +113,7 @@ function makeEl(
     scrollIntoView: () => { el.scrolledIntoView = true; },
     closest: (selector) => {
       const parts = selector.split(',');
-      for (let cur: FakeEl | null = el; cur; cur = cur.parentElement) {
-        if (parts.some((p) => matchesSimple(cur, p))) return cur;
-      }
+      for (let cur: FakeEl | null = el; cur; cur = cur.parentElement) if (parts.some((p) => matchesSimple(cur, p))) return cur;
       return null;
     },
     querySelectorAll: (selector) => {
@@ -183,7 +168,7 @@ function append(parent: FakeEl, child: FakeEl): FakeEl {
   return child;
 }
 
-function makeItem(id: string, group: 'pinned' | 'ws:n1::alpha', pinned = true) {
+function makeItem(id: string, group: 'pinned' | 'today' | 'ws:n1::alpha', pinned = true) {
   const session = {
     sessionId: id, title: id, workspaceRoot: '/w', projectId: '', mountedRepos: [],
     harnessKind: 'HARNESS_KIND_BAMBOO', providerId: 'bamboo', modelProvider: 'anthropic',
@@ -379,5 +364,32 @@ describe('Sidebar 实体淡化拖拽 DOM 指针与键盘交互测试', () => {
     expect(onCommitPinnedReorder).toHaveBeenCalledWith(['n1::p2', 'n1::p1', 'n1::p3', 'n1::p4', 'n1::p5', 'n1::p6']);
     expect(btnP1.scrolledIntoView).toBe(true);
     mounted.unmount();
+
+    // 空置顶列表拖拽时展开顶部 VelvetCollapse 落槽，并在结算帧精准扣除其未收拢高度
+    useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
+    const shell = makeEl('div', { 'data-slot': 'project-tree-shell' });
+    const collapse = append(shell, makeEl('div', { 'data-slot': 'sidebar-pin-drop-collapse' }, { left: 0, top: 0, width: 240, height: 0 }));
+    const unpinList = append(shell, makeEl('div', { 'data-slot': 'project-tree' }, { left: 0, top: 0, width: 240, height: 500 }));
+    const rowU1 = append(unpinList, makeEl('div', { 'data-slot': 'sidebar-session-row', 'data-session-id': 'u1', 'data-node-id': 'n1', 'data-session-key': 'n1::u1', 'data-row-key': 'n1::u1', 'data-status-group': 'today' }, { left: 10, top: 80, width: 220, height: 54 }));
+    const btnU1 = append(rowU1, makeEl('button', { 'data-sid': 'u1', 'data-pinned': 'false' }));
+    const unpinSections: SidebarStatusSection[] = [{ id: 'today', kind: 'status', label: '今日', items: [makeItem('u1', 'today', false)] }];
+    const unpinLayout = flattenSidebarSectionsToVirtualRows(unpinSections, {});
+    const HarnessUnpin: React.FC = () => {
+      handle = useSidebarDragReorder({ listRef: { current: unpinList as unknown as HTMLDivElement }, sectionsRef: { current: unpinSections }, flatLayoutRef: { current: unpinLayout }, sidebarViewMode: 'status', pinnedSessionIds: [], sidebarWorkspaceOrder: [], disabled: false, onCommitPinnedReorder: vi.fn(), onCommitCrossZonePin: vi.fn(), onCommitWorkspaceReorder: vi.fn() });
+      return null;
+    };
+    const m2 = mountHookHarness(hookBridge, HarnessUnpin, {});
+    handle.handlePointerDown({ isPrimary: true, button: 0, pointerId: 9, clientX: 40, clientY: 96, target: btnU1 } as unknown as React.PointerEvent<HTMLDivElement>);
+    dispatchWin('pointermove', { pointerId: 9, pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 112 });
+    m2.rerender({});
+    expect(handle.showEmptyPinDropZone).toBe(true);
+    collapse.rect = { left: 0, top: 0, right: 240, bottom: 54, width: 240, height: 54 };
+    rowU1.rect = { left: 10, top: 134, right: 230, bottom: 188, width: 220, height: 54 };
+    dispatchWin('pointerup', { pointerId: 9 });
+    flushOneRafWave();
+    m2.rerender({});
+    expect(handle.showEmptyPinDropZone).toBe(false);
+    expect(handle.activeDrag?.settleTargetRect?.top).toBe(80);
+    m2.unmount();
   });
 });
