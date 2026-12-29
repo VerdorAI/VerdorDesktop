@@ -18,6 +18,19 @@
     "testActionOk": "OK",
     "devicePrefix": "[{{device}}] {{title}}"
   },
+  "updateToast": {
+    "desktopReadyTitle": "Verdor {{version}} is ready to install",
+    "desktopReadyDesc": "The update package is ready whenever you want to restart",
+    "desktopReadyWithServiceDesc": "Update package ready; linked service {{serviceVersion}} is also available",
+    "desktopAvailableTitle": "New version {{version}} available",
+    "desktopAvailableDesc": "Click to view release notes and update",
+    "desktopAndServiceDesc": "Updates available for both Verdor and linked service ({{serviceVersion}})",
+    "serviceAvailableTitle": "Service update {{version}} available",
+    "serviceAvailableDesc": "Open Settings → About & Updates to review and update",
+    "serviceMultiAvailableDesc": "{{count}} connected device services have updates available",
+    "actionView": "View Update",
+    "actionInstall": "Install Now"
+  },
   "shell": {
     "appWindowTitle": "VerdorDesktop",
     "crashDialogTitle": "Interface Process Exited Unexpectedly",

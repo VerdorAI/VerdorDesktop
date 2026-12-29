@@ -178,7 +178,21 @@
   },
   "toast": {
     "dismiss": "Dismiss notification",
-    "regionAria": "Notifications"
+    "regionAria": "Notifications",
+    "overflowCount": "+{{count}} queued",
+    "expandDetail": "Show details",
+    "collapseDetail": "Hide details",
+    "pausedHint": "Auto-dismiss paused",
+    "copyDetail": "Copy details",
+    "copiedDetail": "Copied",
+    "tagUpdated": "Updated tag \"{{name}}\"",
+    "tagCreated": "Created global tag \"{{name}}\"",
+    "tagUndoRemoved": "Undid removal from \"{{name}}\""
+  },
+  "fileLeaveGuard": {
+    "switchFile": "Current file has unsaved changes or conflicts; cannot switch files yet",
+    "switchTab": "Current file has unsaved changes or conflicts; cannot switch tabs yet",
+    "closeTab": "Current file has unsaved changes or conflicts; closing blocked"
   },
   "ui": {
     "chart": {

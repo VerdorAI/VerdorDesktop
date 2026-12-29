@@ -18,6 +18,19 @@
     "testActionOk": "好的",
     "devicePrefix": "[{{device}}] {{title}}"
   },
+  "updateToast": {
+    "desktopReadyTitle": "幽篁 {{version}} 已就绪，可重启安装",
+    "desktopReadyDesc": "新版本安装包已准备完毕，随时可完成升级",
+    "desktopReadyWithServiceDesc": "安装包已就绪，另有配套服务 {{serviceVersion}} 可升级",
+    "desktopAvailableTitle": "发现新版本 {{version}}",
+    "desktopAvailableDesc": "点击查看更新说明并按需升级",
+    "desktopAndServiceDesc": "应用与配套服务（{{serviceVersion}}）均有新版本可用",
+    "serviceAvailableTitle": "发现配套服务新版本 {{version}}",
+    "serviceAvailableDesc": "点击前往「关于与更新」查看并升级",
+    "serviceMultiAvailableDesc": "另有 {{count}} 台已连接设备的服务可升级",
+    "actionView": "查看更新",
+    "actionInstall": "前往安装"
+  },
   "shell": {
     "appWindowTitle": "幽篁 · VerdorDesktop",
     "crashDialogTitle": "界面进程异常退出",

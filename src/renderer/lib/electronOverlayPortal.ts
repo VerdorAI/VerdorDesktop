@@ -36,6 +36,7 @@ const SYNCED_ROOT_ATTRIBUTES = [
   'class',
   'style',
   'data-theme',
+  'data-palette',
   'data-motion',
   'data-window-visible',
   'data-ui-scale',
@@ -223,6 +224,34 @@ interface PortalRuntimeState {
 
 let runtimeState: PortalRuntimeState | null = null;
 let browserPillRuntimeState: PortalRuntimeState | null = null;
+const overlayPortalOwnerListeners = new Set<(ownerId: string | null) => void>();
+
+function notifyOverlayPortalOwnerChange(ownerId: string | null): void {
+  for (const listener of overlayPortalOwnerListeners) {
+    listener(ownerId);
+  }
+}
+
+/** 读取当前占用主透明子窗口（`verdor-overlay-portal`）的浮层持有者 ID（无占用返回 `null`）。 */
+export function getOverlayPortalActiveOwnerId(): string | null {
+  return runtimeState && !runtimeState.portalWindow.closed ? runtimeState.activeOwnerId : null;
+}
+
+/**
+ * 订阅主透明子窗口（`verdor-overlay-portal`）的单活租约变更，返回幂等注销函数。
+ *
+ * @remarks
+ * 供低优先级常驻浮层（如 {@link ToastViewport}）感知 `HoverCard` 临时接管与释放事件：
+ * 被接管时立即退回主窗口 DOM 防同槽叠压，释放后无缝重申提层防子窗隐藏失联。
+ */
+export function subscribeOverlayPortalOwner(
+  listener: (ownerId: string | null) => void,
+): () => void {
+  overlayPortalOwnerListeners.add(listener);
+  return () => {
+    overlayPortalOwnerListeners.delete(listener);
+  };
+}
 
 /** 检测当前运行时是否具备 Electron 同进程透明子窗口 Portal 能力。 */
 export function isElectronOverlayPortalAvailable(): boolean {
@@ -249,8 +278,12 @@ export function warmElectronOverlayPortal(): boolean {
 export function acquireOverlayPortalHost(ownerId: string): OverlayPortalSlotHandle | null {
   const state = ensurePortalRuntime();
   if (!state) return null;
+  const changed = state.activeOwnerId !== ownerId;
   state.activeOwnerId = ownerId;
   state.lastBoundsKey = null;
+  if (changed) {
+    notifyOverlayPortalOwnerChange(ownerId);
+  }
   return {
     portalWindow: state.portalWindow,
     slotElement: state.slotElement,
@@ -321,6 +354,7 @@ export function releaseOverlayPortalHost(ownerId: string): void {
   state.activeOwnerId = null;
   state.lastBoundsKey = null;
   state.syncSeq += 1;
+  notifyOverlayPortalOwnerChange(null);
   const bridge = getNativeBrowserBridge();
   if (bridge?.hideOverlayPortal) {
     void bridge.hideOverlayPortal().catch(() => {});
@@ -510,6 +544,8 @@ function teardownPortalRuntime(closeWindow: boolean): void {
   const state = runtimeState;
   runtimeState = null;
   if (!state) return;
+  const hadOwner = state.activeOwnerId !== null;
+  state.activeOwnerId = null;
   state.cleanupStyles();
   state.cleanupBeforeUnload();
   if (closeWindow && !state.portalWindow.closed) {
@@ -518,6 +554,9 @@ function teardownPortalRuntime(closeWindow: boolean): void {
     } catch {
       // 忽略关闭竞争异常
     }
+  }
+  if (hadOwner) {
+    notifyOverlayPortalOwnerChange(null);
   }
 }
 

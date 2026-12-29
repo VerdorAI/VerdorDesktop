@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * `plan/0087` Stage 4.3（Part 3 · `design/0084`）：对话顶部居中悬浮拖拽回收坞（`LabelTrashDropDock`）、
- * 只读源 100% 静默保护、可移除源（`.composer-chip` / 附件 / 看板状态行）拖入移除与 4s 撤回、
+ * `plan/0087` Stage 4.3（Part 3 · `design/0084` / `design/0099`）：对话顶部居中悬浮拖拽回收坞（`LabelTrashDropDock`）、
+ * 只读源 100% 静默保护、可移除源（`.composer-chip` / 附件 / 看板状态行）拖入移除与 6.5s 统一撤回 Toast、
  * 以及原容器内部松手自源重投豁免（Self-Drop Exemption）单元测试。
  */
 
@@ -213,7 +213,7 @@ describe('Stage 2B.7 & design/0084 · LabelTrashDropDock 顶部悬浮拖拽回�
     );
     expect(ghostHtml).toContain('data-over-trash="true"');
 
-    // 松手释放 -> 结算为 outcome='discarded'、向图标座圆心 (453, 45) 收缩、执行移除并生成 4s 撤回快照
+    // 松手释放 -> 结算为 outcome='discarded'、向图标座圆心 (453, 45) 收缩、执行移除并推送统一撤回 Toast（零野生撤回栏）
     win.dispatch('pointerup', { pointerId: 7, clientX: 610, clientY: 42 });
     expect(onDiscardSpy).toHaveBeenCalledTimes(1);
     expect(draftChips).toEqual(['README.md']);
@@ -224,26 +224,23 @@ describe('Stage 2B.7 & design/0084 · LabelTrashDropDock 顶部悬浮拖拽回�
     });
     expect(getActiveLabelDiscardUndoSnapshot()?.itemLabel).toBe('App.tsx');
 
-    await triggerActiveLabelDiscardUndo();
+    const discardToast = useUiStore.getState().toasts.at(-1);
+    expect(discardToast).toMatchObject({
+      level: 'info', durationMs: 6500, message: expect.stringContaining('App.tsx'),
+      action: expect.objectContaining({ label: '撤回', onClick: expect.any(Function) }),
+    });
+    expect(renderToStaticMarkup(<MotionFeatureBoundary><LabelTrashDropDock /></MotionFeatureBoundary>)).not.toContain('label-trash-undo-bar');
+    await discardToast!.action!.onClick();
     expect(draftChips).toEqual(['src/App.tsx', 'README.md']);
     expect(getActiveLabelDiscardUndoSnapshot()).toBeNull();
+    expect(useUiStore.getState().toasts).toHaveLength(0);
 
     // 二次起拖按 Escape 中断 -> 绝不误触发 onDiscard
     startPendingLabelDrag(makePointerDownEvent(), {
       sourceId: 'composer-chip:zone-1:1:file:README.md',
-      presentation: createInlineLabelPresentation({
-        kind: 'file',
-        displayName: 'README.md',
-        targetKey: 'file:README.md',
-      }),
+      presentation: createInlineLabelPresentation({ kind: 'file', displayName: 'README.md', targetKey: 'file:README.md' }),
       chipPayload: { targetKey: 'file:README.md', displayName: 'README.md' },
-      discard: {
-        kind: 'composer-chip',
-        originContainerId: 'composer-drop-zone-1',
-        itemLabel: 'README.md',
-        confirmHint: '松手立即从草稿移除',
-        onDiscard: onDiscardSpy,
-      },
+      discard: { kind: 'composer-chip', originContainerId: 'composer-drop-zone-1', itemLabel: 'README.md', confirmHint: '松手立即从草稿移除', onDiscard: onDiscardSpy },
     });
     win.dispatch('pointermove', { pointerId: 7, clientX: 610, clientY: 42 });
     win.dispatch('keydown', { key: 'Escape' });

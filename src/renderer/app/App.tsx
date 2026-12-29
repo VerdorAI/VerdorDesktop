@@ -13,6 +13,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { NotificationsCoordinator } from '@/app/NotificationsCoordinator';
 import { Providers } from '@/app/Providers';
+import { UpdateToastCoordinator } from '@/app/UpdateToastCoordinator';
 import { RootAmbientCanvasProvider, WorkbenchShell, WelcomeStage } from '@/app/layout';
 import {
   createVerdorRouter,
@@ -160,7 +161,11 @@ export const AppRootLayout: React.FC = () => {
           <SettingsModal activityBar={isWorkbenchRoute ? <ActivityBar settings /> : undefined} />
           <DiagnosticsModal />
           <ExportLogsDialog />
-          <ToastViewport />
+          <UpdateToastCoordinator />
+          <ToastViewport
+            hasActivityBar={isWorkbenchRoute}
+            isConnectRoute={location.pathname === '/connect'}
+          />
         </>
       ) : null}
     </>

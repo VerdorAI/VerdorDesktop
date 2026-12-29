@@ -291,8 +291,17 @@ export interface CommandPaletteBuildInput {
   /** 切换动效档位。 */
   setMotionMode: (mode: Exclude<MotionMode, 'system'>) => void;
 
-  /** 推送全局 Toast 通知。 */
-  pushToast: (message: string, level?: 'info' | 'warning' | 'error') => void;
+  /** 推送全局 Toast 通知（支持位置式与扩展对象式入参）。 */
+  pushToast: (
+    messageOrOptions:
+      | string
+      | {
+          readonly message: string;
+          readonly level?: 'info' | 'success' | 'warning' | 'error' | 'loading';
+          readonly dedupeKey?: string;
+        },
+    level?: 'info' | 'success' | 'warning' | 'error' | 'loading',
+  ) => void;
 
   /** 打开 L3 按需系统诊断与排障详情弹窗。 */
   openDiagnosticsModal: () => void;
@@ -669,11 +678,14 @@ export function buildCommandPaletteActionGroups(
         input.runAndClose(() => {
           const next = input.resolvedTheme === 'dark' ? 'light' : 'dark';
           input.setTheme(next);
-          input.pushToast(
-            next === 'dark'
-              ? t('commandPalette.toasts.switchedToDark')
-              : t('commandPalette.toasts.switchedToLight'),
-          );
+          input.pushToast({
+            message:
+              next === 'dark'
+                ? t('commandPalette.toasts.switchedToDark')
+                : t('commandPalette.toasts.switchedToLight'),
+            level: 'info',
+            dedupeKey: 'theme-switch',
+          });
         }),
     },
     {
@@ -697,7 +709,11 @@ export function buildCommandPaletteActionGroups(
       onSelect: () =>
         input.runAndClose(() => {
           input.setMotionMode(mode);
-          input.pushToast(t('commandPalette.toasts.motionSwitched', { label: toastLabel }));
+          input.pushToast({
+            message: t('commandPalette.toasts.motionSwitched', { label: toastLabel }),
+            level: 'info',
+            dedupeKey: 'motion-mode-switch',
+          });
         }),
     })),
   ];

@@ -482,6 +482,7 @@ if (hasSingleInstanceLock) {
     };
     const onPowerResume = () => {
       connectionManager.getRouteOrchestrator().onPowerResume();
+      updaterService.onPowerResume();
     };
     const onNativeThemeUpdated = () => {
       void notificationOrchestrator?.handlePreferencesUpdated();
@@ -491,6 +492,7 @@ if (hasSingleInstanceLock) {
     connectionManager.on('notice', onNoticeForNotifications);
     connectionManager.on('stateChanged', onConnStateForNotifications);
     updaterService.on('stateChanged', onUpdaterForNotifications);
+    updaterService.startPeriodicChecks();
     powerMonitor?.on?.('lock-screen', onPowerLock);
     powerMonitor?.on?.('unlock-screen', onPowerUnlock);
     powerMonitor?.on?.('resume', onPowerResume);
@@ -664,6 +666,7 @@ if (hasSingleInstanceLock) {
         connectionManager.off('stateChanged', onConnStateForNotifications);
         connectionManager.off('devicesStateChanged', onDevicesStateForCleanup);
         updaterService.off('stateChanged', onUpdaterForNotifications);
+        updaterService.dispose();
         powerMonitor?.off?.('lock-screen', onPowerLock);
         powerMonitor?.off?.('unlock-screen', onPowerUnlock);
         powerMonitor?.off?.('resume', onPowerResume);

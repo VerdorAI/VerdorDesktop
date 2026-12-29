@@ -38,7 +38,7 @@ export const OUTSIDE_COLLAPSE_EXEMPT_SELECTORS = [
   '[role="dialog"]',                   // 对话框与模态弹窗
   '[role="menu"]',                     // 上下文或下拉菜单
   '[data-radix-popper-content-wrapper]', // Radix Popover 浮层包装节点
-  '[data-toast-viewport]',             // 全局 Toast 通知队列容器
+  '[data-slot="toast-viewport"]',      // 全局 Toast 通知队列容器
   '[data-link-hover-card]',            // 链接悬停预览卡
   '[data-link-context-menu]',          // 链接上下文菜单
   '[data-base-ui-portal]',             // Base UI Portal 挂载容器

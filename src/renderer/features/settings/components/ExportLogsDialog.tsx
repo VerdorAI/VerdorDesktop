@@ -279,6 +279,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
           : isElectron
             ? t('components.exportLogs.toastSaved')
             : t('components.exportLogs.toastDownloadStarted'),
+        res.partial ? 'warning' : 'success',
       );
     } catch (err) {
       if (gen !== exportGenRef.current) {

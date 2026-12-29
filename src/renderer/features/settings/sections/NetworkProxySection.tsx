@@ -728,7 +728,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
           }
           setForceAuthReenter(false);
           if (!options?.silentToast) {
-            pushToast(t('sections.proxy.savedToast'), 'info');
+            pushToast(t('sections.proxy.savedToast'), 'success');
           }
           return;
         }
@@ -765,7 +765,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
           }
           setForceAuthReenter(false);
           if (!options?.silentToast) {
-            pushToast(t('sections.proxy.savedToast'), 'info');
+            pushToast(t('sections.proxy.savedToast'), 'success');
           }
           return;
         }
@@ -783,7 +783,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
           setDetectedSystem(localUpdated.detectedSystem);
           setForceAuthReenter(false);
           if (!options?.silentToast) {
-            pushToast(t('sections.proxy.savedOfflineToast'), 'info');
+            pushToast(t('sections.proxy.savedOfflineToast'), 'success');
           }
         }
       } catch (error) {

@@ -17,6 +17,7 @@ import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArchiveStore } from '@/stores/archive.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
+import { presentError } from '@/lib/presentError';
 import { Archive, CheckCheck, Loader2, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
@@ -355,7 +356,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             // 旧版服务端不支持远端已读位点同步时，本机持久化已生效，静默忽略
           });
       }
-      pushToast(t('sidebar.contextMenu.toastMarkedRead'));
+      pushToast(t('sidebar.contextMenu.toastMarkedRead'), 'success');
     }
     onClose();
   };
@@ -438,7 +439,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       setDeleteTarget(null);
       setDeleteTargetNodeId(undefined);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = presentError(err).message;
       pushToast(t('sidebar.contextMenu.toastDeleteFailed', { reason }), 'error');
     } finally {
       setDeleting(false);

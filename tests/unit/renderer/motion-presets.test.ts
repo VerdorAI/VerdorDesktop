@@ -4,6 +4,7 @@ import {
   MAX_TRANSIENT_BLUR_PX,
   REDUCED_FADE_MAX_MS,
   SPRING_PANEL,
+  SPRING_VELVET_CARD,
   TRANSITION_FLOAT_ENTER,
   TRANSITION_INSTANT,
   clampTransientBlurPx,
@@ -165,12 +166,20 @@ describe('Wave 2 · motion/react 统一动效预算与预设', () => {
       expect(off.animate.filter).toBe('none');
     });
 
-    it('createToastMotionPreset 在四态下保持终态 filter: none 且无 blur(0px)', () => {
-      const full = createToastMotionPreset('full');
-      expect(full.enabled).toBe(true);
-      expect(full.initial).toEqual({ opacity: 0, y: 10, scale: 0.98 });
-      expect(full.animate).toEqual({ opacity: 1, y: 0, scale: 1, filter: 'none' });
-      expect(full.transition).toEqual(TRANSITION_FLOAT_ENTER);
+    it('createToastMotionPreset 在四态与底/顶停泊轴向下保持终态 filter: none 且无 blur(0px)', () => {
+      const fullBottom = createToastMotionPreset('full');
+      expect(fullBottom.enabled).toBe(true);
+      expect(fullBottom.initial).toEqual({ opacity: 0, y: 14, scale: 0.96 });
+      expect(fullBottom.animate).toEqual({ opacity: 1, y: 0, scale: 1, filter: 'none' });
+      expect(fullBottom.exit).toEqual({ opacity: 0, y: 8, scale: 0.96 });
+      expect(fullBottom.transition).toEqual(SPRING_VELVET_CARD);
+
+      const fullTop = createToastMotionPreset('full', true, 'top');
+      expect(fullTop.enabled).toBe(true);
+      expect(fullTop.initial).toEqual({ opacity: 0, y: -14, scale: 0.96 });
+      expect(fullTop.animate).toEqual({ opacity: 1, y: 0, scale: 1, filter: 'none' });
+      expect(fullTop.exit).toEqual({ opacity: 0, y: -10, scale: 0.96 });
+      expect(fullTop.transition).toEqual(SPRING_VELVET_CARD);
 
       const reduced = createToastMotionPreset('reduced');
       expect(reduced.initial).toEqual({ opacity: 0 });

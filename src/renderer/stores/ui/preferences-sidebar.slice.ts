@@ -89,12 +89,43 @@ import { flushRightDragPersistence } from './right-panes.slice';
 import type {
   ExtensionsSubTabId,
   MotionMode,
+  PushToastOptions,
   RightPaneState,
   SettingsSectionId,
   SettingsSectionInput,
   ThemeMode,
   UiStoreState,
+  UiToast,
+  UiToastAction,
+  UiToastLevel,
+  UpdateToastPatch,
 } from './types';
+
+// ==============================
+// 导出 Toast 队列容量与默认时长规则（design/0099）
+// ==============================
+
+/** 全局 Toast 状态队列保留上限（按时间尾插；视口最多同时展示最新 3 条叠笺，超出汇总 `+N`）。 */
+export const MAX_TOAST_QUEUE_LENGTH = 10;
+
+/**
+ * 按严重级别与是否存在快捷动作推导 Toast 默认自动关闭时长（毫秒，严格对齐 `design/0099`）。
+ *
+ * @remarks
+ * - `loading`：返回 `0`（不自动关闭，等待调用方通过 `updateToast` 原位结算或 `dismissToast` 移除）；
+ * - 带 `action` 按钮（撤销/重试等）：`6500ms`；
+ * - `error`：`6000ms`；`warning`：`4800ms`；`info` / `success`：`3600ms`。
+ */
+export function resolveDefaultToastDurationMs(
+  level: UiToastLevel,
+  hasAction = false,
+): number {
+  if (level === 'loading') return 0;
+  if (hasAction) return 6500;
+  if (level === 'error') return 6000;
+  if (level === 'warning') return 4800;
+  return 3600;
+}
 
 // ==============================
 // 导出多设备复合会话偏好键工具（design/0085、incidents/0015）
@@ -588,7 +619,9 @@ type PreferencesSidebarActions = Pick<
   | 'setWindowMaximized'
   | 'syncSystemMediaQueries'
   | 'pushToast'
+  | 'updateToast'
   | 'dismissToast'
+  | 'dismissAllToasts'
 >;
 
 /**
@@ -1701,21 +1734,201 @@ export const createPreferencesSidebarSlice: StateCreator<
     syncDocumentThemeAndMotion({ resolvedTheme, colorPalette, resolvedMotionMode, isWindowVisible });
   },
 
-  pushToast: (message, level = 'info', action) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((prev) => ({
-      toasts: [
-        ...prev.toasts.slice(-2),
-        { id, level, message, createdUnixMs: Date.now(), ...(action ? { action } : {}) },
-      ],
-    }));
-    return id;
+  pushToast: (
+    messageOrOptions: string | PushToastOptions,
+    level: UiToastLevel = 'info',
+    action?: UiToastAction,
+  ) => {
+    const normalized: PushToastOptions =
+      typeof messageOrOptions === 'string'
+        ? {
+            message: messageOrOptions,
+            level,
+            ...(action ? { action } : {}),
+          }
+        : messageOrOptions;
+    const resolvedLevel: UiToastLevel = normalized.level ?? 'info';
+    const resolvedDurationMs =
+      normalized.durationMs !== undefined
+        ? normalized.durationMs
+        : resolveDefaultToastDurationMs(resolvedLevel, Boolean(normalized.action));
+    const dedupeKey = normalized.dedupeKey?.trim() || undefined;
+    const now = Date.now();
+    let returnedId = '';
+
+    set((prev) => {
+      if (dedupeKey) {
+        const existingIndex = prev.toasts.findIndex((t) => t.dedupeKey === dedupeKey);
+        if (existingIndex >= 0) {
+          const existing = prev.toasts[existingIndex]!;
+          returnedId = existing.id;
+          // 命中同 dedupeKey 时仅保留 id / createdUnixMs / repeatCount 累加，其余展示与错误字段完全按新入参覆写防旧字段污染
+          const updated: UiToast = {
+            id: existing.id,
+            level: resolvedLevel,
+            message: normalized.message,
+            ...(normalized.description !== undefined
+              ? { description: normalized.description }
+              : {}),
+            ...(normalized.action !== undefined ? { action: normalized.action } : {}),
+            ...(normalized.onUserDismiss !== undefined
+              ? { onUserDismiss: normalized.onUserDismiss }
+              : {}),
+            ...(normalized.errorDetail !== undefined
+              ? { errorDetail: normalized.errorDetail }
+              : {}),
+            ...(normalized.errorReason !== undefined
+              ? { errorReason: normalized.errorReason }
+              : {}),
+            ...(normalized.errorMetadata !== undefined
+              ? { errorMetadata: normalized.errorMetadata }
+              : {}),
+            durationMs: resolvedDurationMs,
+            dedupeKey,
+            repeatCount: existing.repeatCount + 1,
+            createdUnixMs: existing.createdUnixMs,
+            updatedUnixMs: Math.max(now, existing.updatedUnixMs + 1),
+          };
+          const others = prev.toasts.filter((_, idx) => idx !== existingIndex);
+          return {
+            toasts: [...others, updated].slice(-MAX_TOAST_QUEUE_LENGTH),
+          };
+        }
+      }
+
+      const id = `toast-${now}-${Math.random().toString(36).slice(2, 7)}`;
+      returnedId = id;
+      const nextToast: UiToast = {
+        id,
+        level: resolvedLevel,
+        message: normalized.message,
+        ...(normalized.description !== undefined ? { description: normalized.description } : {}),
+        ...(normalized.action !== undefined ? { action: normalized.action } : {}),
+        ...(normalized.onUserDismiss !== undefined
+          ? { onUserDismiss: normalized.onUserDismiss }
+          : {}),
+        ...(normalized.errorDetail !== undefined ? { errorDetail: normalized.errorDetail } : {}),
+        ...(normalized.errorReason !== undefined ? { errorReason: normalized.errorReason } : {}),
+        ...(normalized.errorMetadata !== undefined
+          ? { errorMetadata: normalized.errorMetadata }
+          : {}),
+        durationMs: resolvedDurationMs,
+        ...(dedupeKey ? { dedupeKey } : {}),
+        repeatCount: 1,
+        createdUnixMs: now,
+        updatedUnixMs: now,
+      };
+      return {
+        toasts: [...prev.toasts, nextToast].slice(-MAX_TOAST_QUEUE_LENGTH),
+      };
+    });
+
+    return returnedId;
+  },
+
+  updateToast: (id: string, patch: UpdateToastPatch) => {
+    const now = Date.now();
+    set((prev) => {
+      const idx = prev.toasts.findIndex((t) => t.id === id);
+      if (idx < 0) return prev;
+      const current = prev.toasts[idx]!;
+      const nextLevel = patch.level ?? current.level;
+      const nextAction = 'action' in patch ? patch.action : current.action;
+
+      let nextDurationMs: number | undefined;
+      if ('durationMs' in patch) {
+        nextDurationMs =
+          patch.durationMs !== undefined
+            ? patch.durationMs
+            : resolveDefaultToastDurationMs(nextLevel, Boolean(nextAction));
+      } else if (nextLevel === 'loading') {
+        nextDurationMs = 0;
+      } else {
+        const prevDefaultDuration = resolveDefaultToastDurationMs(
+          current.level,
+          Boolean(current.action),
+        );
+        const wasUsingDefault =
+          current.durationMs === undefined || current.durationMs === prevDefaultDuration;
+        const leftLoadingSticky =
+          current.level === 'loading' && (current.durationMs ?? 0) <= 0;
+        if (wasUsingDefault || leftLoadingSticky) {
+          nextDurationMs = resolveDefaultToastDurationMs(nextLevel, Boolean(nextAction));
+        } else {
+          nextDurationMs = current.durationMs;
+        }
+      }
+
+      const updated: UiToast = {
+        ...current,
+        level: nextLevel,
+        message: patch.message ?? current.message,
+        durationMs: nextDurationMs,
+        updatedUnixMs: Math.max(now, current.updatedUnixMs + 1),
+      };
+
+      if ('description' in patch) {
+        if (patch.description === undefined) {
+          delete (updated as { description?: string }).description;
+        } else {
+          (updated as { description?: string }).description = patch.description;
+        }
+      }
+      if ('action' in patch) {
+        if (patch.action === undefined) {
+          delete (updated as { action?: UiToastAction }).action;
+        } else {
+          (updated as { action?: UiToastAction }).action = patch.action;
+        }
+      }
+      if ('onUserDismiss' in patch) {
+        if (patch.onUserDismiss === undefined) {
+          delete (updated as { onUserDismiss?: () => void }).onUserDismiss;
+        } else {
+          (updated as { onUserDismiss?: () => void }).onUserDismiss = patch.onUserDismiss;
+        }
+      }
+      if ('errorDetail' in patch) {
+        if (patch.errorDetail === undefined) {
+          delete (updated as { errorDetail?: string }).errorDetail;
+        } else {
+          (updated as { errorDetail?: string }).errorDetail = patch.errorDetail;
+        }
+      }
+      if ('errorReason' in patch) {
+        if (patch.errorReason === undefined) {
+          delete (updated as { errorReason?: string | null }).errorReason;
+        } else {
+          (updated as { errorReason?: string | null }).errorReason = patch.errorReason;
+        }
+      }
+      if ('errorMetadata' in patch) {
+        if (patch.errorMetadata === undefined) {
+          delete (updated as { errorMetadata?: Readonly<Record<string, string>> | null })
+            .errorMetadata;
+        } else {
+          (updated as { errorMetadata?: Readonly<Record<string, string>> | null }).errorMetadata =
+            patch.errorMetadata;
+        }
+      }
+
+      const nextToasts = [...prev.toasts];
+      nextToasts[idx] = updated;
+      return { toasts: nextToasts };
+    });
   },
 
   dismissToast: (id) => {
-    set((prev) => ({
-      toasts: prev.toasts.filter((t) => t.id !== id),
-    }));
+    set((prev) => {
+      if (!prev.toasts.some((t) => t.id === id)) return prev;
+      return {
+        toasts: prev.toasts.filter((t) => t.id !== id),
+      };
+    });
+  },
+
+  dismissAllToasts: () => {
+    set((prev) => (prev.toasts.length === 0 ? prev : { toasts: [] }));
   },
   };
 };

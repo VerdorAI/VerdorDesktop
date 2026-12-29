@@ -108,6 +108,12 @@ import {
 /** 连接后静默检查的同节点节流冷却时间（30 分钟）。 */
 export const SILENT_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
 
+/** 后台定时静默更新检查周期（1 小时，自动识别桌面端与已连设备服务新版本；绝不自动下载或重启）。 */
+export const PERIODIC_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+/** 应用启动后首次定时兜底检查延迟（15 秒；若连入节点已触发静默检测则由 30 分钟冷却自然去重）。 */
+export const INITIAL_PERIODIC_CHECK_DELAY_MS = 15_000;
+
 /** Daemon 发出 `RESTARTING` 后自动重连等待上限（20 秒）。 */
 export const DAEMON_RECONNECT_TIMEOUT_MS = 20_000;
 
@@ -170,6 +176,10 @@ export interface DesktopUpdaterServiceOptions {
   readonly now?: () => number;
   readonly reconnectTimeoutMs?: number;
   readonly reconnectPollIntervalMs?: number;
+  /** 后台定时更新检查周期（毫秒，默认 1 小时）。 */
+  readonly periodicCheckIntervalMs?: number;
+  /** 启动定时检查后首次兜底检查延迟（毫秒，默认 15 秒）。 */
+  readonly initialPeriodicCheckDelayMs?: number;
 }
 
 /**
@@ -206,12 +216,19 @@ export class DesktopUpdaterService extends EventEmitter {
   private readonly now: () => number;
   private readonly reconnectTimeoutMs: number;
   private readonly reconnectPollIntervalMs: number;
+  private readonly periodicCheckIntervalMs: number;
+  private readonly initialPeriodicCheckDelayMs: number;
 
   private snapshot: DesktopUpdaterSnapshot;
   private initializedAutoUpdater = false;
   private bootstrapInFlight: Promise<DaemonBootstrapState> | null = null;
   private serviceUpdateInFlight = false;
   private bundledSyncInFlight = false;
+  private periodicChecksRunning = false;
+  private periodicTickInFlight = false;
+  private lastPeriodicCheckAtMs = 0;
+  private periodicInitialTimer: ReturnType<typeof setTimeout> | null = null;
+  private periodicIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private suppressDisconnectClear = false;
   private suppressSilentCheckOnStateChange = false;
   private checkToken = 0;
@@ -293,6 +310,14 @@ export class DesktopUpdaterService extends EventEmitter {
     this.now = options.now ?? (() => Date.now());
     this.reconnectTimeoutMs = options.reconnectTimeoutMs ?? DAEMON_RECONNECT_TIMEOUT_MS;
     this.reconnectPollIntervalMs = options.reconnectPollIntervalMs ?? 500;
+    this.periodicCheckIntervalMs =
+      options.periodicCheckIntervalMs !== undefined && options.periodicCheckIntervalMs > 0
+        ? options.periodicCheckIntervalMs
+        : PERIODIC_UPDATE_CHECK_INTERVAL_MS;
+    this.initialPeriodicCheckDelayMs =
+      options.initialPeriodicCheckDelayMs !== undefined && options.initialPeriodicCheckDelayMs >= 0
+        ? options.initialPeriodicCheckDelayMs
+        : INITIAL_PERIODIC_CHECK_DELAY_MS;
 
     const initialChannel = this.resolveEffectiveChannel();
     const initialCapability = this.resolveCapability();
@@ -350,8 +375,129 @@ export class DesktopUpdaterService extends EventEmitter {
     }
   }
 
-  /** 解绑事件监听器并清理在途下载暂存，便于主进程退出或单元测试清理。 */
+  /**
+   * 启动每小时一次的后台静默更新检查（启动后延迟首次兜底 + 周期轮询；绝不自动下载或重启）。
+   *
+   * @remarks
+   * 幂等调用；若当前正处于下载、验签、已下载就绪或服务升级中，单次周期触发将自动跳过以避免覆盖就绪态。
+   */
+  startPeriodicChecks(): void {
+    if (this.periodicChecksRunning) {
+      return;
+    }
+    this.periodicChecksRunning = true;
+
+    this.periodicInitialTimer = setTimeout(() => {
+      this.periodicInitialTimer = null;
+      void this.runPeriodicCheckTick();
+    }, this.initialPeriodicCheckDelayMs);
+    this.periodicInitialTimer.unref?.();
+
+    this.periodicIntervalTimer = setInterval(() => {
+      void this.runPeriodicCheckTick();
+    }, this.periodicCheckIntervalMs);
+    this.periodicIntervalTimer.unref?.();
+  }
+
+  /** 停止后台定时更新检查并清理全部定时器。 */
+  stopPeriodicChecks(): void {
+    this.periodicChecksRunning = false;
+    if (this.periodicInitialTimer !== null) {
+      clearTimeout(this.periodicInitialTimer);
+      this.periodicInitialTimer = null;
+    }
+    if (this.periodicIntervalTimer !== null) {
+      clearInterval(this.periodicIntervalTimer);
+      this.periodicIntervalTimer = null;
+    }
+  }
+
+  /**
+   * 响应系统休眠唤醒事件：若距上次检查已满一个周期（默认 1 小时），立即触发一次静默补检。
+   */
+  onPowerResume(): void {
+    if (!this.periodicChecksRunning) {
+      return;
+    }
+    if (this.now() - this.lastPeriodicCheckAtMs >= this.periodicCheckIntervalMs) {
+      void this.runPeriodicCheckTick();
+    }
+  }
+
+  private shouldSkipPeriodicCheck(): boolean {
+    if (
+      this.periodicTickInFlight ||
+      this.snapshot.checking ||
+      this.bundledSyncInFlight ||
+      this.serviceUpdateInFlight
+    ) {
+      return true;
+    }
+    const desktopStatus = this.snapshot.desktop.status;
+    if (
+      desktopStatus === 'downloading' ||
+      desktopStatus === 'verifying' ||
+      desktopStatus === 'downloaded' ||
+      desktopStatus === 'installing' ||
+      desktopStatus === 'blocked_busy'
+    ) {
+      return true;
+    }
+    const isBusyServiceStatus = (status: LinkedServiceUpdateInfo['status'] | undefined) =>
+      status === 'downloading' ||
+      status === 'verifying' ||
+      status === 'staging' ||
+      status === 'restarting' ||
+      status === 'blocked_busy';
+    if (isBusyServiceStatus(this.snapshot.service?.status)) {
+      return true;
+    }
+    for (const svc of this.servicesByNodeId.values()) {
+      if (isBusyServiceStatus(svc.status)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async runPeriodicCheckTick(): Promise<void> {
+    if (!this.periodicChecksRunning || this.shouldSkipPeriodicCheck()) {
+      return;
+    }
+    this.periodicTickInFlight = true;
+    try {
+      this.lastPeriodicCheckAtMs = this.now();
+      await this.checkAll({ force: false });
+
+      // 多设备并行池下顺次静默巡检其余已连节点（各自遵守 30 分钟同节点节流冷却）
+      const focusedNodeId = this.resolveFocusedNodeId();
+      const extraNodeIds = Array.from(this.servicesByNodeId.keys()).filter(
+        (nid) => nid && nid !== focusedNodeId,
+      );
+      for (const extraNodeId of extraNodeIds) {
+        if (!this.periodicChecksRunning) break;
+        const desktopStatus = this.snapshot.desktop.status;
+        if (
+          desktopStatus === 'downloading' ||
+          desktopStatus === 'verifying' ||
+          desktopStatus === 'downloaded' ||
+          desktopStatus === 'installing' ||
+          desktopStatus === 'blocked_busy'
+        ) {
+          break;
+        }
+        await this.checkAll({ force: false, targetNodeId: extraNodeId });
+      }
+    } catch {
+      // 静默忽略后台定时检查网络异常
+    } finally {
+      this.periodicTickInFlight = false;
+    }
+  }
+
+  /** 解绑事件监听器并清理定时检查与在途下载暂存，便于主进程退出或单元测试清理。 */
   dispose(): void {
+    this.stopPeriodicChecks();
     this.selfReplaceAbortController?.abort();
     this.selfReplaceAbortController = null;
     discardStagedDesktopUpdate(this.stagedSelfReplace);
@@ -809,6 +955,7 @@ export class DesktopUpdaterService extends EventEmitter {
     } else {
       this.lastSilentCheckByNodeKey.set(nodeCooldownKey, this.now());
     }
+    this.lastPeriodicCheckAtMs = this.now();
 
     const token = ++this.checkToken;
     this.activeCheckContext = { token, nodeIdentity, channel };

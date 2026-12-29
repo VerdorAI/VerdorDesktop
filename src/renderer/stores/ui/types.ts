@@ -125,22 +125,77 @@ export type SettingsSectionInput = SettingsSectionId | LegacySettingsSectionAlia
 // 导出通知、模块与插件槽位模型
 // ==============================
 
-/** 全局 Toast 轻提示条目数据结构。 */
+/** 全局 Toast 轻提示严重级别枚举（5 级语义，含固定完成绿 `success` 与原位异步态 `loading`）。 */
+export type UiToastLevel = 'info' | 'success' | 'warning' | 'error' | 'loading';
+
+/** 全局 Toast 尾部快捷行动按钮定义（如归档「撤销」、拖拽「撤回」、失败「重试」）。 */
+export interface UiToastAction {
+  /** 按钮面向用户的简短动词文案。 */
+  readonly label: string;
+  /** 点击回调，支持同步或异步 Promise（`dismissOnClick: false` 时自动启用防连点 `pending` 态）。 */
+  readonly onClick: () => void | Promise<void>;
+  /** 点击后是否自动关闭当前 Toast，默认 `true`。 */
+  readonly dismissOnClick?: boolean;
+}
+
+/** 全局 Toast 轻提示条目数据结构（对应 `design/0099`）。 */
 export interface UiToast {
   /** 自动生成的本地唯一提示 ID。 */
   readonly id: string;
   /** 提示严重级别。 */
-  readonly level: 'info' | 'warning' | 'error';
-  /** 向用户展示的提示正文内容。 */
+  readonly level: UiToastLevel;
+  /** 向用户展示的主提示正文内容。 */
   readonly message: string;
+  /** 可选简洁副文说明（最多 2 行，严禁工程黑话）。 */
+  readonly description?: string;
+  /** 显式附加的排障详情（渲染前须经脱敏守卫处理，展开时自动锁停倒计时）。 */
+  readonly errorDetail?: string;
+  /** 对接 `design/0079` 结构化错误的原因码。 */
+  readonly errorReason?: string | null;
+  /** 对接 `design/0079` 结构化错误的本地化模板参数。 */
+  readonly errorMetadata?: Readonly<Record<string, string>> | null;
+  /** 可选尾部快捷动作按钮（带动作的定时条目在底沿显示 1.5px 同心倒计时微丝）。 */
+  readonly action?: UiToastAction;
+  /** 仅在用户主动点击关闭按钮或滑动消除时触发的回调（定时器到期、程序移除与队列淘汰均不触发）。 */
+  readonly onUserDismiss?: () => void;
+  /** 自动关闭时长（毫秒）；`<= 0` 表示不自动关闭；`undefined` 时按 `level` 与 `action` 推导。 */
+  readonly durationMs?: number;
+  /** 同类提示去重键；命中在场条目时移至队列末尾刷新计时并递增 `repeatCount`。 */
+  readonly dedupeKey?: string;
+  /** 经 `dedupeKey` 合并累加的重复触发次数（初始为 `1`）。 */
+  readonly repeatCount: number;
   /** 创建该提示时的 Unix 毫秒时间戳。 */
   readonly createdUnixMs: number;
-  /** 可选尾部快捷动作按钮（如后台创建新对话后的「前往查看」）。 */
-  readonly action?: {
-    readonly label: string;
-    readonly onClick: () => void;
-  };
+  /** 最近一次创建、去重刷新或原位更新时的 Unix 毫秒时间戳（作为单调计时器重置锚点）。 */
+  readonly updatedUnixMs: number;
 }
+
+/** 调用 {@link UiStoreState.pushToast} 时的扩展对象入参。 */
+export interface PushToastOptions {
+  /** 向用户展示的主提示正文内容。 */
+  readonly message: string;
+  /** 提示严重级别，默认 `'info'`。 */
+  readonly level?: UiToastLevel;
+  /** 可选简洁副文说明。 */
+  readonly description?: string;
+  /** 可选尾部快捷动作按钮。 */
+  readonly action?: UiToastAction;
+  /** 仅在用户主动点击关闭按钮或滑动消除时触发的回调。 */
+  readonly onUserDismiss?: () => void;
+  /** 自动关闭时长（毫秒）；`<= 0` 表示不自动关闭；缺省按 `level` 与 `action` 自动推导。 */
+  readonly durationMs?: number;
+  /** 同类提示去重键。 */
+  readonly dedupeKey?: string;
+  /** 可选显式排障详情（渲染与复制前须经脱敏清洗）。 */
+  readonly errorDetail?: string;
+  /** 可选结构化错误原因码（`design/0079`）。 */
+  readonly errorReason?: string | null;
+  /** 可选结构化错误参数映射（`design/0079`）。 */
+  readonly errorMetadata?: Readonly<Record<string, string>> | null;
+}
+
+/** 调用 {@link UiStoreState.updateToast} 原位更新在场 Toast 时的局部补丁。 */
+export type UpdateToastPatch = Partial<Omit<PushToastOptions, 'dedupeKey'>>;
 
 /** 右侧栏内置功能模块的元数据描述。 */
 export interface RightSideModuleMeta {
@@ -519,7 +574,7 @@ export interface UiStoreState {
   isWindowFullscreen: boolean;
   /** 当前 Electron 主窗口是否处于最大化态（用于 Windows/Linux 自绘窗口最大化/还原图标同步）。 */
   isWindowMaximized: boolean;
-  /** 当前展示中的 Toast 轻提示队列（最多保留最近 3 条）。 */
+  /** 当前展示中的 Toast 轻提示队列（时间升序尾部追加，最新位于 `.at(-1)`，上限 10 条）。 */
   toasts: UiToast[];
 
   /** 从宿主偏好存储水合主题、动效、侧栏与右侧双分栏布局配置，并同步 DOM 属性。 */
@@ -844,14 +899,21 @@ export interface UiStoreState {
   setWindowMaximized: (maximized: boolean) => void;
   /** 响应系统深色模式或减弱动效媒体查询变化，重新解析并同步文档属性。 */
   syncSystemMediaQueries: () => void;
-  /** 推送一条 Toast 通知（保留最多最近 3 条），返回生成的通知 ID。 */
+  /**
+   * 推送一条 Toast 通知（时间升序尾部追加、最多保留最近 10 条，支持同 `dedupeKey` 原地去重递增），
+   * 返回生成或命中的通知 ID。
+   */
   pushToast: (
-    message: string,
-    level?: UiToast['level'],
-    action?: UiToast['action'],
+    messageOrOptions: string | PushToastOptions,
+    level?: UiToastLevel,
+    action?: UiToastAction,
   ) => string;
+  /** 按 ID 原位更新在场 Toast（如 `loading → success/error` 平滑变身并重置计时）。 */
+  updateToast: (id: string, patch: UpdateToastPatch) => void;
   /** 按 ID 关闭并移除指定 Toast 通知。 */
   dismissToast: (id: string) => void;
+  /** 清空当前全部 Toast 通知。 */
+  dismissAllToasts: () => void;
   /** 标记即将从冷启动开屏进入工作台，开启一次性的 Act II 三段入场编排（`spec/0020` 条款 6）。 */
   markStartupIntroPending: () => void;
   /** 清除冷启动一次性入场编排标志，避免日常切换会话重复播放。 */

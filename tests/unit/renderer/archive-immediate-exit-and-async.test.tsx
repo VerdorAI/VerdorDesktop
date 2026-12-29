@@ -181,6 +181,7 @@ describe('归档确认即时退回欢迎页与后台异步收口', () => {
     });
     expect(archive).toHaveBeenCalledTimes(1);
     expect(sessionQueue('s-a').snapshot()).toHaveLength(1);
+    expect(pushToast).not.toHaveBeenCalled();
     expect(findElement(harness.getTree(), (el) => el.props['data-slot'] === 'archive-undo-toast')).toBeNull();
 
     // 期间打开另一条对话 B 的弹窗，不应吞掉前序后台归档 A 的收口回调
@@ -194,8 +195,40 @@ describe('归档确认即时退回欢迎页与后台异步收口', () => {
     harness.rerender();
 
     expect(sessionQueue('s-a').snapshot()).toHaveLength(0);
-    expect(pushToast).toHaveBeenCalled();
-    expect(findElement(harness.getTree(), (el) => el.props['data-slot'] === 'archive-undo-toast')).not.toBeNull();
+    // 统一收编为单条 8 秒全局 Toast（带工作树副文与「撤销」按钮，严禁双弹或残留野生底栏）
+    expect(pushToast).toHaveBeenCalledTimes(1);
+    expect(pushToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'info',
+        message: expect.stringContaining('当前对话 A'),
+        description: expect.any(String),
+        durationMs: 8000,
+        action: expect.objectContaining({
+          label: '撤销',
+          onClick: expect.any(Function),
+        }),
+      }),
+    );
+    expect(findElement(harness.getTree(), (el) => el.props['data-slot'] === 'archive-undo-toast')).toBeNull();
+
+    // P0-2：归档拍下 30 天快照并移除工作树后点击「撤销」，必须读取权威归档态（hasArchiveSnapshot: true）进入三模快照恢复向导，而非误走无快照二模向导
+    const unarchiveSpy = vi.fn(async () => {});
+    useArchiveStore.setState({
+      items: [{ ...sessA, archivedUnixMs: '9999', archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_RECLAIMED', hasArchiveSnapshot: true }],
+      unarchive: unarchiveSpy,
+    });
+    const undoOpts = (pushToast.mock.calls[0] as unknown as [{ action: { onClick: () => void } }])[0];
+    undoOpts.action.onClick();
+    await flush();
+    harness.rerender();
+    expect(unarchiveSpy).not.toHaveBeenCalled();
+    expect(
+      findElement(
+        harness.getTree(),
+        (el) => el.props['data-slot'] === 'archive-restore-choice-ARCHIVE_RECOVERY_MODE_RESTORE_EXACT_SNAPSHOT_WORKTREE',
+      ),
+    ).not.toBeNull();
+
     harness.unmount();
   });
 

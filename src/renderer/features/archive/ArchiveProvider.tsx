@@ -228,14 +228,19 @@ function archiveGuard(session: Session) {
   return 'idle';
 }
 
-const toast = (text: string, level?: 'info' | 'warning' | 'error') =>
+const toast = (text: string, level?: 'info' | 'success' | 'warning' | 'error') =>
   level ? useUiStore.getState().pushToast(text, level) : useUiStore.getState().pushToast(text);
 const fail = (error: unknown) => useUiStore.getState().pushToast(presentError(error).message, 'error');
 
-function pushOutcomeToast(
+function resolveOutcomeToastSummary(
   decision: ArchiveConfirmDecision,
   response?: Awaited<ReturnType<ReturnType<typeof useArchiveStore.getState>['archive']>>,
-) {
+): {
+  readonly description?: string;
+  readonly level: 'info' | 'warning';
+  readonly snapshotRemoved?: boolean;
+  readonly worktreeReclaimed?: boolean;
+} {
   const outcome = resolveArchiveOutcomeToast({
     request: decision.request,
     response,
@@ -246,22 +251,27 @@ function pushOutcomeToast(
 
   switch (outcome.kind) {
     case 'removed':
-      toast(tArchive('box.archivedRemovedToast', { days: decision.snapshotRetentionDays }));
-      return;
+      return {
+        description: tArchive('box.archivedRemovedToast', { days: decision.snapshotRetentionDays }),
+        level: 'info',
+        snapshotRemoved: true,
+        worktreeReclaimed: true,
+      };
     case 'removed_forever':
-      toast(tArchive('box.archivedRemovedForeverToast'));
-      return;
+      return {
+        description: tArchive('box.archivedRemovedForeverToast'),
+        level: 'info',
+        snapshotRemoved: false,
+        worktreeReclaimed: true,
+      };
     case 'kept':
-      toast(tArchive('box.archivedKeptToast'));
-      return;
+      return { description: tArchive('box.archivedKeptToast'), level: 'info' };
     case 'forced':
-      toast(tArchive('box.archivedForcedToast'));
-      return;
+      return { description: tArchive('box.archivedForcedToast'), level: 'info' };
     case 'remove_busy':
-      toast(tArchive('box.archivedRemoveBusyToast'), 'warning');
-      return;
+      return { description: tArchive('box.archivedRemoveBusyToast'), level: 'warning' };
     default:
-      return;
+      return { level: 'info' };
   }
 }
 
@@ -307,7 +317,6 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
 
   const [question, setQuestion] = React.useState<Question | null>(null);
   const [selectedChoice, setSelectedChoice] = React.useState<string>('');
-  const [undo, setUndo] = React.useState<Session | null>(null);
   const [modal, setModal] = React.useState<ArchiveModalState>(INITIAL_MODAL_STATE);
 
   const resolveQuestionRef = React.useRef<((answer?: string) => void) | null>(null);
@@ -316,13 +325,110 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   const mountedRef = React.useRef(true);
   const modalStateRef = React.useRef<ArchiveModalState>(modal);
   modalStateRef.current = modal;
+  const actionsRef = React.useRef<Actions | null>(null);
+  const undoToastIdsRef = React.useRef<
+    Map<string, { readonly toastId: string; readonly nodeId?: string }>
+  >(new Map());
+
+  const pruneStaleUndoToastRefs = React.useCallback(() => {
+    if (undoToastIdsRef.current.size === 0) return;
+    const liveIds = new Set(useUiStore.getState().toasts.map((item) => item.id));
+    for (const [sid, entry] of [...undoToastIdsRef.current.entries()]) {
+      if (!liveIds.has(entry.toastId)) {
+        undoToastIdsRef.current.delete(sid);
+      }
+    }
+  }, []);
+
+  const dismissArchiveUndoToasts = React.useCallback(
+    (filter?: string | { readonly disconnectedOnly: ReadonlySet<string> }) => {
+      pruneStaleUndoToastRefs();
+      const ui = useUiStore.getState();
+      if (typeof filter === 'string') {
+        const existing = undoToastIdsRef.current.get(filter);
+        if (existing) {
+          undoToastIdsRef.current.delete(filter);
+          ui.dismissToast(existing.toastId);
+        }
+        return;
+      }
+      if (undoToastIdsRef.current.size === 0) return;
+      if (filter && 'disconnectedOnly' in filter) {
+        for (const [sid, entry] of [...undoToastIdsRef.current.entries()]) {
+          if (!entry.nodeId || !filter.disconnectedOnly.has(entry.nodeId)) {
+            undoToastIdsRef.current.delete(sid);
+            ui.dismissToast(entry.toastId);
+          }
+        }
+        return;
+      }
+      for (const entry of undoToastIdsRef.current.values()) {
+        ui.dismissToast(entry.toastId);
+      }
+      undoToastIdsRef.current.clear();
+    },
+    [pruneStaleUndoToastRefs],
+  );
+
+  const pushArchiveUndoToast = React.useCallback(
+    (
+      target: Session,
+      options?: {
+        readonly description?: string;
+        readonly level?: 'info' | 'warning';
+        readonly nodeId?: string;
+        readonly snapshotRemoved?: boolean;
+        readonly worktreeReclaimed?: boolean;
+      },
+    ) => {
+      dismissArchiveUndoToasts(target.sessionId);
+      const resolvedNodeId = options?.nodeId ?? resolveSessionArchiveNodeId(target.sessionId);
+      const toastId = useUiStore.getState().pushToast({
+        level: options?.level ?? 'info',
+        message: tArchive('archivedToastTitle', {
+          title: target.title || tArchive('untitled'),
+        }),
+        ...(options?.description ? { description: options.description } : {}),
+        durationMs: 8000,
+        action: {
+          label: tArchive('undo'),
+          onClick: () => {
+            // 优先从最新归档库读取已归档权威快照（含 hasArchiveSnapshot / archiveWorktreeState），避免旧闭包丢失 1:1 快照恢复入口（P0-2）
+            const archiveState = useArchiveStore.getState();
+            const freshArchived =
+              (resolvedNodeId
+                ? archiveState.byNode[resolvedNodeId]?.items.find(
+                    (item) => item.sessionId === target.sessionId,
+                  )
+                : undefined) ??
+              archiveState.items.find((item) => item.sessionId === target.sessionId);
+            const restoreTarget: Session =
+              freshArchived ??
+              (options?.worktreeReclaimed
+                ? {
+                    ...target,
+                    archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_RECLAIMED',
+                    hasArchiveSnapshot: Boolean(options.snapshotRemoved),
+                  }
+                : target);
+            void actionsRef.current?.restore(restoreTarget);
+          },
+        },
+      });
+      if (toastId) {
+        undoToastIdsRef.current.set(target.sessionId, { toastId, nodeId: resolvedNodeId });
+      }
+    },
+    [dismissArchiveUndoToasts],
+  );
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      dismissArchiveUndoToasts();
     };
-  }, []);
+  }, [dismissArchiveUndoToasts]);
 
   const answer = React.useCallback((value?: string) => {
     resolveQuestionRef.current?.(value);
@@ -558,8 +664,8 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
             for (const queuedSession of decision.clearLocalQueues) {
               clearLocalSessionQueues(queuedSession);
             }
-            pushOutcomeToast(decision, response);
-            setUndo(target);
+            const summary = resolveOutcomeToastSummary(decision, response);
+            pushArchiveUndoToast(target, { ...summary, nodeId: targetNodeId });
           })
           .catch((error: unknown) => {
             if (!mountedRef.current || !isArchiveConnectionStillValid(targetNodeId, startNode, startEndpoint)) {
@@ -654,7 +760,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         );
       });
     },
-    [closeArchiveModal, endpoint, exitActiveSession, loadModalPreview, node],
+    [closeArchiveModal, endpoint, exitActiveSession, loadModalPreview, node, pushArchiveUndoToast],
   );
 
   const connectedDeviceIdsKey = useConnectionStore((s) =>
@@ -680,20 +786,44 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
     return () => {
       answer();
       closeArchiveModal();
-      setUndo(null);
+      const latestConn = useConnectionStore.getState();
+      if (latestConn.devices.length > 0) {
+        const stillConnected = new Set(
+          latestConn.devices.filter((d) => isDeviceConnected(d)).map((d) => d.deviceId),
+        );
+        dismissArchiveUndoToasts({ disconnectedOnly: stillConnected });
+      } else {
+        dismissArchiveUndoToasts();
+      }
     };
-  }, [node, endpoint, status, connectedDeviceIdsKey, answer, closeArchiveModal]);
+  }, [node, endpoint, status, connectedDeviceIdsKey, answer, closeArchiveModal, dismissArchiveUndoToasts]);
 
-  React.useEffect(() => {
-    if (!undo) return;
-    const timer = globalThis.setTimeout(() => setUndo(null), 8000);
-    return () => globalThis.clearTimeout(timer);
-  }, [undo]);
+  const handleUndoStateBridge = React.useCallback<React.Dispatch<React.SetStateAction<Session | null>>>(
+    (nextOrUpdater) => {
+      if (typeof nextOrUpdater === 'function') {
+        for (const sessionId of [...undoToastIdsRef.current.keys()]) {
+          const nextValue = nextOrUpdater({ sessionId } as Session);
+          if (nextValue === null) {
+            dismissArchiveUndoToasts(sessionId);
+          }
+        }
+        return;
+      }
+      if (nextOrUpdater === null) {
+        dismissArchiveUndoToasts();
+      } else {
+        pushArchiveUndoToast(nextOrUpdater);
+      }
+    },
+    [dismissArchiveUndoToasts, pushArchiveUndoToast],
+  );
 
   const actions = React.useMemo(
-    () => createArchiveActions(node, ask, setUndo, exitActiveSession, openArchiveModal),
-    [ask, exitActiveSession, openArchiveModal, node, endpoint, status],
+    () =>
+      createArchiveActions(node, ask, handleUndoStateBridge, exitActiveSession, openArchiveModal),
+    [ask, exitActiveSession, handleUndoStateBridge, openArchiveModal, node, endpoint, status],
   );
+  actionsRef.current = actions;
 
   React.useEffect(() => {
     if (!supported) return;
@@ -722,20 +852,6 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   return (
     <Context.Provider value={actions}>
       {children}
-      {undo ? (
-        <div
-          role="status"
-          data-slot="archive-undo-toast"
-          className="fixed bottom-6 left-1/2 z-[var(--z-toast)] flex max-w-[80vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover px-4 py-2 text-sm shadow-lg select-none"
-        >
-          <span className="truncate">
-            {t('archive.archivedToastTitle', { title: undo.title || t('archive.untitled') })}
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => void actions.restore(undo)}>
-            {t('archive.undo')}
-          </Button>
-        </div>
-      ) : null}
 
       <ArchiveConfirmModal
         open={modal.open}
@@ -1145,9 +1261,10 @@ export function createArchiveActions(
             tArchive('box.restoredMainOnlyToast', {
               title: session.title || tArchive('untitled'),
             }),
+            'success',
           );
         } else {
-          toast(tArchive('restoredToast'));
+          toast(tArchive('restoredToast'), 'success');
         }
         return true;
       }),

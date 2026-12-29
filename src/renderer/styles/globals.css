@@ -3396,3 +3396,60 @@ html[data-motion='off'] .verdor-echart-tooltip,
 html[data-window-visible='false'] .verdor-echart-tooltip {
   transition: none !important;
 }
+
+/* 全局统一 Toast 视口（素笺叠笺 Paper Slip Stack · design/0099） */
+.verdor-toast-viewport {
+  transition:
+    left 240ms var(--ease-standard),
+    bottom 240ms var(--ease-standard),
+    top 240ms var(--ease-standard),
+    width 240ms var(--ease-standard);
+}
+
+.verdor-toast-viewport[data-anchor-edge='bottom'] {
+  bottom: var(--verdor-toast-bottom, 14px);
+}
+
+.verdor-toast-viewport[data-anchor-edge='bottom'][data-font-scale-bottom='true'] {
+  bottom: calc(var(--verdor-toast-bottom, 58px) + max(0px, var(--ui-font-delta, 0px) * 1.5));
+}
+
+.verdor-toast-viewport[data-sidebar-dragging='true'],
+html[data-motion='off'] .verdor-toast-viewport,
+html[data-window-visible='false'] .verdor-toast-viewport {
+  transition: none !important;
+}
+
+html[data-motion='reduced'] .verdor-toast-viewport {
+  transition:
+    left 110ms var(--ease-standard),
+    bottom 110ms var(--ease-standard),
+    top 110ms var(--ease-standard),
+    width 110ms var(--ease-standard);
+}
+
+/* 带快捷动作定时 Toast 底沿同心 1.5px 倒计时微丝（纯 GPU scaleX 驱动，零主线程重排） */
+.verdor-toast-countdown-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 9999px;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+.verdor-toast-countdown-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left center;
+}
+
+html[data-motion='off'] .verdor-toast-countdown-fill,
+html[data-window-visible='false'] .verdor-toast-countdown-fill {
+  transition: none !important;
+}

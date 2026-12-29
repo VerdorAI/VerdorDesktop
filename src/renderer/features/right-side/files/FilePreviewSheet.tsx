@@ -390,7 +390,11 @@ export function FilePreviewSheet({
     try {
       await navigator.clipboard.writeText(activeText);
       setCopiedContent(true);
-      ui().pushToast(t('files.preview.copiedContent'));
+      ui().pushToast({
+        message: t('files.preview.copiedContent'),
+        level: 'success',
+        dedupeKey: 'clipboard-copy',
+      });
       if (copiedContentTimerRef.current) {
         clearTimeout(copiedContentTimerRef.current);
       }
@@ -462,7 +466,7 @@ export function FilePreviewSheet({
       if (!canWrite || isExternal) return;
       const res = await useWorkspaceStore.getState().saveFileDraft(root, path, opts);
       if (res.ok) {
-        ui().pushToast(t('files.preview.savedToast'));
+        ui().pushToast(t('files.preview.savedToast'), 'success');
       } else if (res.conflict) {
         ui().pushToast(t('files.preview.conflictToast'), 'error');
       } else if (res.deleted) {
@@ -1034,7 +1038,12 @@ export function FilePreviewSheet({
             void navigator.clipboard
               .writeText(displayPath)
               .then(
-                () => ui().pushToast(t('files.tree.copiedPath')),
+                () =>
+                  ui().pushToast({
+                    message: t('files.tree.copiedPath'),
+                    level: 'success',
+                    dedupeKey: 'clipboard-copy',
+                  }),
                 () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
               )
           }
@@ -1145,7 +1154,12 @@ export function FilePreviewSheet({
                 void navigator.clipboard
                   .writeText(fileDraft.draftContent)
                   .then(
-                    () => ui().pushToast(t('files.preview.copiedAllContent')),
+                    () =>
+                      ui().pushToast({
+                        message: t('files.preview.copiedAllContent'),
+                        level: 'success',
+                        dedupeKey: 'clipboard-copy',
+                      }),
                     () => ui().pushToast(t('files.preview.copyFailed'), 'error'),
                   )
               }

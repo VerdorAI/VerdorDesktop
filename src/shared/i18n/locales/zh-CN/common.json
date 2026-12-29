@@ -177,8 +177,22 @@
     "idle": "空闲"
   },
   "toast": {
-    "dismiss": "关闭通知",
-    "regionAria": "系统通知"
+    "dismiss": "关闭提示",
+    "regionAria": "轻提示通知",
+    "overflowCount": "+{{count}} 条排队",
+    "expandDetail": "查看详情",
+    "collapseDetail": "收起详情",
+    "pausedHint": "已暂停自动关闭",
+    "copyDetail": "复制详情",
+    "copiedDetail": "已复制",
+    "tagUpdated": "已更新标签「{{name}}」",
+    "tagCreated": "已创建全局标签「{{name}}」",
+    "tagUndoRemoved": "已撤销移出「{{name}}」"
+  },
+  "fileLeaveGuard": {
+    "switchFile": "当前文件尚有未保存更改或存在冲突，暂无法切换文件",
+    "switchTab": "当前文件尚有未保存更改或存在冲突，暂无法切换标签",
+    "closeTab": "当前文件尚有未保存更改或存在冲突，已阻止关闭"
   },
   "ui": {
     "chart": {

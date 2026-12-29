@@ -593,16 +593,27 @@ export function createDiffFlipPreset(
   };
 }
 
+/** 全局 Toast 视口停泊轴向（`'bottom'` 向上入场；`'top'` 移动窄屏向下入场）。 */
+export type ToastMotionPlacementMode = 'bottom' | 'top';
+
 /**
- * 构造全局 Toast 通知条入/离场动效 Preset。
+ * 构造全局 Toast 通知条入/离场动效 Preset（`design/0099` · `spec/0020`）。
+ *
+ * @remarks
+ * - `'full'`：入场复用 {@link SPRING_VELVET_CARD} 临界阻尼弹簧，退场走轻过阻尼收口位移；
+ *   桌面 `L-Above`（`'bottom'`）自下轻浮入场（`y: +14 → 0`），移动窄屏顶沿（`'top'`）自动翻转为自上轻落（`y: -14 → 0`）；
+ * - `'reduced'`：统一收敛为 `<= 120ms` 纯淡入淡出；
+ * - `'off'`（含窗口离屏）：零时长瞬态切态，终态严格保持 `filter: 'none'`。
  *
  * @param mode - 当前解析后的动效模式
  * @param isWindowVisible - 当前宿主窗口是否可见，默认 `true`
+ * @param placementMode - Toast 停泊轴向（`'bottom'` 桌面左下 / `'top'` 移动顶沿），默认 `'bottom'`
  * @returns Toast 动效 Preset
  */
 export function createToastMotionPreset(
   mode: ResolvedMotionMode,
   isWindowVisible = true,
+  placementMode: ToastMotionPlacementMode = 'bottom',
 ): MotionPresencePreset {
   const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
 
@@ -631,11 +642,14 @@ export function createToastMotionPreset(
     };
   }
 
+  const enterY = placementMode === 'top' ? -14 : 14;
+  const exitY = placementMode === 'top' ? -10 : 8;
+
   return {
-    initial: { opacity: 0, y: 10, scale: 0.98 },
+    initial: { opacity: 0, y: enterY, scale: 0.96 },
     animate: { opacity: 1, y: 0, scale: 1, filter: 'none' },
-    exit: { opacity: 0, y: -6, scale: 0.98 },
-    transition: TRANSITION_FLOAT_ENTER,
+    exit: { opacity: 0, y: exitY, scale: 0.96 },
+    transition: SPRING_VELVET_CARD,
     enabled: true,
     effectiveMode,
   };

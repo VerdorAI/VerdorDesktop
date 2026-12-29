@@ -8,14 +8,13 @@
  * - **按契约双层唤醒（费茨定律宽靶面）**：起拖声明了 `discard` 契约的可移除源时，同步亮起 `120px` 顶沿朱砂柔光接引幕
  *   并以 {@link SPRING_VELVET_CARD} 丝绒弹簧滑出 `min(420px, calc(100% - 36px)) × 62px` 宽幅虚线回收坞（外扩 `+22px` 磁吸热区垫）；
  * - **桶盖微掀物理状态机**：`Ready (-6deg)` → `Approaching (< 140px 近场, -12deg)` → `Armed (悬停锁定, -22deg + 实心红座)` → `Absorbing (向心收缩)`；
- * - **轻量 4 秒非模态撤回**：移除结算完成后若源提供 `onUndo` 恢复闭包，原位展示 4 秒一键「撤回」轻提示。
+ * - **统一撤回通知**：移除结算完成后若源提供 `onUndo` 恢复闭包，由 `manager.ts` 统一推送至全局 `ToastViewport` 展示带倒计时微丝的一键「撤回」轻提示（`design/0099`）。
  *
  * @packageDocumentation
  */
 
 import * as React from 'react';
 import { m } from 'motion/react';
-import { RotateCcw, X } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   SPRING_VELVET_CARD,
@@ -26,9 +25,6 @@ import {
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
-  dismissActiveLabelDiscardUndo,
-  triggerActiveLabelDiscardUndo,
-  useActiveLabelDiscardUndo,
   useActiveLabelDrag,
   useLabelDropZone,
 } from './manager';
@@ -141,7 +137,6 @@ export const LabelTrashDropDock: React.FC<LabelTrashDropDockProps> = ({
   const dockRef = React.useRef<HTMLDivElement | null>(null);
 
   const activeDrag = useActiveLabelDrag();
-  const undoEntry = useActiveLabelDiscardUndo();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -169,72 +164,12 @@ export const LabelTrashDropDock: React.FC<LabelTrashDropDockProps> = ({
     onDrop: () => true,
   });
 
-  if (!showTrashDock && !undoEntry) {
+  if (!showTrashDock) {
     return null;
   }
 
   const reserveStyle: React.CSSProperties | undefined =
     reserveRightPx > 0 ? { right: `${reserveRightPx}px` } : undefined;
-
-  if (!showTrashDock && undoEntry) {
-    const undoMessage =
-      undoEntry.message ||
-      (undoEntry.kind === 'board-status'
-        ? t('dragTrash.discardedBoardToast', { label: undoEntry.itemLabel })
-        : t('dragTrash.discardedDraftToast', { label: undoEntry.itemLabel }));
-
-    return (
-      <div
-        data-slot="label-trash-undo-anchor"
-        style={reserveStyle}
-        className={cn(
-          'pointer-events-none absolute inset-x-0 top-[14px] z-[var(--z-popover)] flex justify-center px-4 select-none',
-          className,
-        )}
-      >
-        <m.div
-          role="status"
-          data-slot="label-trash-undo-bar"
-          initial={
-            effectiveMode === 'off'
-              ? false
-              : effectiveMode === 'reduced'
-                ? { opacity: 0 }
-                : { opacity: 0, y: -8, scale: 0.98 }
-          }
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={
-            effectiveMode === 'off'
-              ? TRANSITION_INSTANT
-              : effectiveMode === 'reduced'
-                ? TRANSITION_REDUCED_FADE
-                : SPRING_VELVET_CARD
-          }
-          className="pointer-events-auto inline-flex max-w-[min(420px,calc(100%-36px))] items-center gap-2.5 rounded-xl border border-border bg-popover/95 px-3 py-1.5 text-[12px] text-foreground shadow-[var(--shadow-popover)] backdrop-blur-md"
-        >
-          <span className="min-w-0 flex-1 truncate">{undoMessage}</span>
-          <button
-            type="button"
-            data-slot="label-trash-undo-btn"
-            onClick={() => void triggerActiveLabelDiscardUndo()}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-emphasis/12 px-2 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
-          >
-            <RotateCcw className="size-3" strokeWidth={1.85} />
-            <span>{t('dragTrash.undoAction')}</span>
-          </button>
-          <button
-            type="button"
-            data-slot="label-trash-undo-dismiss"
-            onClick={() => dismissActiveLabelDiscardUndo(undoEntry.id)}
-            aria-label="关闭提示"
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
-          >
-            <X className="size-3" strokeWidth={1.75} />
-          </button>
-        </m.div>
-      </div>
-    );
-  }
 
   const isArmed = !isAbsorbingDiscard && isHovered;
   const distancePx =

@@ -32,6 +32,7 @@ export type {
   PluginRightSideSlot,
   PluginSheetPolicy,
   PluginTabId,
+  PushToastOptions,
   ResolvedFontState,
   ResolvedMotionMode,
   ResolvedTheme,
@@ -55,6 +56,9 @@ export type {
   UiLanguagePreference,
   UiStoreState,
   UiToast,
+  UiToastAction,
+  UiToastLevel,
+  UpdateToastPatch,
 } from './ui/types';
 
 // ==============================
@@ -159,12 +163,14 @@ export {
 } from './ui/right-panes.slice';
 
 export {
+  MAX_TOAST_QUEUE_LENGTH,
   clearPendingSessionReadForNode,
   getLocalSessionAlias,
   getSessionReadSeq,
   isSessionPinned,
   makeScopedSessionKey,
   parseScopedSessionKey,
+  resolveDefaultToastDurationMs,
 } from './ui/preferences-sidebar.slice';
 
 export { useUiStore } from './ui/store';

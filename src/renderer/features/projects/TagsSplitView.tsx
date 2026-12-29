@@ -43,6 +43,7 @@ import { StatusSpine } from '@/components/ui/status-badge';
 import { TagPill } from '@/components/ui/tag-pill';
 import { TAG_COLOR_OPTIONS } from '@/components/ui/tag-registry';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
@@ -936,11 +937,17 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
       syncAfterTagDefinitionMutation();
       if (payload.tagId) {
         void refreshSessions('', '', effectiveWriteNodeId);
-        pushToast(`已更新标签「${saved.name}」`);
+        pushToast(
+          String(rendererI18n.t('common:toast.tagUpdated', { lng: locale, name: saved.name })),
+          'success',
+        );
       } else {
         onSelectTagKey(saved.tagId);
         onChangeTagTab('sessions');
-        pushToast(`已创建全局标签「${saved.name}」`);
+        pushToast(
+          String(rendererI18n.t('common:toast.tagCreated', { lng: locale, name: saved.name })),
+          'success',
+        );
       }
     },
     [
@@ -1079,7 +1086,12 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
             ),
           )
             .then(() => {
-              pushToast(`已撤销移出「${tagName}」`);
+              pushToast(
+                String(
+                  rendererI18n.t('common:toast.tagUndoRemoved', { lng: locale, name: tagName }),
+                ),
+                'success',
+              );
             })
             .catch((err) => {
               pushToast(presentError(err).message || '撤销失败', 'error');
@@ -1254,7 +1266,12 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
               ),
             )
               .then(() => {
-                pushToast(`已撤销移出「${tagName}」`);
+                pushToast(
+                  String(
+                    rendererI18n.t('common:toast.tagUndoRemoved', { lng: locale, name: tagName }),
+                  ),
+                  'success',
+                );
               })
               .catch((err) => {
                 pushToast(presentError(err).message || '撤销失败', 'error');

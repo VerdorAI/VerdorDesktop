@@ -6,6 +6,7 @@ import type { StateCreator } from 'zustand';
 import type { PluginRegisteredViewDto } from '@shared/types/index';
 import { activeBoardPane } from './boardVisibility';
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { getVerdorClient } from '@/platform/runtime';
 import { EXTERNAL_WORKSPACE_ROOT, sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
 import {
@@ -1729,14 +1730,30 @@ export const createRightPanesSlice: StateCreator<
       const start = pendingChecks[0]!;
       const firstAllowed = await start.firstResult;
       if (!firstAllowed) {
-        get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换文件', 'warning');
+        get().pushToast({
+          message: String(
+            rendererI18n.t('common:fileLeaveGuard.switchFile', {
+              lng: getActiveRendererLocale(),
+            }),
+          ),
+          level: 'warning',
+          dedupeKey: 'unsaved-file-guard',
+        });
         return false;
       }
       for (let i = start.index + 1; i < outgoingTargets.length; i += 1) {
         const target = outgoingTargets[i]!;
         const allowed = await checkFileTabLeaveGuard(target.root, target.path, target.reason);
         if (!allowed) {
-          get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换文件', 'warning');
+          get().pushToast({
+            message: String(
+              rendererI18n.t('common:fileLeaveGuard.switchFile', {
+                lng: getActiveRendererLocale(),
+              }),
+            ),
+            level: 'warning',
+            dedupeKey: 'unsaved-file-guard',
+          });
           return false;
         }
       }
@@ -1757,7 +1774,15 @@ export const createRightPanesSlice: StateCreator<
       if (res !== true) {
         return Promise.resolve(res).then((allowed) => {
           if (!allowed) {
-            get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换标签', 'warning');
+            get().pushToast({
+              message: String(
+                rendererI18n.t('common:fileLeaveGuard.switchTab', {
+                  lng: getActiveRendererLocale(),
+                }),
+              ),
+              level: 'warning',
+              dedupeKey: 'unsaved-file-guard',
+            });
             return false;
           }
           get().activateFileTabInPane(paneIdx, cleanRoot, cleanPath);
@@ -1794,7 +1819,15 @@ export const createRightPanesSlice: StateCreator<
             if (!isCurrentlyActive) {
               get().activateFileTabInPane(paneIdx, targetTab.root, targetTab.path);
             }
-            get().pushToast('当前文件尚有未保存更改或存在冲突，已阻止关闭', 'warning');
+            get().pushToast({
+              message: String(
+                rendererI18n.t('common:fileLeaveGuard.closeTab', {
+                  lng: getActiveRendererLocale(),
+                }),
+              ),
+              level: 'warning',
+              dedupeKey: 'unsaved-file-guard',
+            });
             return false;
           }
           get().closeFileTabInPane(paneIdx, cleanRoot, cleanPath, options);

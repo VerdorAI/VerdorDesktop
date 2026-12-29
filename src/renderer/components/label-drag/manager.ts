@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useUiStore } from '@/stores/ui.store';
 import {
   prefetchMarkdownTitleForDrag,
@@ -45,15 +46,15 @@ interface PendingPointerDrag {
 const SETTLE_DROP_DURATION_MS = 190;
 const SETTLE_CANCEL_DURATION_MS = 320;
 const CLICK_SUPPRESS_WINDOW_MS = 320;
-const DISCARD_UNDO_DURATION_MS = 4000;
 
 let activeSession: ActiveLabelDragSession | null = null;
 let pendingDrag: PendingPointerDrag | null = null;
 let activeDiscardUndo: ActiveLabelDiscardUndoEntry | null = null;
+let activeDiscardUndoToastId: string | null = null;
+let activeDiscardUndoStoreUnsub: (() => void) | null = null;
 let sessionCounter = 0;
 let undoCounter = 0;
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
-let undoTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClickUntilMs = 0;
 
 const listeners = new Set<() => void>();
@@ -87,11 +88,19 @@ function clearSettleTimer(): void {
   }
 }
 
-function clearUndoTimer(): void {
-  if (undoTimer !== null) {
-    clearTimeout(undoTimer);
-    undoTimer = null;
+function unbindDiscardUndoStoreSubscription(): void {
+  if (activeDiscardUndoStoreUnsub) {
+    activeDiscardUndoStoreUnsub();
+    activeDiscardUndoStoreUnsub = null;
   }
+}
+
+function dismissActiveDiscardUndoToast(): void {
+  unbindDiscardUndoStoreSubscription();
+  if (!activeDiscardUndoToastId) return;
+  const toastId = activeDiscardUndoToastId;
+  activeDiscardUndoToastId = null;
+  useUiStore.getState().dismissToast(toastId);
 }
 
 function recordDiscardUndo(source: DraggableLabelSource, outcomeValue: unknown): void {
@@ -112,25 +121,58 @@ function recordDiscardUndo(source: DraggableLabelSource, outcomeValue: unknown):
 
   if (!onUndo) return;
 
-  clearUndoTimer();
+  dismissActiveDiscardUndoToast();
   const entryId = ++undoCounter;
+  const kind = source.discard?.kind ?? 'custom';
+  const itemLabel =
+    source.discard?.itemLabel?.trim() ||
+    source.presentation.displayName?.trim() ||
+    source.chipPayload.targetKey;
+  const lng = getActiveRendererLocale();
+  const localizedMessage =
+    message ||
+    String(
+      rendererI18n.t(
+        kind === 'board-status'
+          ? 'chat:dragTrash.discardedBoardToast'
+          : 'chat:dragTrash.discardedDraftToast',
+        { lng, label: itemLabel },
+      ),
+    );
+  const undoActionLabel = String(rendererI18n.t('chat:dragTrash.undoAction', { lng }));
+
   activeDiscardUndo = {
     id: entryId,
-    kind: source.discard?.kind ?? 'custom',
-    itemLabel:
-      source.discard?.itemLabel?.trim() ||
-      source.presentation.displayName?.trim() ||
-      source.chipPayload.targetKey,
-    ...(message ? { message } : {}),
+    kind,
+    itemLabel,
+    message: localizedMessage,
     onUndo,
   };
-  undoTimer = setTimeout(() => {
-    undoTimer = null;
-    if (activeDiscardUndo && activeDiscardUndo.id === entryId) {
-      activeDiscardUndo = null;
-      emitChange();
-    }
-  }, DISCARD_UNDO_DURATION_MS);
+  const pushedToastId = useUiStore.getState().pushToast({
+    level: 'info',
+    message: localizedMessage,
+    action: {
+      label: undoActionLabel,
+      onClick: () => triggerActiveLabelDiscardUndo(entryId),
+    },
+  });
+  activeDiscardUndoToastId = pushedToastId;
+
+  // 订阅 useUiStore.toasts：外部手动关闭或自动到期时即时释放 onUndo 闭包并通知订阅者（P2-1）
+  if (pushedToastId && typeof useUiStore.subscribe === 'function') {
+    activeDiscardUndoStoreUnsub = useUiStore.subscribe((state) => {
+      if (
+        activeDiscardUndo?.id === entryId &&
+        activeDiscardUndoToastId === pushedToastId &&
+        !state.toasts.some((item) => item.id === pushedToastId)
+      ) {
+        unbindDiscardUndoStoreSubscription();
+        activeDiscardUndo = null;
+        activeDiscardUndoToastId = null;
+        emitChange();
+      }
+    });
+  }
   emitChange();
 }
 
@@ -558,10 +600,11 @@ export function subscribeLabelDrag(listener: () => void): () => void {
 export function resetLabelDragManagerForTests(): void {
   detachGlobalListeners();
   clearSettleTimer();
-  clearUndoTimer();
+  dismissActiveDiscardUndoToast();
   activeSession = null;
   pendingDrag = null;
   activeDiscardUndo = null;
+  activeDiscardUndoToastId = null;
   suppressClickUntilMs = 0;
   dropZones.clear();
   setBodyDraggingFlag(false);
@@ -569,37 +612,48 @@ export function resetLabelDragManagerForTests(): void {
 }
 
 /**
- * 读取最近一次拖拽移除产生的可撤回快照条目。
+ * 读取最近一次拖拽移除产生的可撤回快照条目（以全局 `useUiStore.toasts` 在场生命周期为准）。
  */
 export function getActiveLabelDiscardUndoSnapshot(): ActiveLabelDiscardUndoEntry | null {
+  if (!activeDiscardUndo) return null;
+  if (
+    activeDiscardUndoToastId &&
+    !useUiStore.getState().toasts.some((item) => item.id === activeDiscardUndoToastId)
+  ) {
+    unbindDiscardUndoStoreSubscription();
+    activeDiscardUndo = null;
+    activeDiscardUndoToastId = null;
+    return null;
+  }
   return activeDiscardUndo;
 }
 
 /**
- * 关闭当前非模态拖拽移除撤回提示。
+ * 关闭当前非模态拖拽移除撤回提示（同步移除全局 Toast 队列中的对应条目）。
  */
 export function dismissActiveLabelDiscardUndo(entryId?: number): void {
   if (!activeDiscardUndo) return;
   if (entryId !== undefined && activeDiscardUndo.id !== entryId) return;
-  clearUndoTimer();
+  dismissActiveDiscardUndoToast();
   activeDiscardUndo = null;
   emitChange();
 }
 
 /**
- * 立即执行最近一次拖拽移除的撤回恢复闭包并关闭提示条。
+ * 立即执行最近一次拖拽移除的撤回恢复闭包并关闭全局撤回提示条（支持按 `entryId` 隔离防误撤回新条目）。
  */
-export async function triggerActiveLabelDiscardUndo(): Promise<void> {
-  const current = activeDiscardUndo;
+export async function triggerActiveLabelDiscardUndo(expectedEntryId?: number): Promise<void> {
+  const current = getActiveLabelDiscardUndoSnapshot();
   if (!current) return;
-  clearUndoTimer();
+  if (expectedEntryId !== undefined && current.id !== expectedEntryId) return;
+  dismissActiveDiscardUndoToast();
   activeDiscardUndo = null;
   emitChange();
   await current.onUndo();
 }
 
 /**
- * 订阅最近一次拖拽移除产生的 4 秒非模态撤回状态。
+ * 订阅最近一次拖拽移除产生的非模态撤回状态（6.5 秒全局 Toast 生命周期，外部关闭即同步清空）。
  */
 export function useActiveLabelDiscardUndo(): ActiveLabelDiscardUndoEntry | null {
   const [entry, setEntry] = React.useState<ActiveLabelDiscardUndoEntry | null>(() =>

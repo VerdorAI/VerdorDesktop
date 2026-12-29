@@ -648,7 +648,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       setNewTagColor('neutral');
       setShowAllIcons(false);
       setCreateTagOpen(false);
-      pushToast(t('sidebar.editModal.toastTagCreated', { name: created.name || trimmed }));
+      pushToast(t('sidebar.editModal.toastTagCreated', { name: created.name || trimmed }), 'success');
     } catch (err) {
       if (isMetadataRpcUnimplemented(err)) {
         const tip = t('sidebar.editModal.tagCreateUnsupported');
@@ -701,7 +701,7 @@ export function EditSessionModal(): React.JSX.Element | null {
           setLocalSessionAlias(targetSession.sessionId, '', targetSessionNodeId);
         }
         useProjectStore.getState().syncActiveSessionFocus({ refreshGit: false });
-        pushToast(t('sidebar.editModal.toastSaved'));
+        pushToast(t('sidebar.editModal.toastSaved'), 'success');
         closeEditSessionModal();
       } catch (err) {
         if (isMetadataRpcUnimplemented(err)) {
