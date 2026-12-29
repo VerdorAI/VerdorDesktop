@@ -66,6 +66,7 @@ function makeSession(
     workspaceId: overrides.workspaceId ?? '',
     waitingForDecision: overrides.waitingForDecision ?? false,
     foregroundPhase: overrides.foregroundPhase ?? 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 
@@ -452,6 +453,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       turnStatus: 'TURN_STATUS_COMPLETED',
       waitingForDecision: true,
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+      editDiff: null,
       latestSeq: '8',
       lastReadSeq: '8',
       updatedUnixMs: String(nowMs - 30_000),

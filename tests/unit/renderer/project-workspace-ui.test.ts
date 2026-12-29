@@ -459,6 +459,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           workspaceId: '',
           waitingForDecision: false,
           foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+          editDiff: null,
         },
       },
     });

@@ -75,6 +75,7 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+        editDiff: null,
       },
     });
 
@@ -111,6 +112,7 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
           errorSummary: '',
           waitingForDecision: false,
           foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+          editDiff: null,
         },
       });
     }

@@ -135,6 +135,7 @@ function makeSessionSummary(sessionId: string, turnStatus: SessionSummary__Outpu
     workspaceId: '',
     waitingForDecision: false,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 

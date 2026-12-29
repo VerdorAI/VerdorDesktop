@@ -87,6 +87,7 @@ function makeSession(
     workspaceId: '',
     waitingForDecision: false,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 
@@ -232,6 +233,7 @@ describe('Session title, floating board, and virtual project displayName unified
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' as const,
+        editDiff: null,
       },
     };
     useSessionStore.getState().handleNotice(aiNotice);
@@ -322,6 +324,7 @@ describe('Session title, floating board, and virtual project displayName unified
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' as const,
+        editDiff: null,
       },
     };
     useSessionStore.getState().handleNotice(forkNotice);

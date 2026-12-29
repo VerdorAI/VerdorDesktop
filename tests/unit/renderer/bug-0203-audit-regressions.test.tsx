@@ -182,7 +182,7 @@ describe('BUG 0203 审计闭环判别性回归', () => {
     const listMock = vi
       .fn()
       .mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }))
-      .mockResolvedValueOnce([{ pluginId: 'verdor-github', itemId: 'pr:2', title: 'FRESH' }]);
+      .mockResolvedValueOnce([{ pluginId: 'verdor-github', id: 'pr:2', label: 'FRESH' }]);
     setVerdorClientForTests({ listPluginBoardStatus: listMock } as unknown as VerdorClient);
 
     // 同会话空/非空 workspaceRoot 共享在途合并；随后 force 启动新代次请求
@@ -194,12 +194,12 @@ describe('BUG 0203 审计闭环判别性回归', () => {
       .getState()
       .loadBoardStatus({ workspaceRoot: '/repo', sessionId: 'sess-a' }, undefined, { force: true });
     expect(listMock).toHaveBeenCalledTimes(2);
-    expect(freshItems[0]?.title).toBe('FRESH');
+    expect(freshItems[0]?.label).toBe('FRESH');
 
     // 旧在途稍后返回，须被代次守卫丢弃
-    resolveOld([{ pluginId: 'verdor-github', itemId: 'pr:1', title: 'STALE' }]);
+    resolveOld([{ pluginId: 'verdor-github', id: 'pr:1', label: 'STALE' }]);
     await Promise.all([oldP1, oldP2]);
-    expect(usePluginStore.getState().boardStatusItems[0]?.title).toBe('FRESH');
+    expect(usePluginStore.getState().boardStatusItems[0]?.label).toBe('FRESH');
 
     // 30s 新鲜窗口内快速回焦零请求
     await usePluginStore

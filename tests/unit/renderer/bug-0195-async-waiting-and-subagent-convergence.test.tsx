@@ -347,6 +347,7 @@ describe('BUG 0195 · 前景静默双轨态、主活动隔离与子代理状态�
       activeTurnId: 'turn-1',
       turnStatus: 'TURN_STATUS_RUNNING',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE',
+      editDiff: null,
     });
     useSessionStore.setState({
       sessions: [summary],
@@ -369,6 +370,7 @@ describe('BUG 0195 · 前景静默双轨态、主活动隔离与子代理状态�
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+        editDiff: null,
       },
     };
     useSessionStore.getState().handleNotice(notice);

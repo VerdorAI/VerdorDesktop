@@ -72,6 +72,7 @@ describe('flattenSidebarSectionsToVirtualRows group cap & load-more rows', () =>
     description: '',
     repoIds: ['repo-a'],
     pinned: false,
+    revision: '1',
     createdUnixMs: '1000',
     updatedUnixMs: '2000',
   };
@@ -82,14 +83,15 @@ describe('flattenSidebarSectionsToVirtualRows group cap & load-more rows', () =>
         updatedUnixMs: String(10_000 - idx),
         mountedRepos: [
           {
+            mountId: 'm-a',
             repoId: 'repo-a',
             mountAlias: 'repo-a',
             originRootPath: '/repos/a',
             activeTargetPath: '/repos/a',
-            isGitRepo: true,
-            branchName: 'main',
-            worktreePath: '',
-            mountKey: 'm-a',
+            activeWorktreeBranch: 'main',
+            status: 'active',
+            isWorktree: false,
+            sortOrder: 0,
           },
         ],
       }),

@@ -48,6 +48,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     pendingContinuationId: '', continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default', accountLabel: '', workspaceId: '', waitingForDecision: false,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
     ...overrides,
   };
 }

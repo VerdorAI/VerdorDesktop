@@ -946,6 +946,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           workspaceId: '',
           waitingForDecision: false,
           foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+          editDiff: null,
         },
       },
     });

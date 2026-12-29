@@ -90,6 +90,7 @@ describe('会话标题同步刷新与高斯模糊替换', () => {
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+        editDiff: null,
       },
     };
 

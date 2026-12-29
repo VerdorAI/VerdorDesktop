@@ -876,6 +876,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             workspaceId: '',
             waitingForDecision: false,
             foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+            editDiff: null,
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {

@@ -88,7 +88,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     providerId: '', controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED', spawnedBySessionId: '',
     controlUpdatedUnixMs: '0', activeSegmentId: '0', segmentCount: 0, pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED', accountId: 'default', accountLabel: '',
-    workspaceId: '', waitingForDecision: false, foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED', ...overrides,
+    workspaceId: '', waitingForDecision: false, foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED', editDiff: null, ...overrides,
   };
 }
 

@@ -122,6 +122,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     workspaceId: '',
     waitingForDecision: false,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
     ...overrides,
   };
 }

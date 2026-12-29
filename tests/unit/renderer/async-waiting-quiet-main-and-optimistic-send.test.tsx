@@ -82,6 +82,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       activeTurnId: 'turn-1',
       turnStatus: 'TURN_STATUS_RUNNING',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+      editDiff: null,
     });
     const turn1: TimelineTurn = {
       turnId: 'turn-1',
@@ -145,6 +146,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       activeTurnId: 'turn-1',
       turnStatus: 'TURN_STATUS_RUNNING',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+      editDiff: null,
       latestSeq: '10',
       lastReadSeq: '10',
     });
@@ -176,6 +178,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       turnStatus: 'TURN_STATUS_RUNNING',
       latestSeq: '10',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+      editDiff: null,
     });
     const turn1: TimelineTurn = {
       turnId: 'turn-1',
@@ -235,6 +238,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+        editDiff: null,
       },
     };
     useSessionStore.getState().handleNotice(lateNotice);

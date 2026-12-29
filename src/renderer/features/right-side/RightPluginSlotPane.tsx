@@ -266,7 +266,11 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
       .then((res) => {
         if (res && !res.ok && (res.errorReason || res.errorMessage)) {
           const presented = res.errorReason
-            ? presentStructuredError(res.errorReason, res.errorMetadata)
+            ? presentStructuredError({
+                errorReason: res.errorReason,
+                errorMetadata: res.errorMetadata,
+                fallbackMessage: res.errorMessage,
+              })
             : presentError(new Error(res.errorMessage));
           useUiStore.getState().pushToast(presented.message, 'warning');
         }

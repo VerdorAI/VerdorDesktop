@@ -83,6 +83,7 @@ function makeSummary(): SessionSummary__Output {
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED', accountId: 'default',
     accountLabel: '', workspaceId: '', waitingForDecision: true,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 

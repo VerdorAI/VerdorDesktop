@@ -72,6 +72,7 @@ function makeSummary(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     workspaceId: '',
     waitingForDecision: true,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
     ...overrides,
   };
 }
@@ -284,6 +285,7 @@ describe('AskQuestion 启用后直接发送消息：0ms 乐观异步清除「需
         makeSummary({
           waitingForDecision: true,
           foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+          editDiff: null,
           turnStatus: 'TURN_STATUS_COMPLETED',
           latestSeq: '10',
         }),
@@ -302,6 +304,7 @@ describe('AskQuestion 启用后直接发送消息：0ms 乐观异步清除「需
         latestSeq: '10',
         waitingForDecision: true,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+        editDiff: null,
         spawnedBySessionId: '',
         previewSummary: '',
         errorSummary: '',

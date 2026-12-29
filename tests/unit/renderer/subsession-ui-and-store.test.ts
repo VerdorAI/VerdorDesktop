@@ -111,6 +111,7 @@ function makeSession(
     workspaceId: overrides.workspaceId ?? '',
     waitingForDecision: overrides.waitingForDecision ?? false,
     foregroundPhase: overrides.foregroundPhase ?? 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 
@@ -1422,6 +1423,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+        editDiff: null,
       },
     });
     expect(useSessionStore.getState().activeSessionId).toBeNull();

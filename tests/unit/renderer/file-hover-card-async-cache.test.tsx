@@ -147,6 +147,7 @@ function makeMultiMountSession(): SessionSummary__Output {
     workspaceId: '',
     waitingForDecision: false,
     foregroundPhase: 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+    editDiff: null,
   };
 }
 

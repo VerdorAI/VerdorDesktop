@@ -154,6 +154,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
       turnStatus: 'TURN_STATUS_RUNNING',
       latestSeq: '20',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+      editDiff: null,
     });
     const waitingView = {
       ...createEmptySessionViewState(),
@@ -180,6 +181,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
         promptSuggestion: '',
         promptSuggestionTurnId: '',
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const,
+        editDiff: null,
         asyncWait: {
           activeSubagentCount: 1,
           activeScheduleCount: 0,
@@ -244,6 +246,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
       turnStatus: 'TURN_STATUS_COMPLETED',
       latestSeq: '30',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_IDLE',
+      editDiff: null,
     });
     useSessionStore.setState({
       sessions: [doneSummary],
@@ -265,6 +268,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
         errorSummary: '',
         waitingForDecision: false,
         foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+        editDiff: null,
       },
     };
     useSessionStore.getState().handleNotice(staleNotice);
@@ -308,6 +312,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
       activeTurnId: 'turn-1',
       turnStatus: 'TURN_STATUS_RUNNING',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
+      editDiff: null,
     });
     const rowHtml = renderToStaticMarkup(
       React.createElement(SidebarSessionRow, {
