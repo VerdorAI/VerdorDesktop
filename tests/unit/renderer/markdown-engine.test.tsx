@@ -388,9 +388,12 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
     expect(readerCodeHtml).not.toContain('data-bounded-scroll="true"');
     expect(readerCodeHtml).not.toContain('data-slot="code-block-scroll-viewport"');
 
-    // markdown.css 表格样式必须排除内嵌代码块与 Diff 表格，防止行间横线与大内边距泄漏
+    // markdown.css 表格样式必须排除内嵌代码块与 Diff 表格，且默认精简表与长文分块正文严格与正常正文同字号（1em，零嵌套 em 缩水）
     const mdCss = readFileSync(resolve(__dirname, '../../../src/renderer/styles/markdown.css'), 'utf8');
     expect(mdCss).not.toMatch(/\.verdor-markdown\s+td\s*\{/);
     expect(mdCss).toContain('.verdor-markdown td:not([data-slot="code-block"] td, [data-slot="diff-viewer"] td, .verdor-code-editor td)');
+    expect(mdCss).toMatch(/\[data-streamdown="table-cell"\],[\s\S]*?font-size:\s*1em;/);
+    expect(mdCss).toMatch(/\.verdor-table-cell-body\s*\{[^}]*font-size:\s*1em;/s);
+    expect(mdCss).not.toMatch(/nth-child\(n \+ 3\)\s*>\s*\.verdor-table-cell-body\s*\{[^}]*font-size:/s);
   });
 });

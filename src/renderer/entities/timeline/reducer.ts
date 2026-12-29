@@ -224,10 +224,21 @@ export function applySessionFrame(
         effectiveIncoming.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC'
           ? true
           : prev.turnDispatchedAsyncWaiter;
+      const prevWasReopening =
+        prev.runtimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING';
+      const nextIsReopening =
+        effectiveIncoming.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING';
+      const nextReopenCompletedSeq =
+        shouldApply && prevWasReopening && !nextIsReopening
+          ? (prev.reopenCompletedSeq ?? 0) + 1
+          : prev.reopenCompletedSeq;
       next = {
         ...prev,
         latestSeq: nextLatestSeq,
         runtimeState: shouldApply ? effectiveIncoming : prev.runtimeState,
+        ...(nextReopenCompletedSeq !== prev.reopenCompletedSeq
+          ? { reopenCompletedSeq: nextReopenCompletedSeq }
+          : {}),
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
         ...(nextMainActivityMs !== prev.lastMainActivityUnixMs
           ? { lastMainActivityUnixMs: nextMainActivityMs }

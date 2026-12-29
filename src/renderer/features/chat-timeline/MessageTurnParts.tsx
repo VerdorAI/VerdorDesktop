@@ -362,7 +362,14 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     ? parseAskUserQuestionReplyMessage(deltaPrefix ? deltaPrefix.body : item.text)
     : null;
   const forkCandidateText = deltaPrefix ? deltaPrefix.body : item.text;
-  useMagicSendGenieTarget(userBubbleRef, activeSessionId, forkCandidateText, !askReply, item.id);
+  useMagicSendGenieTarget(
+    userBubbleRef,
+    activeSessionId,
+    forkCandidateText,
+    !askReply,
+    item.id,
+    item.clientCmdId,
+  );
 
   if (askReply) {
     return <AskQuestionReplyReceipt reply={askReply} contextDelta={deltaPrefix} />;
@@ -536,12 +543,33 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   return (
     <div className="group flex flex-col items-end">
       {hasAttachments && item.attachments ? (
-        <TimelineMediaStack
-          attachments={item.attachments}
-          workspaceRoot={effectiveWorkspaceRoot}
-        />
-      ) : null}
-      {hasBodyText || !hasAttachments ? (
+        <div
+          ref={userBubbleRef}
+          data-slot="user-message-genie-target"
+          data-genie-composite="true"
+          className="inline-flex max-w-[82%] flex-col items-end"
+        >
+          <TimelineMediaStack
+            attachments={item.attachments}
+            workspaceRoot={effectiveWorkspaceRoot}
+            className={!hasBodyText ? 'mb-0' : undefined}
+          />
+          {hasBodyText ? (
+            <div
+              data-slot="user-message"
+              className={cn(userBubbleClassName(), 'max-w-full')}
+            >
+              <UserMessageContent
+                text={item.text}
+                mentions={item.mentions}
+                workspaceRoot={effectiveWorkspaceRoot}
+              />
+            </div>
+          ) : (
+            <div data-slot="user-message" className="sr-only" />
+          )}
+        </div>
+      ) : (
         <div
           ref={userBubbleRef}
           data-slot="user-message"
@@ -553,8 +581,6 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
             workspaceRoot={effectiveWorkspaceRoot}
           />
         </div>
-      ) : (
-        <div ref={userBubbleRef} data-slot="user-message" className="sr-only" />
       )}
       {renderActions('justify-end')}
     </div>
@@ -578,19 +604,22 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
   const effectiveWorkspaceRoot = (storeWorkspaceRoot || sessionCwd).trim() || undefined;
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
   const askReply = parseAskUserQuestionReplyMessage(item.text);
-  useMagicSendGenieTarget(bubbleRef, activeSessionId, item.text, !askReply, item.id);
+  useMagicSendGenieTarget(
+    bubbleRef,
+    activeSessionId,
+    item.text,
+    !askReply,
+    item.id,
+    item.clientCmdId,
+  );
   if (askReply) {
     return <AskQuestionReplyReceipt reply={askReply} />;
   }
 
   const isSteer = subKind === 'steer';
   const hasAttachments = Boolean(item.attachments && item.attachments.length > 0);
-  const node = (
-    <div
-      ref={bubbleRef}
-      data-slot="steer-message"
-      className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground"
-    >
+  const bubbleBody = (
+    <>
       <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-emphasis">
         {isSteer ? (
           <>
@@ -611,17 +640,42 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
           workspaceRoot={effectiveWorkspaceRoot}
         />
       </div>
-    </div>
+    </>
   );
+
+  if (hasAttachments && item.attachments) {
+    return (
+      <div className="flex flex-col items-end">
+        <div
+          ref={bubbleRef}
+          data-slot="steer-message-genie-target"
+          data-genie-composite="true"
+          className="inline-flex max-w-[78%] flex-col items-end"
+        >
+          <TimelineMediaStack
+            attachments={item.attachments}
+            workspaceRoot={effectiveWorkspaceRoot}
+          />
+          <div
+            data-slot="steer-message"
+            className="max-w-full rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground"
+          >
+            {bubbleBody}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col items-end">
-      {hasAttachments && item.attachments ? (
-        <TimelineMediaStack
-          attachments={item.attachments}
-          workspaceRoot={effectiveWorkspaceRoot}
-        />
-      ) : null}
-      {node}
+      <div
+        ref={bubbleRef}
+        data-slot="steer-message"
+        className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground"
+      >
+        {bubbleBody}
+      </div>
     </div>
   );
 });

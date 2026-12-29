@@ -1074,7 +1074,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     releaseDraftFilesPreviewUrls(capturedDraftKey, capturedFrozenDraft.files);
                     releaseDraftFilesPreviewUrls(createdSessionDraftKey, capturedFrozenDraft.files);
                   } catch (sendErr) {
-                    consumePendingGenieMessage(created.sessionId, frozen.firstMessage);
+                    consumePendingGenieMessage(created.sessionId, frozen.firstMessage, clientCmdId);
                     useSessionStore
                       .getState()
                       .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
@@ -1102,7 +1102,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     isCurrentActive: true,
                     persistIfDefaultCreated: true,
                   });
-                  markPendingGenieMessage(created.sessionId, frozen.firstMessage);
+                  markPendingGenieMessage(created.sessionId, frozen.firstMessage, {
+                    messageId: clientCmdId,
+                  });
                   useUiStore.getState().applySessionStartBoard();
                   void navigate({
                     to: '/nodes/$nodeId/sessions/$sessionId',

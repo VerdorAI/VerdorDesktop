@@ -839,7 +839,9 @@ export function useComposerSubmit({
           const firstTurnClientCmdId = generateClientCmdId();
           const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
           const backupQuotesForCreated = [...sessionScopedQuotes];
-          markPendingGenieMessage(created.sessionId, finalPrompt);
+          markPendingGenieMessage(created.sessionId, finalPrompt, {
+            messageId: firstTurnClientCmdId,
+          });
           useSessionStore.getState().recordOptimisticUserTurn({
             sessionId: created.sessionId,
             clientCmdId: firstTurnClientCmdId,
@@ -917,7 +919,7 @@ export function useComposerSubmit({
                 releaseDraftFilesPreviewUrls(createdDraftKey, backupDraftForCreated.files);
               }
             } catch (err) {
-              consumePendingGenieMessage(created.sessionId, finalPrompt);
+              consumePendingGenieMessage(created.sessionId, finalPrompt, firstTurnClientCmdId);
               useSessionStore
                 .getState()
                 .rollbackOptimisticUserTurn(created.sessionId, firstTurnClientCmdId);
@@ -1255,7 +1257,9 @@ export function useComposerSubmit({
         };
         const backupQuotes = [...sessionScopedQuotes];
 
-        markPendingGenieMessage(effectiveSessionId, finalPrompt);
+        markPendingGenieMessage(effectiveSessionId, finalPrompt, {
+          messageId: clientCmdId,
+        });
         useSessionStore.getState().recordOptimisticUserTurn({
           sessionId: effectiveSessionId,
           clientCmdId,
@@ -1311,7 +1315,7 @@ export function useComposerSubmit({
           try {
             const ack = await sendWithLegacyFallback();
             if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-              consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+              consumePendingGenieMessage(effectiveSessionId, finalPrompt, clientCmdId);
               clearStableClientCmdId(submissionSignature);
               useSessionStore
                 .getState()
@@ -1325,7 +1329,7 @@ export function useComposerSubmit({
             void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
             if (isQueuedDisposition(ack?.disposition)) {
               // 后端权威裁定该消息进入了排队/边界等待：无痕撤回主时间线的临时乐观气泡，避免与远端队列双显。
-              consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+              consumePendingGenieMessage(effectiveSessionId, finalPrompt, clientCmdId);
               useSessionStore
                 .getState()
                 .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
@@ -1374,7 +1378,7 @@ export function useComposerSubmit({
                 return;
               }
               if (isQueuedDisposition(reconciled.disposition)) {
-                consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+                consumePendingGenieMessage(effectiveSessionId, finalPrompt, clientCmdId);
                 useSessionStore
                   .getState()
                   .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
@@ -1403,7 +1407,7 @@ export function useComposerSubmit({
             ) {
               clearStableClientCmdId(submissionSignature);
             }
-            consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+            consumePendingGenieMessage(effectiveSessionId, finalPrompt, clientCmdId);
             useSessionStore
               .getState()
               .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);

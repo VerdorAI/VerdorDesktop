@@ -46,12 +46,17 @@ export type GenieRect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' | 'wid
 
 /** 登记待发 Genie 消息时的可选精准匹配与起点锚定配置。 */
 export interface PendingGenieOptions {
-  /** 可选服务端持久化消息 ID；提供时仅与同 ID 目标气泡 1:1 匹配，避免同文案消息误触并支持纯附件消息。 */
+  /** 可选服务端持久化消息 ID 或客户端指令 ID；提供时仅与同 ID 目标气泡 1:1 匹配，避免同文案消息误触并支持纯附件消息。 */
   readonly messageId?: string;
   /** 可选预先捕获的发射起点矩形（例如插入/排队消息自顶沿托盘移除前的最后可见位置）。 */
   readonly sourceRect?: GenieRect;
   /** 可选用于触发轻脉冲的发射源按钮元素。 */
   readonly pulseEl?: HTMLElement | null;
+  /**
+   * 本次发射动画播放期间是否推迟显示时间线底部实时状态行（`active-turn-live-indicator`）。
+   * 默认 `true`；对话运行中插队 Steer 可显式传 `false`，避免闪烁已常驻的底部状态行。
+   */
+  readonly blocksLiveIndicator?: boolean;
 }
 
 /**
@@ -66,6 +71,8 @@ export interface MessageGenieLaunchOptions {
   readonly sessionId?: string | null;
   /** 可选消息 ID（用于纯附件消息或精确匹配中途替换接力）。 */
   readonly messageId?: string | null;
+  /** 可选备选消息 ID（如 `clientCmdId`，保障乐观回合升级为服务端真实消息时零断层接力）。 */
+  readonly alternateMessageId?: string | null;
   /** 可选发射起点元素；缺省时自动定位当前可见的发送/停止按钮。 */
   readonly sourceEl?: HTMLElement | null;
   /** 可选预先捕获的发射起点矩形（队列托盘已于同一渲染帧卸载时仍可精准起飞）。 */
@@ -74,6 +81,8 @@ export interface MessageGenieLaunchOptions {
   readonly pulseEl?: HTMLElement | null;
   /** 可选显式覆写动效档位（单测或隔离场景使用）。 */
   readonly motionMode?: ResolvedMotionMode;
+  /** 本次飞行是否门控底部实时状态行显示，默认 `true`。 */
+  readonly blocksLiveIndicator?: boolean;
   /** 飞行完全落位或降级跳过后的回调。 */
   readonly onLanded?: () => void;
 }
@@ -84,6 +93,7 @@ interface PendingGenieEntry {
   readonly messageId?: string;
   readonly sourceRect?: GenieRect;
   readonly pulseEl?: HTMLElement | null;
+  readonly blocksLiveIndicator: boolean;
   readonly createdAtMs: number;
 }
 
@@ -98,17 +108,21 @@ const RECENT_ORIGIN_TTL_MS = 2500;
 interface ActiveGenieFlight {
   readonly sessionId: string;
   readonly normalizedText: string;
-  readonly messageId: string;
+  readonly messageIds: readonly string[];
+  readonly blocksLiveIndicator: boolean;
   /** 将正在飞行的动画目标无缝移交至新挂载的真实气泡 DOM（返回解除绑定函数）。 */
   readonly attachTarget: (newTargetEl: HTMLElement) => () => void;
   /** 彻底中止并清理飞行 DOM。 */
   readonly cancel: () => void;
 }
 
-// 模块级单次待发登记队列、活跃飞行集合与队列起飞锚点缓存（纯视觉协调，不触发任何 React 重渲染）
+// 模块级单次待发登记队列、已认领待起飞集合、活跃飞行集合、队列起飞锚点缓存与底栏门控订阅器
 const pendingGenieQueue: PendingGenieEntry[] = [];
+const claimedPendingEntries = new Set<PendingGenieEntry>();
 const activeFlights = new Set<ActiveGenieFlight>();
 const recentDeliveryOrigins = new Map<string, CachedDeliveryOrigin>();
+const flightStateListeners = new Set<() => void>();
+let pendingPruneTimer: number | null = null;
 let overlayHostEl: HTMLDivElement | null = null;
 let genieClipSeed = 0;
 
@@ -119,44 +133,171 @@ function normalizeGenieText(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
+function collectCandidateMessageIds(
+  ...ids: ReadonlyArray<string | null | undefined>
+): string[] {
+  const result: string[] = [];
+  for (const raw of ids) {
+    const clean = (raw ?? '').trim();
+    if (clean && !result.includes(clean)) {
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
 function textsMatchForGenie(a: string, b: string): boolean {
   return a === b || a.startsWith(b) || b.startsWith(a);
 }
 
-function pruneExpiredPendingEntries(nowMs: number): void {
-  for (let i = pendingGenieQueue.length - 1; i >= 0; i -= 1) {
-    if (nowMs - pendingGenieQueue[i]!.createdAtMs > PENDING_GENIE_TTL_MS) {
-      pendingGenieQueue.splice(i, 1);
-    }
+function notifyFlightStateListeners(): void {
+  for (const listener of Array.from(flightStateListeners)) {
+    listener();
   }
 }
 
+function schedulePendingExpiryPrune(): void {
+  if (typeof window === 'undefined') return;
+  if (pendingPruneTimer !== null) {
+    window.clearTimeout(pendingPruneTimer);
+    pendingPruneTimer = null;
+  }
+  let earliestCreatedAt = Number.POSITIVE_INFINITY;
+  for (const entry of pendingGenieQueue) {
+    if (entry.createdAtMs < earliestCreatedAt) earliestCreatedAt = entry.createdAtMs;
+  }
+  for (const entry of claimedPendingEntries) {
+    if (entry.createdAtMs < earliestCreatedAt) earliestCreatedAt = entry.createdAtMs;
+  }
+  if (!Number.isFinite(earliestCreatedAt)) return;
+  const delayMs = Math.max(16, earliestCreatedAt + PENDING_GENIE_TTL_MS - Date.now() + 20);
+  pendingPruneTimer = window.setTimeout(() => {
+    pendingPruneTimer = null;
+    if (pruneExpiredPendingEntries(Date.now())) {
+      notifyFlightStateListeners();
+    }
+    schedulePendingExpiryPrune();
+  }, delayMs);
+}
+
+function pruneExpiredPendingEntries(nowMs: number): boolean {
+  let removed = false;
+  for (let i = pendingGenieQueue.length - 1; i >= 0; i -= 1) {
+    if (nowMs - pendingGenieQueue[i]!.createdAtMs > PENDING_GENIE_TTL_MS) {
+      pendingGenieQueue.splice(i, 1);
+      removed = true;
+    }
+  }
+  for (const entry of Array.from(claimedPendingEntries)) {
+    if (nowMs - entry.createdAtMs > PENDING_GENIE_TTL_MS) {
+      claimedPendingEntries.delete(entry);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
 /**
- * 查找同会话、同文本（或同 `messageId`）且仍在进行中的飞行动画，供 `FirstMessage` / 乐观气泡 → 真实 `UserMessageBlock` 接力。
+ * 查找同会话、同文本（或同 `messageId` / `clientCmdId`）且仍在进行中的飞行动画，
+ * 供 `FirstMessage` / 乐观气泡 → 真实 `UserMessageBlock` 接力。
  */
 function findMatchingActiveFlight(
   sessionId: string | null | undefined,
   rawText: string,
   messageId?: string | null,
+  alternateMessageId?: string | null,
 ): ActiveGenieFlight | null {
   if (activeFlights.size === 0) return null;
   const cleanSessionId = (sessionId ?? '').trim();
   const normalizedText = normalizeGenieText(rawText);
-  const cleanMessageId = (messageId ?? '').trim();
-  if (!cleanSessionId || (!normalizedText && !cleanMessageId)) return null;
+  const candidateIds = collectCandidateMessageIds(messageId, alternateMessageId);
+  if (!cleanSessionId || (!normalizedText && candidateIds.length === 0)) return null;
   for (const flight of activeFlights) {
     if (flight.sessionId !== cleanSessionId) continue;
-    if (cleanMessageId && flight.messageId && flight.messageId === cleanMessageId) {
+    if (
+      candidateIds.length > 0 &&
+      flight.messageIds.length > 0 &&
+      flight.messageIds.some((id) => candidateIds.includes(id))
+    ) {
       return flight;
     }
     if (normalizedText && flight.normalizedText && textsMatchForGenie(flight.normalizedText, normalizedText)) {
       return flight;
     }
-    if (!normalizedText && !flight.normalizedText) {
+    if (!normalizedText && !flight.normalizedText && flight.messageIds.length === 0) {
       return flight;
     }
   }
   return null;
+}
+
+/**
+ * `[Renderer]` 查询指定会话当前是否存在正在等待起飞或进行中、且需门控底部实时状态行的魔术发送动画。
+ */
+export function hasBlockingMagicSendGenie(sessionId: string | null | undefined): boolean {
+  const cleanSessionId = (sessionId ?? '').trim();
+  if (!cleanSessionId) return false;
+  const ui = useUiStore.getState();
+  if (resolveEffectiveMotionMode(ui.resolvedMotionMode, ui.isWindowVisible) === 'off') {
+    return false;
+  }
+  const nowMs = Date.now();
+  for (const flight of activeFlights) {
+    if (flight.sessionId === cleanSessionId && flight.blocksLiveIndicator) {
+      return true;
+    }
+  }
+  for (const entry of claimedPendingEntries) {
+    if (
+      entry.sessionId === cleanSessionId &&
+      entry.blocksLiveIndicator &&
+      nowMs - entry.createdAtMs <= PENDING_GENIE_TTL_MS
+    ) {
+      return true;
+    }
+  }
+  for (const entry of pendingGenieQueue) {
+    if (
+      entry.sessionId === cleanSessionId &&
+      entry.blocksLiveIndicator &&
+      nowMs - entry.createdAtMs <= PENDING_GENIE_TTL_MS
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `[Renderer]` 订阅指定会话的魔术发送动画门控状态；当魔术发射正在进行时返回 `true`，
+ * 播送完毕、取消、或处于 `'off'` 动效档位时立即返回 `false`。
+ */
+export function useHasBlockingMagicSendGenie(sessionId: string | null | undefined): boolean {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotion = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const [, setVersion] = React.useState(0);
+  const currentBlocked =
+    effectiveMotion === 'off' ? false : hasBlockingMagicSendGenie(sessionId);
+  const renderedBlockedRef = React.useRef(currentBlocked);
+  renderedBlockedRef.current = currentBlocked;
+
+  React.useEffect(() => {
+    if (effectiveMotion === 'off' || !(sessionId ?? '').trim()) return undefined;
+    const onChange = () => {
+      setVersion((v) => v + 1);
+    };
+    flightStateListeners.add(onChange);
+    // 兜底捕获渲染期与子组件 layoutEffect 之间发生的降级跳过释放，避免丢失通知导致底栏滞留隐藏。
+    if (hasBlockingMagicSendGenie(sessionId) !== renderedBlockedRef.current) {
+      setVersion((v) => v + 1);
+    }
+    return () => {
+      flightStateListeners.delete(onChange);
+    };
+  }, [effectiveMotion, sessionId]);
+
+  return currentBlocked;
 }
 
 /**
@@ -187,26 +328,30 @@ export function markPendingGenieMessage(
     ...(cleanMessageId ? { messageId: cleanMessageId } : {}),
     ...(options?.sourceRect ? { sourceRect: options.sourceRect } : {}),
     ...(options?.pulseEl !== undefined ? { pulseEl: options.pulseEl } : {}),
+    blocksLiveIndicator: options?.blocksLiveIndicator ?? true,
     createdAtMs: nowMs,
   });
+  schedulePendingExpiryPrune();
+  notifyFlightStateListeners();
 }
 
 function takePendingGenieMessage(
   sessionId: string | null | undefined,
   text: string,
   messageId?: string | null,
+  alternateMessageId?: string | null,
 ): PendingGenieEntry | null {
   if (pendingGenieQueue.length === 0) return null;
   const cleanSessionId = (sessionId ?? '').trim();
   const normalizedText = normalizeGenieText(text);
-  const cleanMessageId = (messageId ?? '').trim();
-  if (!cleanSessionId || (!normalizedText && !cleanMessageId)) return null;
+  const candidateIds = collectCandidateMessageIds(messageId, alternateMessageId);
+  if (!cleanSessionId || (!normalizedText && candidateIds.length === 0)) return null;
   const nowMs = Date.now();
   pruneExpiredPendingEntries(nowMs);
   const idx = pendingGenieQueue.findIndex((entry) => {
     if (entry.sessionId !== cleanSessionId) return false;
     if (entry.messageId) {
-      return Boolean(cleanMessageId) && entry.messageId === cleanMessageId;
+      return candidateIds.includes(entry.messageId);
     }
     return Boolean(normalizedText) && textsMatchForGenie(entry.normalizedText, normalizedText);
   });
@@ -215,14 +360,20 @@ function takePendingGenieMessage(
 }
 
 /**
- * `[Renderer]` 尝试按会话与文本（或精确 `messageId`）一次性消费待发射记录；命中后立即出队，确保同一条消息绝不重播二次飞行。
+ * `[Renderer]` 尝试按会话与文本（或精确 `messageId` / `clientCmdId`）一次性消费待发射记录；
+ * 命中后立即出队，确保同一条消息绝不重播二次飞行。
  */
 export function consumePendingGenieMessage(
   sessionId: string | null | undefined,
   text: string,
   messageId?: string | null,
+  alternateMessageId?: string | null,
 ): boolean {
-  return Boolean(takePendingGenieMessage(sessionId, text, messageId));
+  const taken = takePendingGenieMessage(sessionId, text, messageId, alternateMessageId);
+  if (!taken) return false;
+  schedulePendingExpiryPrune();
+  notifyFlightStateListeners();
+  return true;
 }
 
 /**
@@ -230,11 +381,17 @@ export function consumePendingGenieMessage(
  */
 export function resetMagicSendGenieState(): void {
   pendingGenieQueue.length = 0;
+  claimedPendingEntries.clear();
   recentDeliveryOrigins.clear();
+  if (pendingPruneTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(pendingPruneTimer);
+    pendingPruneTimer = null;
+  }
   for (const flight of Array.from(activeFlights)) {
     flight.cancel();
   }
   activeFlights.clear();
+  notifyFlightStateListeners();
 }
 
 /**
@@ -338,18 +495,31 @@ export function useMagicSendGenieTarget(
   rawText: string,
   enabled = true,
   messageId?: string | null,
+  alternateMessageId?: string | null,
 ): boolean {
   const initActionRef = React.useRef<GenieInitAction | null>(null);
   if (initActionRef.current === null) {
     if (!enabled) {
       initActionRef.current = { kind: 'none' };
     } else {
-      const existingFlight = findMatchingActiveFlight(sessionId, rawText, messageId);
+      const existingFlight = findMatchingActiveFlight(
+        sessionId,
+        rawText,
+        messageId,
+        alternateMessageId,
+      );
       if (existingFlight) {
         initActionRef.current = { kind: 'handoff', flight: existingFlight };
       } else {
-        const pendingEntry = takePendingGenieMessage(sessionId, rawText, messageId);
+        const pendingEntry = takePendingGenieMessage(
+          sessionId,
+          rawText,
+          messageId,
+          alternateMessageId,
+        );
         if (pendingEntry) {
+          // 渲染期同步挂入已认领待起飞集合，杜绝渲染到 layoutEffect 之间的 1 帧门控空窗。
+          claimedPendingEntries.add(pendingEntry);
           initActionRef.current = { kind: 'launch', entry: pendingEntry };
         } else {
           initActionRef.current = { kind: 'none' };
@@ -360,33 +530,61 @@ export function useMagicSendGenieTarget(
 
   React.useLayoutEffect(() => {
     const action = initActionRef.current;
-    if (!action || !enabled) return undefined;
+    if (!action) return undefined;
     const el = targetRef.current;
-    if (!el) return undefined;
+    if (!enabled || !el) {
+      if (action.kind === 'launch' && claimedPendingEntries.delete(action.entry)) {
+        schedulePendingExpiryPrune();
+        notifyFlightStateListeners();
+      }
+      return undefined;
+    }
     if (action.kind === 'none') {
-      return findMatchingActiveFlight(sessionId, rawText, messageId)?.attachTarget(el);
+      return findMatchingActiveFlight(
+        sessionId,
+        rawText,
+        messageId,
+        alternateMessageId,
+      )?.attachTarget(el);
     }
 
     // StrictMode 重放布局效果时接回原飞行，后续更新不能再次触发 launch。
     const flight = action.kind === 'handoff'
       ? action.flight
-      : findMatchingActiveFlight(sessionId, rawText, messageId);
+      : findMatchingActiveFlight(sessionId, rawText, messageId, alternateMessageId);
+    const launchEntry = action.kind === 'launch' ? action.entry : null;
     initActionRef.current = { kind: 'none' };
-    if (flight) return flight.attachTarget(el);
+    if (flight) {
+      if (launchEntry && claimedPendingEntries.delete(launchEntry)) {
+        schedulePendingExpiryPrune();
+      }
+      return flight.attachTarget(el);
+    }
 
-    return triggerMessageGenieLaunch({
+    const cleanup = triggerMessageGenieLaunch({
       text: rawText,
       targetEl: el,
       sessionId,
-      messageId,
-      ...(action.kind === 'launch'
+      messageId: launchEntry?.messageId ?? messageId,
+      alternateMessageId:
+        launchEntry?.messageId && messageId && launchEntry.messageId !== messageId
+          ? messageId
+          : alternateMessageId,
+      ...(launchEntry
         ? {
-            sourceRect: action.entry.sourceRect,
-            pulseEl: action.entry.pulseEl,
+            sourceRect: launchEntry.sourceRect,
+            pulseEl: launchEntry.pulseEl,
+            blocksLiveIndicator: launchEntry.blocksLiveIndicator,
           }
         : {}),
     });
-  }, [enabled, messageId, rawText, sessionId, targetRef]);
+    // 无论实际起飞（已登记 activeFlights）还是降级跳过，均在此释放已认领占位并同步通知底栏门控。
+    if (launchEntry && claimedPendingEntries.delete(launchEntry)) {
+      schedulePendingExpiryPrune();
+      notifyFlightStateListeners();
+    }
+    return cleanup;
+  }, [alternateMessageId, enabled, messageId, rawText, sessionId, targetRef]);
 
   return initActionRef.current !== null && initActionRef.current.kind !== 'none';
 }
@@ -401,10 +599,12 @@ export function triggerMessageGenieLaunch({
   targetEl,
   sessionId,
   messageId,
+  alternateMessageId,
   sourceEl,
   sourceRect,
   pulseEl,
   motionMode,
+  blocksLiveIndicator = true,
   onLanded,
 }: MessageGenieLaunchOptions): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -424,27 +624,79 @@ export function triggerMessageGenieLaunch({
     return () => {};
   }
 
-  // `'reduced'` 减弱动效档：零形变、零长距离飞行，仅执行 <= 120ms 原地轻量淡入
+  const flightMessageIds = collectCandidateMessageIds(messageId, alternateMessageId);
+
+  // `'reduced'` 减弱动效档：零形变、零长距离飞行，仅执行 <= 120ms 原地轻量淡入并同步纳入活跃飞行门控
   if (effectiveMotion === 'reduced') {
-    let cancelled = false;
+    let finished = false;
+    let currentEl: HTMLElement | null = targetEl;
+    let rafId = 0;
+    let timer = 0;
+
+    const finishReduced = (invokeCallback: boolean) => {
+      if (finished) return;
+      finished = true;
+      activeFlights.delete(reducedFlightHandle);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+      if (currentEl) {
+        currentEl.style.transition = '';
+        currentEl.style.opacity = '';
+        currentEl = null;
+      }
+      notifyFlightStateListeners();
+      if (invokeCallback) {
+        onLanded?.();
+      }
+    };
+
+    const reducedFlightHandle: ActiveGenieFlight = {
+      sessionId: (sessionId ?? '').trim(),
+      normalizedText: normalizeGenieText(text),
+      messageIds: flightMessageIds,
+      blocksLiveIndicator,
+      attachTarget: (newEl) => {
+        if (finished) {
+          newEl.style.opacity = '';
+          return () => {};
+        }
+        if (currentEl && currentEl !== newEl) {
+          currentEl.style.transition = '';
+          currentEl.style.opacity = '';
+        }
+        currentEl = newEl;
+        newEl.style.transition = `opacity ${MAGIC_SEND_GENIE_REDUCED_DURATION_MS}ms ease-out`;
+        newEl.style.opacity = '1';
+        return () => {
+          if (currentEl === newEl) {
+            newEl.style.transition = '';
+            newEl.style.opacity = '';
+            currentEl = null;
+          }
+        };
+      },
+      cancel: () => finishReduced(false),
+    };
+
+    activeFlights.add(reducedFlightHandle);
+    notifyFlightStateListeners();
     targetEl.style.opacity = '0';
     targetEl.style.transition = `opacity ${MAGIC_SEND_GENIE_REDUCED_DURATION_MS}ms ease-out`;
-    const rafId = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      targetEl.style.opacity = '1';
+    rafId = window.requestAnimationFrame(() => {
+      if (finished || !currentEl) return;
+      currentEl.style.opacity = '1';
     });
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      targetEl.style.transition = '';
-      targetEl.style.opacity = '';
-      onLanded?.();
+    timer = window.setTimeout(() => {
+      finishReduced(true);
     }, MAGIC_SEND_GENIE_REDUCED_DURATION_MS + 20);
     return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timer);
-      targetEl.style.transition = '';
-      targetEl.style.opacity = '';
+      finishReduced(false);
     };
   }
 
@@ -504,6 +756,7 @@ export function triggerMessageGenieLaunch({
   let borderRadiusPx = 12;
   let isOpaqueBackground = true;
   let hasBorder = false;
+  let isCompositeTarget = false;
 
   const clipId = `verdor-genie-clip-${++genieClipSeed}`;
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -547,32 +800,45 @@ export function triggerMessageGenieLaunch({
   borderPath.setAttribute('clip-path', `url(#${clipId})`);
   borderPath.style.opacity = '0';
 
-  // 克隆完整气泡壳体（保留原有全部 className 与子节点，支持单/多子节点及 Steer 标题+正文，
-  // 仅将背景与边框色置透明交由外层 SVG 动态形变路径绘制），保证交接前后排版与字距 0px 偏差。
+  // 克隆完整气泡壳体（保留原有全部 className 与子节点，支持单/多子节点、Steer 标题+正文以及顶部媒体堆叠复合容器；
+  // 仅将最外层背景与边框色置透明交由外层 SVG 动态形变路径绘制），保证交接前后排版与字距 0px 偏差。
   const syncPreview = (bubble: HTMLElement, rect: DOMRect) => {
     const style = window.getComputedStyle(bubble);
-    borderRadiusPx = parseFloat(style.borderRadius) || 12;
+    isCompositeTarget = bubble.dataset.genieComposite === 'true';
 
-    const bgColor = (style.backgroundColor || '').trim();
-    const bgAlpha = parseCssColorAlpha(bgColor);
-    if (bgColor && bgAlpha > 0) {
-      shapePath.style.fill = bgColor;
-      isOpaqueBackground = bgAlpha >= 0.99;
-    } else {
+    if (isCompositeTarget) {
+      // 复合目标（气泡上方媒体堆叠 + 文字气泡，或纯媒体堆叠）：
+      // 内部卡片与气泡保留各自真实背景/阴影/缩略图，SVG 外轮廓仅作细颈丝带并在内容展开时淡出，抵达即同帧原子交接。
+      borderRadiusPx = 12;
       shapePath.style.fill = '';
-      isOpaqueBackground = true;
-    }
-
-    const borderWidth = parseFloat(style.borderTopWidth) || 0;
-    const borderColor = (style.borderTopColor || '').trim();
-    if (borderWidth > 0 && borderColor && parseCssColorAlpha(borderColor) > 0) {
-      borderPath.style.stroke = borderColor;
-      borderPath.style.strokeWidth = `${borderWidth * 2}px`;
-      hasBorder = true;
-    } else {
+      isOpaqueBackground = false;
       borderPath.style.stroke = 'none';
       borderPath.style.strokeWidth = '0px';
       hasBorder = false;
+    } else {
+      borderRadiusPx = parseFloat(style.borderRadius) || 12;
+
+      const bgColor = (style.backgroundColor || '').trim();
+      const bgAlpha = parseCssColorAlpha(bgColor);
+      if (bgColor && bgAlpha > 0) {
+        shapePath.style.fill = bgColor;
+        isOpaqueBackground = bgAlpha >= 0.99;
+      } else {
+        shapePath.style.fill = '';
+        isOpaqueBackground = true;
+      }
+
+      const borderWidth = parseFloat(style.borderTopWidth) || 0;
+      const borderColor = (style.borderTopColor || '').trim();
+      if (borderWidth > 0 && borderColor && parseCssColorAlpha(borderColor) > 0) {
+        borderPath.style.stroke = borderColor;
+        borderPath.style.strokeWidth = `${borderWidth * 2}px`;
+        hasBorder = true;
+      } else {
+        borderPath.style.stroke = 'none';
+        borderPath.style.strokeWidth = '0px';
+        hasBorder = false;
+      }
     }
 
     if (bubble.childNodes.length > 0 && rect.width > 0) {
@@ -584,7 +850,7 @@ export function triggerMessageGenieLaunch({
       clonedBubble.style.maxWidth = 'none';
       clonedBubble.style.minWidth = '0';
       clonedBubble.style.boxSizing = 'border-box';
-      clonedBubble.style.overflow = 'hidden';
+      clonedBubble.style.overflow = isCompositeTarget ? 'visible' : 'hidden';
       clonedBubble.style.background = 'transparent';
       clonedBubble.style.backgroundColor = 'transparent';
       clonedBubble.style.borderColor = 'transparent';
@@ -645,9 +911,10 @@ export function triggerMessageGenieLaunch({
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    // 先恢复真实气泡完全可见，再同帧移除 SVG 幻影，确保 0 帧空档零闪烁
+    // 先恢复真实气泡完全可见，再同帧移除 SVG 幻影，确保 0 帧空档零闪烁；随后通知底栏门控解除
     restoreCurrentTarget();
     svg.remove();
+    notifyFlightStateListeners();
     if (invokeCallback) {
       onLanded?.();
     }
@@ -693,11 +960,13 @@ export function triggerMessageGenieLaunch({
   const flightHandle: ActiveGenieFlight = {
     sessionId: (sessionId ?? '').trim(),
     normalizedText: normalizeGenieText(text),
-    messageId: (messageId ?? '').trim(),
+    messageIds: flightMessageIds,
+    blocksLiveIndicator,
     attachTarget,
     cancel: () => finishFlight(false),
   };
   activeFlights.add(flightHandle);
+  notifyFlightStateListeners();
 
   const step = (now: number) => {
     if (finished) return;
@@ -742,7 +1011,15 @@ export function triggerMessageGenieLaunch({
 
     shapePath.setAttribute('d', d);
     clipShape.setAttribute('d', d);
-    shapePath.style.opacity = String(handoff.shapeOpacity);
+    if (isCompositeTarget) {
+      const ribbonOpacity =
+        rawT >= GENIE_CROSSFADE_START
+          ? 0
+          : handoff.shapeOpacity * Math.max(0, 1 - preview.opacity) * 0.85;
+      shapePath.style.opacity = String(ribbonOpacity);
+    } else {
+      shapePath.style.opacity = String(handoff.shapeOpacity);
+    }
 
     if (hasBorder) {
       borderPath.setAttribute('d', d);
@@ -788,23 +1065,24 @@ export function triggerMessageGenieLaunch({
 // 导出全视口飞行覆盖层组件
 // ==============================
 
+function setMagicSendGenieOverlayHost(node: HTMLDivElement | null): void {
+  overlayHostEl = node;
+  if (!node) {
+    for (const flight of Array.from(activeFlights)) {
+      flight.cancel();
+    }
+    activeFlights.clear();
+    notifyFlightStateListeners();
+  }
+}
+
 /**
  * `[Renderer]` 承载 macOS Genie 飞行幻影的全视口无阻挡覆盖层（在工作台根壳层挂载一次即可）。
  */
 export const MagicSendGenieOverlay: React.FC = React.memo(function MagicSendGenieOverlay() {
-  const hostRef = React.useCallback((node: HTMLDivElement | null) => {
-    overlayHostEl = node;
-    if (!node) {
-      for (const flight of Array.from(activeFlights)) {
-        flight.cancel();
-      }
-      activeFlights.clear();
-    }
-  }, []);
-
   return (
     <div
-      ref={hostRef}
+      ref={setMagicSendGenieOverlayHost}
       data-slot="magic-send-genie-layer"
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-[var(--z-popover)] overflow-hidden select-none"

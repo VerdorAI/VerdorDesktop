@@ -531,12 +531,21 @@ export function ComposerAttachments({
     openMediaLightbox(allLightboxItems, entryIdx);
   };
 
-  // 计算垂直缩略图列与网格浮层锚定坐标，并严格钳位至视口上/左边界
+  // 计算垂直缩略图列与网格浮层锚定坐标，并严格钳位至视口上/左边界：
+  // <= 8 张且上方可视空间足够时采用零滚动、overflow-visible 的垂直缩略图列（绝不因阴影/角标/弹簧入场挤出滚动条）；
+  // 超过 8 张或窗口极矮放不下整列时自动切至毛玻璃网格浮层承载。
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const availAbove = anchorRect ? Math.max(160, Math.floor(anchorRect.top - 24)) : 460;
+  const availAbove = anchorRect ? Math.max(160, Math.floor(anchorRect.top - 24)) : 540;
+  const estimatedFanHeight =
+    stackEntries.length * 56 + Math.max(0, stackEntries.length - 1) * 8 + 12;
+  const shouldRenderGrid =
+    isGridMode || (anchorRect !== null && estimatedFanHeight > availAbove);
   const overlayMaxHeight = Math.min(460, availAbove);
-  const overlayWidth = isGridMode ? Math.min(560, Math.max(240, viewportW - 32)) : 72;
+  const fanWidth = anchorRect ? Math.max(56, Math.round(anchorRect.width)) : 56;
+  const overlayWidth = shouldRenderGrid
+    ? Math.min(560, Math.max(240, viewportW - 32))
+    : fanWidth;
   const rawRightEdgePx = anchorRect ? viewportW - anchorRect.right : 20;
   const rightEdgePx = Math.max(
     12,
@@ -616,8 +625,8 @@ export function ComposerAttachments({
 
       {expanded && anchorRect && typeof document !== 'undefined'
         ? createPortal(
-            isGridMode ? (
-              /* > 8 项：macOS Dock 风格毛玻璃网格浮层 */
+            shouldRenderGrid ? (
+              /* > 8 项或极矮窗口：macOS Dock 风格毛玻璃网格浮层 */
               <m.div
                 ref={overlayRef}
                 data-slot="composer-media-grid"
@@ -651,7 +660,7 @@ export function ComposerAttachments({
                   </button>
                 </div>
 
-                <div className="grid min-h-0 flex-1 grid-cols-4 gap-2.5 overflow-y-auto p-3.5 sm:grid-cols-5">
+                <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-4 gap-2.5 overflow-y-auto p-3.5 sm:grid-cols-5">
                   {stackEntries.map((entry, idx) => (
                     <div
                       key={entry.id}
@@ -716,7 +725,7 @@ export function ComposerAttachments({
                 </div>
               </m.div>
             ) : (
-              /* <= 8 项：垂直笔直向上展开的纯缩略图列（无文件名胶囊干扰正文，`design/0086`） */
+              /* <= 8 项：垂直笔直向上展开的纯缩略图列（零滚动 overflow-visible，绝不裁切角标/阴影或挤出滚动条，`design/0086`） */
               <div
                 ref={overlayRef}
                 data-slot="composer-media-fan"
@@ -726,9 +735,9 @@ export function ComposerAttachments({
                   position: 'fixed',
                   right: rightEdgePx,
                   bottom: bottomAnchorPx,
-                  maxHeight: overlayMaxHeight,
+                  width: fanWidth,
                 }}
-                className="pointer-events-auto z-[var(--z-popover)] flex flex-col-reverse items-center gap-2 overflow-y-auto px-2 py-1 select-none"
+                className="pointer-events-auto z-[var(--z-popover)] flex flex-col-reverse items-center gap-2 overflow-visible select-none"
               >
                 {stackEntries.map((entry, idx) => {
                   const itemTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_CARD, {
@@ -810,7 +819,7 @@ export function ComposerAttachments({
 
       <QuickLookPreviewBubble
         target={quickLookCtrl.quickLook}
-        preferredSide={isGridMode ? 'top' : 'left'}
+        preferredSide={shouldRenderGrid ? 'top' : 'left'}
         onOpenFullscreen={(item) => {
           const idx = stackEntries.findIndex((e) => e.lightboxItem.id === item.id);
           openEntryFullscreen(idx >= 0 ? idx : 0);

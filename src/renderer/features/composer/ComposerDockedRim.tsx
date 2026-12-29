@@ -52,6 +52,8 @@ import { useUiStore } from '@/stores/ui.store';
 export const DOCKED_RIM_PRIORITY = {
   /** 执行计划轨（常驻背景参考，排在最上方）。 */
   PLAN: 10,
+  /** 回退后的可恢复提示条（空闲态撤回/回退操作后提供一键恢复回退，统一收归唯一 Rim 壳体）。 */
+  ROLLBACK_REDO: 18,
   /** 本机 / 远端待发暂存队列。 */
   QUEUE: 20,
   /** 对话中模型与思考深度（Effort）切换轻量单行状态提示条。 */

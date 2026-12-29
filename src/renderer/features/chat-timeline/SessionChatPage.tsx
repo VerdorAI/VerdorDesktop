@@ -2211,7 +2211,7 @@ export function SessionChatPage({
   });
 
   const combinedTopDockSlot =
-    topBlockingCard || showRedoBanner || isUserTakenOverMode || takenOverChildTasks.length > 0 ? (
+    topBlockingCard || isUserTakenOverMode || takenOverChildTasks.length > 0 ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
         {isUserTakenOverMode ? (
           <SubSessionTakeoverDock
@@ -2229,31 +2229,6 @@ export function SessionChatPage({
           />
         ) : null}
         {topBlockingCard}
-        {showRedoBanner ? (
-          <div
-            role="status"
-            data-slot="rollback-redo-bar"
-            style={stageMaxWidthStyle}
-            className="mx-auto flex w-full items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 px-3 py-2 text-[12px] text-foreground shadow-xs select-none"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <RotateCw className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
-              <span className="truncate font-medium">{t('rollback.redoAvailable')}</span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular">
-                {t('rollback.redoSteps', { count: sessionRedoCount })}
-              </span>
-            </div>
-            <button
-              type="button"
-              data-slot="rollback-redo-btn"
-              disabled={redoingRollback}
-              onClick={() => void handleRedoRollback()}
-              className="rounded-md bg-emphasis/10 px-2.5 py-1 text-[11.5px] font-medium text-emphasis tx-fast select-none hover:bg-emphasis/18 disabled:opacity-55 cursor-pointer"
-            >
-              {redoingRollback ? t('rollback.redoRestoring') : t('rollback.redoAction')}
-            </button>
-          </div>
-        ) : null}
       </div>
     ) : null;
 
@@ -2387,6 +2362,45 @@ export function SessionChatPage({
                   ? t('heartbeat.reconnectingAction')
                   : t('heartbeat.reconnectNow')}
               </span>
+            </button>
+          </DockedRimRow>
+        ),
+      });
+    }
+
+    // 18 · 回退后可恢复提示条（收编于唯一 Rim 壳体，彻底消除悬浮于输入舱外层的独立卡片）
+    if (showRedoBanner) {
+      rims.push({
+        key: `rollback-redo:${effectiveSessionId}`,
+        priority: DOCKED_RIM_PRIORITY.ROLLBACK_REDO,
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
+        compact: true,
+        role: 'status',
+        dataSlot: 'rollback-redo-bar',
+        content: (
+          <DockedRimRow className="py-1.5 text-[11.5px]">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <RotateCw
+                className="size-3.5 shrink-0 text-emphasis"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span className="truncate font-medium text-foreground">
+                {t('rollback.redoAvailable')}
+              </span>
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                {t('rollback.redoSteps', { count: sessionRedoCount })}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-slot="rollback-redo-btn"
+              disabled={redoingRollback}
+              onClick={() => void handleRedoRollback()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast select-none hover:bg-emphasis/18 disabled:pointer-events-none disabled:opacity-55"
+            >
+              {redoingRollback ? t('rollback.redoRestoring') : t('rollback.redoAction')}
             </button>
           </DockedRimRow>
         ),
@@ -2608,6 +2622,7 @@ export function SessionChatPage({
     effectiveSessionId,
     handleOptimisticResolveAskApproval,
     handleReconnectOwningNode,
+    handleRedoRollback,
     handleSubmitPendingTurnQuestion,
     hasAnyQueue,
     hasBlockingGate,
@@ -2631,12 +2646,15 @@ export function SessionChatPage({
     queueCollapseScopeKey,
     reconnectingOwningNode,
     recoverable,
+    redoingRollback,
     remoteAttachmentSummaryById,
     remoteFollowUp,
     remoteQueue,
     remoteSteering,
     rimPendingApprovals,
     sessionKey,
+    sessionRedoCount,
+    showRedoBanner,
     statusLabel,
     subSessionRedirectApprovalCount,
     supportsInTurnSteer,
@@ -2795,7 +2813,7 @@ export function SessionChatPage({
 
       try {
         // 0ms 立即乐观上屏推荐问题/重试提示，实际发往 Daemon 与最终收敛全部在后台异步完成。
-        markPendingGenieMessage(targetSessionId, prompt);
+        markPendingGenieMessage(targetSessionId, prompt, { messageId: clientCmdId });
         useSessionStore.getState().recordOptimisticUserTurn({
           sessionId: targetSessionId,
           clientCmdId,
@@ -2840,7 +2858,7 @@ export function SessionChatPage({
             }
 
             if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-              consumePendingGenieMessage(targetSessionId, prompt);
+              consumePendingGenieMessage(targetSessionId, prompt, clientCmdId);
               useSessionStore
                 .getState()
                 .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
@@ -2848,7 +2866,7 @@ export function SessionChatPage({
               return;
             }
             if (isQueuedDisposition(ack?.disposition)) {
-              consumePendingGenieMessage(targetSessionId, prompt);
+              consumePendingGenieMessage(targetSessionId, prompt, clientCmdId);
               useSessionStore
                 .getState()
                 .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
@@ -2886,7 +2904,7 @@ export function SessionChatPage({
                 return;
               }
               if (isQueuedDisposition(reconciled.disposition)) {
-                consumePendingGenieMessage(targetSessionId, prompt);
+                consumePendingGenieMessage(targetSessionId, prompt, clientCmdId);
                 useSessionStore
                   .getState()
                   .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
@@ -2904,7 +2922,7 @@ export function SessionChatPage({
               return;
             }
 
-            consumePendingGenieMessage(targetSessionId, prompt);
+            consumePendingGenieMessage(targetSessionId, prompt, clientCmdId);
             useSessionStore
               .getState()
               .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);

@@ -1274,6 +1274,11 @@ export interface SessionViewState {
   readonly approvalExecutions?: Readonly<Record<string, ApprovalExecution__Output>>;
   /** Daemon 权威会话运行态投影（带单调 `revision`，BUG 0112）。 */
   readonly runtimeState?: SessionRuntimeState__Output | null;
+  /**
+   * 服务端每次离开 `HARNESS_RUNTIME_STATE_REOPENING` / `modeSwitchPending` 时单调递增的重启完成计数。
+   * 用于在 16ms 流帧批处理合并多个 `runtimeStateChanged` 时仍能准确观测到真实后台重建收敛。
+   */
+  readonly reopenCompletedSeq?: number;
   /** Daemon 权威维护的会话步骤计划快照列表（按 `(subagentId, planId)` 槽位隔离，`design/0075`）。 */
   readonly plans: readonly SessionPlanSnapshot__Output[];
   /** 当前会话是否已通过快照、附着或实时帧观测到服务端权威计划通道（`design/0075`）。 */

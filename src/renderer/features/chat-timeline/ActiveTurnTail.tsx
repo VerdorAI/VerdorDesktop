@@ -8,6 +8,7 @@
 
 import * as React from 'react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { useHasBlockingMagicSendGenie } from '@/components/ui/magic-send-genie';
 import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
 import {
   deriveLiveActivitySnapshot,
@@ -16,6 +17,7 @@ import {
 } from '@/entities/timeline/index';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import {
   selectMergedTasksForContext,
@@ -116,6 +118,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   }, [pendingApprovals]);
 
   const isRunning = activeTurn?.status === 'running';
+  const isMagicSendAnimating = useHasBlockingMagicSendGenie(activeSessionId);
   const isAuthoritativeWaitingAsync =
     isRunning &&
     (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
@@ -211,43 +214,74 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   // 追踪最近一次观测到的活跃轮次稳定身份（乐观发送 → ACK 真实 turnId 升级沿用同一 clientCmdId，不重复触发强制置底）与轮次内用户消息数。
   const prevTurnIdentityRef = React.useRef<string | null>(null);
   const prevUserItemCountRef = React.useRef(0);
+  const prevActiveTurnRef = React.useRef<typeof activeTurn>(null);
+  const gatedTurnIdentityRef = React.useRef<string | null>(null);
+  const prevShowLiveIndicatorRef = React.useRef(false);
 
-  React.useEffect(() => {
-    if (!activeTurn) {
-      prevTurnIdentityRef.current = null;
-      prevUserItemCountRef.current = 0;
-      return;
-    }
-    let userItemCount = 0;
-    let firstUserCmdId = '';
+  let currentUserItemCount = 0;
+  let currentFirstUserCmdId = '';
+  if (activeTurn) {
     for (const item of activeTurn.items) {
       if (item.kind === 'user') {
-        userItemCount += 1;
-        if (!firstUserCmdId && item.clientCmdId?.trim()) {
-          firstUserCmdId = item.clientCmdId.trim();
+        currentUserItemCount += 1;
+        if (!currentFirstUserCmdId && item.clientCmdId?.trim()) {
+          currentFirstUserCmdId = item.clientCmdId.trim();
         }
       }
     }
-    const turnIdentity = firstUserCmdId ? `cmd:${firstUserCmdId}` : activeTurn.turnId;
-    const isNewTurn = prevTurnIdentityRef.current !== turnIdentity;
-    const hasNewUserEntry = !isNewTurn && userItemCount > prevUserItemCountRef.current;
-    prevTurnIdentityRef.current = turnIdentity;
-    prevUserItemCountRef.current = userItemCount;
-    onTailUpdate?.(isNewTurn || hasNewUserEntry ? { force: true } : undefined);
-  }, [activeTurn, onTailUpdate]);
-
-  if (!activeTurn) {
-    return null;
+  }
+  const currentTurnIdentity = activeTurn
+    ? currentFirstUserCmdId
+      ? `cmd:${currentFirstUserCmdId}`
+      : activeTurn.turnId
+    : null;
+  if (isMagicSendAnimating && currentTurnIdentity) {
+    gatedTurnIdentityRef.current = currentTurnIdentity;
   }
 
-  // 节点保活异常态（reconnecting / disconnected）最高优先无条件放行展示，绝不被 isQuietAsyncBackground 静默吞掉（design/0094）；
+  // 节点保活异常态（reconnecting / disconnected）最高优先无条件放行展示，绝不被 isQuietAsyncBackground 或发送动画门控吞掉（design/0094）；
+  // 新轮次发送时等待魔术发送（Genie）飞行播送完毕再浮现底部实时状态行，避免消息尚在飞行中途底栏提前抢跑；
   // 节点在线且主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时仍按原静默收口规则处理。
   const isNodeConnectionPhase =
     liveSnapshot.phase === 'reconnecting' || liveSnapshot.phase === 'disconnected';
   const isQuietAsyncBackground =
     !isNodeConnectionPhase &&
     Boolean(liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning);
-  const showLiveIndicator = (isRunning && !isQuietAsyncBackground) || isNodeConnectionPhase;
+  const showLiveIndicator = Boolean(
+    activeTurn &&
+      (isNodeConnectionPhase || (isRunning && !isQuietAsyncBackground && !isMagicSendAnimating)),
+  );
+
+  React.useEffect(() => {
+    const prevActiveTurn = prevActiveTurnRef.current;
+    const wasShowing = prevShowLiveIndicatorRef.current;
+    prevActiveTurnRef.current = activeTurn;
+    prevShowLiveIndicatorRef.current = showLiveIndicator;
+    if (!activeTurn || !currentTurnIdentity) {
+      prevTurnIdentityRef.current = null;
+      prevUserItemCountRef.current = 0;
+      return;
+    }
+    const isNewTurn = prevTurnIdentityRef.current !== currentTurnIdentity;
+    const hasNewUserEntry = !isNewTurn && currentUserItemCount > prevUserItemCountRef.current;
+    const turnChanged = prevActiveTurn !== activeTurn;
+    const liveIndicatorRevealed = !wasShowing && showLiveIndicator;
+    prevTurnIdentityRef.current = currentTurnIdentity;
+    prevUserItemCountRef.current = currentUserItemCount;
+    if (isNewTurn || hasNewUserEntry) {
+      onTailUpdate?.({ force: true });
+    } else if (turnChanged || liveIndicatorRevealed) {
+      onTailUpdate?.(undefined);
+    }
+  }, [activeTurn, currentTurnIdentity, currentUserItemCount, onTailUpdate, showLiveIndicator]);
+
+  if (!activeTurn) {
+    return null;
+  }
+
+  const shouldAnimateLiveIndicatorReveal = Boolean(
+    currentTurnIdentity && gatedTurnIdentityRef.current === currentTurnIdentity,
+  );
   const tokenText =
     liveSnapshot.turnTotalTokens !== undefined
       ? formatCompactTurnTokens(liveSnapshot.turnTotalTokens)
@@ -276,7 +310,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
           data-slot="active-turn-live-indicator"
           data-detached="true"
           data-phase={liveSnapshot.phase}
-          className="pt-2.5"
+          className={cn('pt-2.5', shouldAnimateLiveIndicatorReveal && 'verdor-live-indicator-enter')}
         >
           <div className="inline-flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
             <LiveActivitySvg phase={liveSnapshot.phase} size={15} />

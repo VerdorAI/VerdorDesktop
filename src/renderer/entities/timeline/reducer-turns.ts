@@ -281,11 +281,23 @@ export function dispatchSessionFrameEvent(
           >[0]),
       );
 
+      const prevWatchWasReopening =
+        prev.runtimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING';
+      const nextWatchIsReopening =
+        nextRuntimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING';
+      const nextWatchReopenCompletedSeq =
+        prevWatchWasReopening && !nextWatchIsReopening
+          ? (prev.reopenCompletedSeq ?? 0) + 1
+          : prev.reopenCompletedSeq;
+
       const patch: Partial<SessionViewState> = {
         session: syncedWatchSession,
         latestSeq: watchLatestSeq,
         activeTurnId: nextActiveTurnId,
         turnStatus: nextTurnStatus,
+        ...(nextWatchReopenCompletedSeq !== prev.reopenCompletedSeq
+          ? { reopenCompletedSeq: nextWatchReopenCompletedSeq }
+          : {}),
         ...(ev.deliveryQueue ? applyDeliveryQueue(prev, ev.deliveryQueue) : {}),
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),

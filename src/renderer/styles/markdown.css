@@ -60,11 +60,11 @@
     var(--sd-marker-easing, cubic-bezier(0.2, 0, 0, 1)) var(--sd-marker-delay, 0ms) both;
 }
 
-/* 流式未闭合中文别名链接闭合为胶囊 Label 时的极轻柔衔接过渡（杜绝隐身重播与生硬闪烁，BUG 0122） */
+/* 流式未闭合链接闭合、慢识别插件胶囊升级（#123 / URL / 短代码）时的水墨高斯模糊过渡（严控 blur <= 3.5px、时长 <= 300ms） */
 @keyframes verdor-labelMorph {
   from {
-    opacity: 0.78;
-    filter: blur(1.2px);
+    opacity: 0.36;
+    filter: blur(2.6px);
   }
   to {
     opacity: 1;
@@ -72,18 +72,41 @@
   }
 }
 
+@keyframes verdor-labelMorphReduced {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .verdor-label-morph {
-  animation: verdor-labelMorph 140ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  animation: verdor-labelMorph 240ms cubic-bezier(0.16, 1, 0.3, 1) none;
 }
 
 html[data-motion="reduced"] .verdor-label-morph {
-  animation-name: sd-fadeIn;
-  animation-duration: 100ms;
+  animation-name: verdor-labelMorphReduced;
+  animation-duration: 110ms;
+  animation-timing-function: ease-out;
+  animation-fill-mode: none;
   filter: none;
 }
 
-html[data-motion="off"] .verdor-label-morph {
+html[data-motion="off"] .verdor-label-morph,
+html[data-window-visible="false"] .verdor-label-morph {
   animation: none;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]):not([data-motion="off"]):not([data-window-visible="false"]) .verdor-label-morph {
+    animation-name: verdor-labelMorphReduced;
+    animation-duration: 110ms;
+    animation-timing-function: ease-out;
+    animation-fill-mode: none;
+    filter: none;
+  }
 }
 
 html[data-motion="reduced"] [data-sd-animate] {
@@ -832,8 +855,9 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-streamdown="table-header-cell"],
 .verdor-markdown th:not([data-slot="code-block"] th, [data-slot="diff-viewer"] th, .verdor-code-editor th) {
   padding: 0.55rem 0.85rem;
-  font-size: 0.84em;
+  font-size: 0.93em;
   font-weight: 500;
+  line-height: 1.5;
   color: var(--muted-foreground);
   border-bottom: 1px solid var(--border);
 }
@@ -841,7 +865,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-streamdown="table-cell"],
 .verdor-markdown td:not([data-slot="code-block"] td, [data-slot="diff-viewer"] td, .verdor-code-editor td) {
   padding: 0.52rem 0.85rem;
-  font-size: 0.88em;
+  font-size: 1em;
+  line-height: 1.62;
   vertical-align: top;
   color: color-mix(in srgb, var(--foreground) 94%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
@@ -897,6 +922,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   display: grid;
   grid-template-columns: 10.5rem minmax(0, 1fr);
   align-items: stretch;
+  font-size: 1em;
   border-bottom: 0;
   padding: 0;
   text-align: left !important;
@@ -904,10 +930,10 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
   content: attr(data-label);
-  padding: 0.16rem 0.9rem 0.16rem 1.85rem;
-  font-size: 0.78em;
+  padding: 0.2rem 0.9rem 0.2rem 2rem;
+  font-size: 0.88em;
   font-weight: 500;
-  line-height: 1.58;
+  line-height: 1.62;
   letter-spacing: 0.01em;
   color: var(--muted-foreground);
   border-inline-end: 1px solid var(--border);
@@ -921,11 +947,11 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   content: counter(verdor-ledger-rec, decimal-leading-zero);
   position: absolute;
   inset-inline-start: 0.05rem;
-  top: 0.16rem;
+  top: 0.22rem;
   font-family: var(--font-mono);
-  font-size: 0.78em;
+  font-size: 0.85em;
   font-weight: 500;
-  line-height: 1.58;
+  line-height: 1.62;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   pointer-events: none;
@@ -938,9 +964,9 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
   display: block;
-  padding: 0.14rem 0.2rem 0.26rem 1.15rem;
-  font-size: 0.91em;
-  line-height: 1.58;
+  padding: 0.16rem 0.2rem 0.26rem 1.15rem;
+  font-size: 1em;
+  line-height: 1.65;
   color: var(--foreground);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -959,17 +985,16 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:first-child > .verdor-table-cell-body {
-  padding-top: 0.08rem;
+  padding-top: 0.12rem;
   padding-bottom: 0.3rem;
-  font-size: 0.96em;
+  font-size: 1em;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--foreground);
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:nth-child(n + 3) > .verdor-table-cell-body {
-  color: var(--muted-foreground);
-  font-size: 0.87em;
+  color: color-mix(in srgb, var(--foreground) 92%, transparent);
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:last-child > .verdor-table-cell-body {
@@ -981,7 +1006,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
     grid-template-columns: 7.75rem minmax(0, 1fr);
   }
   .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
-    padding-inline: 1.65rem 0.7rem;
+    padding-inline: 1.85rem 0.7rem;
   }
   .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
     padding-inline-start: 0.95rem;

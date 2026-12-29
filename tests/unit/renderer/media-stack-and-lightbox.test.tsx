@@ -354,14 +354,23 @@ describe('Unified Composer Right Stack, Timeline Above-Bubble Media & Lightbox',
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
       writable: true,
-      value: { addEventListener: vi.fn(), removeEventListener: vi.fn(), body: {} },
+      value: { addEventListener: vi.fn(), removeEventListener: vi.fn(), body: { nodeType: 1 } },
     });
     try {
       const stackHarness = mountHookHarness(hookBridge, ComposerAttachments, { externalFiles: [makeExternalImage(1), makeExternalImage(2)] });
       try {
         const trigger = findElement(stackHarness.getTree(), (el) => el.props['data-slot'] === 'composer-attachment-stack')!;
+        const refObj = (trigger as unknown as { props: { ref?: { current: unknown } } }).props.ref;
+        if (refObj) refObj.current = { getBoundingClientRect: () => ({ left: 1144, right: 1200, top: 700, bottom: 750, width: 56, height: 50 }) };
         (trigger.props.onClick as (ev: { preventDefault: () => void; stopPropagation: () => void }) => void)({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
         stackHarness.rerender();
+        stackHarness.rerender();
+        const rootChildren = (stackHarness.getTree() as React.ReactElement<{ children?: unknown[] }>).props.children ?? [];
+        const fanEl = (rootChildren.find((c) => Boolean(c && typeof c === 'object' && 'children' in (c as object))) as { children?: React.ReactElement<{ 'data-slot'?: string; className?: string; style?: React.CSSProperties }> } | undefined)?.children;
+        expect(fanEl?.props['data-slot']).toBe('composer-media-fan');
+        expect(fanEl?.props.className).toContain('overflow-visible');
+        expect(fanEl?.props.className).not.toContain('overflow-y-auto');
+        expect(fanEl?.props.style?.maxHeight).toBeUndefined();
 
         const escPrevent = vi.fn();
         const escStop = vi.fn();
