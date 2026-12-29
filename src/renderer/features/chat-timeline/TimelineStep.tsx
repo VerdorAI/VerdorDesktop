@@ -53,6 +53,7 @@ import {
   classifyLinkTarget,
   extractEditChangeSetFromToolCall,
 } from '@/features/link-preview';
+import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { formatDurationMs, truncatePath } from '@/lib/format';
 import {
   cancelElementMotion,
@@ -67,6 +68,7 @@ import {
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { selectMergedTasksForContext, useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
@@ -77,6 +79,12 @@ import {
   ArtifactSessionCard,
   extractArtifactSessionCardData,
 } from '@/features/right-side/artifacts/ArtifactSessionCard';
+import {
+  formatPlanToolInlineSummary,
+  InlinePlanStepChecklist,
+  isTrivialPlanAckOutput,
+  parsePlanToolSnapshot,
+} from './FloatingPlanPill';
 import { NativeToolStepCard, shouldRenderNativeToolCard } from './native-tools';
 import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -378,6 +386,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
   const motionProps = enterDelayMs === null ? {} : { enterDelayMs };
   const currentSession = useSessionStore((s) => s.view.session);
+  const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? undefined);
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const projectsById = useProjectStore((s) => s.projectsById);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -725,6 +734,8 @@ export const TimelineStep = React.memo(function TimelineStep({
         isWaitingApproval={isWaitingApproval}
         expandedDetails={expandedDetails}
         onDetailSettled={onDetailSettled}
+        nodeId={activeSessionNodeId}
+        sessionId={currentSession?.sessionId}
         className={className}
       />
     );
@@ -1231,14 +1242,40 @@ export const TimelineStep = React.memo(function TimelineStep({
   }
 
   // 分支 4：检索 / 执行 / 通用工具步骤（保留轻量可展开详情）
+  const rawExecCommand =
+    verb === 'exec' ? extractExecCommandText(tool.inputJson, tool.activity.target, tool.toolName) : '';
   const command = verb === 'exec'
-    ? describeWorkspaceCommand(targetText, resolveSessionMounts(currentSession, projectsById),
+    ? describeWorkspaceCommand(rawExecCommand || targetText, resolveSessionMounts(currentSession, projectsById),
         currentSession?.projectId ? projectsById[currentSession.projectId]?.projectionDir : undefined)
     : null;
   const allowDetails = !isRunning || verb === 'exec' || isMcp;
   const outputText = allowDetails ? tool.output.trim() : '';
-  const inputText = !allowDetails ? '' : command ? targetText : formatInputPreview(tool.inputJson);
-  const hasDetails = Boolean(outputText || inputText);
+  const execOutput = verb === 'exec' && outputText ? parseExecOutputDisplay(outputText) : null;
+  const execOutputBody = execOutput ? execOutput.body : outputText;
+  const execOutputLineCount = execOutputBody ? execOutputBody.split('\n').length : 0;
+  const inputText = !allowDetails
+    ? ''
+    : verb === 'exec'
+      ? rawExecCommand || formatInputPreview(tool.inputJson)
+      : formatInputPreview(tool.inputJson);
+  const planSnapshot =
+    verb === 'plan' ? parsePlanToolSnapshot(tool.inputJson, tool.output) : null;
+  const planInlineSummary = planSnapshot ? formatPlanToolInlineSummary(planSnapshot, t) : null;
+  const effectiveTargetText = planInlineSummary ?? command?.summary ?? targetText;
+  const effectiveTargetTitle = planInlineSummary ?? targetTitle;
+  const showPlanOutput =
+    Boolean(outputText) &&
+    (!planSnapshot ||
+      tool.isError ||
+      (!planSnapshot.fromOutput && !isTrivialPlanAckOutput(outputText)));
+  const hasPlanChecklistDetail = Boolean(planSnapshot && planSnapshot.entries.length > 0);
+  const hasExecDetails = Boolean(rawExecCommand || outputText);
+  const hasDetails =
+    verb === 'plan' && planSnapshot
+      ? hasPlanChecklistDetail || showPlanOutput
+      : verb === 'exec'
+        ? hasExecDetails
+        : Boolean(outputText || inputText);
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
   return (
@@ -1312,9 +1349,9 @@ export const TimelineStep = React.memo(function TimelineStep({
                 labelSlot="timeline-step-project"
                 className="max-w-[min(12rem,max(2.5rem,calc(100%-9.5rem)))] group-hover/step-row:bg-background/60"
               />
-              {targetText ? (
+              {effectiveTargetText ? (
                 <span
-                  title={targetTitle}
+                  title={effectiveTargetTitle}
                   className={cn(
                     'min-w-0 truncate',
                     verb === 'plan' ? 'text-[12.5px]' : 'font-mono text-[12px]',
@@ -1323,7 +1360,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                       : 'text-muted-foreground group-hover/step-row:text-foreground',
                   )}
                 >
-                  {command?.summary ?? targetText}
+                  {effectiveTargetText}
                 </span>
               ) : null}
             </span>
@@ -1348,6 +1385,8 @@ export const TimelineStep = React.memo(function TimelineStep({
               />
             ) : null}
           </button>
+
+          <RegisteredTerminalAction tool={tool} rawCommand={rawExecCommand} />
 
           {diffStats || durationText || waitingApprovalTag || approvalTag ? (
             <div
@@ -1389,30 +1428,113 @@ export const TimelineStep = React.memo(function TimelineStep({
             dataSlot="tool-detail-collapse"
           >
             <div className="space-y-2 pt-[7px]">
-              {inputText && (command || verb === 'plan' || !outputText) ? (
-                <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
-                  {inputText}
-                </pre>
-              ) : null}
-              {outputText ? (
-                outputLineCount > 12 ? (
-                  <CodeBlock
-                    code={outputText}
-                    filename={filePath || tool.toolName}
-                    showLineNumbers={false}
-                    collapseThreshold={80}
-                  />
-                ) : (
-                  <pre
-                    className={cn(
-                      'overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap select-text',
-                      tool.isError ? 'text-destructive' : 'text-muted-foreground',
-                    )}
-                  >
-                    {outputText}
-                  </pre>
-                )
-              ) : null}
+              {verb === 'exec' ? (
+                <div
+                  data-slot="timeline-exec-detail"
+                  className="overflow-hidden rounded-lg bg-muted/45"
+                >
+                  {rawExecCommand ? (
+                    <div
+                      className={cn(
+                        'px-3 py-2',
+                        execOutputBody && 'border-b border-border/50 bg-muted/55',
+                      )}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground/80 select-none">
+                        <span>{t('activity.step.execCommandLabel')}</span>
+                        {execOutput?.exitCode !== null && execOutput?.exitCode !== undefined ? (
+                          <span
+                            data-slot="timeline-exec-exit-code"
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular',
+                              execOutput.exitCode === 0
+                                ? 'bg-muted text-muted-foreground'
+                                : 'bg-destructive/12 text-destructive',
+                            )}
+                          >
+                            {t('activity.step.execExitCode', { code: execOutput.exitCode })}
+                          </span>
+                        ) : null}
+                      </div>
+                      <pre
+                        data-slot="timeline-exec-command"
+                        className="overflow-x-auto font-mono text-[12px] leading-[1.6] text-foreground/90 whitespace-pre-wrap break-all select-text"
+                      >
+                        {rawExecCommand}
+                      </pre>
+                    </div>
+                  ) : null}
+                  {execOutputBody ? (
+                    <div className="px-3 py-2">
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground/80 select-none">
+                        <span>{t('activity.step.execOutputLabel')}</span>
+                        {!rawExecCommand &&
+                        execOutput?.exitCode !== null &&
+                        execOutput?.exitCode !== undefined ? (
+                          <span
+                            data-slot="timeline-exec-exit-code"
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular',
+                              execOutput.exitCode === 0
+                                ? 'bg-muted text-muted-foreground'
+                                : 'bg-destructive/12 text-destructive',
+                            )}
+                          >
+                            {t('activity.step.execExitCode', { code: execOutput.exitCode })}
+                          </span>
+                        ) : null}
+                      </div>
+                      {execOutputLineCount > 12 ? (
+                        <CodeBlock
+                          code={execOutputBody}
+                          filename={filePath || tool.toolName}
+                          showLineNumbers={false}
+                          collapseThreshold={80}
+                        />
+                      ) : (
+                        <pre
+                          data-slot="timeline-exec-output"
+                          className={cn(
+                            'overflow-x-auto font-mono text-[12px] leading-[1.6] whitespace-pre-wrap select-text',
+                            tool.isError ? 'text-destructive' : 'text-muted-foreground',
+                          )}
+                        >
+                          {execOutputBody}
+                        </pre>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {planSnapshot && hasPlanChecklistDetail ? (
+                    <InlinePlanStepChecklist snapshot={planSnapshot} />
+                  ) : inputText && (verb === 'plan' || !outputText) ? (
+                    <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
+                      {inputText}
+                    </pre>
+                  ) : null}
+                  {showPlanOutput ? (
+                    outputLineCount > 12 ? (
+                      <CodeBlock
+                        code={outputText}
+                        filename={filePath || tool.toolName}
+                        showLineNumbers={false}
+                        collapseThreshold={80}
+                      />
+                    ) : (
+                      <pre
+                        className={cn(
+                          'overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap select-text',
+                          tool.isError ? 'text-destructive' : 'text-muted-foreground',
+                        )}
+                      >
+                        {outputText}
+                      </pre>
+                    )
+                  ) : null}
+                </>
+              )}
             </div>
           </VelvetCollapse>
         ) : null}
@@ -1565,4 +1687,102 @@ function estimateThinkingDurationLabel(text: string): string {
   if (len === 0) return '';
   const approxSec = Math.max(0.4, Math.min(28, len / 180));
   return tChat('activity.step.approxSeconds', { seconds: approxSec.toFixed(1) });
+}
+
+function extractExecCommandText(inputJson: string, fallbackTarget: string, toolName: string): string {
+  const trimmed = (inputJson || '').trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const rec = parsed as Record<string, unknown>;
+        for (const key of ['command', 'cmd', 'CommandLine', 'script', 'Command']) {
+          const val = rec[key];
+          if (typeof val === 'string' && val.trim()) {
+            return val.trim();
+          }
+        }
+      }
+    } catch {
+      // 流式入参尚未闭合时回退至活动目标摘要
+    }
+  }
+  const cleanTarget = (fallbackTarget || '').trim();
+  if (cleanTarget && cleanTarget !== toolName) {
+    return cleanTarget;
+  }
+  return '';
+}
+
+function parseExecOutputDisplay(rawOutput: string): {
+  readonly exitCode: number | null;
+  readonly body: string;
+} {
+  const normalized = rawOutput.replace(/\r\n/g, '\n').trim();
+  const exitMatch = /^Command exited with code (-?\d+)\.?(?:\n+|$)/i.exec(normalized);
+  if (!exitMatch) {
+    return { exitCode: null, body: normalized };
+  }
+  const exitCode = Number.parseInt(exitMatch[1], 10);
+  let rest = normalized.slice(exitMatch[0].length).replace(/^\n+/, '');
+  const outputHeaderMatch = /^Command output:[ \t]*(?:\n|$)/i.exec(rest);
+  if (outputHeaderMatch) {
+    rest = rest.slice(outputHeaderMatch[0].length);
+  }
+  return {
+    exitCode: Number.isFinite(exitCode) ? exitCode : null,
+    body: rest.trim(),
+  };
+}
+
+/** 仅当该命令已在右侧终端任务列表中真实登记时渲染「查看终端」直达按钮，未登记则保持行尾纯净。 */
+function RegisteredTerminalAction({
+  tool,
+  rawCommand,
+}: {
+  readonly tool: ToolCallTimelineItem;
+  readonly rawCommand: string;
+}) {
+  const { t } = useAppTranslation('chat');
+  const { canonicalRoot, sessionId } = useTerminalTasks();
+  const references = React.useMemo(
+    () => new Set([tool.toolCallId, ...tool.inputJson.split(/[^\w-]+/), ...tool.output.split(/[^\w-]+/)]),
+    [tool.toolCallId, tool.inputJson, tool.output],
+  );
+  const taskId = useTerminalStore((state) => {
+    const tasks = selectMergedTasksForContext(state, sessionId, canonicalRoot);
+    const byToolCallId = tool.toolCallId
+      ? tasks.find((task) => task.toolCallId && task.toolCallId === tool.toolCallId)
+      : undefined;
+    if (byToolCallId) return byToolCallId.taskId;
+
+    const referenced = tasks.find((task) => references.has(task.taskId));
+    if (referenced || tool.activity.verb !== 'exec') return referenced?.taskId;
+
+    const candidateCommand = rawCommand || tool.activity.target;
+    if (!candidateCommand) return undefined;
+    const matching = tasks.filter(
+      (task) => task.scope === 'TASK_SCOPE_SESSION' && task.command === candidateCommand,
+    );
+    return matching.length === 1 ? matching[0].taskId : undefined;
+  });
+
+  if (!taskId) return null;
+
+  return (
+    <button
+      type="button"
+      data-slot="timeline-step-open-terminal"
+      aria-label={t('activity.step.viewTerminalTitle')}
+      title={t('activity.step.viewTerminalTitle')}
+      onClick={(event) => {
+        event.stopPropagation();
+        useTerminalStore.getState().setActiveTask(taskId);
+        useUiStore.getState().openModuleInPane(0, 'terminal');
+      }}
+      className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+    >
+      {t('activity.step.viewTerminal')}
+    </button>
+  );
 }

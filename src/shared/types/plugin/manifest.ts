@@ -56,7 +56,7 @@ export type PluginLifecycleStateDto =
 /**
  * 插件 SDUI 节点与看板状态条目允许使用的语义色调令牌。
  */
-export type PluginSemanticTone = 'default' | 'primary' | 'muted' | 'destructive' | 'amber';
+export type PluginSemanticTone = 'default' | 'primary' | 'muted' | 'destructive' | 'amber' | 'done';
 
 /**
  * 插件 SDUI 容器节点允许使用的背景层级表面令牌。

@@ -175,6 +175,34 @@ const refreshSlashGenByNode = new Map<string, number>();
 const loadPluginViewGenByKey = new Map<string, number>();
 const inFlightPluginViews = new Map<string, Promise<CachedPluginViewEntry | null>>();
 const lastValidatedAtByViewKey = new Map<string, number>();
+const pendingSeededStateByViewKey = new Map<string, Record<string, unknown>>();
+
+function clearPendingSeededViewState(scopedKey: string, compatKey?: string): void {
+  pendingSeededStateByViewKey.delete(scopedKey);
+  if (compatKey && compatKey !== scopedKey) {
+    pendingSeededStateByViewKey.delete(compatKey);
+  }
+}
+
+function consumePendingSeededViewState(
+  scopedKey: string,
+  compatKey?: string,
+): Record<string, unknown> {
+  const fromScoped = pendingSeededStateByViewKey.get(scopedKey);
+  if (fromScoped) {
+    pendingSeededStateByViewKey.delete(scopedKey);
+  }
+  const fromCompat =
+    compatKey && compatKey !== scopedKey ? pendingSeededStateByViewKey.get(compatKey) : undefined;
+  if (fromCompat && compatKey) {
+    pendingSeededStateByViewKey.delete(compatKey);
+  }
+  if (!fromScoped && !fromCompat) return {};
+  return {
+    ...(fromCompat ?? {}),
+    ...(fromScoped ?? {}),
+  };
+}
 
 const LOCAL_SELECTION_ONLY_NODE_KINDS = new Set([
   'diff_viewer',
@@ -332,6 +360,38 @@ function resolvePluginDaemonId(nodeKey?: string | null): string {
   return key && key !== 'default' ? key : 'local';
 }
 
+/**
+ * 同步窥探当前节点与工作区下已缓存的 `QueryPluginData` 切片 JSON 载荷（零网络请求）。
+ *
+ * @remarks
+ * 供行内渲染器（如 {@link BareRepoRefChip}）在组件挂载或虚拟滚动复用首帧直接读取热缓存，
+ * 避免命中缓存时仍先闪现一帧回退文本再跳变为插件胶囊。
+ */
+export function peekCachedPluginDataSlice(input: {
+  readonly pluginId: string;
+  readonly dataKey: string;
+  readonly paramsJson?: string;
+  readonly workspaceRoot?: string;
+  readonly nodeId?: string;
+}): string | null {
+  const cleanPluginId = input.pluginId.trim();
+  const cleanDataKey = input.dataKey.trim();
+  if (!cleanPluginId || !cleanDataKey) return null;
+  const targetNodeKey = resolvePluginNodeKey(input.nodeId);
+  const daemonId = resolvePluginDaemonId(targetNodeKey);
+  const wsScope = normalizePluginWorkspaceScope(input.workspaceRoot);
+  const canonicalParams = canonicalizeSliceParamsJson(input.paramsJson);
+  const sliceKey = buildPluginDataSliceCacheKey({
+    nodeKey: daemonId,
+    workspaceScope: wsScope,
+    pluginId: cleanPluginId,
+    dataKey: cleanDataKey,
+    paramsJson: canonicalParams,
+  });
+  const cached = sharedPluginDataSliceCache.get(sliceKey);
+  return cached?.payloadJson ?? null;
+}
+
 function getScopedPluginClient(nodeKey?: string | null) {
   const client = getVerdorClient();
   const clean = (nodeKey ?? '').trim();
@@ -346,6 +406,7 @@ function createEmptyPluginBucket(): PluginNodeBucket {
   return {
     plugins: [],
     pluginsEnabled: true,
+    pluginsLoaded: false,
     loading: false,
     lastError: null,
     unimplemented: false,
@@ -366,6 +427,7 @@ function snapshotPluginBucket(state: PluginStoreState): PluginNodeBucket {
   return {
     plugins: state.plugins,
     pluginsEnabled: state.pluginsEnabled,
+    pluginsLoaded: Boolean(state.pluginsLoaded),
     loading: state.loading,
     lastError: state.lastError ?? null,
     unimplemented: Boolean(state.unimplemented),
@@ -745,6 +807,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const client = getScopedPluginClient(targetNodeKey);
     if (typeof client.listPlugins !== 'function') {
       commitNodeBucket(targetNodeKey, () => ({
+        pluginsLoaded: true,
         lastError: null,
         unimplemented: true,
         loading: false,
@@ -763,6 +826,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       commitNodeBucket(targetNodeKey, () => ({
         plugins,
         pluginsEnabled: res.pluginsEnabled,
+        pluginsLoaded: true,
         loading: false,
         lastError: null,
         unimplemented: Boolean(res.unimplemented),
@@ -814,6 +878,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       }
       if (isPluginServiceUnimplemented(err)) {
         commitNodeBucket(targetNodeKey, () => ({
+          pluginsLoaded: true,
           loading: false,
           lastError: null,
           unimplemented: true,
@@ -1304,11 +1369,16 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     sessionId = '',
     viewId = 'main',
     slot = 'compact',
+    nodeId,
     cursor = '',
     pageSize = 30,
     force = false,
   }) => {
-    const targetNodeKey = resolvePluginNodeKey();
+    const rawNodeKey = resolvePluginNodeKey(nodeId);
+    const targetNodeKey =
+      rawNodeKey === 'default' && get().activeNodeId !== 'default'
+        ? get().activeNodeId
+        : rawNodeKey;
     const daemonId = resolvePluginDaemonId(targetNodeKey);
     const client = getScopedPluginClient(targetNodeKey);
     const getPluginViewFn = client.getPluginView?.bind(client);
@@ -1344,7 +1414,26 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       staleAfterMs > 0 &&
       Date.now() - latestValidatedAt < staleAfterMs
     ) {
-      if (!get().views[key] || (wsScope === '__global__' && !get().views[compatKey])) {
+      const seededFast = consumePendingSeededViewState(
+        key,
+        wsScope === '__global__' ? compatKey : undefined,
+      );
+      const hasSeededFast = Object.keys(seededFast).length > 0;
+      const effectiveCached: CachedPluginViewEntry = hasSeededFast
+        ? {
+            ...cached,
+            state: { ...cached.state, ...seededFast },
+            updatedAt: Date.now(),
+          }
+        : cached;
+      if (hasSeededFast) {
+        sharedPluginViewCache.set(effectiveCached);
+      }
+      if (
+        hasSeededFast ||
+        !get().views[key] ||
+        (wsScope === '__global__' && !get().views[compatKey])
+      ) {
         commitNodeBucket(targetNodeKey, (b) => ({
           views: putViewWithCompatKeys(
             b.views,
@@ -1353,11 +1442,11 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             slot,
             daemonId,
             workspaceRoot,
-            cached,
+            effectiveCached,
           ),
         }));
       }
-      return cached;
+      return effectiveCached;
     }
 
     const inFlightKey = `${targetNodeKey}::${key}::${force ? '1' : '0'}`;
@@ -1407,6 +1496,11 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
 
         if (res.notModified && latestCached) {
           const validatedNow = Date.now();
+          const seededState = consumePendingSeededViewState(
+            key,
+            wsScope === '__global__' ? compatKey : undefined,
+          );
+          const hasSeeded = Object.keys(seededState).length > 0;
           lastValidatedAtByViewKey.set(key, validatedNow);
           if (wsScope === '__global__' && compatKey !== key) {
             lastValidatedAtByViewKey.set(compatKey, validatedNow);
@@ -1420,6 +1514,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             ? stateNow.views
             : stateNow.byNode[targetNodeKey]?.views;
           if (
+            !hasSeeded &&
             latestCached.key === key &&
             latestCached.daemonId === daemonId &&
             latestCached.nodeKey === daemonId &&
@@ -1431,6 +1526,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             return latestCached;
           }
           const normalizedCached: CachedPluginViewEntry =
+            !hasSeeded &&
             latestCached.key === key &&
             latestCached.daemonId === daemonId &&
             latestCached.nodeKey === daemonId &&
@@ -1442,6 +1538,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                   daemonId,
                   nodeKey: daemonId,
                   workspaceScope: wsScope,
+                  ...(hasSeeded
+                    ? {
+                        state: { ...latestCached.state, ...seededState },
+                        updatedAt: validatedNow,
+                      }
+                    : {}),
                 };
           sharedPluginViewCache.set(normalizedCached);
           commitNodeBucket(targetNodeKey, (b) => ({
@@ -1459,6 +1561,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         }
 
         if (res.layoutUnchanged && latestCached) {
+          const seededState = consumePendingSeededViewState(
+            key,
+            wsScope === '__global__' ? compatKey : undefined,
+          );
           let nextEntry: CachedPluginViewEntry = {
             ...latestCached,
             key,
@@ -1478,6 +1584,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               ...latestCached.state,
               ...serverState,
               ...preservedClientState,
+              ...seededState,
             };
             nextEntry = {
               ...nextEntry,
@@ -1499,6 +1606,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                   : {}),
               },
               state: mergedState,
+              updatedAt: Date.now(),
+            };
+          } else if (Object.keys(seededState).length > 0) {
+            nextEntry = {
+              ...nextEntry,
+              state: { ...nextEntry.state, ...seededState },
               updatedAt: Date.now(),
             };
           }
@@ -1532,9 +1645,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             pairedDoc: resolvePairedDocument(),
             viewId,
           });
+          const seededState = consumePendingSeededViewState(
+            key,
+            wsScope === '__global__' ? compatKey : undefined,
+          );
           const mergedInitialState = {
             ...serverInitialState,
             ...preservedClientState,
+            ...seededState,
           };
           let nextEntry: CachedPluginViewEntry = {
             key,
@@ -1597,12 +1715,86 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     return runLoad;
   },
 
+  seedPendingViewState: (
+    pluginId,
+    viewId,
+    slot,
+    initialState,
+    workspaceRoot = '',
+    nodeId,
+  ) => {
+    const cleanPluginId = pluginId.trim();
+    const cleanViewId = viewId.trim() || 'main';
+    if (!cleanPluginId || !initialState || typeof initialState !== 'object' || Array.isArray(initialState)) {
+      return;
+    }
+    const entries = Object.entries(initialState);
+    if (entries.length === 0) return;
+
+    const rawNodeKey = resolvePluginNodeKey(nodeId);
+    const targetNodeKey =
+      rawNodeKey === 'default' && get().activeNodeId !== 'default'
+        ? get().activeNodeId
+        : rawNodeKey;
+    const daemonId = resolvePluginDaemonId(targetNodeKey);
+    const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
+    const key = buildPluginViewCacheKey(cleanPluginId, cleanViewId, slot, daemonId, wsScope);
+    const compatKey = buildPluginViewCacheKey(cleanPluginId, cleanViewId, slot);
+
+    const stateNow = get();
+    const isFocusedTarget =
+      stateNow.activeNodeId === targetNodeKey ||
+      (stateNow.activeNodeId === 'default' && targetNodeKey === resolvePluginNodeKey());
+    const targetViews = isFocusedTarget ? stateNow.views : (stateNow.byNode[targetNodeKey]?.views ?? {});
+    const existing =
+      targetViews[key] ?? (wsScope === '__global__' ? targetViews[compatKey] : undefined);
+    if (existing) {
+      // 目标视图已命中缓存：仅 0ms 就地合并并清理该 key 旧 pending 种子，绝不滞留新种子，
+      // 防止后续后台 SWR 误消费种子回滚用户手动切换的 Tab/筛选状态。
+      clearPendingSeededViewState(key, wsScope === '__global__' ? compatKey : undefined);
+      const nextEntry: CachedPluginViewEntry = {
+        ...existing,
+        key,
+        daemonId,
+        nodeKey: daemonId,
+        workspaceScope: wsScope,
+        state: { ...existing.state, ...initialState },
+        updatedAt: Date.now(),
+      };
+      sharedPluginViewCache.set(nextEntry);
+      commitNodeBucket(targetNodeKey, (b) => ({
+        views: putViewWithCompatKeys(
+          b.views,
+          cleanPluginId,
+          cleanViewId,
+          slot,
+          daemonId,
+          workspaceRoot,
+          nextEntry,
+        ),
+      }));
+      return;
+    }
+
+    const prevSeed = pendingSeededStateByViewKey.get(key) ?? {};
+    const mergedSeed = { ...prevSeed, ...initialState };
+    pendingSeededStateByViewKey.set(key, mergedSeed);
+    if (wsScope === '__global__' && compatKey !== key) {
+      pendingSeededStateByViewKey.set(compatKey, mergedSeed);
+    }
+  },
+
   updateLocalViewState: (pluginId, viewId, slot, stateKey, value, workspaceRoot = '') => {
-    const targetNodeKey = resolvePluginNodeKey();
+    const rawNodeKey = resolvePluginNodeKey();
+    const targetNodeKey =
+      rawNodeKey === 'default' && get().activeNodeId !== 'default'
+        ? get().activeNodeId
+        : rawNodeKey;
     const daemonId = resolvePluginDaemonId(targetNodeKey);
     const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
     const key = buildPluginViewCacheKey(pluginId, viewId, slot, daemonId, wsScope);
     const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
+    clearPendingSeededViewState(key, wsScope === '__global__' ? compatKey : undefined);
     const existing =
       get().views[key] ??
       (wsScope === '__global__' ? get().views[compatKey] : undefined);
@@ -1638,25 +1830,33 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     viewId = 'main',
     slot = 'compact',
     paneIdx,
+    nodeId,
+    source = 'view',
     actionId,
     payloadJson = '{}',
     cursor = '',
     pageSize = 30,
   }) => {
-    const targetNodeKey = resolvePluginNodeKey();
+    const rawNodeKey = resolvePluginNodeKey(nodeId);
+    const targetNodeKey =
+      rawNodeKey === 'default' && get().activeNodeId !== 'default'
+        ? get().activeNodeId
+        : rawNodeKey;
     const daemonId = resolvePluginDaemonId(targetNodeKey);
     const client = getScopedPluginClient(targetNodeKey);
-    if (typeof client.invokePluginAction !== 'function') {
+    const invokePluginActionFn = client.invokePluginAction?.bind(client);
+    if (typeof invokePluginActionFn !== 'function') {
       return null;
     }
+    const isTimelineDetachedAction = source === 'timeline' && !viewId.trim();
     const bridgeSessionAtStart = readActiveSessionIdFromBridge().trim();
     const originSessionId = (sessionId || bridgeSessionAtStart).trim();
     const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
     const key = buildPluginViewCacheKey(pluginId, viewId, slot, daemonId, wsScope);
     const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
-    const existing =
-      get().views[key] ??
-      (wsScope === '__global__' ? get().views[compatKey] : undefined);
+    const existing = isTimelineDetachedAction
+      ? undefined
+      : (get().views[key] ?? (wsScope === '__global__' ? get().views[compatKey] : undefined));
     const isRefreshAction = actionId === 'refresh';
     const refreshInFlightKey = isRefreshAction ? `${targetNodeKey}::${key}` : '';
     if (isRefreshAction) {
@@ -1667,7 +1867,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     }
 
     const runAction = async (): Promise<InvokePluginActionResult | null> => {
-      const res = await client.invokePluginAction({
+      const res = await invokePluginActionFn({
         pluginId,
         workspaceRoot,
         sessionId,
@@ -1694,63 +1894,66 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         const nextState = parseStateJsonSafe(res.updatedDocument.stateJson);
         if (res.openSheet && slot === 'compact') {
           const sheetViewId = res.focusItemId || res.updatedDocument.viewId || viewId;
-          const sheetKey = buildPluginViewCacheKey(
-            pluginId,
-            sheetViewId,
-            'sheet',
-            daemonId,
-            wsScope,
-          );
-          const sheetEntry: CachedPluginViewEntry = {
-            key: sheetKey,
-            daemonId,
-            nodeKey: daemonId,
-            workspaceScope: wsScope,
-            pluginId,
-            viewId: sheetViewId,
-            slot: 'sheet',
-            layoutHash: res.updatedDocument.layoutHash,
-            dataRev: res.updatedDocument.dataRev,
-            document: res.updatedDocument,
-            state: nextState,
-            updatedAt: Date.now(),
-          };
-          lastValidatedAtByViewKey.set(sheetKey, sheetEntry.updatedAt);
-          sharedPluginViewCache.set(sheetEntry);
-          commitNodeBucket(targetNodeKey, (b) => {
-            let nextViews = putViewWithCompatKeys(
-              b.views,
+          if (!isTimelineDetachedAction || sheetViewId.trim()) {
+            const effectiveSheetViewId = sheetViewId.trim() || 'main';
+            const sheetKey = buildPluginViewCacheKey(
               pluginId,
-              sheetViewId,
+              effectiveSheetViewId,
               'sheet',
               daemonId,
-              workspaceRoot,
-              sheetEntry,
+              wsScope,
             );
-            if (existing && res.focusItemId) {
-              const compactWithSelection: CachedPluginViewEntry = {
-                ...existing,
-                key,
-                daemonId,
-                nodeKey: daemonId,
-                workspaceScope: wsScope,
-                state: { ...existing.state, selectedItemId: res.focusItemId },
-                updatedAt: Date.now(),
-              };
-              sharedPluginViewCache.set(compactWithSelection);
-              nextViews = putViewWithCompatKeys(
-                nextViews,
+            const sheetEntry: CachedPluginViewEntry = {
+              key: sheetKey,
+              daemonId,
+              nodeKey: daemonId,
+              workspaceScope: wsScope,
+              pluginId,
+              viewId: effectiveSheetViewId,
+              slot: 'sheet',
+              layoutHash: res.updatedDocument.layoutHash,
+              dataRev: res.updatedDocument.dataRev,
+              document: res.updatedDocument,
+              state: nextState,
+              updatedAt: Date.now(),
+            };
+            lastValidatedAtByViewKey.set(sheetKey, sheetEntry.updatedAt);
+            sharedPluginViewCache.set(sheetEntry);
+            commitNodeBucket(targetNodeKey, (b) => {
+              let nextViews = putViewWithCompatKeys(
+                b.views,
                 pluginId,
-                viewId,
-                slot,
+                effectiveSheetViewId,
+                'sheet',
                 daemonId,
                 workspaceRoot,
-                compactWithSelection,
+                sheetEntry,
               );
-            }
-            return { views: nextViews };
-          });
-        } else {
+              if (existing && res.focusItemId) {
+                const compactWithSelection: CachedPluginViewEntry = {
+                  ...existing,
+                  key,
+                  daemonId,
+                  nodeKey: daemonId,
+                  workspaceScope: wsScope,
+                  state: { ...existing.state, selectedItemId: res.focusItemId },
+                  updatedAt: Date.now(),
+                };
+                sharedPluginViewCache.set(compactWithSelection);
+                nextViews = putViewWithCompatKeys(
+                  nextViews,
+                  pluginId,
+                  viewId,
+                  slot,
+                  daemonId,
+                  workspaceRoot,
+                  compactWithSelection,
+                );
+              }
+              return { views: nextViews };
+            });
+          }
+        } else if (!isTimelineDetachedAction) {
           const isRefresh = isRefreshAction;
           const isScopeMutation =
             actionId === 'select_repo' ||
@@ -1989,6 +2192,9 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     for (const k of Array.from(lastValidatedAtByViewKey.keys())) {
       if (k.startsWith(draftPrefix)) lastValidatedAtByViewKey.delete(k);
     }
+    for (const k of Array.from(pendingSeededStateByViewKey.keys())) {
+      if (k.startsWith(draftPrefix)) pendingSeededStateByViewKey.delete(k);
+    }
     for (const k of Array.from(directRefreshNonceByViewKey.keys())) {
       if (k.startsWith(draftPrefix)) directRefreshNonceByViewKey.delete(k);
     }
@@ -2054,6 +2260,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     loadPluginViewGenByKey.clear();
     inFlightPluginViews.clear();
     lastValidatedAtByViewKey.clear();
+    pendingSeededStateByViewKey.clear();
     directRefreshNonceByViewKey.clear();
     boardInFlightByScope.clear();
     boardReqGenByScope.clear();

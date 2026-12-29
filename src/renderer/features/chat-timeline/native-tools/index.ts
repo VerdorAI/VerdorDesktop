@@ -31,6 +31,12 @@ export {
   type ComputerToolCardProps,
 } from './ComputerToolCard';
 export {
+  CompactTimelineSdui,
+  COMPACT_SDUI_ALLOWED_KINDS,
+  sanitizeCompactTimelineSduiNodes,
+  type CompactTimelineSduiProps,
+} from './CompactTimelineSdui';
+export {
   GenericNativeToolCard,
   type GenericNativeToolCardProps,
 } from './GenericNativeToolCard';
@@ -39,3 +45,20 @@ export {
   shouldRenderNativeToolCard,
   type NativeToolStepCardProps,
 } from './NativeToolStepCard';
+export {
+  PluginToolStepCard,
+  PLUGIN_TOOL_ICON_MAP,
+  resolvePluginToolIcon,
+  type PluginToolStepCardProps,
+} from './PluginToolStepCard';
+export {
+  ensurePluginRightSideSlotRegistered,
+  executePluginToolAction,
+  findPluginForNodeBucket,
+  isPluginAvailableForTimelineActions,
+  resolvePluginTimelineActionContext,
+  validatePluginToolAction,
+  type PluginTimelineActionContext,
+  type PluginToolActionExecutionResult,
+  type PluginToolActionValidation,
+} from './plugin-tool-action-router';

@@ -1456,7 +1456,16 @@
     },
     "plugin": {
       "sourceBadge": "Extension · {{name}}",
-      "fallbackLabel": "Extension tool"
+      "fallbackLabel": "Extension tool",
+      "expandDetails": "View details",
+      "collapseDetails": "Hide details",
+      "waitingHuman": "Waiting for your action",
+      "stepProgress": "{{current}}/{{total}}",
+      "confirmActionTitle": "Run \"{{label}}\"?",
+      "confirmActionCancel": "Cancel",
+      "confirmActionProceed": "Confirm",
+      "pluginDisabledHint": "This extension is currently disabled",
+      "actionFailed": "Could not complete \"{{label}}\". Please try again."
     },
     "externalMcp": {
       "sourceBadge": "External tool · {{server}}"

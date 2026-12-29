@@ -197,23 +197,25 @@ describe('GitHub 对话细节优化、短代码渲染与时间线工具步骤美
     expect(html).toContain('#251');
   });
 
-  it('Track 4：时间线美化 GitHub 15 工具、gh 代理与通用插件调用，并支持中英文热切与中性图标', async () => {
+  it('Track 4：时间线以 100% 平台中立方式美化插件工具调用（零 verdor-github 特判），支持中英文热切与中性图标', async () => {
     await changeRendererLanguage('zh-CN');
     const prMeta = classifyActivityStep(
       'plugin__verdor-github__get_pull_request',
       JSON.stringify({ owner: 'VerdorAI', repo: 'VerdorDesktop', number: 251 }),
     );
     expect(prMeta.verb).toBe('tool');
-    expect(prMeta.verbI18nKey).toBe('activity.pluginVerbs.githubPrView');
-    expect(prMeta.pluginToolIcon).toBe('git-pull-request');
-    expect(prMeta.target).toBe('VerdorAI/VerdorDesktop #251');
+    expect(prMeta.verbI18nKey).toBe('activity.pluginVerbs.generic');
+    expect(prMeta.pluginToolIcon).toBe('puzzle');
+    expect(prMeta.target).toContain('Github');
+    expect(prMeta.target).toContain('get pull request');
+    expect(prMeta.target).not.toContain('plugin__');
     expect(resolveLocalizedVerbLabel(prMeta.verb, prMeta.verbLabel, prMeta.verbI18nKey).done).toBe(
-      '已查看拉取请求',
+      '已运行插件操作',
     );
 
     await changeRendererLanguage('en-US');
     expect(resolveLocalizedVerbLabel(prMeta.verb, prMeta.verbLabel, prMeta.verbI18nKey).done).toBe(
-      'Viewed PR',
+      'Ran plugin action',
     );
 
     const wrappedReview = classifyActivityStep(
@@ -230,17 +232,19 @@ describe('GitHub 对话细节优化、短代码渲染与时间线工具步骤美
         },
       }),
     );
-    expect(wrappedReview.verbI18nKey).toBe('activity.pluginVerbs.githubReviewLine');
-    expect(wrappedReview.pluginToolIcon).toBe('message-square');
-    expect(wrappedReview.target).toBe('VerdorAI/VerdorDesktop #251 · src/app.tsx:L42');
+    expect(wrappedReview.verbI18nKey).toBe('activity.pluginVerbs.generic');
+    expect(wrappedReview.pluginToolIcon).toBe('puzzle');
+    expect(wrappedReview.target).toContain('src/app.tsx');
+    expect(wrappedReview.target).not.toContain('plugin__');
 
     const ghChecks = classifyActivityStep(
       'mcp__verdor-core__plugin__verdor-github__gh',
       JSON.stringify({ command: 'pr checks 251', owner: 'VerdorAI', repo: 'VerdorDesktop' }),
     );
-    expect(ghChecks.verbI18nKey).toBe('activity.pluginVerbs.githubChecks');
-    expect(ghChecks.pluginToolIcon).toBe('shield-check');
-    expect(ghChecks.target).toBe('VerdorAI/VerdorDesktop #251');
+    expect(ghChecks.verbI18nKey).toBe('activity.pluginVerbs.generic');
+    expect(ghChecks.pluginToolIcon).toBe('puzzle');
+    expect(ghChecks.target).toContain('VerdorDesktop');
+    expect(ghChecks.target).not.toContain('plugin__');
 
     const genericPlugin = classifyActivityStep(
       'plugin__verdor-linear__list_issues',

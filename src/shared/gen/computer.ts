@@ -240,7 +240,11 @@ export interface ProtoGrpcType {
         PlanEntryStatus: EnumTypeDefinition
         PlanKind: EnumTypeDefinition
         PlanUpdatedEvent: MessageTypeDefinition
+        PluginToolAction: MessageTypeDefinition
+        PluginToolActionKind: EnumTypeDefinition
+        PluginToolBadge: MessageTypeDefinition
         PluginToolDetail: MessageTypeDefinition
+        PluginToolField: MessageTypeDefinition
         PrepareContinuationRequest: MessageTypeDefinition
         PrepareContinuationResponse: MessageTypeDefinition
         PreviewArchiveSessionRequest: MessageTypeDefinition

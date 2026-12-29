@@ -135,6 +135,7 @@ const TONE_CLASSES: Readonly<Record<PluginSemanticTone, string>> = {
   muted: 'text-muted-foreground bg-muted',
   primary: 'text-emphasis bg-emphasis/10',
   amber: 'text-amber bg-amber/10',
+  done: 'text-[var(--verdor-done)] bg-[var(--verdor-done)]/10',
   destructive: 'text-destructive bg-destructive/10',
 };
 
@@ -143,6 +144,7 @@ const TONE_DOT_CLASSES: Readonly<Record<PluginSemanticTone, string>> = {
   muted: 'bg-muted-foreground/75',
   primary: 'bg-emphasis',
   amber: 'bg-amber',
+  done: 'bg-[var(--verdor-done)]',
   destructive: 'bg-destructive',
 };
 
@@ -358,7 +360,11 @@ const BoardStatusRow: React.FC<{
     const iconState = resolvePluginLeadingIconState({
       badge:
         item.value && !isCiValue
-          ? { text: item.value, tone: item.tone, icon: item.icon || 'git-pull-request' }
+          ? {
+              text: item.value,
+              tone: item.tone === 'done' ? 'primary' : item.tone,
+              icon: item.icon || 'git-pull-request',
+            }
           : undefined,
       fallbackIcon: item.icon || 'git-pull-request',
     });
@@ -475,7 +481,9 @@ const BoardStatusRow: React.FC<{
           end: '',
           subtitle: '',
           body: subtitleText,
-          badges: item.value ? [{ text: item.value, tone: item.tone }] : [],
+          badges: item.value
+            ? [{ text: item.value, tone: item.tone === 'done' ? 'primary' : item.tone }]
+            : [],
           fields: [],
           footerText: canonicalUrl,
           canonicalUrl,

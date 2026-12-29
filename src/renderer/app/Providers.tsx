@@ -29,6 +29,7 @@ import {
   markPluginScopeDirty,
   usePluginStore,
 } from '@/stores/plugin.store';
+import { usePluginToolProgressStore } from '@/stores/plugin-tool-progress.store';
 import {
   buildPluginViewCacheKey,
   sharedPluginDataSliceCache,
@@ -156,6 +157,7 @@ export function cleanupDisconnectedNodeStores(
   resetStoreForNode(useWorkspaceStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(useProjectStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(usePluginStore.getState(), cleanId, remainingConnectedCount);
+  usePluginToolProgressStore.getState().clearNode(cleanId);
   resetStoreForNode(useTerminalStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(useBrowserStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(useArchiveStore.getState(), cleanId, remainingConnectedCount);
@@ -169,7 +171,10 @@ export function cleanupDisconnectedNodeStores(
   }
 }
 
-function projectNodeStoresForFocus(nodeId: string | null | undefined): void {
+/**
+ * 将全部按节点分桶的渲染层 Store 原子投影至目标聚焦节点；若目标节点已在线且尚未加载插件清单，按需补拉一次。
+ */
+export function projectNodeStoresForFocus(nodeId: string | null | undefined): void {
   const clean = (nodeId ?? '').trim();
   if (!clean) return;
   useSessionStore.getState().projectNode(clean);
@@ -179,6 +184,30 @@ function projectNodeStoresForFocus(nodeId: string | null | undefined): void {
   useTerminalStore.getState().projectNode(clean);
   useBrowserStore.getState().projectNode(clean);
   useArchiveStore.getState().projectNode(clean);
+
+  const conn = useConnectionStore.getState();
+  const isTargetOnline =
+    conn.devices.length > 0
+      ? conn.devicesById[clean]?.status === 'connected'
+      : conn.connection.status === 'connected';
+  if (!isTargetOnline) return;
+
+  const pluginState = usePluginStore.getState();
+  const targetBucket =
+    pluginState.activeNodeId === clean ? pluginState : pluginState.byNode[clean];
+  const alreadyLoaded = Boolean(
+    targetBucket &&
+      (targetBucket.pluginsLoaded ||
+        targetBucket.plugins.length > 0 ||
+        targetBucket.unimplemented),
+  );
+  if (!alreadyLoaded && !targetBucket?.loading) {
+    const activeWsRoot =
+      sanitizeWorkspaceRpcRoot(useWorkspaceStore.getState().workspaceRoot) ||
+      sanitizeWorkspaceRpcRoot(useSessionStore.getState().view.session?.workspaceRoot) ||
+      '';
+    void pluginState.refreshPlugins(activeWsRoot, clean);
+  }
 }
 
 function getScopedProviderClient(nodeId?: string | null) {
@@ -897,6 +926,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           useWorkspaceCanvasStore.getState().reset();
           useTerminalStore.getState().reset();
           usePluginStore.getState().reset();
+          usePluginToolProgressStore.getState().reset();
           useBrowserStore.getState().reset();
           useArchiveStore.getState().reset();
           useComputerStore.getState().reset();
@@ -1123,6 +1153,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     });
 
     const unsubCallbackFrame = client.onCallbackFrame?.((frame) => {
+      if (frame.payload === 'pluginToolProgress' || frame.pluginToolProgress) {
+        usePluginToolProgressStore.getState().ingestCallbackFrame(frame);
+      }
       useSessionStore.getState().handleCallbackFrame(frame);
       useWorkspaceStore.getState().handleCallbackFrame(frame);
     });

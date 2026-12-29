@@ -1456,7 +1456,16 @@
     },
     "plugin": {
       "sourceBadge": "扩展 · {{name}}",
-      "fallbackLabel": "扩展工具"
+      "fallbackLabel": "扩展工具",
+      "expandDetails": "查看详情",
+      "collapseDetails": "收起详情",
+      "waitingHuman": "等待你的操作",
+      "stepProgress": "{{current}}/{{total}}",
+      "confirmActionTitle": "确认执行「{{label}}」？",
+      "confirmActionCancel": "取消",
+      "confirmActionProceed": "确认执行",
+      "pluginDisabledHint": "该扩展当前已停用",
+      "actionFailed": "未能完成「{{label}}」，请稍后重试"
     },
     "externalMcp": {
       "sourceBadge": "外部工具 · {{server}}"

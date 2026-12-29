@@ -26,6 +26,7 @@ import {
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizePlanUpdatedEvent,
+  normalizePluginToolProgressCallback,
   normalizeSessionConfigOptions,
   normalizeSessionPlanSnapshots,
   normalizeSessionRuntimeState,
@@ -3533,6 +3534,13 @@ export function normalizeNoticeFrame(
   return normalized as unknown as NoticeFrame__Output;
 }
 
+const CALLBACK_TOPIC_BY_NUM = [
+  'CALLBACK_TOPIC_UNSPECIFIED',
+  'CALLBACK_TOPIC_TOOL_EDIT_PROGRESS',
+  'CALLBACK_TOPIC_WORKSPACE_DIFF_CHANGED',
+  'CALLBACK_TOPIC_PLUGIN_TOOL_PROGRESS',
+] as const;
+
 /** 将 Connect JSON 或 Proto 形态的瞬时回调帧归一化为标准 {@link CallbackFrame__Output}。 */
 export function normalizeCallbackFrame(
   raw: CallbackFrame__Output | Record<string, unknown>,
@@ -3546,6 +3554,14 @@ export function normalizeCallbackFrame(
   const workspaceDiffRaw = (src.workspaceDiffChanged ??
     src.workspace_diff_changed ??
     null) as Record<string, unknown> | null;
+  const pluginToolProgressRaw = src.pluginToolProgress ?? src.plugin_tool_progress ?? null;
+  const normalizedPluginToolProgress = pluginToolProgressRaw
+    ? normalizePluginToolProgressCallback(pluginToolProgressRaw)
+    : null;
+  const normalizedTopic: CallbackFrame__Output['topic'] =
+    typeof src.topic === 'number' && src.topic >= 0 && src.topic < CALLBACK_TOPIC_BY_NUM.length
+      ? CALLBACK_TOPIC_BY_NUM[src.topic]!
+      : (String(src.topic ?? 'CALLBACK_TOPIC_UNSPECIFIED') as CallbackFrame__Output['topic']);
 
   const normalizeGitChange = (item: Record<string, unknown>) => ({
     path: String(item.path ?? ''),
@@ -3622,7 +3638,7 @@ export function normalizeCallbackFrame(
     timestampUnixMs: String(src.timestampUnixMs ?? src.timestamp_unix_ms ?? '0'),
     sessionId: String(src.sessionId ?? src.session_id ?? ''),
     turnId: String(src.turnId ?? src.turn_id ?? ''),
-    topic: String(src.topic ?? 'CALLBACK_TOPIC_UNSPECIFIED') as CallbackFrame__Output['topic'],
+    topic: normalizedTopic,
     heartbeat: heartbeatRaw
       ? {
           daemonEpoch: String(heartbeatRaw.daemonEpoch ?? heartbeatRaw.daemon_epoch ?? ''),
@@ -3645,9 +3661,12 @@ export function normalizeCallbackFrame(
         }
       : null,
     workspaceDiffChanged: normalizedWorkspaceDiff,
+    pluginToolProgress: normalizedPluginToolProgress,
   };
 
-  if (normalized.workspaceDiffChanged) {
+  if (normalized.pluginToolProgress) {
+    normalized.payload = 'pluginToolProgress';
+  } else if (normalized.workspaceDiffChanged) {
     normalized.payload = 'workspaceDiffChanged';
   } else if (normalized.toolEditProgress) {
     normalized.payload = 'toolEditProgress';

@@ -76,6 +76,7 @@ export const TONE_TEXT_CLASS: Record<PluginSemanticTone, string> = {
   muted: 'text-muted-foreground',        // 次要辅助文本色
   destructive: 'text-destructive',       // 危险/告警语义色
   amber: 'text-[var(--verdor-amber)]',   // 琥珀提示/待审批语义色
+  done: 'text-[var(--verdor-done)]',     // 已完成/通过语义色
 };
 
 /**
@@ -89,6 +90,7 @@ export const TONE_BADGE_CLASS: Record<PluginSemanticTone, string> = {
   muted: 'border-border/70 bg-muted/40 text-muted-foreground',                                         // 柔和辅助徽章
   destructive: 'border-destructive/30 bg-destructive/12 text-destructive',                             // 危险告警徽章
   amber: 'border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',     // 琥珀警示徽章
+  done: 'border-[var(--verdor-done)]/30 bg-[var(--verdor-done)]/12 text-[var(--verdor-done)]',         // 已完成/通过徽章
 };
 
 /**

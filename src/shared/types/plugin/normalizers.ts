@@ -78,7 +78,7 @@ import type {
  */
 export function normalizePluginTone(raw: unknown): PluginSemanticTone {
   const s = asStr(raw).trim().toLowerCase();
-  if (s === 'primary' || s === 'muted' || s === 'destructive' || s === 'amber') {
+  if (s === 'primary' || s === 'muted' || s === 'destructive' || s === 'amber' || s === 'done') {
     return s;
   }
   return 'default';

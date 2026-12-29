@@ -64,6 +64,8 @@ export interface SduiHostContextValue {
   readonly isInlineEditing?: boolean;
   /** 向宿主上下文上报局部行内编辑占用态（开始/结束未提交输入）。 */
   readonly reportInlineEditing?: (editing: boolean) => void;
+  /** 是否处于时间线折叠区专用的只读紧凑模式（禁搜索输入、禁排序与交互按钮、纯静态展示，`design/0097`）。 */
+  readonly readonlyCompact?: boolean;
 }
 
 const DEFAULT_HOST_CONTEXT: SduiHostContextValue = {
@@ -77,6 +79,7 @@ const DEFAULT_HOST_CONTEXT: SduiHostContextValue = {
   isSlotVisible: true,
   isRefreshing: false,
   isInlineEditing: false,
+  readonlyCompact: false,
 };
 
 /**

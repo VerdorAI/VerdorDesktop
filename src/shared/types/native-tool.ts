@@ -27,8 +27,20 @@ import type {
   NativeToolPhase,
   NativeToolUpdatedEvent,
   NativeToolUpdatedEvent__Output,
+  PluginToolAction,
+  PluginToolAction__Output,
+  PluginToolActionKind,
+  PluginToolBadge,
+  PluginToolBadge__Output,
   PluginToolDetail,
   PluginToolDetail__Output,
+  PluginToolField,
+  PluginToolField__Output,
+  PluginToolProgressCallback,
+  PluginToolProgressCallback__Output,
+  PluginToolProgressStep,
+  PluginToolProgressStep__Output,
+  PluginToolStepStatus,
   SessionMetaToolDetail,
   SessionMetaToolDetail__Output,
   SkillToolDetail,
@@ -66,8 +78,20 @@ export type {
   NativeToolPhase,
   NativeToolUpdatedEvent,
   NativeToolUpdatedEvent__Output,
+  PluginToolAction,
+  PluginToolAction__Output,
+  PluginToolActionKind,
+  PluginToolBadge,
+  PluginToolBadge__Output,
   PluginToolDetail,
   PluginToolDetail__Output,
+  PluginToolField,
+  PluginToolField__Output,
+  PluginToolProgressCallback,
+  PluginToolProgressCallback__Output,
+  PluginToolProgressStep,
+  PluginToolProgressStep__Output,
+  PluginToolStepStatus,
   SessionMetaToolDetail,
   SessionMetaToolDetail__Output,
   SkillToolDetail,
@@ -205,6 +229,32 @@ export function mergeToolInvocationMeta(
       };
     } else if (incD ?? prevD) {
       merged.artifact = incD ?? prevD;
+    }
+  } else if (nextDetail === 'plugin') {
+    const prevD = previous.plugin;
+    const incD = incoming.plugin;
+    if (prevD && incD) {
+      merged.plugin = {
+        ...prevD,
+        ...incD,
+        pluginId: incD.pluginId || prevD.pluginId,
+        pluginDisplayName: incD.pluginDisplayName || prevD.pluginDisplayName,
+        toolName: incD.toolName || prevD.toolName,
+        requiresApproval: incD.requiresApproval || prevD.requiresApproval,
+        title: incD.title || prevD.title,
+        subtitle: incD.subtitle || prevD.subtitle,
+        icon: incD.icon || prevD.icon,
+        tone: incD.tone || prevD.tone,
+        badges: incD.badges.length > 0 ? incD.badges : prevD.badges,
+        fields: incD.fields.length > 0 ? incD.fields : prevD.fields,
+        actions: incD.actions.length > 0 ? incD.actions : prevD.actions,
+        compactSduiTitle: incD.compactSduiTitle || prevD.compactSduiTitle,
+        compactSduiJson: incD.compactSduiJson || prevD.compactSduiJson,
+        hasLiveProgress: incD.hasLiveProgress || prevD.hasLiveProgress,
+        cardSchemaVersion: Math.max(incD.cardSchemaVersion || 0, prevD.cardSchemaVersion || 0),
+      };
+    } else if (incD ?? prevD) {
+      merged.plugin = incD ?? prevD;
     }
   } else if (nextDetail) {
     const activePayload = incoming[nextDetail] ?? previous[nextDetail];
@@ -525,6 +575,110 @@ function normalizeSessionMetaDetail(raw: unknown): SessionMetaToolDetail__Output
   };
 }
 
+const PLUGIN_TOOL_ACTION_KIND_BY_NUM = [
+  'PLUGIN_TOOL_ACTION_KIND_UNSPECIFIED',
+  'PLUGIN_TOOL_ACTION_KIND_OPEN_VIEW',
+  'PLUGIN_TOOL_ACTION_KIND_OPEN_WINDOW',
+  'PLUGIN_TOOL_ACTION_KIND_INVOKE_ACTION',
+  'PLUGIN_TOOL_ACTION_KIND_NAVIGATE_TARGET',
+] as const;
+
+const PLUGIN_TOOL_STEP_STATUS_BY_NUM = [
+  'PLUGIN_TOOL_STEP_STATUS_UNSPECIFIED',
+  'PLUGIN_TOOL_STEP_STATUS_PENDING',
+  'PLUGIN_TOOL_STEP_STATUS_RUNNING',
+  'PLUGIN_TOOL_STEP_STATUS_DONE',
+  'PLUGIN_TOOL_STEP_STATUS_FAILED',
+] as const;
+
+function normalizePluginToolBadges(raw: unknown): PluginToolBadge__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginToolBadge__Output[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const label = readStr(obj, 'label', 'label');
+    if (!label) continue;
+    out.push({
+      label,
+      tone: readStr(obj, 'tone', 'tone'),
+    });
+  }
+  return out;
+}
+
+function normalizePluginToolFields(raw: unknown): PluginToolField__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginToolField__Output[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const label = readStr(obj, 'label', 'label');
+    const value = readStr(obj, 'value', 'value');
+    if (!label && !value) continue;
+    out.push({
+      label,
+      value,
+      tone: readStr(obj, 'tone', 'tone'),
+      monospace: readBool(obj, 'monospace', 'monospace'),
+    });
+  }
+  return out;
+}
+
+function normalizePluginToolActions(raw: unknown): PluginToolAction__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginToolAction__Output[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const label = readStr(obj, 'label', 'label');
+    const kind = readEnum<PluginToolAction__Output['kind']>(
+      obj,
+      'kind',
+      'kind',
+      'PLUGIN_TOOL_ACTION_KIND_UNSPECIFIED',
+      PLUGIN_TOOL_ACTION_KIND_BY_NUM,
+    );
+    if (!label || kind === 'PLUGIN_TOOL_ACTION_KIND_UNSPECIFIED') continue;
+    out.push({
+      id: readStr(obj, 'id', 'id'),
+      label,
+      icon: readStr(obj, 'icon', 'icon'),
+      tone: readStr(obj, 'tone', 'tone'),
+      kind,
+      targetId: readStr(obj, 'targetId', 'target_id'),
+      payloadJson: readStr(obj, 'payloadJson', 'payload_json'),
+      requiresConfirmation: readBool(obj, 'requiresConfirmation', 'requires_confirmation'),
+    });
+  }
+  return out;
+}
+
+function normalizePluginToolProgressSteps(raw: unknown): PluginToolProgressStep__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginToolProgressStep__Output[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const label = readStr(obj, 'label', 'label');
+    if (!label) continue;
+    out.push({
+      id: readStr(obj, 'id', 'id'),
+      label,
+      status: readEnum<PluginToolProgressStep__Output['status']>(
+        obj,
+        'status',
+        'status',
+        'PLUGIN_TOOL_STEP_STATUS_UNSPECIFIED',
+        PLUGIN_TOOL_STEP_STATUS_BY_NUM,
+      ),
+      detail: readStr(obj, 'detail', 'detail'),
+    });
+  }
+  return out;
+}
+
 function normalizePluginDetail(raw: unknown): PluginToolDetail__Output | null {
   const obj = asRecord(raw);
   if (!obj) return null;
@@ -533,6 +687,65 @@ function normalizePluginDetail(raw: unknown): PluginToolDetail__Output | null {
     pluginDisplayName: readStr(obj, 'pluginDisplayName', 'plugin_display_name'),
     toolName: readStr(obj, 'toolName', 'tool_name'),
     requiresApproval: readBool(obj, 'requiresApproval', 'requires_approval'),
+    title: readStr(obj, 'title', 'title'),
+    subtitle: readStr(obj, 'subtitle', 'subtitle'),
+    icon: readStr(obj, 'icon', 'icon'),
+    tone: readStr(obj, 'tone', 'tone'),
+    badges: normalizePluginToolBadges(obj.badges),
+    fields: normalizePluginToolFields(obj.fields),
+    actions: normalizePluginToolActions(obj.actions),
+    compactSduiTitle: readStr(obj, 'compactSduiTitle', 'compact_sdui_title'),
+    compactSduiJson: readStr(obj, 'compactSduiJson', 'compact_sdui_json'),
+    hasLiveProgress: readBool(obj, 'hasLiveProgress', 'has_live_progress'),
+    cardSchemaVersion: readUint32(obj, 'cardSchemaVersion', 'card_schema_version'),
+  };
+}
+
+/**
+ * 将来自 Electron gRPC 或纯静态 Web SPA Connect-Web ProtoJSON 的插件工具实时进度帧
+ * 归一化为 {@link PluginToolProgressCallback__Output}（保留 `optional percent` 存在性语义）。
+ */
+export function normalizePluginToolProgressCallback(
+  raw: unknown,
+): PluginToolProgressCallback__Output | null {
+  const obj = asRecord(raw);
+  if (!obj) return null;
+  const executionId = readStr(obj, 'executionId', 'execution_id');
+  const toolCallId = readStr(obj, 'toolCallId', 'tool_call_id');
+  const pluginId = readStr(obj, 'pluginId', 'plugin_id');
+  if (!executionId && !toolCallId && !pluginId) return null;
+
+  const hasPercent =
+    (typeof obj.percent === 'number' && Number.isFinite(obj.percent)) ||
+    (typeof obj.percent === 'string' &&
+      obj.percent.trim() !== '' &&
+      Number.isFinite(Number(obj.percent)));
+  const percentVal = hasPercent ? Math.max(0, Math.min(100, Math.round(Number(obj.percent)))) : undefined;
+
+  return {
+    executionId,
+    toolCallId,
+    pluginId,
+    pluginDisplayName: readStr(obj, 'pluginDisplayName', 'plugin_display_name'),
+    toolName: readStr(obj, 'toolName', 'tool_name'),
+    seq: readUint64Str(obj, 'seq', 'seq'),
+    phase: readEnum<PluginToolProgressCallback__Output['phase']>(
+      obj,
+      'phase',
+      'phase',
+      'NATIVE_TOOL_PHASE_RUNNING',
+      PHASE_BY_NUM,
+    ),
+    headline: readStr(obj, 'headline', 'headline'),
+    detailText: readStr(obj, 'detailText', 'detail_text'),
+    icon: readStr(obj, 'icon', 'icon'),
+    tone: readStr(obj, 'tone', 'tone'),
+    ...(percentVal !== undefined ? { percent: percentVal, _percent: 'percent' as const } : {}),
+    currentStep: readUint32(obj, 'currentStep', 'current_step'),
+    totalSteps: readUint32(obj, 'totalSteps', 'total_steps'),
+    badges: normalizePluginToolBadges(obj.badges),
+    steps: normalizePluginToolProgressSteps(obj.steps),
+    ttlMs: readUint32(obj, 'ttlMs', 'ttl_ms'),
   };
 }
 

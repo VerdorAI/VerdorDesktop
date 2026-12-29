@@ -14,6 +14,7 @@ import { startTransition } from 'react';
 import { create } from 'zustand';
 import {
   isSubSessionSummary,
+  isTerminalNativeToolPhase,
   normalizePendingApproval,
   normalizeQuotaThresholdNotice,
   normalizeSessionSummary,
@@ -92,6 +93,7 @@ import {
   cancelRecapSelection,
   refreshVisibleRecap,
 } from './session-recap';
+import { usePluginToolProgressStore } from './plugin-tool-progress.store';
 import { useProjectStore } from './project.store';
 import { useTerminalStore } from './terminal.store';
 import { getSessionReadSeq, useUiStore } from './ui.store';
@@ -3107,11 +3109,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
         nid === targetNodeId && item.sessionId === updated.sessionId ? updated : item,
       );
+      const nextRemoteSearchByNode = mapSessionsInBuckets(
+        prev.remoteSearchSessionsByNode,
+        (item, nid) =>
+          nid === targetNodeId && item.sessionId === updated.sessionId ? updated : item,
+      );
       return {
         sessions: prev.sessions.map((item) =>
           item.sessionId === updated.sessionId ? updated : item,
         ),
         sessionsByNode: nextByNode,
+        remoteSearchSessionsByNode: nextRemoteSearchByNode,
         view:
           prev.view.session?.sessionId === updated.sessionId
             ? {
@@ -4057,6 +4065,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId, targetNodeId);
+    usePluginToolProgressStore.getState().clearSession(req.sessionId, targetNodeId);
     useUiStore.getState().removeSessionReadSeq(req.sessionId, targetNodeId);
     clearSessionDeliveryLocalPayloads(req.sessionId);
     pendingOptimisticTurnsBySession.delete(req.sessionId);
@@ -5778,10 +5787,44 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   enqueueSessionFrame: (frame) => {
     const state = get();
     const activeId = state.activeSessionId;
-    if (!activeId || (frame.sessionId && frame.sessionId !== activeId)) {
-      return;
-    }
-    if (!isFrameForActiveNode(frame.nodeId, state.activeSessionKey)) {
+    const frameSid = (frame.sessionId || activeId || '').trim();
+    const frameNodeId = frame.nodeId ?? state.activeSessionKey?.nodeId;
+    const isForActiveSession =
+      Boolean(activeId) &&
+      (!frame.sessionId || frame.sessionId === activeId) &&
+      isFrameForActiveNode(frame.nodeId, state.activeSessionKey);
+    if (!activeId || !isForActiveSession) {
+      // 非活跃会话收到终态帧时仍顺手清理对应瞬时进度，避免切回时残留幽灵进度。
+      if (frameSid) {
+        const progressStore = usePluginToolProgressStore.getState();
+        if (frame.event === 'toolCallCompleted' && frame.toolCallCompleted) {
+          progressStore.clearExecution({
+            nodeId: frameNodeId,
+            sessionId: frameSid,
+            executionId: frame.toolCallCompleted.toolMeta?.nativeExecutionId,
+            toolCallId: frame.toolCallCompleted.toolCallId,
+          });
+        } else if (
+          frame.event === 'nativeToolUpdated' &&
+          frame.nativeToolUpdated &&
+          isTerminalNativeToolPhase(frame.nativeToolUpdated.toolMeta?.phase)
+        ) {
+          progressStore.clearExecution({
+            nodeId: frameNodeId,
+            sessionId: frameSid,
+            executionId:
+              frame.nativeToolUpdated.nativeExecutionId ||
+              frame.nativeToolUpdated.toolMeta?.nativeExecutionId,
+            toolCallId: frame.nativeToolUpdated.toolCallId,
+          });
+        } else if (
+          frame.event === 'turnSettled' ||
+          frame.event === 'turnAborted' ||
+          frame.event === 'sessionRolledBack'
+        ) {
+          progressStore.clearSession(frameSid, frameNodeId);
+        }
+      }
       return;
     }
     if (frame.event === 'watchAttached' && Array.isArray(frame.watchAttached?.sessionTasks)) {
@@ -5838,6 +5881,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             messageId: msgId,
             sourceRect: origin.sourceRect,
             pulseEl: origin.pulseEl,
+            blocksLiveIndicator: false,
           });
         } else if (
           frame.event === 'userTurnCommitted' &&
@@ -6143,6 +6187,41 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           : {}),
       };
     });
+    const activeNodeForProgress = get().activeSessionKey?.nodeId;
+    const activeSidForProgress = get().activeSessionId;
+    const progressStore = usePluginToolProgressStore.getState();
+    for (const frame of frames) {
+      const fSid = (frame.sessionId || activeSidForProgress || '').trim();
+      if (!fSid) continue;
+      const fNode = (frame as { readonly nodeId?: string }).nodeId ?? activeNodeForProgress;
+      if (frame.event === 'toolCallCompleted' && frame.toolCallCompleted) {
+        progressStore.clearExecution({
+          nodeId: fNode,
+          sessionId: fSid,
+          executionId: frame.toolCallCompleted.toolMeta?.nativeExecutionId,
+          toolCallId: frame.toolCallCompleted.toolCallId,
+        });
+      } else if (
+        frame.event === 'nativeToolUpdated' &&
+        frame.nativeToolUpdated &&
+        isTerminalNativeToolPhase(frame.nativeToolUpdated.toolMeta?.phase)
+      ) {
+        progressStore.clearExecution({
+          nodeId: fNode,
+          sessionId: fSid,
+          executionId:
+            frame.nativeToolUpdated.nativeExecutionId ||
+            frame.nativeToolUpdated.toolMeta?.nativeExecutionId,
+          toolCallId: frame.nativeToolUpdated.toolCallId,
+        });
+      } else if (
+        frame.event === 'turnSettled' ||
+        frame.event === 'turnAborted' ||
+        frame.event === 'sessionRolledBack'
+      ) {
+        progressStore.clearSession(fSid, fNode);
+      }
+    }
     const hasToolCompleted = frames.some((f) => f.event === 'toolCallCompleted');
     const hasTurnOrRollbackSettled = frames.some(
       (f) =>
@@ -6208,6 +6287,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const state = get();
     if (payload.sessionId !== state.activeSessionId) return;
     if (!isFrameForActiveNode(payload.nodeId, state.activeSessionKey)) return;
+    usePluginToolProgressStore
+      .getState()
+      .clearSession(payload.sessionId, payload.nodeId ?? state.activeSessionKey?.nodeId);
     evictCachedSessionView(payload.sessionId, payload.nodeId ?? state.activeSessionKey?.nodeId);
     get().flushPendingFrames();
     // 递增历史窗口代次，作废此前在途的 loadOlderMessages 过期回包（BUG 0148）。
@@ -6570,6 +6652,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
         handleSessionDeleted(deletedId, noticeNodeId);
+        usePluginToolProgressStore.getState().clearSession(deletedId, noticeNodeId);
         useUiStore.getState().removeSessionReadSeq(deletedId, noticeNodeId);
         pendingOptimisticTurnsBySession.delete(deletedId);
         const clearedDeletedDismissed = clearOptimisticallyDismissedApprovalsForSession(deletedId);
@@ -6949,6 +7032,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (action === 'deleted') {
         markSessionRecentlyDeleted(sessionId);
         handleSessionDeleted(sessionId, noticeNodeId);
+        usePluginToolProgressStore.getState().clearSession(sessionId, noticeNodeId);
         useUiStore.getState().removeSessionReadSeq(sessionId, noticeNodeId);
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(sessionId, currentState);
@@ -7405,6 +7489,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   resetNode: (nodeId) => {
     const cleanNodeId = nodeId.trim();
     if (!cleanNodeId) return;
+    usePluginToolProgressStore.getState().clearNode(cleanNodeId);
     evictCachedSessionViewsForNode(cleanNodeId);
     resetCoordinatorForNode(cleanNodeId);
     refreshSessionsGenByNode.delete(cleanNodeId);
@@ -7542,6 +7627,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   reset: () => {
     void flushPendingRightSidePersistence();
     resetCoordinatorForNodeSwitch();
+    usePluginToolProgressStore.getState().reset();
     useUsageStore.getState().reset();
     selectSessionGen += 1;
     historyWindowEpoch += 1;

@@ -143,6 +143,8 @@ export interface WebFloatingPluginWindowState {
 export interface PluginNodeBucket {
   readonly plugins: PluginInfoDto[];
   readonly pluginsEnabled: boolean;
+  /** 该节点是否已至少完成一次插件清单加载（用于区分尚未水合与真实零插件）。 */
+  readonly pluginsLoaded?: boolean;
   readonly loading: boolean;
   readonly lastError?: string | null;
   readonly unimplemented?: boolean;
@@ -174,6 +176,8 @@ export interface PluginStoreState {
   plugins: PluginInfoDto[];
   /** 全局插件系统总开关是否开启。 */
   pluginsEnabled: boolean;
+  /** 当前活跃节点是否已至少完成一次插件清单加载。 */
+  pluginsLoaded?: boolean;
   /** 是否正在刷新插件清单列表。 */
   loading: boolean;
   /** 最近一次刷新插件清单失败的错误摘要；正常或未加载时为 `null`。 */
@@ -323,10 +327,23 @@ export interface PluginStoreState {
     sessionId?: string;
     viewId?: string;
     slot?: 'compact' | 'sheet';
+    nodeId?: string;
     cursor?: string;
     pageSize?: number;
     force?: boolean;
   }) => Promise<CachedPluginViewEntry | null>;
+  /**
+   * 预埋目标视图的初始局部状态（供时间线动作卡 `OPEN_VIEW` 传入 `initialState`，如 `{ detail_tab: 'checks' }`）；
+   * 若视图尚未水合则在 `loadPluginView` 合并至 `serverInitialState`，若已缓存则立即就地合并（`design/0097`）。
+   */
+  seedPendingViewState: (
+    pluginId: string,
+    viewId: string,
+    slot: 'compact' | 'sheet',
+    initialState: Readonly<Record<string, unknown>>,
+    workspaceRoot?: string,
+    nodeId?: string,
+  ) => void;
   /**
    * 仅更新本地缓存的视图交互态键值（不经后端），同步持久化至共享视图缓存。
    */
@@ -347,6 +364,8 @@ export interface PluginStoreState {
     sessionId?: string;
     viewId?: string;
     slot?: 'compact' | 'sheet';
+    nodeId?: string;
+    source?: 'view' | 'timeline';
     actionId: string;
     payloadJson?: string;
     cursor?: string;

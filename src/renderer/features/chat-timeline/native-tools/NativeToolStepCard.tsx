@@ -18,6 +18,7 @@ import {
 import { BrowserToolCard } from './BrowserToolCard';
 import { ComputerToolCard } from './ComputerToolCard';
 import { GenericNativeToolCard } from './GenericNativeToolCard';
+import { PluginToolStepCard } from './PluginToolStepCard';
 import {
   isNativeToolStepRunning,
   NativeApprovalGrantedTag,
@@ -58,6 +59,8 @@ export interface NativeToolStepCardProps {
   readonly isWaitingApproval?: boolean;
   readonly expandedDetails?: Set<string>;
   readonly onDetailSettled?: () => void;
+  readonly nodeId?: string;
+  readonly sessionId?: string;
   readonly className?: string;
 }
 
@@ -73,6 +76,8 @@ export const NativeToolStepCard: React.FC<NativeToolStepCardProps> = React.memo(
     isWaitingApproval = false,
     expandedDetails,
     onDetailSettled,
+    nodeId,
+    sessionId,
     className,
   }) {
     switch (meta.detail) {
@@ -152,13 +157,29 @@ export const NativeToolStepCard: React.FC<NativeToolStepCardProps> = React.memo(
           />
         );
 
+      case 'plugin':
+        return (
+          <PluginToolStepCard
+            tool={tool}
+            meta={meta}
+            detail={meta.plugin}
+            railMode={railMode}
+            showConnector={showConnector}
+            isWaitingApproval={isWaitingApproval}
+            expandedDetails={expandedDetails}
+            onDetailSettled={onDetailSettled}
+            nodeId={nodeId}
+            sessionId={sessionId}
+            className={className}
+          />
+        );
+
       case 'comment':
       case 'subsession':
       case 'workspaceMount':
       case 'automation':
       case 'skill':
       case 'sessionMeta':
-      case 'plugin':
         return (
           <GenericNativeToolCard
             tool={tool}

@@ -55,6 +55,7 @@ export * from './workspace.store';
 export * from './terminal.store';
 export * from './ui.store';
 export * from './plugin.store';
+export * from './plugin-tool-progress.store';
 export * from './project.store';
 export * from './browser.store';
 export * from './right-side-sanitizer';

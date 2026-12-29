@@ -183,6 +183,15 @@ export type {
   WorkspaceDiffChangedCallback,
   WorkspaceDiffChangedCallback__Output,
 } from './gen/verdor/core/v1/WorkspaceDiffChangedCallback';
+export type { PluginToolStepStatus } from './gen/verdor/core/v1/PluginToolStepStatus';
+export type {
+  PluginToolProgressStep,
+  PluginToolProgressStep__Output,
+} from './gen/verdor/core/v1/PluginToolProgressStep';
+export type {
+  PluginToolProgressCallback,
+  PluginToolProgressCallback__Output,
+} from './gen/verdor/core/v1/PluginToolProgressCallback';
 export type {
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
@@ -222,6 +231,10 @@ export type { WorkspaceMountToolDetail, WorkspaceMountToolDetail__Output } from 
 export type { AutomationToolDetail, AutomationToolDetail__Output } from './gen/verdor/core/v1/AutomationToolDetail';
 export type { SkillToolDetail, SkillToolDetail__Output } from './gen/verdor/core/v1/SkillToolDetail';
 export type { SessionMetaToolDetail, SessionMetaToolDetail__Output } from './gen/verdor/core/v1/SessionMetaToolDetail';
+export type { PluginToolActionKind } from './gen/verdor/core/v1/PluginToolActionKind';
+export type { PluginToolBadge, PluginToolBadge__Output } from './gen/verdor/core/v1/PluginToolBadge';
+export type { PluginToolField, PluginToolField__Output } from './gen/verdor/core/v1/PluginToolField';
+export type { PluginToolAction, PluginToolAction__Output } from './gen/verdor/core/v1/PluginToolAction';
 export type { PluginToolDetail, PluginToolDetail__Output } from './gen/verdor/core/v1/PluginToolDetail';
 export type { SendSessionCommandRequest, SendSessionCommandRequest__Output } from './gen/verdor/core/v1/SendSessionCommandRequest';
 export type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from './gen/verdor/core/v1/SendSessionCommandResponse';

@@ -205,7 +205,7 @@ export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
  */
 export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateChange, onAction }) => {
   const { t } = useAppTranslation('market');
-  const { edgeChrome, isRefreshing = false } = useSduiHostContext();
+  const { edgeChrome, isRefreshing = false, readonlyCompact = false } = useSduiHostContext();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -376,26 +376,36 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       );
 
     case 'stack': {
-      const dir = String(props.direction ?? 'col');
+      const rawDir = String(props.direction ?? 'col').trim().toLowerCase();
+      const dir =
+        rawDir === 'row' || rawDir === 'horizontal'
+          ? 'row'
+          : rawDir === 'grid' && !readonlyCompact
+            ? 'grid'
+            : 'col';
       const isCompact = Boolean(props.compact);
       const isEdgeViewportFill =
-        edgeChrome && dir === 'col' && !isCompact && hasViewportFillDescendant(children);
+        !readonlyCompact && edgeChrome && dir === 'col' && !isCompact && hasViewportFillDescendant(children);
       return (
         <div
           data-sdui-node={node.id}
           data-sdui-kind="stack"
           className={cn(
             dir === 'row'
-              ? 'flex flex-wrap items-center gap-2'
+              ? readonlyCompact
+                ? 'flex flex-wrap items-center gap-1.5'
+                : 'flex flex-wrap items-center gap-2'
               : dir === 'grid'
                 ? 'grid grid-cols-2 gap-2'
-                : isEdgeViewportFill
-                  ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
-                  : isCompact && edgeChrome
-                    ? 'flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5 py-2'
-                    : edgeChrome
-                      ? 'flex flex-col gap-2 overflow-y-auto px-3 py-2.5'
-                      : 'flex flex-col gap-2',
+                : readonlyCompact
+                  ? 'flex flex-col gap-1.5'
+                  : isEdgeViewportFill
+                    ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                    : isCompact && edgeChrome
+                      ? 'flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5 py-2'
+                      : edgeChrome
+                        ? 'flex flex-col gap-2 overflow-y-auto px-3 py-2.5'
+                        : 'flex flex-col gap-2',
             surfaceCls,
           )}
         >
@@ -511,13 +521,20 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
 
     case 'text':
       return (
-        <p data-sdui-node={node.id} data-sdui-tone={tone} className={cn('text-[12.5px] leading-relaxed', TONE_TEXT_CLASS[tone])}>
+        <p
+          data-sdui-node={node.id}
+          data-sdui-tone={tone}
+          className={cn(
+            readonlyCompact ? 'text-[12px] leading-snug select-text' : 'text-[12.5px] leading-relaxed',
+            TONE_TEXT_CLASS[tone],
+          )}
+        >
           {text || label}
         </p>
       );
 
     case 'markdown':
-      if (node.dataKey) {
+      if (!readonlyCompact && node.dataKey) {
         return (
           <SduiSliceMarkdownNode
             node={node}
@@ -531,7 +548,7 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
         <div
           data-sdui-node={node.id}
           data-sdui-kind="markdown"
-          className={cn(TONE_TEXT_CLASS[tone], surfaceCls)}
+          className={cn(TONE_TEXT_CLASS[tone], surfaceCls, readonlyCompact && 'select-text text-[12px]')}
         >
           <VerdorMarkdown profile="plugin-sdui" content={text} />
         </div>
@@ -573,7 +590,13 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       const statBody = (
         <>
           <div className="truncate text-[11px] text-muted-foreground">{label}</div>
-          <div className={cn('mt-1 font-mono text-[18px] font-semibold leading-none tabular-nums', TONE_TEXT_CLASS[tone])}>
+          <div
+            className={cn(
+              'mt-1 font-mono font-semibold leading-none tabular-nums',
+              readonlyCompact ? 'text-[15px] select-text' : 'text-[18px]',
+              TONE_TEXT_CLASS[tone],
+            )}
+          >
             {text || String(props.value ?? '')}
           </div>
           {typeof props.trend === 'string' && props.trend ? (
@@ -581,7 +604,7 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
           ) : null}
         </>
       );
-      if (node.actionId) {
+      if (!readonlyCompact && node.actionId) {
         return (
           <button
             type="button"
@@ -601,22 +624,42 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
         );
       }
       return (
-        <div data-sdui-node={node.id} className="rounded-lg border border-border/80 bg-card px-3 py-2.5">
+        <div
+          data-sdui-node={node.id}
+          className={cn(
+            'rounded-lg border border-border/80 bg-card',
+            readonlyCompact ? 'px-2.5 py-1.5' : 'px-3 py-2.5',
+          )}
+        >
           {statBody}
         </div>
       );
     }
 
-    case 'kv': {
+    case 'kv':
+    case 'kv_list': {
       const entries = Array.isArray(props.items)
-        ? (props.items as Array<{ key: string; value: string }>)
+        ? (props.items as Array<{ key?: string; label?: string; value?: string }>).map((item) => ({
+            key: String(item.key ?? item.label ?? ''),
+            value: String(item.value ?? ''),
+          }))
         : [{ key: label, value: text }];
       return (
-        <dl data-sdui-node={node.id} className={cn('grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]', surfaceCls)}>
+        <dl
+          data-sdui-node={node.id}
+          data-sdui-kind="kv"
+          className={cn(
+            'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1',
+            readonlyCompact ? 'text-[11.5px]' : 'text-[12px]',
+            surfaceCls,
+          )}
+        >
           {entries.map((item, idx) => (
             <React.Fragment key={`${item.key}-${idx}`}>
               <dt className="text-muted-foreground">{item.key}</dt>
-              <dd className="font-mono text-foreground">{interpolateSafeText(item.value, state)}</dd>
+              <dd className={cn('font-mono text-foreground', readonlyCompact && 'select-text')}>
+                {interpolateSafeText(item.value, state)}
+              </dd>
             </React.Fragment>
           ))}
         </dl>
@@ -627,17 +670,19 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       return <SduiTableNode node={node} props={props} state={state} onStateChange={onStateChange} onAction={onAction} />;
 
     case 'list': {
-      const stateItems = node.stateKey && Array.isArray(state[node.stateKey])
+      const stateItems = !readonlyCompact && node.stateKey && Array.isArray(state[node.stateKey])
         ? (state[node.stateKey] as Array<Record<string, unknown>>)
         : null;
-      const items = stateItems ?? (Array.isArray(props.items) ? (props.items as Array<Record<string, unknown>>) : []);
+      const rawItems = stateItems ?? (Array.isArray(props.items) ? (props.items as Array<Record<string, unknown>>) : []);
+      const items = readonlyCompact ? rawItems.slice(0, 12) : rawItems;
       const rowKey = typeof props.row_key === 'string' && props.row_key ? props.row_key : 'id';
-      const selectedItemId = String(state.selectedItemId ?? '');
-      const nextCursor =
-        (typeof state.__cursor === 'string' && state.__cursor) ||
-        (typeof props.cursor === 'string' ? props.cursor : '');
+      const selectedItemId = readonlyCompact ? '' : String(state.selectedItemId ?? '');
+      const nextCursor = readonlyCompact
+        ? ''
+        : (typeof state.__cursor === 'string' && state.__cursor) ||
+          (typeof props.cursor === 'string' ? props.cursor : '');
       return (
-        <div data-sdui-node={node.id} data-sdui-kind="list" className="space-y-1.5">
+        <div data-sdui-node={node.id} data-sdui-kind="list" className={readonlyCompact ? 'space-y-1' : 'space-y-1.5'}>
           {label ? (
             <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-muted-foreground">
               <span>{label}</span>
@@ -659,6 +704,63 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
                 const itemLabels = Array.isArray(item.labels)
                   ? (item.labels as unknown[]).map((l) => String(l)).filter(Boolean).slice(0, 3)
                   : [];
+                const itemContent = (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={cn(
+                          'min-w-0 flex-1 font-medium leading-snug text-foreground',
+                          readonlyCompact ? 'text-[12px] select-text' : 'text-[12.5px]',
+                        )}
+                      >
+                        {itemNumber ? (
+                          <span className="mr-1.5 font-mono text-[11.5px] font-normal text-muted-foreground">
+                            #{itemNumber}
+                          </span>
+                        ) : null}
+                        <span className="break-words">{itemTitle}</span>
+                      </div>
+                      {itemBadge ? (
+                        <span
+                          className={cn(
+                            'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-3.5',
+                            badgeCls,
+                          )}
+                        >
+                          {itemBadge}
+                        </span>
+                      ) : null}
+                    </div>
+                    {itemSubtitle || itemLabels.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                        {itemSubtitle ? (
+                          <span className={cn('truncate font-mono text-[10.5px]', readonlyCompact && 'select-text')}>
+                            {itemSubtitle}
+                          </span>
+                        ) : null}
+                        {itemLabels.map((lb) => (
+                          <span
+                            key={lb}
+                            className="inline-flex items-center rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground"
+                          >
+                            {lb}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </>
+                );
+                if (readonlyCompact) {
+                  return (
+                    <div
+                      key={itemId}
+                      data-sdui-list-item={itemId}
+                      className="flex w-full flex-col gap-0.5 rounded-md border border-border/75 bg-card/80 px-2.5 py-1.5 text-left"
+                    >
+                      {itemContent}
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={itemId}
@@ -681,46 +783,14 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
                         : 'border-border/80 bg-card hover:border-emphasis/35 hover:bg-accent/40',
                     )}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 text-[12.5px] font-medium leading-snug text-foreground">
-                        {itemNumber ? (
-                          <span className="mr-1.5 font-mono text-[11.5px] font-normal text-muted-foreground">
-                            #{itemNumber}
-                          </span>
-                        ) : null}
-                        <span className="break-words">{itemTitle}</span>
-                      </div>
-                      {itemBadge ? (
-                        <span
-                          className={cn(
-                            'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-3.5',
-                            badgeCls,
-                          )}
-                        >
-                          {itemBadge}
-                        </span>
-                      ) : null}
-                    </div>
-                    {itemSubtitle || itemLabels.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-                        {itemSubtitle ? <span className="truncate font-mono text-[10.5px]">{itemSubtitle}</span> : null}
-                        {itemLabels.map((lb) => (
-                          <span
-                            key={lb}
-                            className="inline-flex items-center rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground"
-                          >
-                            {lb}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
+                    {itemContent}
                   </button>
                 );
               })
             : children.length > 0
               ? renderChildren()
               : null}
-          {nextCursor && node.actionId ? (
+          {!readonlyCompact && nextCursor && node.actionId ? (
             <button
               type="button"
               onClick={() =>

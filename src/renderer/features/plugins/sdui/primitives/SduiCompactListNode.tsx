@@ -443,7 +443,11 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
                       const displayLabel = numberText ? `${numberText} ${title}` : title;
                       const dragIconState = resolvePluginLeadingIconState({
                         badge: badge
-                          ? { text: badge, tone: badgeTone, icon: iconKind || 'git-pull-request' }
+                          ? {
+                              text: badge,
+                              tone: badgeTone === 'done' ? 'primary' : badgeTone,
+                              icon: iconKind || 'git-pull-request',
+                            }
                           : undefined,
                         fallbackIcon: iconKind || 'git-pull-request',
                       });

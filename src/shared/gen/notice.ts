@@ -363,7 +363,11 @@ export interface ProtoGrpcType {
         PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
         PluginStateChangedNotice: MessageTypeDefinition
+        PluginToolAction: MessageTypeDefinition
+        PluginToolActionKind: EnumTypeDefinition
+        PluginToolBadge: MessageTypeDefinition
         PluginToolDetail: MessageTypeDefinition
+        PluginToolField: MessageTypeDefinition
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
         PluginUiEffectNotice: MessageTypeDefinition

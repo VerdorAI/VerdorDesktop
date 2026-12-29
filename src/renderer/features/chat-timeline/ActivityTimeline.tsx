@@ -136,6 +136,25 @@ export function isMilestoneNativeToolNode(node: ToolCallTimelineItem): boolean {
         return true;
       }
     }
+    if (meta.detail === 'plugin' || meta.origin === 'TOOL_ORIGIN_VERDOR_PLUGIN') {
+      if (
+        meta.phase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_FAILED' ||
+        meta.phase === 'NATIVE_TOOL_PHASE_DENIED' ||
+        node.isError
+      ) {
+        return true;
+      }
+      const p = meta.plugin;
+      if (
+        p &&
+        (p.cardSchemaVersion ?? 0) >= 1 &&
+        (p.actions.length > 0 || p.fields.length > 0 || Boolean(p.compactSduiJson.trim()))
+      ) {
+        return true;
+      }
+    }
     return false;
   }
 

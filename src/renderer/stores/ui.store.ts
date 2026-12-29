@@ -146,6 +146,7 @@ export {
 // ==============================
 
 export {
+  matchPluginRegisteredView,
   registerOptimisticPluginSheetSink,
   setFileTabLeaveGuard,
   setRightSideActiveSessionProbe,

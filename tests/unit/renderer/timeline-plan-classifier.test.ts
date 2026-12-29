@@ -47,34 +47,14 @@ afterEach(async () => {
 describe('design/0075 · isPlanTrackingToolCall 识别与防误伤', () => {
   it('覆盖全量计划与任务步骤工具白名单，支持大小写、命名空间剥离与 ACP 前导动词', () => {
     const positives = [
-      'update_steps',
-      'set_steps',
-      'update_plan',
-      'plan_update',
-      'todo_write',
-      'write_todos',
-      'TodoWrite',
-      'set_plan',
-      'TaskCreate',
-      'task_create',
-      'TaskUpdate',
-      'task_update',
-      'TaskList',
-      'task_list',
-      'TaskGet',
-      'task_get',
-      'todo',
-      'todos',
-      'TODO',
-      'mcp__verdor__update_steps',
-      'mcp__pi_tasks__TaskUpdate',
-      'mcp__claude__TodoWrite',
-      'codex.update_plan',
-      'default_api:TaskCreate',
-      'pi/todo',
-      'Run update_steps',
-      'Call TaskList',
-      'Execute write_todos',
+      'update_steps', 'set_steps', 'update_plan', 'plan_update',
+      'todo_write', 'write_todos', 'TodoWrite', 'set_plan',
+      'TaskCreate', 'task_create', 'TaskUpdate', 'task_update',
+      'TaskList', 'task_list', 'TaskGet', 'task_get',
+      'todo', 'todos', 'TODO',
+      'mcp__verdor__update_steps', 'mcp__pi_tasks__TaskUpdate', 'mcp__claude__TodoWrite',
+      'codex.update_plan', 'default_api:TaskCreate', 'pi/todo',
+      'Run update_steps', 'Call TaskList', 'Execute write_todos',
     ];
     for (const name of positives) {
       expect(isPlanTrackingToolCall(name), `应识别为计划工具: ${name}`).toBe(true);
@@ -83,26 +63,10 @@ describe('design/0075 · isPlanTrackingToolCall 识别与防误伤', () => {
 
   it('严格排除非计划步骤工具，不误伤 plan_mode、子代理 Task 与常规读写工具', () => {
     const negatives = [
-      '',
-      '   ',
-      'plan',
-      'plan_mode',
-      'enter_plan_mode',
-      'EnterPlanMode',
-      'exit_plan_mode',
-      'ExitPlanMode',
-      'read_plan',
-      'write_plan',
-      'Task',
-      'task',
-      'task_runner',
-      'background_task',
-      'todo_search',
-      'grep_todos',
-      'read_file',
-      'write_file',
-      'edit_file',
-      'bash',
+      '', '   ', 'plan', 'plan_mode', 'enter_plan_mode', 'EnterPlanMode',
+      'exit_plan_mode', 'ExitPlanMode', 'read_plan', 'write_plan',
+      'Task', 'task', 'task_runner', 'background_task',
+      'todo_search', 'grep_todos', 'read_file', 'write_file', 'edit_file', 'bash',
     ];
     for (const name of negatives) {
       expect(isPlanTrackingToolCall(name), `不应误判为计划工具: ${name}`).toBe(false);
@@ -269,7 +233,7 @@ describe('design/0075 · heartbeat 对 plan 动词的温和心律映射', () => 
 });
 
 describe('design/0075 · TimelineStep、ActivityTimeline 与 timelineBlocks 降噪集成', () => {
-  it('TimelineStep 为 plan 动词渲染 ListChecks 中性图标与单行摘要，展开详情同时保留入参与返回供审计', () => {
+  it('TimelineStep 为 plan 动词渲染去叠词单行摘要与结构化五态步骤清单（零裸 JSON 与无意义 OK 块）', () => {
     const planItem = makePlanTool(
       'plan-step-1',
       'update_steps',
@@ -294,7 +258,8 @@ describe('design/0075 · TimelineStep、ActivityTimeline 与 timelineBlocks 降�
     expect(collapsedHtml).toContain('data-step-expandable="true"');
     expect(collapsedHtml).toContain('lucide-list-checks');
     expect(collapsedHtml).toContain('已更新计划');
-    expect(collapsedHtml).toContain('更新执行计划 · 1/2');
+    expect(collapsedHtml).toContain('补齐单测 · 1/2');
+    expect(collapsedHtml).not.toContain('更新执行计划');
     expect(collapsedHtml).not.toContain('update_steps');
 
     const expandedHtml = renderToStaticMarkup(
@@ -306,8 +271,42 @@ describe('design/0075 · TimelineStep、ActivityTimeline 与 timelineBlocks 降�
         enterDelayMs: null,
       }),
     );
+    expect(expandedHtml).toContain('data-slot="timeline-plan-checklist"');
+    expect(expandedHtml).toContain('data-step-status="completed"');
+    expect(expandedHtml).toContain('data-step-status="in_progress"');
     expect(expandedHtml).toContain('梳理分类器');
-    expect(expandedHtml).toContain('OK');
+    expect(expandedHtml).toContain('补齐单测');
+    expect(expandedHtml).not.toContain('&quot;steps&quot;');
+    expect(expandedHtml).not.toContain('<pre');
+
+    const allDoneItem = makePlanTool('plan-step-done', 'update_steps', {
+      steps: [
+        { title: '检查目录', status: 'done' },
+        { title: '检查配置', status: 'done' },
+        { title: '核对状态', status: 'done' },
+      ],
+    }, { output: 'OK' });
+    const allDoneHtml = renderToStaticMarkup(
+      React.createElement(TimelineStep, {
+        step: { kind: 'tool_call', item: allDoneItem },
+        showConnector: false, railMode: 'semantic', enterDelayMs: null,
+      }),
+    );
+    expect(allDoneHtml).toContain('全部完成 · 3/3');
+    expect(allDoneHtml).not.toContain('更新执行计划');
+
+    const errPlanItem = makePlanTool('plan-step-err', 'update_steps', {
+      steps: [{ title: '失败项', status: 'failed' }],
+    }, { isError: true, output: '步骤状态校验失败' });
+    const errExpandedHtml = renderToStaticMarkup(
+      React.createElement(TimelineStep, {
+        step: { kind: 'tool_call', item: errPlanItem },
+        expandedDetails: new Set([`details:${errPlanItem.id}`]),
+        showConnector: false, railMode: 'semantic', enterDelayMs: null,
+      }),
+    );
+    expect(errExpandedHtml).toContain('data-slot="timeline-plan-checklist"');
+    expect(errExpandedHtml).toContain('步骤状态校验失败');
   });
 
   it('ActivityTimeline 将 plan 步骤自然并入常规活动组并使用 plan/planCount 摘要词条', () => {

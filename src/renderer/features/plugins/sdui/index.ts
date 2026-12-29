@@ -39,6 +39,9 @@
  */
 
 export { SduiRenderer, type SduiActionContext, type SduiRendererProps } from './SduiRenderer';
+export { SduiNode, type SduiNodeRenderProps } from './SduiNode';
+export { SduiHostContext, type SduiHostContextValue } from './primitives/context';
+export { TONE_BADGE_CLASS, TONE_TEXT_CLASS } from './sduiStyles';
 export {
   evaluateSafeBool,
   evaluateSafeExpr,

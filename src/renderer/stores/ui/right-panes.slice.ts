@@ -117,16 +117,74 @@ export function registerOptimisticPluginSheetSink(
   optimisticPluginSheetSink = sink;
 }
 
-function findMatchingRegisteredView(
-  views: readonly PluginRegisteredViewDto[],
+/**
+ * 按统一蓝图匹配规则（精确匹配 → 末尾 `*` 通配前缀 → `{param}` / `{{param}}` 模板 → 旧版分隔符前缀）
+ * 校验并解析目标 `viewId` 对应的预注册视图蓝图（`design/0097`）。
+ *
+ * @remarks
+ * 当清单未声明任何 `views[]` 但 `options.rightSideRegister === true` 时，仅放行 `'main'`。
+ */
+export function matchPluginRegisteredView(
+  views: readonly PluginRegisteredViewDto[] | undefined,
   viewId: string,
-): PluginRegisteredViewDto | undefined {
-  if (!viewId || views.length === 0) return undefined;
-  const exact = views.find((v) => v.viewId === viewId);
-  if (exact) return exact;
-  return views.find(
-    (v) => v.slot === 'sheet' && Boolean(v.viewId) && viewId.startsWith(v.viewId.split('{')[0] ?? ''),
-  );
+  options?: { readonly rightSideRegister?: boolean },
+): { readonly matched: boolean; readonly view?: PluginRegisteredViewDto } {
+  const cleanId = viewId.trim();
+  if (!cleanId) return { matched: false };
+  const list = views ?? [];
+  if (list.length === 0) {
+    if (options?.rightSideRegister && cleanId === 'main') {
+      return { matched: true };
+    }
+    return { matched: false };
+  }
+
+  // 1. 精确匹配优先
+  const exact = list.find((v) => v.viewId.trim() === cleanId);
+  if (exact) return { matched: true, view: exact };
+
+  // 2. 末尾 `*` 通配前缀、{param}/{{param}} 模板及旧版分隔符前缀匹配
+  for (const v of list) {
+    const pattern = v.viewId.trim();
+    if (!pattern) continue;
+    if (pattern.endsWith('*')) {
+      const prefix = pattern.slice(0, -1);
+      if (prefix.length > 0 && cleanId.startsWith(prefix) && cleanId.length > prefix.length) {
+        return { matched: true, view: v };
+      }
+      continue;
+    }
+    if (/\{\{?[^{}]+\}?\}/.test(pattern)) {
+      const regexStr =
+        '^' +
+        pattern
+          .split(/(\{\{[^{}]+\}\}|\{[^{}]+\})/)
+          .map((seg, idx) =>
+            idx % 2 === 1 ? '.+' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+          )
+          .join('') +
+        '$';
+      try {
+        if (new RegExp(regexStr).test(cleanId)) {
+          return { matched: true, view: v };
+        }
+      } catch {
+        // 忽略畸形模板模式
+      }
+      continue;
+    }
+    // 兼容历史清单中类似 `view_id: "pr-"`（无末尾 `*`）的 sheet 分隔符前缀蓝图
+    if (
+      v.slot === 'sheet' &&
+      (pattern.endsWith('-') || pattern.endsWith(':') || pattern.endsWith('/')) &&
+      cleanId.startsWith(pattern) &&
+      cleanId.length > pattern.length
+    ) {
+      return { matched: true, view: v };
+    }
+  }
+
+  return { matched: false };
 }
 
 /**
@@ -1060,7 +1118,11 @@ export const createRightPanesSlice: StateCreator<
       options?.skeletonKind !== undefined
     ) {
       const targetViewId = explicitViewId || resolvedSelectedPath || 'main';
-      const matchedBlueprint = findMatchingRegisteredView(slot.registeredViews ?? [], targetViewId);
+      const matchedBlueprint = matchPluginRegisteredView(
+        slot.registeredViews,
+        targetViewId,
+        { rightSideRegister: slot.register },
+      ).view;
       const title =
         options?.optimisticTitle?.trim() || matchedBlueprint?.title || slot.title;
       const subtitle = options?.optimisticSubtitle?.trim();
@@ -1115,17 +1177,15 @@ export const createRightPanesSlice: StateCreator<
     const projectCtx = getProjectPathContextSnapshot(undefined);
     let resolvedRoot = projectCtx.focusWorkspaceRoot || '';
     if (cleanMountId) {
-      if (projectCtx.mounts.length > 0) {
-        const matchedMount = projectCtx.mounts.find(
-          (m) => m.mountId === cleanMountId && m.status !== 'detached',
-        );
-        if (!matchedMount) {
-          return false;
-        }
-        resolvedRoot = sanitizeWorkspaceRpcRoot(
-          matchedMount.activeTargetPath || matchedMount.originRootPath,
-        );
+      const matchedMount = projectCtx.mounts.find(
+        (m) => m.mountId === cleanMountId && m.status !== 'detached',
+      );
+      if (!matchedMount) {
+        return false;
       }
+      resolvedRoot = sanitizeWorkspaceRpcRoot(
+        matchedMount.activeTargetPath || matchedMount.originRootPath,
+      );
     }
 
     const line =

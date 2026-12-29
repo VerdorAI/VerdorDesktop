@@ -35,7 +35,11 @@ export interface ProtoGrpcType {
         NativeToolDomain: EnumTypeDefinition
         NativeToolPhase: EnumTypeDefinition
         NativeToolUpdatedEvent: MessageTypeDefinition
+        PluginToolAction: MessageTypeDefinition
+        PluginToolActionKind: EnumTypeDefinition
+        PluginToolBadge: MessageTypeDefinition
         PluginToolDetail: MessageTypeDefinition
+        PluginToolField: MessageTypeDefinition
         SessionMetaToolDetail: MessageTypeDefinition
         SkillToolDetail: MessageTypeDefinition
         SubsessionToolDetail: MessageTypeDefinition

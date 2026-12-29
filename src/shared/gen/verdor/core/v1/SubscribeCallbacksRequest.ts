@@ -7,6 +7,7 @@ export interface SubscribeCallbacksRequest {
   'topics'?: (_verdor_core_v1_CallbackTopic)[];
   'clientId'?: (string);
   'workspaceRoots'?: (string)[];
+  'pluginIds'?: (string)[];
 }
 
 export interface SubscribeCallbacksRequest__Output {
@@ -14,4 +15,5 @@ export interface SubscribeCallbacksRequest__Output {
   'topics': (_verdor_core_v1_CallbackTopic__Output)[];
   'clientId': (string);
   'workspaceRoots': (string)[];
+  'pluginIds': (string)[];
 }
