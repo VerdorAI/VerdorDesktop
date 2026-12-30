@@ -11,7 +11,7 @@ import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { AlertTriangle, KeyRound, RefreshCw } from 'lucide-react';
 import { ERROR_REASONS, type PluginUiNavigateTargetDto } from '@shared/types/index';
-import { useConversationEntranceGate } from '@/app/layout/conversationEntranceGate';
+import { useConversationEntranceGateSelector } from '@/app/layout/conversationEntranceGate';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
@@ -175,9 +175,10 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const daemonKey = useActivePluginDaemonKey();
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
-  const entranceGate = useConversationEntranceGate();
-  const effectiveSlotVisible =
-    isSlotVisible && !(activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId);
+  const isEntranceDeferred = useConversationEntranceGateSelector((snap) =>
+    Boolean(activeSessionId && snap.active && snap.sessionId === activeSessionId),
+  );
+  const effectiveSlotVisible = isSlotVisible && !isEntranceDeferred;
 
   const [missingRailViewId, setMissingRailViewId] = React.useState<string | null>(null);
   const isFallingBackToMain = Boolean(

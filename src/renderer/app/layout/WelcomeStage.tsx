@@ -1100,6 +1100,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
                 const targetNodeId = bootstrapTargetNodeId;
                 if (!targetNodeId) {
+                  cancelConversationEntrance(created.sessionId);
                   return;
                 }
 

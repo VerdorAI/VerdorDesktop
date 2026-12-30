@@ -20,7 +20,7 @@ import {
   DEFAULT_CONVERSATION_SETTLE_CAP_MS,
   notifyConversationDataReady,
   REDUCED_CONVERSATION_SETTLE_CAP_MS,
-  useConversationEntranceGate,
+  useConversationEntranceGateSelector,
 } from '@/app/layout/conversationEntranceGate';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
@@ -336,7 +336,9 @@ export function SubagentConversationView({
 
   // 接入与 ChatTimeline 同源的视图切换状态机与顺序滑入编排（spec/0008 · spec/0020 · BUG 0188）。
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
-  const entranceGate = useConversationEntranceGate();
+  const isEntranceGatedForSession = useConversationEntranceGateSelector((snap) =>
+    Boolean(activeSessionId && snap.active && snap.sessionId === activeSessionId),
+  );
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const viewSwitchPreset = React.useMemo(
     () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
@@ -352,9 +354,6 @@ export function SubagentConversationView({
   });
 
   // 若从非对话页返回时直接落入外部子代理视图（未挂载 ChatTimeline），同步上报就绪并在入场落稳后释放右侧门禁（P0-3）。
-  const isEntranceGatedForSession = Boolean(
-    activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId,
-  );
   React.useEffect(() => {
     if (!isEntranceGatedForSession || !activeSessionId) return;
     notifyConversationDataReady(activeSessionId, {
@@ -376,7 +375,6 @@ export function SubagentConversationView({
   ]);
 
   const lastSequentialEnterEpochRef = React.useRef(0);
-  const sequentialEntranceCleanupRef = React.useRef<(() => void) | null>(null);
   const isLiveRef = React.useRef(isLive);
   isLiveRef.current = isLive;
 
@@ -387,32 +385,39 @@ export function SubagentConversationView({
       subagentTransition.stage !== 'entering' ||
       enterEpoch <= 0
     ) {
-      return;
+      return undefined;
     }
     if (lastSequentialEnterEpochRef.current === enterEpoch) {
-      return;
+      return undefined;
     }
-    lastSequentialEnterEpochRef.current = enterEpoch;
-    userScrolledUpRef.current = false;
 
     const viewport = scrollRef.current;
-    if (!viewport) return;
+    if (!viewport) return undefined;
+
+    lastSequentialEnterEpochRef.current = enterEpoch;
+    userScrolledUpRef.current = false;
 
     // 切入或切换 SubAgent 首帧先同步重置滚动条（运行态吸底、已完结置顶），杜绝跨子代理残留旧 scrollTop。
     viewport.scrollTop = isLiveRef.current ? viewport.scrollHeight : 0;
 
     if (effectiveMotionMode !== 'full') {
-      return;
+      return undefined;
     }
 
-    sequentialEntranceCleanupRef.current?.();
-    sequentialEntranceCleanupRef.current = runSequentialTimelineEntrance(viewport, {
+    let completedNormally = false;
+    const cleanup = runSequentialTimelineEntrance(viewport, {
       motionMode: effectiveMotionMode,
       onComplete: () => {
-        sequentialEntranceCleanupRef.current = null;
-        subagentTransition.markEnterSettled();
+        completedNormally = true;
+        subagentTransition.markEnterSettled(enterEpoch);
       },
     });
+    return () => {
+      cleanup();
+      if (!completedNormally && lastSequentialEnterEpochRef.current === enterEpoch) {
+        lastSequentialEnterEpochRef.current = 0;
+      }
+    };
   }, [
     effectiveMotionMode,
     logicalSubagentKey,
@@ -421,13 +426,6 @@ export function SubagentConversationView({
     subagentTransition.showContent,
     subagentTransition.stage,
   ]);
-
-  React.useEffect(() => {
-    return () => {
-      sequentialEntranceCleanupRef.current?.();
-      sequentialEntranceCleanupRef.current = null;
-    };
-  }, [logicalSubagentKey, effectiveMotionMode]);
 
   // 处于运行态且用户未主动上翻历史时，新流式步骤到达保持平滑吸底。
   const liveTailVersion = `${subTurn.items.length}:${externalSubagent?.latestText.length ?? 0}`;

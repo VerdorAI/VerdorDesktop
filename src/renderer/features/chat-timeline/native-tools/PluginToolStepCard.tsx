@@ -64,8 +64,8 @@ import {
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
 import { sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
+import { useSessionEffectiveWorkspaceRoot } from '../sessionWorkspaceRootContext';
 import { useDetailToggle } from '../timelineDisplay';
 import {
   CompactTimelineSdui,
@@ -291,7 +291,7 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
     const storeSessionId = useSessionStore(
       (s) => s.view.session?.sessionId ?? s.activeSessionId ?? '',
     );
-    const wsWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+    const wsWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
     const sessionWorkspaceRoot = useSessionStore((s) => s.view.session?.workspaceRoot ?? '');
 
     const resolvedNodeId = (nodeId ?? '').trim() || storeNodeId || 'default';

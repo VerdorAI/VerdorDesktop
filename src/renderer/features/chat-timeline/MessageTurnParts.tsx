@@ -51,6 +51,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ReviewCommentsCard } from './ReviewCommentsCard';
 import { parseReviewCommentsMessage } from './reviewCommentsMessage';
+import { useSessionEffectiveWorkspaceRoot } from './sessionWorkspaceRootContext';
 import { TimelineMediaStack } from './TimelineMediaStack';
 
 // ==============================
@@ -109,7 +110,7 @@ export const UserMessageContent: React.FC<{
   readonly workspaceRoot?: string;
 }> = ({ text, attachments, mentions, workspaceRoot }) => {
   const { t } = useAppTranslation('chat');
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const storeWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
   const sessionCwd = useSessionStore(
     (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
   );
@@ -351,7 +352,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   );
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const storeWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
   const sessionCwd = useSessionStore(
     (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
   );
@@ -597,7 +598,7 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
 }) {
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const storeWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
   const sessionCwd = useSessionStore(
     (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
   );

@@ -1607,8 +1607,31 @@ function extractUnexpectedAbortErrorMessage(turn: TimelineTurn): string | null {
   return candidate;
 }
 
+function estimateProseBlockHeight(text: string, minPx: number, maxPx: number, paddingPx: number): number {
+  const len = text.length;
+  if (len === 0) return minPx;
+  let explicitLines = 1;
+  let fenceMarkers = 0;
+  for (let i = 0; i < len; i += 1) {
+    const ch = text.charCodeAt(i);
+    if (ch === 10) {
+      explicitLines += 1;
+    } else if (ch === 96 && text.charCodeAt(i + 1) === 96 && text.charCodeAt(i + 2) === 96) {
+      fenceMarkers += 1;
+      i += 2;
+    }
+  }
+  const wrappedLines = Math.max(explicitLines, Math.ceil(len / 44));
+  const codeBlockAllowance = Math.floor(fenceMarkers / 2) * 44;
+  return Math.min(maxPx, Math.max(minPx, wrappedLines * 24 + codeBlockAllowance + paddingPx));
+}
+
 /**
  * 为 {@link TimelineHeightIndex} 提供贴合块类型的初始估高（px），降低长会话首次定位偏移。
+ *
+ * @remarks
+ * BUG 0207 (P0-B)：长分析正文/代码块/表格回复静态估高须计入换行与围栏密度并放宽封顶，
+ * 避免末尾块真实高度大幅高于估高导致虚拟视口置底瞬时越界。
  */
 export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number {
   switch (block.kind) {
@@ -1621,9 +1644,9 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
     case 'steer_or_followup':
       return 64;
     case 'interim_prose':
-      return Math.min(360, Math.max(44, Math.ceil(block.cleanedText.length / 42) * 24 + 20));
+      return estimateProseBlockHeight(block.cleanedText, 44, 1200, 20);
     case 'final_prose':
-      return Math.min(480, Math.max(48, Math.ceil(block.cleanedText.length / 42) * 24 + 24));
+      return estimateProseBlockHeight(block.cleanedText, 48, 1800, 24);
     case 'activity_segment_toggle':
       return block.projection.expanded && block.inlineHiddenNodes?.length
         ? 30 + block.inlineHiddenNodes.length * 28

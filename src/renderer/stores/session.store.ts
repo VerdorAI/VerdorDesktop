@@ -63,7 +63,10 @@ import {
   markPendingGenieMessage,
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
-import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+} from '@/lib/asyncRender';
 import { getActiveRendererLocale } from '@/i18n';
 import { formatDaemonStatusNoticeMessage } from '@/lib/presentError';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
@@ -3590,8 +3593,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
 
     set((prev) => {
-      // 切离上一会话前，将已落定空闲态视图写入有界 LRU 缓存（严格要求无活跃轮、非运行态、零待决审批）。
-      if (prevId && switchingSession && prev.view.session?.sessionId === prevId) {
+      // 切离上一会话前，将已落定空闲态视图写入有界 LRU 缓存（严格要求非加载中、无活跃轮、非运行态、零待决审批；BUG 0207 · Q-S6）。
+      if (
+        prevId &&
+        switchingSession &&
+        !prev.loadingSnapshot &&
+        prev.view.session?.sessionId === prevId
+      ) {
         cacheSessionView(prevNodeId, prevId, prev.view);
       }
       let nextSessions = prev.sessions;
@@ -3688,8 +3696,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     );
     if (preloadedSubSessions) {
       registerDeferredRightSideAction(sessionId, 'load-subsessions', () => {
-        if (get().activeSessionId === sessionId) {
-          void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+        const triggerLoad = () => {
+          if (get().activeSessionId === sessionId) {
+            void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+          }
+        };
+        if (isBrowserAsyncRenderRuntime()) {
+          scheduleAfterPaintTransition(triggerLoad, 1);
+        } else {
+          triggerLoad();
         }
       });
     }
@@ -3904,8 +3919,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           get().upsertSubSession(hydrated.session);
         } else if (!preloadedSubSessions) {
           registerDeferredRightSideAction(sessionId, 'load-subsessions', () => {
-            if (get().activeSessionId === sessionId) {
-              void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+            const triggerLoad = () => {
+              if (get().activeSessionId === sessionId) {
+                void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+              }
+            };
+            if (isBrowserAsyncRenderRuntime()) {
+              scheduleAfterPaintTransition(triggerLoad, 1);
+            } else {
+              triggerLoad();
             }
           });
         }

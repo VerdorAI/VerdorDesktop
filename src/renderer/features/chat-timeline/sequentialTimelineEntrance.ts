@@ -13,7 +13,7 @@
  *   `'off'` 或离屏状态 `0ms` 瞬态直出。
  */
 
-import { animate } from 'motion/react';
+import { animate, frame, releaseElement } from 'motion/react';
 import {
   CHOREO_STAGGER_ITEM_SEC,
   CHOREO_STAGGER_MAX_SPAN_SEC,
@@ -31,8 +31,12 @@ export const TIMELINE_SEQUENTIAL_ENTER_DURATION_MS = 200;
 /** 单条时间线单元顺序滑入垂直起始偏移（像素，纯 GPU 合成层 `translateY`）。 */
 export const TIMELINE_SEQUENTIAL_ENTER_Y_PX = 10;
 
-/** 整段顺序滑入在 `useDelayedTransitionStage` 中的收敛兜底窗口（毫秒，覆盖 `220ms` 错峰 + `200ms` 滑入）。 */
-export const TIMELINE_SEQUENTIAL_ENTER_CAP_MS = 480;
+/**
+ * 整段顺序滑入在 `useDelayedTransitionStage` 中的收敛兜底窗口（毫秒）：
+ * 严格大于执行器自身最大安全兜底（`220ms` 错峰 + `200ms` 滑入 + `60ms` 缓冲 = `480ms`），
+ * 且小于门禁上限 `650ms`，确保执行器先收敛并清理控制器，杜绝三套时钟倒挂（BUG 0207 · Q-S1）。
+ */
+export const TIMELINE_SEQUENTIAL_ENTER_CAP_MS = 520;
 
 /** 单次会话切换顺序滑入最多纳入编排的可见单元上限（保护低配机合成层预算）。 */
 export const MAX_SEQUENTIAL_ENTRANCE_TARGETS = 18;
@@ -185,11 +189,65 @@ export interface RunSequentialTimelineEntranceOptions {
   readonly onComplete?: () => void;
 }
 
+type EntranceAnimationControls = {
+  stop?: () => void;
+  cancel?: () => void;
+};
+
+let nextEntranceRunId = 0;
+
 function clearElementEntranceInlineStyles(el: HTMLElement): void {
   el.style.removeProperty('opacity');
   el.style.removeProperty('transform');
   el.style.removeProperty('will-change');
   delete el.dataset.entranceOrder;
+  delete el.dataset.entranceRunId;
+}
+
+function abortAndReleaseEntranceTargets(
+  controlsList: readonly EntranceAnimationControls[],
+  targets: readonly HTMLElement[],
+  runId: string,
+): void {
+  // BUG 0207 (P0-A / Q-S1)：优先调用 cancel() 取消原生 WAAPI 动画而不触发 NativeAnimationExtended.updateMotionValue()
+  // 采样初帧 opacity:0 并排队下一帧 frame.render；随后显式 releaseElement 拆解 MotionValueState 挂起渲染并清除内联样式。
+  for (const controls of controlsList) {
+    try {
+      if (typeof controls.cancel === 'function') {
+        controls.cancel();
+      } else {
+        controls.stop?.();
+      }
+    } catch {
+      // 单个控制器异常不阻断后续节点回收
+    }
+  }
+  for (const el of targets) {
+    if (el.dataset.entranceRunId && el.dataset.entranceRunId !== runId) {
+      continue;
+    }
+    try {
+      if (typeof releaseElement === 'function') {
+        releaseElement(el);
+      }
+    } catch {
+      // 单测环境无完整 styleEffect 时安全忽略
+    }
+    clearElementEntranceInlineStyles(el);
+  }
+  // 同帧 postRender 终极兜底：即便存在已排入当前帧 frame.render 的 JS 驱动写入，亦在浏览器 Paint 前彻底清零，
+  // 且严格校验 entranceRunId 绝不误伤后续新一轮入场动画。
+  if (typeof frame?.postRender === 'function') {
+    frame.postRender(() => {
+      for (const el of targets) {
+        if (!el.dataset.entranceRunId) {
+          el.style.removeProperty('opacity');
+          el.style.removeProperty('transform');
+          el.style.removeProperty('will-change');
+        }
+      }
+    });
+  }
 }
 
 /**
@@ -211,22 +269,37 @@ export function runSequentialTimelineEntrance(
     return () => {};
   }
 
+  const runId = String(++nextEntranceRunId);
   const delays = computeSequentialEntranceDelaysSec(targets.length);
   const durationSec = TIMELINE_SEQUENTIAL_ENTER_DURATION_MS / 1000;
-  const controlsList: Array<{ stop: () => void }> = [];
+  const controlsList: EntranceAnimationControls[] = [];
   let finished = false;
   let remaining = targets.length;
   let safetyTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const finalizeAll = () => {
+  const finalizeAll = (timedOut: boolean) => {
     if (finished) return;
     finished = true;
     if (safetyTimer !== null) {
       clearTimeout(safetyTimer);
       safetyTimer = null;
     }
-    for (const el of targets) {
-      clearElementEntranceInlineStyles(el);
+    if (timedOut) {
+      abortAndReleaseEntranceTargets(controlsList, targets, runId);
+    } else {
+      for (const el of targets) {
+        if (el.dataset.entranceRunId && el.dataset.entranceRunId !== runId) {
+          continue;
+        }
+        try {
+          if (typeof releaseElement === 'function') {
+            releaseElement(el);
+          }
+        } catch {
+          // 忽略非 DOM 单测环境异常
+        }
+        clearElementEntranceInlineStyles(el);
+      }
     }
     options.onComplete?.();
   };
@@ -237,18 +310,28 @@ export function runSequentialTimelineEntrance(
 
     // 绘制前同步写入初始隐藏帧与顺序标记，杜绝首帧闪现与乱序。
     el.dataset.entranceOrder = String(i);
+    el.dataset.entranceRunId = runId;
     el.style.opacity = '0';
     el.style.transform = `translate3d(0, ${TIMELINE_SEQUENTIAL_ENTER_Y_PX}px, 0)`;
     el.style.willChange = 'opacity, transform';
 
     let elementDone = false;
     const handleElementComplete = () => {
-      if (elementDone) return;
+      if (elementDone || finished) return;
       elementDone = true;
-      clearElementEntranceInlineStyles(el);
+      if (!el.dataset.entranceRunId || el.dataset.entranceRunId === runId) {
+        try {
+          if (typeof releaseElement === 'function') {
+            releaseElement(el);
+          }
+        } catch {
+          // 忽略非 DOM 单测环境异常
+        }
+        clearElementEntranceInlineStyles(el);
+      }
       remaining -= 1;
       if (remaining <= 0) {
-        finalizeAll();
+        finalizeAll(false);
       }
     };
 
@@ -266,7 +349,7 @@ export function runSequentialTimelineEntrance(
           onComplete: handleElementComplete,
         },
       );
-      controlsList.push(controls);
+      controlsList.push(controls as EntranceAnimationControls);
     } catch {
       // 无 Web Animations 运行时（如精简单测环境）安全兜底立即还原可见态。
       handleElementComplete();
@@ -275,8 +358,8 @@ export function runSequentialTimelineEntrance(
 
   if (!finished && typeof setTimeout === 'function') {
     const maxDelaySec = delays[delays.length - 1] ?? 0;
-    const capMs = Math.ceil((maxDelaySec + durationSec) * 1000) + 80;
-    safetyTimer = setTimeout(finalizeAll, capMs);
+    const capMs = Math.ceil((maxDelaySec + durationSec) * 1000) + 60;
+    safetyTimer = setTimeout(() => finalizeAll(true), capMs);
   }
 
   return () => {
@@ -284,12 +367,8 @@ export function runSequentialTimelineEntrance(
       clearTimeout(safetyTimer);
       safetyTimer = null;
     }
+    if (finished) return;
     finished = true;
-    for (const controls of controlsList) {
-      controls.stop();
-    }
-    for (const el of targets) {
-      clearElementEntranceInlineStyles(el);
-    }
+    abortAndReleaseEntranceTargets(controlsList, targets, runId);
   };
 }

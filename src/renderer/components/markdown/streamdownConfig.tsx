@@ -661,6 +661,222 @@ export interface BuildMarkdownComponentsOptions {
 }
 
 /**
+ * 供模块级稳定 Markdown 组件读取当前 Profile 与工作区参数的只读上下文（BUG 0207 · P0-Perf-1）。
+ *
+ * @remarks
+ * 借助 Context 传递易变的 `workspaceRoot` / `baseDir` / `onQuoteCodeLines`，
+ * 使 `Streamdown` 收到的 `components` 映射及其内部每个组件构造器身份保持 100% 恒定，
+ * 杜绝工作区切换或会话延迟同步时触发整树 Shiki 代码块、表格与图片的卸载重挂。
+ */
+export const MarkdownRenderRuntimeContext =
+  React.createContext<BuildMarkdownComponentsOptions | null>(null);
+
+const FALLBACK_MARKDOWN_PROFILE: MarkdownProfileConfig = {
+  id: 'chat-prose',
+  allowStreaming: false,
+  enablePacer: false,
+  animationMode: 'none',
+  enableMath: false,
+  enableMermaid: false,
+  parseFrontmatter: false,
+  parseAlerts: false,
+  parseInlineRefs: false,
+  parseEntityRefs: false,
+  extractToc: false,
+  routeDiffFences: false,
+  repairNestedCodeFences: false,
+  codeBlockMode: 'full',
+  linkPolicy: 'external-safe-only',
+  imagePolicy: 'guarded-remote',
+  allowUserPresetOverride: false,
+};
+
+function useMarkdownRenderRuntime(): BuildMarkdownComponentsOptions {
+  return (
+    React.useContext(MarkdownRenderRuntimeContext) ?? {
+      profile: FALLBACK_MARKDOWN_PROFILE,
+    }
+  );
+}
+
+function StableMarkdownLink(props: AnchorWithExtraProps) {
+  const { profile, baseDir, workspaceRoot } = useMarkdownRenderRuntime();
+  if (isDocumentInternalAnchor(props)) {
+    return (
+      <InsideMarkdownLinkContext.Provider value={true}>
+        <DocumentInternalAnchor {...props} />
+      </InsideMarkdownLinkContext.Provider>
+    );
+  }
+  if (profile.linkPolicy === 'smart-hover') {
+    return (
+      <InsideMarkdownLinkContext.Provider value={true}>
+        <SmartThreadLink {...props} baseDir={baseDir} workspaceRoot={workspaceRoot} />
+      </InsideMarkdownLinkContext.Provider>
+    );
+  }
+  if (profile.linkPolicy === 'smart-no-prefetch') {
+    return (
+      <InsideMarkdownLinkContext.Provider value={true}>
+        <NoPrefetchSmartLink {...props} baseDir={baseDir} workspaceRoot={workspaceRoot} />
+      </InsideMarkdownLinkContext.Provider>
+    );
+  }
+  return (
+    <InsideMarkdownLinkContext.Provider value={true}>
+      <ExternalSafeOnlyLink {...props} />
+    </InsideMarkdownLinkContext.Provider>
+  );
+}
+
+function StableMarkdownImage({
+  src,
+  alt,
+  title,
+  width,
+}: React.ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }) {
+  const { profile, baseDir, workspaceRoot } = useMarkdownRenderRuntime();
+  return (
+    <MarkdownBlockReveal blockKind="image" as="span">
+      <MarkdownImageWithLinkContext
+        src={typeof src === 'string' ? src : undefined}
+        alt={typeof alt === 'string' ? alt : undefined}
+        title={typeof title === 'string' ? title : undefined}
+        width={typeof width === 'number' || typeof width === 'string' ? width : undefined}
+        imagePolicy={profile.imagePolicy}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+      />
+    </MarkdownBlockReveal>
+  );
+}
+
+function StableMarkdownTable({
+  children,
+  className,
+}: React.TableHTMLAttributes<HTMLTableElement> & { node?: unknown }) {
+  const { profile } = useMarkdownRenderRuntime();
+  return (
+    <MarkdownBlockReveal blockKind="table">
+      <AdaptiveMarkdownTable
+        showControls={profile.id === 'chat-prose' || profile.id === 'file-reader'}
+        className={className}
+      >
+        {children}
+      </AdaptiveMarkdownTable>
+    </MarkdownBlockReveal>
+  );
+}
+
+function StableMarkdownPre({
+  children,
+}: React.HTMLAttributes<HTMLPreElement> & { node?: unknown }) {
+  const { profile, onQuoteCodeLines } = useMarkdownRenderRuntime();
+  return (
+    <MarkdownBlockReveal blockKind="code">
+      <InsideMarkdownPreContext.Provider value={true}>
+        <FencedCodeRouter
+          codeBlockMode={profile.codeBlockMode}
+          profileId={profile.id}
+          routeDiffFences={profile.routeDiffFences}
+          enableMermaid={profile.enableMermaid}
+          onQuoteCodeLines={onQuoteCodeLines}
+        >
+          {children}
+        </FencedCodeRouter>
+      </InsideMarkdownPreContext.Provider>
+    </MarkdownBlockReveal>
+  );
+}
+
+function StableMarkdownCode({
+  className,
+  children,
+  node: _node,
+  ...rest
+}: React.HTMLAttributes<HTMLElement> & { node?: unknown }) {
+  const { profile, baseDir, workspaceRoot } = useMarkdownRenderRuntime();
+  return (
+    <MarkdownInlineCode
+      className={className}
+      enableShorthandLink={profile.linkPolicy === 'smart-hover'}
+      baseDir={baseDir}
+      workspaceRoot={workspaceRoot}
+      {...rest}
+    >
+      {children}
+    </MarkdownInlineCode>
+  );
+}
+
+function StableMarkdownVerdorRef(rawProps: Record<string, unknown>) {
+  const { profile, baseDir, workspaceRoot } = useMarkdownRenderRuntime();
+  // 安全边界：仅允许显式开启 parseInlineRefs 的场景（如 chat-user）渲染可交互宿主芯片
+  if (!profile.parseInlineRefs) return null;
+  const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
+  const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
+  if (!keyVal) return null;
+  const rawSdAnimate = rawProps['data-sd-animate'];
+  const sdAnimate =
+    typeof rawSdAnimate === 'boolean' || typeof rawSdAnimate === 'string'
+      ? rawSdAnimate
+      : undefined;
+  const rawStyle = rawProps.style;
+  const style =
+    rawStyle && typeof rawStyle === 'object' && !Array.isArray(rawStyle)
+      ? (rawStyle as React.CSSProperties)
+      : undefined;
+  return (
+    <InlineRefChipLink
+      targetKey={keyVal}
+      displayName={labelVal || undefined}
+      baseDir={baseDir}
+      workspaceRoot={workspaceRoot}
+      style={style}
+      data-sd-animate={sdAnimate}
+    />
+  );
+}
+
+function StableMarkdownEntityRef(rawProps: Record<string, unknown>) {
+  const { profile } = useMarkdownRenderRuntime();
+  if (!profile.parseEntityRefs) return null;
+  const rawKind = readStringAttr(rawProps, 'data-kind', 'dataKind').toLowerCase();
+  const target = readStringAttr(rawProps, 'data-target', 'dataTarget');
+  const label = readStringAttr(rawProps, 'data-label', 'dataLabel');
+  if ((rawKind !== 'user' && rawKind !== 'entity') || !target) return null;
+  return <MarkdownEntityRefChip kind={rawKind} target={target} label={label || target} />;
+}
+
+function StableMarkdownAlert(rawProps: Record<string, unknown>) {
+  const { profile } = useMarkdownRenderRuntime();
+  if (!profile.parseAlerts) {
+    return <>{rawProps.children as React.ReactNode}</>;
+  }
+  const rawKind = readStringAttr(rawProps, 'data-kind', 'dataKind').toLowerCase();
+  const kind: MarkdownAlertKind = VALID_ALERT_KINDS.has(rawKind as MarkdownAlertKind)
+    ? (rawKind as MarkdownAlertKind)
+    : 'note';
+  const title = readStringAttr(rawProps, 'data-title', 'dataTitle') || undefined;
+  return (
+    <MarkdownBlockReveal blockKind="alert">
+      <AlertBlock kind={kind} title={title}>
+        {rawProps.children as React.ReactNode}
+      </AlertBlock>
+    </MarkdownBlockReveal>
+  );
+}
+
+/**
+ * 返回跨全生命周期引用恒定的 Streamdown `components` 映射表（需配合 {@link MarkdownRenderRuntimeContext} 使用）。
+ *
+ * @param extractToc - 是否注入 H1–H4 目录锚点标题组件
+ */
+export function getStableMarkdownComponents(extractToc: boolean): StreamdownComponents {
+  return extractToc ? STABLE_MARKDOWN_COMPONENTS_WITH_TOC : STABLE_MARKDOWN_COMPONENTS_BASE;
+}
+
+/**
  * 按当前业务 Profile 与工作区上下文组装 Streamdown `components` 映射。
  */
 export function buildMarkdownComponents({
@@ -839,6 +1055,25 @@ const ReaderH1 = makeStaticReaderHeading('h1', 1);
 const ReaderH2 = makeStaticReaderHeading('h2', 2);
 const ReaderH3 = makeStaticReaderHeading('h3', 3);
 const ReaderH4 = makeStaticReaderHeading('h4', 4);
+
+const STABLE_MARKDOWN_COMPONENTS_BASE: StreamdownComponents = Object.freeze({
+  a: StableMarkdownLink,
+  img: StableMarkdownImage,
+  table: StableMarkdownTable,
+  pre: StableMarkdownPre,
+  code: StableMarkdownCode,
+  'verdor-ref': StableMarkdownVerdorRef,
+  'verdor-entity-ref': StableMarkdownEntityRef,
+  'verdor-alert': StableMarkdownAlert,
+}) as StreamdownComponents;
+
+const STABLE_MARKDOWN_COMPONENTS_WITH_TOC: StreamdownComponents = Object.freeze({
+  ...STABLE_MARKDOWN_COMPONENTS_BASE,
+  h1: ReaderH1,
+  h2: ReaderH2,
+  h3: ReaderH3,
+  h4: ReaderH4,
+}) as StreamdownComponents;
 
 type AnchorWithExtraProps = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   node?: unknown;

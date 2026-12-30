@@ -13,13 +13,14 @@ import { useShallow } from 'zustand/react/shallow';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import { ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
+import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import {
   completeConversationEntrance,
   DEFAULT_CONVERSATION_SETTLE_CAP_MS,
   GENIE_CONVERSATION_SETTLE_CAP_MS,
   notifyConversationDataReady,
   REDUCED_CONVERSATION_SETTLE_CAP_MS,
-  useConversationEntranceGate,
+  useConversationEntranceGateSelector,
 } from '@/app/layout/conversationEntranceGate';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useHasBlockingMagicSendGenie } from '@/components/ui/magic-send-genie';
@@ -187,22 +188,32 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const corridorWidthAnim = useCorridorWidthAnimation();
-  const entranceGate = useConversationEntranceGate();
+  const { isRouteEnterHold = false } = useWorkbenchCorridor();
+  const activeEntranceMode = useConversationEntranceGateSelector((snap) =>
+    activeSessionId && snap.active && snap.sessionId === activeSessionId ? snap.mode : null,
+  );
   const isMagicSendAnimating = useHasBlockingMagicSendGenie(activeSessionId);
   const firstMessage = useSessionStore((s) =>
     s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
   );
   const userSendScrollNonce = useSessionStore((s) => s.userSendScrollNonce);
   const committedTurns = useSessionStore((s) => s.committedTurns);
-  const deferredCommittedTurns = useSafeDeferredValue(committedTurns);
+  // BUG 0207 (Q-S6): 将 useSafeDeferredValue 与 activeSessionId 绑定，杜绝并发滞后帧把旧会话轮次漏画进新会话。
+  const taggedCommittedTurns = React.useMemo(
+    () => ({ sessionId: activeSessionId, turns: committedTurns }),
+    [activeSessionId, committedTurns],
+  );
+  const deferredCommittedTurnsEntry = useSafeDeferredValue(taggedCommittedTurns);
+  const deferredCommittedTurns =
+    deferredCommittedTurnsEntry.sessionId === activeSessionId
+      ? deferredCommittedTurnsEntry.turns
+      : committedTurns;
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
 
   // 对话优先入场门禁查询：对话内容与入场动画不再等待右侧面板/悬浮看板，
   // 而是在对话加载且入场动画（或首条消息 MagicSendGenie 飞行）落稳后再释放右侧与悬浮看板加载（spec/0020）。
-  const isEntranceGatedForSession = Boolean(
-    activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId,
-  );
-  const isNewSessionEntrance = isEntranceGatedForSession && entranceGate.mode === 'new-session';
+  const isEntranceGatedForSession = activeEntranceMode !== null;
+  const isNewSessionEntrance = activeEntranceMode === 'new-session';
 
   // 切会话首帧、入场门禁期、向上前置加载更早历史（首轮 turnId 变更）或同会话增量追加（1~2 轮）时同步直通 committedTurns：
   // 1) 切会话首帧确保历史时间线块与底部活跃轮次/回顾区在同一提交帧原子齐步滑入；
@@ -227,9 +238,20 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       ? committedTurns
       : deferredCommittedTurns;
   const timelineCache = useTimelineDisplayCache(activeSessionId, effectiveCommittedTurns);
-  // 从非对话路由直跳已有长历史会话（无快照加载）时让出首帧绘制壳层。
-  const timelineMountReady = useDeferredMount(activeSessionId, {
-    immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length <= 4,
+  const estimatedCommittedItems = React.useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < committedTurns.length; i += 1) {
+      count += committedTurns[i].items.length;
+      if (count > 12) return count;
+    }
+    return count;
+  }, [committedTurns]);
+  // BUG 0207 (P1-Perf-3): 冷加载期间（loadingSnapshot=true）传 null 使 readyKey 维持未就绪，
+  // 待快照真正到达后再按轮次与条目体量决定是否让出 1 帧先绘制壳层，避免冷到货或长缓存单帧卡死主线程。
+  const timelineMountReady = useDeferredMount(loadingSnapshot ? null : activeSessionId, {
+    immediate:
+      Boolean(firstMessage) ||
+      (committedTurns.length <= 2 && estimatedCommittedItems <= 12),
   });
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
   const olderMessagesError = useSessionStore((s) => s.olderMessagesError);
@@ -291,10 +313,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const timelineDataReady = !loadingSnapshot && timelineMountReady;
   // 新建会话或正在执行 MagicSendGenie 时禁用时间线首次顺序滑入（防双动画抢位，P0-2）；
   // 从非对话页切入已有会话（含热缓存会话）时启用首次顺序滑入，确保完整呈现先对话动画后展右侧的节奏。
+  // BUG 0207 (P1-1): 透出 WorkbenchShell 首帧纯派生 isRouteEnterHold，避免从非对话页点击 ActivityBar
+  // 返回同一活跃短会话时子组件先于父 useLayoutEffect 读到 activeEntranceMode=null 而跳过顺序入场并提前开闸。
   const effectiveSkipInitialEnter =
     isNewSessionEntrance || isMagicSendAnimating
       ? true
-      : isEntranceGatedForSession && entranceGate.mode === 'route-enter'
+      : activeEntranceMode === 'route-enter' || isRouteEnterHold
         ? false
         : skipInitialEnter;
   const timelineTransition = useDelayedTransitionStage(activeSessionId ?? 'none', {
@@ -759,22 +783,24 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
 
   const lastSequentialEnterEpochRef = React.useRef(0);
-  const sequentialEntranceCleanupRef = React.useRef<(() => void) | null>(null);
 
   // 切换会话完成门禁放行进入 entering 时：绘制前先同步置底确定真实视口，
   // 再在 full 档对视口内全部可见时间线单元按严格从上到下的视觉顺序执行纯合成层依次滑入。
+  // BUG 0207 (P0-A)：由同一 useLayoutEffect 独占创建与清理本轮动画局部变量，严禁跨阶段 useEffect
+  // 读取共享 ref 回头误杀同帧新建动画；StrictMode 模拟卸载时复位 epoch 守卫保证重挂可重入。
   React.useLayoutEffect(() => {
     const enterEpoch = timelineTransition.enterEpoch;
     if (!isTimelineLiveVisible || timelineTransition.stage !== 'entering' || enterEpoch <= 0) {
-      return;
+      return undefined;
     }
     if (lastSequentialEnterEpochRef.current === enterEpoch) {
-      return;
+      return undefined;
     }
-    lastSequentialEnterEpochRef.current = enterEpoch;
 
     const viewport = viewportRef.current?.getScrollElement();
-    if (!viewport) return;
+    if (!viewport) return undefined;
+
+    lastSequentialEnterEpochRef.current = enterEpoch;
 
     if (!viewport.dataset.timelinePositioning && performance.now() > userScrollUpUntilRef.current) {
       viewportRef.current?.scrollToBottom('auto');
@@ -782,17 +808,23 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
 
     if (effectiveMotionMode !== 'full') {
-      return;
+      return undefined;
     }
 
-    sequentialEntranceCleanupRef.current?.();
-    sequentialEntranceCleanupRef.current = runSequentialTimelineEntrance(viewport, {
+    let completedNormally = false;
+    const cleanup = runSequentialTimelineEntrance(viewport, {
       motionMode: effectiveMotionMode,
       onComplete: () => {
-        sequentialEntranceCleanupRef.current = null;
-        timelineTransition.markEnterSettled();
+        completedNormally = true;
+        timelineTransition.markEnterSettled(enterEpoch);
       },
     });
+    return () => {
+      cleanup();
+      if (!completedNormally && lastSequentialEnterEpochRef.current === enterEpoch) {
+        lastSequentialEnterEpochRef.current = 0;
+      }
+    };
   }, [
     activeSessionId,
     effectiveMotionMode,
@@ -801,14 +833,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     timelineTransition.markEnterSettled,
     timelineTransition.stage,
   ]);
-
-  // 切离会话、关闭动效或卸载时即时清理尚未结束的顺序滑入动画，绝不残留半透明样式。
-  React.useEffect(() => {
-    return () => {
-      sequentialEntranceCleanupRef.current?.();
-      sequentialEntranceCleanupRef.current = null;
-    };
-  }, [activeSessionId, effectiveMotionMode]);
 
   // 切换会话或完成初始快照与异步挂载解锁后重置滚动位置与度量基线至底部。
   React.useEffect(() => {
@@ -1737,6 +1761,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             : undefined
         }
         onDismiss={dismissLastError}
+        suppressEntranceMotion={timelineTransition.stage === 'entering'}
         className="mt-4 mb-1"
       />
     ) : null;
@@ -1874,6 +1899,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
               <FlowTimelineViewport
                 viewportRef={viewportRef}
                 resetKey={displaySessionKey}
+                initialAlignToBottom
+                deferProgressiveExpansion={timelineTransition.stage === 'entering'}
                 blocks={committedBlocks}
                 getKey={getBlockKey}
                 estimateHeight={estimateTimelineBlockHeight}
@@ -1901,16 +1928,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
                     {firstMessage ? <FirstMessage {...firstMessage} /> : null}
                     {tailElement}
-                    {bottomErrorCard}
+                    {/* BUG 0207 (P1-2): 用纯 <div> 包裹内部根为 <m.div> 的底部报错卡与对话回顾，
+                        使 collectOrderedEntranceTargets 统一驱动普通 DOM 节点走 styleSubjectEffect + releaseElement，
+                        杜绝直接动画化 Motion VisualElement 导致内部动画互相抢跑与 cancel 残留 y=10。 */}
+                    {bottomErrorCard ? (
+                      <div data-slot="timeline-footer-error-wrap" className="w-full">
+                        {bottomErrorCard}
+                      </div>
+                    ) : null}
                     {showSessionRecap && activeSessionId ? (
-                      <SessionRecapBar
-                        key={`recap:${activeSessionId}`}
-                        sessionId={activeSessionId}
-                        onVisibilityChange={onRecapVisibilityChange}
-                        onSendSuggestedPrompt={onSendSuggestedPrompt}
-                        sendSuggestedPromptDisabled={sendSuggestedPromptDisabled}
-                        suppressEntranceMotion={timelineTransition.stage === 'entering'}
-                      />
+                      <div data-slot="timeline-footer-recap-wrap" className="w-full">
+                        <SessionRecapBar
+                          key={`recap:${activeSessionId}`}
+                          sessionId={activeSessionId}
+                          onVisibilityChange={onRecapVisibilityChange}
+                          onSendSuggestedPrompt={onSendSuggestedPrompt}
+                          sendSuggestedPromptDisabled={sendSuggestedPromptDisabled}
+                          suppressEntranceMotion={timelineTransition.stage === 'entering'}
+                        />
+                      </div>
                     ) : null}
                     {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (
                       <EmptySessionPlaceholder />

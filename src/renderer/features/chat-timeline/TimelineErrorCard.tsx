@@ -81,6 +81,8 @@ export interface TimelineErrorCardProps {
   readonly turnFailedId?: string;
   /** 可选附加未送达状态标记。 */
   readonly undelivered?: boolean;
+  /** 由外层时间线顺序滑入统一编排时抑制自身重复入场动画（BUG 0207 · P1-2）。 */
+  readonly suppressEntranceMotion?: boolean;
   /** 附加外层容器类名。 */
   readonly className?: string;
 }
@@ -110,6 +112,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   dataSlot = 'timeline-error-card',
   turnFailedId,
   undelivered,
+  suppressEntranceMotion = false,
   className,
 }) => {
   const { t, i18n } = useAppTranslation(['chat', 'errors']);
@@ -218,7 +221,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
       data-presentation="timeline-error-dashed"
       data-turn-failed-id={turnFailedId}
       data-undelivered={undelivered === undefined ? undefined : undelivered ? 'true' : 'false'}
-      initial={resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
+      initial={!suppressEntranceMotion && resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={cardTransition}
       className={cn('w-full space-y-2 select-none', className)}

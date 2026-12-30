@@ -66,7 +66,7 @@ import {
   cancelConversationEntrance,
   isRightSideDeferredForSession,
   setRightSideStageMounted,
-  useConversationEntranceGate,
+  useConversationEntranceGateSelector,
 } from './conversationEntranceGate';
 import { WorkbenchCorridorContext } from './corridorContext';
 
@@ -451,8 +451,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   // 落稳后再展开并加载 RightSideStack 与 FloatingBoardOverlay；会话 A→B 切换保持已有壳体占列不动防抖动。
   const rightSideRouteVisible = isRightSideRouteVisible(location.pathname, viewingHistory);
 
-  // 订阅对话优先门禁快照（仅在激活/模式/会话跃迁时重渲染，内部含 Render->useEffect 撕裂兜底，P0-1）。
-  const entranceGate = useConversationEntranceGate();
+  // 窄订阅对话优先门禁模式切片：仅在当前会话的门禁激活/模式跃迁时重渲染，忽略无关 `dataReady` 噪声（BUG 0207）。
+  const activeEntranceMode = useConversationEntranceGateSelector((snap) =>
+    activeSessionId && snap.active && snap.sessionId === activeSessionId ? snap.mode : null,
+  );
 
   const prevRightSideVisibleRef = React.useRef(rightSideRouteVisible);
   const prevSessionIdForRightSideRef = React.useRef<string | null>(null);
@@ -509,10 +511,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   }, [activeSessionId, effectiveMotionMode, rightSideRouteVisible]);
 
   const isEntranceGateActiveForSession = Boolean(
-    rightSideRouteVisible &&
-      activeSessionId &&
-      entranceGate.active &&
-      entranceGate.sessionId === activeSessionId,
+    rightSideRouteVisible && activeEntranceMode !== null,
   );
   // 若从非对话页直接返回同一个已有活跃会话（未走 selectSession），首帧纯派生先行隐匿右侧，
   // 紧接着同帧绘制前 useLayoutEffect 正式开闸接棒，做到零 Render 副作用且零首帧闪出。
@@ -525,12 +524,19 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const holdRightSideUntilConversationSettled =
     holdForPendingRouteEnterCommit ||
     (isEntranceGateActiveForSession &&
-      (entranceGate.mode === 'route-enter' || entranceGate.mode === 'new-session'));
+      (activeEntranceMode === 'route-enter' || activeEntranceMode === 'new-session'));
+  const isRouteEnterHold =
+    holdForPendingRouteEnterCommit ||
+    (isEntranceGateActiveForSession && activeEntranceMode === 'route-enter');
   const deferRightSideContentForSwitch =
     !holdForPendingRouteEnterCommit &&
     isEntranceGateActiveForSession &&
-    entranceGate.mode === 'session-switch';
+    activeEntranceMode === 'session-switch';
   const rightSideMountedForStage = rightSideRouteVisible && !holdRightSideUntilConversationSettled;
+  // BUG 0207 (P0-Perf-2): route-enter 切入已有会话时提前预留悬浮看板占列宽度（new-session 保持 0 占列以配合 MagicSendGenie），
+  // 杜绝对话内容首帧按全宽排版、T+420ms 门禁释放时突缩 388px 触发全会话 Markdown 重排与 ResizeObserver 抖动。
+  const reserveFloatingBoardColumn =
+    rightSideRouteVisible && (rightSideMountedForStage || isRouteEnterHold);
 
   const showRightSide = rightOpen && rightSideMountedForStage;
   // 走廊只认本次布局，绝不依赖浮层退场回调释放占位（BUG 0153 / 0154）。
@@ -572,27 +578,28 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         desktop: desktopBoardLayout,
         widthPx: floatingBoardWidthPx,
         draftWidthPx: floatingBoardDraftWidthPx,
-        rightSideRouteVisible: rightSideMountedForStage,
+        rightSideRouteVisible: reserveFloatingBoardColumn,
       }),
     [
       boardPlacement,
       chatAvailWidth,
       desktopBoardLayout,
-      rightSideMountedForStage,
+      reserveFloatingBoardColumn,
       floatingBoardDraftWidthPx,
       floatingBoardWidthPx,
     ],
   );
-  // 跨 960px 断点时同步计入占列宽度，侧栏与看板合成一次归中；route-enter / new-session 门禁期归零不提前占列。
+  // 跨 960px 断点时同步计入占列宽度，侧栏与看板合成一次归中；new-session 门禁期归零，route-enter 提前稳态占列防二次重排。
   const floatingBoardColumnReservePx =
-    rightSideMountedForStage && floatingVisible ? floatingBoardMetrics.columnReservePx : 0;
+    reserveFloatingBoardColumn && floatingVisible ? floatingBoardMetrics.columnReservePx : 0;
   const corridorContextValue = React.useMemo(
     () => ({
       chatAvailWidth,
-      rightSideRouteVisible: rightSideMountedForStage,
+      rightSideRouteVisible: reserveFloatingBoardColumn,
       floatingBoardColumnReservePx,
+      isRouteEnterHold,
     }),
-    [chatAvailWidth, rightSideMountedForStage, floatingBoardColumnReservePx],
+    [chatAvailWidth, reserveFloatingBoardColumn, floatingBoardColumnReservePx, isRouteEnterHold],
   );
 
   const handleOpenSidebar = React.useCallback(() => {
@@ -959,11 +966,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </Drawer>
       ) : null}
 
-      {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器（保持常驻挂载以维系 panelX/prevMotionStateRef 连续性，P0-4） */}
+      {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器（保持路由级常驻挂载以维系 panelX/prevMotionStateRef 与 Keep-Alive 宿主连续性，BUG 0207 · P1-Perf-4） */}
       <RightSideStack
         openingX={!isNarrowViewport ? rightEdgeX : undefined}
-        visible={rightSideMountedForStage}
-        deferred={deferRightSideContentForSwitch}
+        visible={rightSideRouteVisible}
+        hiddenForEntrance={holdRightSideUntilConversationSettled}
+        deferred={holdRightSideUntilConversationSettled || deferRightSideContentForSwitch}
         viewportWidth={viewportWidth}
         isNarrowViewport={isNarrowViewport}
         isMobileViewport={isMobileViewport}

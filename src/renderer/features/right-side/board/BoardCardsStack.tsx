@@ -563,60 +563,75 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     [connection.harnesses, overviewView.session],
   );
 
-  const snapshot = useMemo(
-    () =>
-      selectLiveOverviewSnapshot({
-        view: overviewView as unknown as SessionViewState,
-        contextPercent:
-          overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
-            ? (overviewView.contextWindow.usedTokens /
-                overviewView.contextWindow.maxTokens) *
-              100
-            : undefined,
-        workspaceRoot,
-        taskWorkspaceRoot: canonicalRoot,
-        gitStatus: deferredGitStatus,
-        sessions: deferredSessions,
-        subSessions: activeSubSessions,
-        tasks: deferredTasks,
-        sessionTasks: deferredSessionTasks,
-        sessionId: activeSessionId || undefined,
-        sessionWritable,
-        sessionProviderLabel,
-        pendingApprovalBySession,
-        boardStatusItems: deferredBoardStatusItems,
-        sessionArtifacts,
-        sessionArtifactsHydrated: sessionArtifactIds !== undefined,
-        deletedArtifactIds,
-        detectedLocalUrls,
-        now: Date.now(),
-        nodeLabel:
-          connection.handshake?.hostname ||
-          (connection.status === 'connected' ? connection.transportLabel || t('board.connectedNode') : undefined),
-      }),
-    [
-      overviewView,
+  // BUG 0207 (P1-Perf-4 / P1-4): 门禁延后期（deferred=true）若已有上一帧快照则连同所属 sessionId 原地冻结复用，
+  // 跳过高开销 selectLiveOverviewSnapshot 同步重算与卡片增删 DOM 抖动，同时保持 <AgentsCard key> 与快照同源，
+  // 杜绝提前用新 sessionId 挂载旧 agents 导致门禁释放后历史子代理集体误播新建高亮与掉落动效。
+  const frozenSnapshotRef = useRef<{
+    readonly sessionId: string;
+    readonly snapshot: ReturnType<typeof selectLiveOverviewSnapshot>;
+  } | null>(null);
+  const snapshotEntry = useMemo(() => {
+    if (deferred && frozenSnapshotRef.current !== null) {
+      return frozenSnapshotRef.current;
+    }
+    const next = selectLiveOverviewSnapshot({
+      view: overviewView as unknown as SessionViewState,
+      contextPercent:
+        overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
+          ? (overviewView.contextWindow.usedTokens /
+              overviewView.contextWindow.maxTokens) *
+            100
+          : undefined,
       workspaceRoot,
-      canonicalRoot,
-      deferredGitStatus,
-      deferredSessions,
-      activeSubSessions,
-      deferredTasks,
-      deferredSessionTasks,
-      activeSessionId,
+      taskWorkspaceRoot: canonicalRoot,
+      gitStatus: deferredGitStatus,
+      sessions: deferredSessions,
+      subSessions: activeSubSessions,
+      tasks: deferredTasks,
+      sessionTasks: deferredSessionTasks,
+      sessionId: activeSessionId || undefined,
       sessionWritable,
       sessionProviderLabel,
       pendingApprovalBySession,
-      deferredBoardStatusItems,
+      boardStatusItems: deferredBoardStatusItems,
       sessionArtifacts,
+      sessionArtifactsHydrated: sessionArtifactIds !== undefined,
       deletedArtifactIds,
       detectedLocalUrls,
-      connection.handshake?.hostname,
-      connection.status,
-      connection.transportLabel,
-      t,
-    ],
-  );
+      now: Date.now(),
+      nodeLabel:
+        connection.handshake?.hostname ||
+        (connection.status === 'connected' ? connection.transportLabel || t('board.connectedNode') : undefined),
+    });
+    const entry = { sessionId: activeSessionId || sessionId || '', snapshot: next };
+    frozenSnapshotRef.current = entry;
+    return entry;
+  }, [
+    deferred,
+    overviewView,
+    workspaceRoot,
+    canonicalRoot,
+    deferredGitStatus,
+    deferredSessions,
+    activeSubSessions,
+    deferredTasks,
+    deferredSessionTasks,
+    activeSessionId,
+    sessionId,
+    sessionWritable,
+    sessionProviderLabel,
+    pendingApprovalBySession,
+    deferredBoardStatusItems,
+    sessionArtifacts,
+    sessionArtifactIds,
+    deletedArtifactIds,
+    detectedLocalUrls,
+    connection.handshake?.hostname,
+    connection.status,
+    connection.transportLabel,
+    t,
+  ]);
+  const snapshot = snapshotEntry.snapshot;
 
   const projectScope = useBoardRepositories(deferred);
   const handleCollapseToPill = useCallback(() => {
@@ -643,7 +658,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
 
   const agentsNode = (
     <AgentsCard
-      key={sessionId}
+      key={snapshotEntry.sessionId || sessionId}
       agents={snapshot.agentsAndWatchers}
       activeSubagentId={activeSubagentId}
       onFocusSession={handleFocusSubSession}

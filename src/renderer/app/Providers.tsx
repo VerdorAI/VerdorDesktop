@@ -63,7 +63,14 @@ import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
 import { invalidateModelRegistryOverview } from '@/features/settings/hooks/useModelRegistryOverview';
-import { registerDeferredRightSideAction } from '@/app/layout/conversationEntranceGate';
+import {
+  getConversationEntranceSnapshot,
+  registerDeferredRightSideAction,
+} from '@/app/layout/conversationEntranceGate';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+} from '@/lib/asyncRender';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
 import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
@@ -1543,6 +1550,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     // 3. 事件驱动同步活跃会话虚拟项目聚焦与会话级/工作区级后台任务兜底拉取。
     let lastSyncedSessionKey = '';
     let lastSyncedSessionId = '';
+    let pendingFocusSync: { key: string; epoch: number } | null = null;
+    let cancelPendingCommentsSync: (() => void) | null = null;
     const unsubSessionFocus = useSessionStore.subscribe((state) => {
       const session = state.view.session;
       const key = session ? `${session.sessionId}::${session.projectId || ''}::${session.workspaceRoot || ''}` : '';
@@ -1563,8 +1572,22 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       const nextFocusSessionKey = nextSessionId
         ? `${nextSessionNodeId ?? ''}::${nextSessionId}`
         : '';
-      if (nextFocusSessionKey !== lastSyncedSessionId) {
-        lastSyncedSessionId = nextFocusSessionKey;
+      if (!nextFocusSessionKey) {
+        lastSyncedSessionId = '';
+        pendingFocusSync = null;
+        return;
+      }
+      const gateSnap = getConversationEntranceSnapshot();
+      const samePendingRegistration = Boolean(
+        pendingFocusSync &&
+          pendingFocusSync.key === nextFocusSessionKey &&
+          gateSnap.active &&
+          gateSnap.sessionId === nextSessionId &&
+          pendingFocusSync.epoch === gateSnap.epoch,
+      );
+      if (nextFocusSessionKey !== lastSyncedSessionId && !samePendingRegistration) {
+        // BUG 0207 (P2-2): 一旦切往其他会话立即清空上一已同步会话键，杜绝 A->B(门禁未落定)->A 折返漏消费脏标。
+        lastSyncedSessionId = '';
         const connState = useConnectionStore.getState();
         const conn = connState.connection;
         const activeNodeKey =
@@ -1574,9 +1597,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             ? connState.devicesById[activeNodeKey]?.status === 'connected' ||
               conn.status === 'connected'
             : conn.status === 'connected';
-        if (nextSessionId && targetNodeConnected) {
+        if (targetNodeConnected) {
+          // BUG 0207 (Q-S5): 仅在 runSessionFocusSync 实际执行时才落定 lastSyncedSessionId，
+          // 杜绝门禁中途 cancelConversationEntrance 丢弃挂起回调后再次返回同会话被永久跳过。
           const runSessionFocusSync = () => {
+            if (pendingFocusSync?.key === nextFocusSessionKey) {
+              pendingFocusSync = null;
+            }
             if (useSessionStore.getState().activeSessionId !== nextSessionId) return;
+            lastSyncedSessionId = nextFocusSessionKey;
             void useTerminalStore
               .getState()
               .refreshSessionTasks(nextSessionId, nextSessionNodeId);
@@ -1600,19 +1629,37 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
               );
             }
             if (hasArtifactsV1Capability(conn.handshake?.capabilities)) {
-              void useWorkspaceStore
-                .getState()
-                .syncUnsentWorkspaceCommentsFromDaemon(nextSessionId);
-              void useArtifactStore
-                .getState()
-                .loadUnsentCommentsForSession(nextSessionId);
+              const syncUnsentComments = () => {
+                cancelPendingCommentsSync = null;
+                if (cancelled || useSessionStore.getState().activeSessionId !== nextSessionId) return;
+                void useWorkspaceStore
+                  .getState()
+                  .syncUnsentWorkspaceCommentsFromDaemon(nextSessionId);
+                void useArtifactStore
+                  .getState()
+                  .loadUnsentCommentsForSession(nextSessionId);
+              };
+              cancelPendingCommentsSync?.();
+              cancelPendingCommentsSync = null;
+              // 浏览器运行时将低优先级未发评论对账错峰 1 帧，避免与门禁释放瞬间的右侧展开弹簧惊群抢帧。
+              if (isBrowserAsyncRenderRuntime()) {
+                cancelPendingCommentsSync = scheduleAfterPaintTransition(syncUnsentComments, 1);
+              } else {
+                syncUnsentComments();
+              }
             }
           };
-          registerDeferredRightSideAction(
+          const queued = registerDeferredRightSideAction(
             nextSessionId,
             'providers-session-focus-sync',
             runSessionFocusSync,
           );
+          if (queued) {
+            pendingFocusSync = {
+              key: nextFocusSessionKey,
+              epoch: getConversationEntranceSnapshot().epoch,
+            };
+          }
         }
       }
     });
@@ -1808,6 +1855,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubNotice();
       unsubRightSideAutoSync();
       unsubRightSideBeforeUnload();
+      cancelPendingCommentsSync?.();
+      cancelPendingCommentsSync = null;
       unsubSessionFocus();
       unsubWorkspaceTasks();
       unsubWindowVisibility();

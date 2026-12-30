@@ -429,6 +429,53 @@ export function subscribeConversationEntrance(listener: () => void): () => void 
 }
 
 /**
+ * `[Renderer]` 订阅对话优先入场门禁状态窄切片的轻量 Hook（BUG 0207 · 消除 `dataReady` 噪声重渲染）。
+ *
+ * @remarks
+ * 仅当 `selector(snapshot)` 的返回值按 `isEqual`（默认 `Object.is`）实际发生变化时触发重渲染；
+ * 仅依赖 `useState` / `useRef` / `useEffect`，完全兼容真实 React DOM、`<StrictMode>` 与轻量 Hook 测试沙箱。
+ */
+export function useConversationEntranceGateSelector<T>(
+  selector: (snap: ConversationEntranceSnapshot) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const selected = selector(snapshot);
+  const selectorRef = React.useRef(selector);
+  const isEqualRef = React.useRef(isEqual);
+  const committedSelectedRef = React.useRef(selected);
+
+  const [, bump] = React.useState(0);
+
+  // BUG 0207 (P2-2): 仅在 commit 期同步 ref 并校验 Render->Effect 间隙跳变，避免 React 19 并发中断污染已提交快照。
+  React.useEffect(() => {
+    selectorRef.current = selector;
+    isEqualRef.current = isEqual;
+    committedSelectedRef.current = selected;
+    const latest = selector(snapshot);
+    if (!isEqual(selected, latest)) {
+      committedSelectedRef.current = latest;
+      bump((v) => v + 1);
+    }
+  });
+
+  React.useEffect(() => {
+    const checkAndBump = () => {
+      const next = selectorRef.current(snapshot);
+      if (!isEqualRef.current(committedSelectedRef.current, next)) {
+        committedSelectedRef.current = next;
+        bump((v) => v + 1);
+      }
+    };
+    const unsubscribe = subscribeConversationEntrance(checkAndBump);
+    // 兜底捕获 Render 与父组件 useEffect 挂载之间发生的子组件同步释放（如 'off' 档），防止永久停留在隐藏态（P0-1）。
+    checkAndBump();
+    return unsubscribe;
+  }, []);
+
+  return selected;
+}
+
+/**
  * `[Renderer]` 订阅对话优先入场门禁状态的轻量 Hook。
  *
  * @remarks
@@ -437,20 +484,7 @@ export function subscribeConversationEntrance(listener: () => void): () => void 
  * 兼容真实 React DOM 与仓库内轻量 Hook 测试沙箱。
  */
 export function useConversationEntranceGate(): ConversationEntranceSnapshot {
-  const [, bump] = React.useState(0);
-  const renderedSnapshotRef = React.useRef(snapshot);
-  renderedSnapshotRef.current = snapshot;
-  React.useEffect(() => {
-    const unsubscribe = subscribeConversationEntrance(() => {
-      bump((v) => v + 1);
-    });
-    // 兜底捕获 Render 与父组件 useEffect 挂载之间发生的子组件同步释放（如 'off' 档），防止永久停留在隐藏态（P0-1）。
-    if (snapshot !== renderedSnapshotRef.current) {
-      bump((v) => v + 1);
-    }
-    return unsubscribe;
-  }, []);
-  return snapshot;
+  return useConversationEntranceGateSelector((snap) => snap);
 }
 
 /**

@@ -121,7 +121,16 @@ export interface RightSideStackProps {
   visible: boolean;
 
   /**
-   * 是否处于 `session-switch` 对话优先入场门禁期（保持壳体占位不动，延后内部正文渲染与数据加载，`spec/0020`）。
+   * 是否处于 `route-enter` / `new-session` 对话优先入场隐匿期：保持外壳与 Keep-Alive 宿主挂载不断链，
+   * 但以 `content-visibility: hidden` + `opacity: 0` 离屏休眠、暂停遮挡广播与展示动画，
+   * 待对话入场落稳后再平滑展开（BUG 0207 · P1-Perf-4）。
+   *
+   * @defaultValue false
+   */
+  hiddenForEntrance?: boolean;
+
+  /**
+   * 是否处于对话优先入场门禁期（保持壳体与保活宿主不动，延后内部正文渲染与数据加载，`spec/0020`）。
    *
    * @defaultValue false
    */
@@ -180,6 +189,7 @@ export interface RightSideStackProps {
  */
 export const RightSideStack: React.FC<RightSideStackProps> = ({
   visible,
+  hiddenForEntrance = false,
   deferred = false,
   viewportWidth,
   isNarrowViewport = false,
@@ -219,11 +229,13 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const [activeTabDrag, setActiveTabDrag] = React.useState<ActiveRightTabDrag | null>(null);
   const [tabDropTarget, setTabDropTarget] = React.useState<RightTabDropTarget | null>(null);
 
+  const effectiveVisible = visible && !hiddenForEntrance;
+  const effectiveRightOpen = rightOpen && !hiddenForEntrance;
   const effectiveRightSplit = rightSplit && !isMobileViewport;
   const pane0SheetOpen = panes[0].sheetOpen;
   const pane1SheetOpen = panes[1].sheetOpen;
   const effectiveMaximizedPane =
-    rightOpen &&
+    effectiveRightOpen &&
     !isMobileViewport &&
     filePreviewMaximizedPane !== null &&
     (filePreviewMaximizedPane === 0 || effectiveRightSplit)
@@ -270,7 +282,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   } | null>(null);
 
   React.useEffect(() => {
-    if (!visible || typeof window === 'undefined' || typeof CustomEvent === 'undefined') {
+    if (!effectiveVisible || typeof window === 'undefined' || typeof CustomEvent === 'undefined') {
       return;
     }
     const prev = prevOcclusionRef.current;
@@ -298,7 +310,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     };
     window.dispatchEvent(new CustomEvent<RightSideOcclusionEventDetail>(RIGHT_SIDE_OCCLUSION_EVENT, { detail }));
   }, [
-    visible,
+    effectiveVisible,
     globalOccluded,
     pane0Occluded,
     pane1Occluded,
@@ -517,24 +529,24 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     };
   }, [activeTabDrag, rightSidePluginSlots, t]);
 
-  // 记录从不可见路由/门禁态（visible: false -> true）或新建会话自动展开（sessionBoardRevealSeq > 0）的弹出状态，
+  // 记录从不可见路由/门禁态（effectiveVisible: false -> true）或新建会话自动展开（sessionBoardRevealSeq > 0）的弹出状态，
   // 确保桌面端复用 CorridorMotion 共享 rightEdgeX、窄屏端自主播放 SPRING_VELVET_PANEL 丝绒滑入（spec/0020 · P0-4）。
-  const prevVisibleRef = React.useRef(visible);
+  const prevVisibleRef = React.useRef(effectiveVisible);
   const revealedFromHiddenRef = React.useRef(false);
   const mountRevealSeqRef = React.useRef<number>(
-    visible && rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0,
+    effectiveVisible && effectiveRightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0,
   );
-  if (visible && !prevVisibleRef.current) {
-    revealedFromHiddenRef.current = rightOpen;
+  if (effectiveVisible && !prevVisibleRef.current) {
+    revealedFromHiddenRef.current = effectiveRightOpen;
     mountRevealSeqRef.current =
-      rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0;
-  } else if (!visible || !rightOpen) {
+      effectiveRightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0;
+  } else if (!effectiveVisible || !effectiveRightOpen) {
     revealedFromHiddenRef.current = false;
   }
-  prevVisibleRef.current = visible;
+  prevVisibleRef.current = effectiveVisible;
   const shouldPlayAutoReveal =
-    visible &&
-    rightOpen &&
+    effectiveVisible &&
+    effectiveRightOpen &&
     (revealedFromHiddenRef.current ||
       (mountRevealSeqRef.current > 0 && mountRevealSeqRef.current === sessionBoardRevealSeq));
 
@@ -558,7 +570,13 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   // motion initial/animate 上，避免 motion-dom 移除 animate.x 时触发回退动画劫持 rightEdgeX
   // 或首挂 initial.x 在渲染期污染 rightEdgeX 导致双倍甩偏（BUG 0158）。
   const [panelX] = React.useState(() =>
-    motionValue(visible && !rightOpen && effectiveMotionMode === 'full' ? closedOffsetX : 0),
+    motionValue(
+      effectiveVisible && !effectiveRightOpen && effectiveMotionMode === 'full'
+        ? closedOffsetX
+        : !effectiveVisible && effectiveMotionMode === 'full'
+          ? closedOffsetX
+          : 0,
+    ),
   );
   const stackRef = React.useRef<HTMLDivElement | null>(null);
   const prevMotionStateRef = React.useRef<{ visible: boolean; rightOpen: boolean } | null>(null);
@@ -568,19 +586,22 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   useIsomorphicLayoutEffect(() => {
     const stackEl = stackRef.current;
     if (!stackEl) return;
-    if (rightOpen) {
+    if (effectiveRightOpen) {
       stackEl.style.contentVisibility = '';
-    } else if (effectiveMotionMode === 'off' || !prevMotionStateRef.current) {
+    } else if (hiddenForEntrance || effectiveMotionMode === 'off' || !prevMotionStateRef.current) {
       stackEl.style.contentVisibility = 'hidden';
     }
-  }, [visible, rightOpen, effectiveMotionMode]);
+  }, [effectiveVisible, effectiveRightOpen, hiddenForEntrance, effectiveMotionMode]);
 
   useIsomorphicLayoutEffect(() => {
     const prev = prevMotionStateRef.current;
-    prevMotionStateRef.current = { visible, rightOpen };
+    prevMotionStateRef.current = { visible: effectiveVisible, rightOpen: effectiveRightOpen };
 
-    if (!visible) {
+    if (!effectiveVisible) {
       panelX.stop();
+      if (hiddenForEntrance && effectiveMotionMode === 'full') {
+        panelX.jump(closedOffsetRef.current);
+      }
       return undefined;
     }
 
@@ -589,7 +610,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       return undefined;
     }
 
-    if (rightOpen) {
+    if (effectiveRightOpen) {
       if (sharedEdgeX) {
         // 桌面展开态只读镜像 CorridorMotion 的共享 rightEdgeX（截断负值确保展开态下右缘贴边不漏缝），
         // 保持滚动条、顶栏按钮、悬浮看板与面板左缘同源零缝同步。
@@ -651,14 +672,15 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     panelX.jump(closedOffsetX);
     return undefined;
   }, [
-    visible,
-    rightOpen,
+    effectiveVisible,
+    effectiveRightOpen,
+    hiddenForEntrance,
     effectiveMotionMode,
     sharedEdgeX,
     rightDragging,
     shouldPlayAutoReveal,
     // 展开态屏蔽 closedOffsetX 依赖，避免拖拽改宽或侧栏联动钳制宽时重复触发。
-    rightOpen ? 0 : closedOffsetX,
+    effectiveRightOpen ? 0 : closedOffsetX,
     panelX,
   ]);
 
@@ -748,11 +770,11 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     !isMobileViewport && isRightInlineDetailWidth(effectiveRightWidth, effectiveViewportWidth);
   // 仅在桌面端真正的覆盖式 Sheet 展开且未处于应用内最大化态时挂载背后遮罩层；最大化态本体铺满 inset-0（BUG 0137 / BUG 0178）。
   const hasOverlaySheetOpen =
-    rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen && !hasMaximizedFilePreview;
+    effectiveRightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen && !hasMaximizedFilePreview;
   // 340ms 首条消息落稳等待已由 WorkbenchShell 门控统一计时，此处与 LeftSide paddingRight 同步 0ms 起步滑入。
   const rightTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
-    rightOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+    effectiveRightOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
     {
       dragging: rightDragging,
       isWindowVisible,
@@ -813,19 +835,20 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       <m.div
         ref={stackRef}
         data-slot="right-side-stack"
-        data-right-open={rightOpen ? 'true' : 'false'}
+        data-right-open={effectiveRightOpen ? 'true' : 'false'}
+        data-right-entrance-hidden={hiddenForEntrance ? 'true' : undefined}
         data-right-split={effectiveRightSplit ? 'true' : 'false'}
         data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
         data-file-preview-maximized={hasMaximizedFilePreview ? 'true' : 'false'}
         data-overlay-occluded={String(globalOccluded)}
         data-pane0-browser-occluded={String(pane0Occluded)}
         data-pane1-browser-occluded={String(pane1Occluded)}
-        aria-hidden={!rightOpen}
+        aria-hidden={!effectiveRightOpen}
         initial={initialMountState}
-        animate={{ opacity: rightOpen ? 1 : 0 }}
-        transition={rightTransition}
+        animate={{ opacity: effectiveRightOpen ? 1 : 0 }}
+        transition={hiddenForEntrance ? { duration: 0 } : rightTransition}
         onAnimationComplete={() => {
-          if (rightOpen) {
+          if (effectiveRightOpen) {
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new Event('resize'));
             }
@@ -835,7 +858,9 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             if (stackRef.current) {
               stackRef.current.style.contentVisibility = 'hidden';
             }
-            onCloseAnimationComplete?.();
+            if (!hiddenForEntrance) {
+              onCloseAnimationComplete?.();
+            }
           }
         }}
         className={cn(
@@ -844,7 +869,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           hasOverlaySheetOpen || hasMaximizedFilePreview
             ? 'z-[var(--z-sheet-float)]'
             : 'z-[var(--z-side-float)]',
-          rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
+          effectiveRightOpen ? 'pointer-events-auto' : 'pointer-events-none',
           className,
         )}
         style={{

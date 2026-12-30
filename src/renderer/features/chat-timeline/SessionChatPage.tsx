@@ -77,7 +77,7 @@ import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import {
   registerDeferredRightSideAction,
-  useConversationEntranceGate,
+  useConversationEntranceGateSelector,
 } from '@/app/layout/conversationEntranceGate';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import {
@@ -116,6 +116,7 @@ import {
 } from './ComposerRimContents';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { RepoRenameProposal } from './RepoRenameProposal';
+import { SessionWorkspaceRootContext } from './sessionWorkspaceRootContext';
 import {
   isWithinAskRimEntranceWheelGrace,
   resolveEffectiveRimBottomOffsetPx,
@@ -533,9 +534,8 @@ export function SessionChatPage({
   const effectiveSessionId = sessionId ?? activeSessionId;
   const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
-  const entranceGate = useConversationEntranceGate();
-  const isRightSideDeferred = Boolean(
-    sessionKey && entranceGate.active && entranceGate.sessionId === sessionKey,
+  const isRightSideDeferred = useConversationEntranceGateSelector((snap) =>
+    Boolean(sessionKey && snap.active && snap.sessionId === sessionKey),
   );
   const {
     owningNodeId,
@@ -570,13 +570,34 @@ export function SessionChatPage({
 
   React.useEffect(() => {
     const currentIds = new Set<string>();
+    const activeRevealCandidateIds = new Set<string>();
     if (externalSubagentIdsKey) {
       for (const id of externalSubagentIdsKey.split('\u0000')) {
-        if (id) currentIds.add(`ext:${id}`);
+        if (id) {
+          const key = `ext:${id}`;
+          currentIds.add(key);
+          activeRevealCandidateIds.add(key);
+        }
       }
     }
     for (const sub of subSessionsForCurrent ?? []) {
-      if (sub.sessionId) currentIds.add(`sub:${sub.sessionId}`);
+      if (sub.sessionId) {
+        const key = `sub:${sub.sessionId}`;
+        currentIds.add(key);
+        // BUG 0207 (P2-1): 二次切回曾水合过的顶层会话时，后台已完结历史子会话仅纳入基线，
+        // 仅对仍在运行/待决中的活跃派生子会话触发自动弹板，避免延迟回包误弹实况看板。
+        const rawSubState = (sub.subsessionState || '').trim().toLowerCase();
+        const isLiveSubSession =
+          sub.turnStatus === 'TURN_STATUS_RUNNING' ||
+          rawSubState === 'running' ||
+          rawSubState === 'pending' ||
+          rawSubState === 'in_progress' ||
+          rawSubState === 'starting' ||
+          rawSubState === 'waiting_approval';
+        if (isLiveSubSession) {
+          activeRevealCandidateIds.add(key);
+        }
+      }
     }
     for (const item of sessionItems) {
       if (
@@ -584,7 +605,11 @@ export function SessionChatPage({
         (item.activity.verb === 'subagent' || item.activity.verb === 'subsession')
       ) {
         const key = (item.linkedSubagentId || item.activity.subagent?.childId || item.id).trim();
-        if (key) currentIds.add(`tool:${key}`);
+        if (key) {
+          const toolKey = `tool:${key}`;
+          currentIds.add(toolKey);
+          activeRevealCandidateIds.add(toolKey);
+        }
       }
     }
 
@@ -616,7 +641,9 @@ export function SessionChatPage({
     for (const id of currentIds) {
       if (!knownSubagentIdsRef.current.has(id)) {
         knownSubagentIdsRef.current.add(id);
-        hasNewSubagent = true;
+        if (activeRevealCandidateIds.has(id)) {
+          hasNewSubagent = true;
+        }
       }
     }
     if (hasNewSubagent) {
@@ -3013,58 +3040,59 @@ export function SessionChatPage({
       )}
     >
       <LabelTrashDropDock reserveRightPx={effectiveColumnBoardReservePx} />
-      {activeSubagentId ? (
-        <SubagentConversationView
-          subagentId={activeSubagentId}
-          columnBoardReservePx={effectiveColumnBoardReservePx}
-          onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
-          onBack={() => focusExternalSubagent(null)}
-        />
-      ) : (
-        <>
-          {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
-          {!archived && !isViewingSubSession && spawnedBySessionId ? (
-            <div
-              data-slot="session-spawned-origin-bar"
-              style={telemetryReserveStyle}
-              className="flex items-center justify-center px-4 pt-2 select-none"
-            >
-              <button
-                type="button"
-                onClick={() => void selectSession(spawnedBySessionId)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-emphasis/35 hover:text-foreground"
-              >
-                <span>{t('sessionPage.spawnedFrom', { title: spawnedBySessionTitle })}</span>
-                <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-          {!archived && effectiveSessionId && !isViewingSubSession ? (
-            <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
-          ) : null}
-          <ChatTimeline
-            hasFloatingPlan={false}
-            scrollLocked={isAskFloatingVisible}
-            skipInitialEnter={!returningFromSubagent}
+      <SessionWorkspaceRootContext.Provider value={effectiveWorkspaceRoot}>
+        {activeSubagentId ? (
+          <SubagentConversationView
+            subagentId={activeSubagentId}
             columnBoardReservePx={effectiveColumnBoardReservePx}
-            bottomFloatingRimOffsetPx={floatingRimBottomOffsetPx}
-            onUserWheelScroll={handleTimelineWheelScroll}
-            onScrollToBottomClick={handleScrollToBottomClick}
-            onScrollToBottomSettled={handleScrollToBottomSettled}
-            showSessionRecap={
-              !archived &&
-              Boolean(effectiveSessionId) &&
-              !isViewingSubSession &&
-              !hasPendingAskQuestion &&
-              !hasRimAskApproval
-            }
-            onSendSuggestedPrompt={archived ? undefined : handleSendSuggestedPrompt}
-            sendSuggestedPromptDisabled={suggestedPromptDisabled}
             onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
-            onOpenCheckpoints={archived ? undefined : effectiveOnOpenCheckpoints}
-            onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}
-            onRetryFailedTurn={archived ? undefined : handleRetryFailedTurn}
+            onBack={() => focusExternalSubagent(null)}
           />
+        ) : (
+          <>
+            {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
+            {!archived && !isViewingSubSession && spawnedBySessionId ? (
+              <div
+                data-slot="session-spawned-origin-bar"
+                style={telemetryReserveStyle}
+                className="flex items-center justify-center px-4 pt-2 select-none"
+              >
+                <button
+                  type="button"
+                  onClick={() => void selectSession(spawnedBySessionId)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-emphasis/35 hover:text-foreground"
+                >
+                  <span>{t('sessionPage.spawnedFrom', { title: spawnedBySessionTitle })}</span>
+                  <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+            {!archived && effectiveSessionId && !isViewingSubSession ? (
+              <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
+            ) : null}
+            <ChatTimeline
+              hasFloatingPlan={false}
+              scrollLocked={isAskFloatingVisible}
+              skipInitialEnter={!returningFromSubagent}
+              columnBoardReservePx={effectiveColumnBoardReservePx}
+              bottomFloatingRimOffsetPx={floatingRimBottomOffsetPx}
+              onUserWheelScroll={handleTimelineWheelScroll}
+              onScrollToBottomClick={handleScrollToBottomClick}
+              onScrollToBottomSettled={handleScrollToBottomSettled}
+              showSessionRecap={
+                !archived &&
+                Boolean(effectiveSessionId) &&
+                !isViewingSubSession &&
+                !hasPendingAskQuestion &&
+                !hasRimAskApproval
+              }
+              onSendSuggestedPrompt={archived ? undefined : handleSendSuggestedPrompt}
+              sendSuggestedPromptDisabled={suggestedPromptDisabled}
+              onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
+              onOpenCheckpoints={archived ? undefined : effectiveOnOpenCheckpoints}
+              onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}
+              onRetryFailedTurn={archived ? undefined : handleRetryFailedTurn}
+            />
 
           {isAiManagedMode ? (
             <SubSessionManagedBar
@@ -3139,6 +3167,7 @@ export function SessionChatPage({
           <ChatStageResizeHandles columnBoardReservePx={floatingBoardColumnReservePx} />
         </>
       )}
+      </SessionWorkspaceRootContext.Provider>
       {interactiveAuthHarness ? (
         <AcpAuthDialog
           open={authDialogOpen}

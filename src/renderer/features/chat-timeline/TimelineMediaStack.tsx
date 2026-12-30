@@ -28,7 +28,7 @@ import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useSessionEffectiveWorkspaceRoot } from './sessionWorkspaceRootContext';
 
 // ==============================
 // 导出常量与属性契约
@@ -85,7 +85,7 @@ export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
   const { t: tChat } = useAppTranslation('chat');
   const { t: tComposer } = useAppTranslation('composer');
   const motionMode = useUiStore((s) => s.resolvedMotionMode);
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const storeWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
   const sessionCwd = useSessionStore(
     (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
   );

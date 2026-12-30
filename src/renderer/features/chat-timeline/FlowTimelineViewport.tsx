@@ -85,6 +85,10 @@ export interface FlowTimelineViewportProps<T> {
   readonly virtualThreshold?: number;
   /** 可选会话作用域键；切换时重置非虚拟化长列表的尾部渐进窗口，确保首屏始终秒出最新对话。 */
   readonly resetKey?: string | number | null;
+  /** 初次挂载虚拟化长列表时是否按吸底对齐（首帧跳过 `scrollTop === 0` 顶区误裁，BUG 0207 · Q-S3）。 */
+  readonly initialAlignToBottom?: boolean;
+  /** 暂缓非虚拟化中等列表的顶部渐进补块（如外层正在播放顺序入场滑入动画期间，BUG 0207 · Q-S4）。 */
+  readonly deferProgressiveExpansion?: boolean;
   /** 滚动容器顶部区域（错误/断流提示、加载更早历史、书斋页头等）。 */
   readonly header?: React.ReactNode;
   /** 紧随历史块文档流末尾的尾部区域（乐观首条、`ActiveTurnTail`、空态占位等）。 */
@@ -122,6 +126,76 @@ export interface FlowTimelineViewportProps<T> {
 const FOCUSABLE_SELECTOR =
   'button:enabled, a[href], input:enabled, textarea:enabled, select:enabled, [tabindex], [contenteditable="true"]';
 
+const MAX_CACHED_HEIGHT_SESSIONS = 12;
+
+interface CachedSessionHeights {
+  readonly widthBucket: number;
+  readonly heights: Map<string, number>;
+}
+
+const sessionHeightCache = new Map<string, CachedSessionHeights>();
+
+function normalizeHeightCacheKey(resetKey: string | number | null | undefined): string {
+  if (resetKey === null || resetKey === undefined) return '';
+  const clean = String(resetKey).trim();
+  return clean && clean !== 'none' ? clean : '';
+}
+
+function toWidthBucket(clientWidth: number): number {
+  return clientWidth > 0 ? Math.round(clientWidth / 8) * 8 : 0;
+}
+
+function readCachedHeightsForResetKey(
+  resetKey: string | number | null | undefined,
+  currentWidthBucket = 0,
+): { readonly widthBucket: number; readonly heights: Map<string, number> } | null {
+  const key = normalizeHeightCacheKey(resetKey);
+  if (!key) return null;
+  const entry = sessionHeightCache.get(key);
+  if (!entry || entry.heights.size === 0) return null;
+  // BUG 0207 (P1-3): 校验 widthBucket，若容器列宽已变化超过 1 个桶距（8px）则丢弃过期旧宽缓存。
+  if (
+    currentWidthBucket > 0 &&
+    entry.widthBucket > 0 &&
+    Math.abs(entry.widthBucket - currentWidthBucket) > 8
+  ) {
+    return null;
+  }
+  // LRU touch
+  sessionHeightCache.delete(key);
+  sessionHeightCache.set(key, entry);
+  return {
+    widthBucket: entry.widthBucket,
+    heights: new Map(entry.heights),
+  };
+}
+
+function writeCachedHeightsForResetKey(
+  resetKey: string | number | null | undefined,
+  widthBucket: number,
+  heights: Map<string, number>,
+): void {
+  const key = normalizeHeightCacheKey(resetKey);
+  if (!key || heights.size === 0) return;
+  if (sessionHeightCache.has(key)) {
+    sessionHeightCache.delete(key);
+  }
+  sessionHeightCache.set(key, {
+    widthBucket,
+    heights: new Map(heights),
+  });
+  while (sessionHeightCache.size > MAX_CACHED_HEIGHT_SESSIONS) {
+    const oldest = sessionHeightCache.keys().next().value;
+    if (oldest === undefined) break;
+    sessionHeightCache.delete(oldest);
+  }
+}
+
+/** 清空虚拟视口会话级实测高度 LRU 缓存（仅供单元测试隔离）。 @internal */
+export function resetFlowTimelineHeightCacheForTests(): void {
+  sessionHeightCache.clear();
+}
+
 interface MemoBlockCellProps<T> {
   readonly block: T;
   readonly index: number;
@@ -153,6 +227,8 @@ export function FlowTimelineViewport<T>({
   renderBlock,
   virtualThreshold = FLOW_VIRTUAL_THRESHOLD,
   resetKey,
+  initialAlignToBottom = false,
+  deferProgressiveExpansion = false,
   header,
   footer,
   isAtBottomRef,
@@ -181,11 +257,20 @@ export function FlowTimelineViewport<T>({
     [blocks, estimateHeight],
   );
 
+  const initialCacheEntryRef = React.useRef<
+    { readonly widthBucket: number; readonly heights: Map<string, number> } | null | undefined
+  >(undefined);
+  if (initialCacheEntryRef.current === undefined) {
+    initialCacheEntryRef.current = readCachedHeightsForResetKey(resetKey);
+  }
   const [measuredHeights, setMeasuredHeights] = React.useState<Map<string, number>>(
-    () => new Map(),
+    () => initialCacheEntryRef.current?.heights ?? new Map(),
   );
   const measuredHeightsRef = React.useRef(measuredHeights);
   measuredHeightsRef.current = measuredHeights;
+  const resetKeyRef = React.useRef(resetKey);
+  resetKeyRef.current = resetKey;
+  const didInitialAlignRef = React.useRef(false);
 
   const heightIndex = React.useMemo(
     () =>
@@ -213,11 +298,17 @@ export function FlowTimelineViewport<T>({
     stepBatch: 24,
     resetKey,
     disabled: isVirtualized,
+    paused: deferProgressiveExpansion,
   });
   const [focusedKey, setFocusedKey] = React.useState<string | undefined>(undefined);
 
   const pendingFocusRef = React.useRef<{ key: string; backwards: boolean } | null>(null);
-  const lastLayoutSignatureRef = React.useRef<string>('');
+  // BUG 0207 (P1-3): 初始命中 LRU 缓存时将宽桶作为基线签名，确保挂起首测若列宽已变能触发 widthChanged 重测。
+  const lastLayoutSignatureRef = React.useRef<string>(
+    initialCacheEntryRef.current && initialCacheEntryRef.current.widthBucket > 0
+      ? String(initialCacheEntryRef.current.widthBucket)
+      : '',
+  );
   const invalidatedRef = React.useRef(false);
   const measureRafRef = React.useRef<number | null>(null);
   const observerRef = React.useRef<ResizeObserver | null>(null);
@@ -235,9 +326,25 @@ export function FlowTimelineViewport<T>({
     pendingAnchorLockRef.current = null;
   }, []);
 
-  React.useEffect(() => {
+  const prevResetKeyRef = React.useRef(resetKey);
+  React.useLayoutEffect(() => {
+    if (prevResetKeyRef.current === resetKey) return;
+    prevResetKeyRef.current = resetKey;
     pendingAnchorLockRef.current = null;
-  }, [resetKey]);
+    didInitialAlignRef.current = false;
+    const currentBucket = toWidthBucket(listHostRef.current?.clientWidth ?? 0);
+    const restoredEntry = readCachedHeightsForResetKey(resetKey, currentBucket);
+    const restored = restoredEntry?.heights ?? new Map<string, number>();
+    lastLayoutSignatureRef.current =
+      restoredEntry && restoredEntry.widthBucket > 0 ? String(restoredEntry.widthBucket) : '';
+    measuredHeightsRef.current = restored;
+    heightIndexRef.current = new TimelineHeightIndex(
+      keys,
+      (_key, idx) => estimatedByIndex[idx] ?? 32,
+      restored,
+    );
+    setMeasuredHeights(restored);
+  }, [estimatedByIndex, keys, resetKey]);
 
   const findMountedBlockElement = React.useCallback((key: string): HTMLElement | null => {
     const hostEl = listHostRef.current;
@@ -311,6 +418,7 @@ export function FlowTimelineViewport<T>({
     );
     measuredHeightsRef.current = nextMap;
     heightIndexRef.current = nextIndex;
+    writeCachedHeightsForResetKey(resetKeyRef.current, toWidthBucket(hostEl.clientWidth), nextMap);
     setMeasuredHeights(nextMap);
   }, [estimatedByIndex, isVirtualized]);
 
@@ -322,16 +430,35 @@ export function FlowTimelineViewport<T>({
       return { start: 0, end: index.keys.length };
     }
     if (!scrollEl || !hostEl || scrollEl.clientHeight <= 0) {
-      const tailCount = Math.min(index.keys.length, 32);
+      const tailCount = Math.min(index.keys.length, initialVirtualTailCount);
       return { start: Math.max(0, index.keys.length - tailCount), end: index.keys.length };
     }
-    const listTopInScroll =
-      hostEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+    const listRect = hostEl.getBoundingClientRect();
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const listTopInScroll = listRect.top - scrollRect.top;
     const visibleTop = -listTopInScroll;
     const viewportHeight = scrollEl.clientHeight;
     const bufferPx = computeFlowViewportBuffer(viewportHeight);
-    return index.range(visibleTop, viewportHeight, bufferPx);
-  }, [isVirtualized]);
+    const next = index.range(visibleTop, viewportHeight, bufferPx);
+    // BUG 0207 (P0-B)：当历史块非空且 listHost 仍与可见视口/上缓冲区相交（即 footer 未独占整屏）时，
+    // 若因尾部实测高度超出静态估高导致 visibleTop - bufferPx >= index.total 退化为空区间 {0, 0}，
+    // 立即钳位至末尾可见窗口，彻底阻断“卸载成纯 spacer-tail + ResizeObserver 绘制前活锁”。
+    if (
+      next.start === next.end &&
+      index.keys.length > 0 &&
+      visibleTop > 0 &&
+      listRect.bottom > scrollRect.top - bufferPx
+    ) {
+      const clampedTop = Math.max(0, index.total - viewportHeight);
+      const fallback = index.range(clampedTop, viewportHeight, bufferPx);
+      if (fallback.end > fallback.start) {
+        return fallback;
+      }
+      const tailCount = Math.min(index.keys.length, initialVirtualTailCount);
+      return { start: Math.max(0, index.keys.length - tailCount), end: index.keys.length };
+    }
+    return next;
+  }, [initialVirtualTailCount, isVirtualized]);
 
   const syncRange = React.useCallback(() => {
     const next = computeCurrentRange();
@@ -367,11 +494,14 @@ export function FlowTimelineViewport<T>({
     lastLayoutSignatureRef.current = widthSignature;
     invalidatedRef.current = false;
 
+    const mountedEls = readBlockElements(hostEl);
     const prevMap = measuredHeightsRef.current;
-    let nextMap: Map<string, number> = shouldReset && prevMap.size > 0 ? new Map() : prevMap;
+    // BUG 0207 (P0-B)：仅在当前存在可立即重测的挂载块时才按宽变清空旧缓存，严禁在 0 挂载块帧把实测表刷空。
+    let nextMap: Map<string, number> =
+      shouldReset && prevMap.size > 0 && mountedEls.length > 0 ? new Map() : prevMap;
     let mutated = nextMap !== prevMap;
 
-    for (const element of readBlockElements(hostEl)) {
+    for (const element of mountedEls) {
       const key = element.dataset.flowBlockKey;
       if (!key) continue;
       const measured = element.getBoundingClientRect().height;
@@ -405,6 +535,7 @@ export function FlowTimelineViewport<T>({
 
       measuredHeightsRef.current = nextMap;
       heightIndexRef.current = nextIndex;
+      writeCachedHeightsForResetKey(resetKeyRef.current, toWidthBucket(hostEl.clientWidth), nextMap);
       setMeasuredHeights(nextMap);
 
       // 非吸底态下对锚点上方高度变动做单帧一次性 scrollTop 补偿（design/0052 §2.4B）；
@@ -444,9 +575,13 @@ export function FlowTimelineViewport<T>({
     }
   }, [isVirtualized, runMeasure]);
 
-  // 块序列长度或虚拟化开关变更时同步修正可见区间
+  // 块序列长度、resetKey 或虚拟化开关变更时同步修正可见区间；
+  // BUG 0207 (Q-S3 / P1-3)：
+  // 1. 非虚拟化分支同样锁存 didInitialAlignRef=true，防止 60->61 跨阈值或在顶部点「加载更早历史」时被强拽回底部；
+  // 2. 初始吸底不要求 scrollTop === 0，确保同实例切换 resetKey 后即使上一会话留有 scrollTop 也能准确置底并同步测高。
   React.useLayoutEffect(() => {
     if (!isVirtualized) {
+      didInitialAlignRef.current = true;
       setRange((prev) =>
         prev.start === 0 && prev.end === blocks.length
           ? prev
@@ -454,9 +589,17 @@ export function FlowTimelineViewport<T>({
       );
       return;
     }
+    if (initialAlignToBottom && !didInitialAlignRef.current) {
+      didInitialAlignRef.current = true;
+      const scrollEl = scrollRef.current;
+      if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+      measureMountedBlocksSync();
+    }
     syncRange();
     scheduleMeasure();
-  }, [blocks.length, isVirtualized, scheduleMeasure, syncRange]);
+  }, [blocks.length, initialAlignToBottom, isVirtualized, measureMountedBlocksSync, resetKey, scheduleMeasure, syncRange]);
 
   // 焦点键失效时自动清理
   React.useLayoutEffect(() => {
@@ -611,6 +754,10 @@ export function FlowTimelineViewport<T>({
         }
         if (scrollLockedRef.current) {
           lockedScrollTopRef.current = el.scrollTop;
+        }
+        // BUG 0207 (P0-B)：置底后同步测量已挂载末尾块刷新 heightIndexRef，杜绝估高偏低导致 syncRange 越界归零。
+        if (isVirtualized) {
+          measureMountedBlocksSync();
         }
         syncRange();
       },

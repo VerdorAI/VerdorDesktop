@@ -102,7 +102,11 @@ export function useResolvedWorkspaceLink({
   workspaceRoot: propWorkspaceRoot,
   forceFolder = false,
 }: UseResolvedWorkspaceLinkOptions): ResolvedWorkspaceLinkResult {
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  // BUG 0207 (P1-5): 当调用方显式传入确定性 workspaceRoot（含 0 挂载纯对话的 ''）时，
+  // 停止订阅全局 useWorkspaceStore.workspaceRoot，既防止门禁期串入上一会话仓库路径，又消除 T+420ms 全链接二次重渲染。
+  const storeWorkspaceRoot = useWorkspaceStore((s) =>
+    propWorkspaceRoot === undefined ? s.workspaceRoot : '',
+  );
   const supportsFsRpc = useWorkspaceStore((s) => s.supportsFsRpc);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const currentSession = useSessionStore((s) => s.view.session);
@@ -110,7 +114,7 @@ export function useResolvedWorkspaceLink({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
 
   const rawTargetPath = getRawLocalTargetPath(route);
-  const baseRoot = propWorkspaceRoot ?? storeWorkspaceRoot;
+  const baseRoot = propWorkspaceRoot !== undefined ? propWorkspaceRoot : storeWorkspaceRoot;
 
   // BUG 0198: 先在无 directoryCache 依赖下解析目标路径与 parentCacheKey，
   // 再仅按单个父目录键精准订阅 directoryCache[parentCacheKey]，消除无关目录变动引发全历史链接重渲染。
@@ -126,7 +130,10 @@ export function useResolvedWorkspaceLink({
     }
 
     const projectCtx = getProjectPathContextSnapshot(currentSession, baseRoot);
-    const originRoot = propWorkspaceRoot || projectCtx.focusWorkspaceRoot || storeWorkspaceRoot;
+    const originRoot =
+      propWorkspaceRoot !== undefined
+        ? propWorkspaceRoot
+        : projectCtx.focusWorkspaceRoot || storeWorkspaceRoot;
     const resolution = resolveWorkspacePathTarget({
       rawPath: rawTargetPath,
       workspaceRoot: originRoot,

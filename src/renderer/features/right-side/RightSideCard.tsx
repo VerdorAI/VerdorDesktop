@@ -404,8 +404,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const rawPaneBodyReady = useDeferredMount(paneTransitionKey, {
     immediate: effectiveActiveTab === null || isAlreadyMountedKeepAlive,
   });
-  // 会话切换对话入场动画期间暂停新会话右侧正文挂载与数据请求，外壳占位不动防走廊抖动（spec/0020）。
-  const paneBodyReady = !deferred && rawPaneBodyReady;
+  // BUG 0207 (P1-Perf-4): 浏览器运行时右侧栏处于收起态（rightOpen=false）不提前实例化未挂载的重型业务面板，
+  // 会话切换对话入场动画期间同步暂停新会话右侧正文挂载与数据请求，外壳占位不动防走廊抖动（spec/0020）。
+  const paneContentActive = !browserRuntime || rightOpen;
+  const paneBodyReady = !deferred && paneContentActive && rawPaneBodyReady;
 
   // BUG 0166：统一三段式切换状态机（旧非保活面板快速退场 -> < 1s 静默空白缓冲 / >= 1s 无转圈骨架屏 -> 新内容入场）；
   // 严格保持对保活标签（board / terminal / browser / keepAlive 插件槽位）零销毁重建契约。
@@ -1068,31 +1070,32 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           {shouldMountBoard ? (
             <React.Activity
               mode={
-                effectiveActiveTab === 'board' && isPaneLiveVisible && !deferred
+                effectiveActiveTab === 'board' && paneContentActive && isPaneLiveVisible && !deferred
                   ? 'visible'
                   : 'hidden'
               }
             >
-              <RightSideBoardTab paneIdx={paneIdx} deferred={deferred} />
+              <RightSideBoardTab paneIdx={paneIdx} deferred={deferred || !paneContentActive} />
             </React.Activity>
           ) : null}
           {shouldMountTerminal ? (
             <RightSideTerminalTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'terminal' && isPaneLiveVisible && !deferred}
+              visible={effectiveActiveTab === 'terminal' && paneContentActive && isPaneLiveVisible && !deferred}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {shouldMountBrowser ? (
             <RightSideBrowserTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'browser' && isPaneLiveVisible && !deferred}
+              visible={effectiveActiveTab === 'browser' && paneContentActive && isPaneLiveVisible && !deferred}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {keepAlivePluginSlotsToMount.map((pluginSlot) => {
             const isPluginVisible =
               !deferred &&
+              paneContentActive &&
               activePluginSlot?.tabId === pluginSlot.tabId &&
               (!browserRuntime || isPaneLiveVisible);
             const isolatedPane =
@@ -1184,9 +1187,9 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           ) : null}
 
           {/* 满 1s 仍未就绪时才柔和淡入结构化无转圈骨架屏；常规 < 1s 切换全程零 Loading 闪烁（BUG 0166）。
-              session-switch 门禁期内（deferred=true）保持静默空白不按上一会话残留 Tab 误显骨架屏（P1-4）。 */}
+              session-switch 门禁期内（deferred=true）或右侧栏隐藏态保持静默空白不误显骨架屏（P1-4）。 */}
           <AnimatePresence>
-            {effectiveActiveTab !== null && !deferred && paneTransition.showSkeleton ? (
+            {effectiveActiveTab !== null && paneContentActive && !deferred && paneTransition.showSkeleton ? (
               <m.div
                 key={`right-pane-skeleton:${paneTransitionKey}`}
                 data-slot="right-pane-skeleton-layer"

@@ -220,6 +220,8 @@ export interface UseProgressiveTailStartOptions {
   readonly resetKey?: string | number | null;
   /** 禁用渐进（直接从 `0` 开始渲染全量）。 */
   readonly disabled?: boolean;
+  /** 暂缓增量展开（如外层正在播放顺序入场滑入动画期间，避免顶部批量插块打断帧率，BUG 0207 · Q-S4）。 */
+  readonly paused?: boolean;
 }
 
 /**
@@ -235,6 +237,7 @@ export function useProgressiveTailStart(
   const safeTotal = Math.max(0, total);
   const initialTail = Math.max(1, options.initialTail);
   const stepBatch = Math.max(1, options.stepBatch);
+  const paused = Boolean(options.paused);
   const bypass = Boolean(options.disabled) || !isBrowserAsyncRenderRuntime() || safeTotal <= initialTail;
   const resetKey = options.resetKey ?? '';
 
@@ -279,6 +282,9 @@ export function useProgressiveTailStart(
       }
       return;
     }
+    if (paused) {
+      return;
+    }
     return scheduleAfterPaintTransition(() => {
       setState((prev) => {
         if (prev.key !== resetKey) {
@@ -299,6 +305,7 @@ export function useProgressiveTailStart(
     alreadyUnlocked,
     bypass,
     initialTail,
+    paused,
     resetKey,
     safeTotal,
     state.fullyUnlocked,
@@ -377,8 +384,8 @@ export interface DelayedTransitionState {
   readonly showBlank: boolean;
   /** 当前是否应展示 `>= 1s` 延迟结构化骨架屏。 */
   readonly showSkeleton: boolean;
-  /** 当入场动画提前结束时可调用，将 `entering` 立即收敛为 `idle`。 */
-  readonly markEnterSettled: () => void;
+  /** 当入场动画提前结束时可调用，将 `entering` 立即收敛为 `idle`（传入 `expectedEnterEpoch` 可拦截陈旧回调）。 */
+  readonly markEnterSettled: (expectedEnterEpoch?: number) => void;
 }
 
 /**
@@ -805,13 +812,19 @@ export function useDelayedTransitionStage(
     return () => clearTimeout(timer);
   }, [browserRuntime, effectiveMachine.enterEpoch, effectiveMachine.stage, enterDurationMs]);
 
-  const markEnterSettled = React.useCallback(() => {
+  const markEnterSettled = React.useCallback((expectedEnterEpoch?: number) => {
     const latest = latestRef.current.effectiveMachine;
+    if (expectedEnterEpoch !== undefined && latest.enterEpoch !== expectedEnterEpoch) {
+      return;
+    }
     if (latest.stage === 'entering' && latest.enterEpoch > 0) {
       settledEnterEpochRef.current = latest.enterEpoch;
     }
     setMachine((prev) => {
       const base = prev.stage === 'entering' ? prev : latestRef.current.effectiveMachine;
+      if (expectedEnterEpoch !== undefined && base.enterEpoch !== expectedEnterEpoch) {
+        return prev;
+      }
       return base.stage === 'entering' ? { ...base, stage: 'idle' } : prev;
     });
   }, []);

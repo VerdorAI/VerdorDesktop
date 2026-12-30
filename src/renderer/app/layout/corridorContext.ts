@@ -14,12 +14,19 @@ export interface WorkbenchCorridorValue {
   readonly rightSideRouteVisible: boolean;
   /** 悬浮看板在独立占列模式（`column`）下需在聊天内容与输入区右侧让出的占位宽度（含右缘留白，像素）。 */
   readonly floatingBoardColumnReservePx: number;
+  /**
+   * 当前是否正处于从非对话路由切回对话页的 `'route-enter'` 首帧/门禁期（含首帧纯派生 commit 前窗口，BUG 0207 · P1-1）。
+   *
+   * @defaultValue false
+   */
+  readonly isRouteEnterHold?: boolean;
 }
 
 const DEFAULT_CORRIDOR_VALUE: WorkbenchCorridorValue = {
   chatAvailWidth: 0,
   rightSideRouteVisible: false,
   floatingBoardColumnReservePx: 0,
+  isRouteEnterHold: false,
 };
 
 /**

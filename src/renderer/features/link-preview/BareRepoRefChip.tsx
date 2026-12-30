@@ -247,14 +247,18 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
   children,
 }: BareRepoRefChipProps) {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  // BUG 0207 (P1-5): 显式传入确定性 workspaceRoot（含 ''）时隔离全局 store 订阅，杜绝 0 挂载会话串入旧仓库。
+  const storeWorkspaceRoot = useWorkspaceStore((s) =>
+    propWorkspaceRoot === undefined ? s.workspaceRoot : '',
+  );
   const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
   const resolvedLocale = useUiStore((s) => s.resolvedLocale);
   const pluginInfo = usePluginStore(
     (s) => s.plugins.find((p) => p.pluginId === pluginId) ?? null,
   );
 
-  const effectiveWorkspaceRoot = propWorkspaceRoot?.trim() || storeWorkspaceRoot?.trim() || '';
+  const effectiveWorkspaceRoot =
+    propWorkspaceRoot !== undefined ? propWorkspaceRoot.trim() : (storeWorkspaceRoot?.trim() || '');
   const lookupParamsJson = React.useMemo(() => JSON.stringify({ number }), [number]);
   const lookupIdentity = `${activeNodeId ?? ''}::${effectiveWorkspaceRoot}::${pluginId}::${lookupParamsJson}`;
 

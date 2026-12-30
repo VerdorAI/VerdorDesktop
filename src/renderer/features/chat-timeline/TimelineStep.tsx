@@ -86,6 +86,7 @@ import {
   parsePlanToolSnapshot,
 } from './FloatingPlanPill';
 import { NativeToolStepCard, shouldRenderNativeToolCard } from './native-tools';
+import { useSessionEffectiveWorkspaceRoot } from './sessionWorkspaceRootContext';
 import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
@@ -389,7 +390,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? undefined);
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const projectsById = useProjectStore((s) => s.projectsById);
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const workspaceRoot = useSessionEffectiveWorkspaceRoot();
 
   const toolItem = step.kind === 'tool_call' ? step.item : null;
   const toolVerb = toolItem?.activity.verb;

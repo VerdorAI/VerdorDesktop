@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import { VerdorMarkdown } from '@/components/markdown';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useSessionEffectiveWorkspaceRoot } from './sessionWorkspaceRootContext';
 
 // ==============================
 // 导出助手正文属性契约
@@ -47,7 +47,7 @@ export const AssistantProse = React.memo(function AssistantProse({
   text,
   isStreaming = false,
 }: AssistantProseProps) {
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const workspaceRoot = useSessionEffectiveWorkspaceRoot();
 
   if (!text.trim()) return null;
 
@@ -61,7 +61,7 @@ export const AssistantProse = React.memo(function AssistantProse({
         profile="chat-prose"
         content={text}
         isStreaming={isStreaming}
-        workspaceRoot={workspaceRoot || undefined}
+        workspaceRoot={workspaceRoot}
       />
     </div>
   );

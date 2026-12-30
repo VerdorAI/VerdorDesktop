@@ -66,6 +66,7 @@ export {
 export { createStreamPacer, type StreamPacer, type StreamPacerOptions } from './streamPacer';
 export {
   InlineRefChipLink,
+  MarkdownRenderRuntimeContext,
   VERDOR_ALLOWED_TAGS,
   VERDOR_CONTROLS_MINIMAL,
   VERDOR_CONTROLS_WITH_TABLE,
@@ -77,6 +78,7 @@ export {
   VERDOR_STREAMDOWN_ICONS,
   VERDOR_STREAMDOWN_TRANSLATIONS,
   buildMarkdownComponents,
+  getStableMarkdownComponents,
 } from './streamdownConfig';
 export {
   AdaptiveMarkdownTable,
