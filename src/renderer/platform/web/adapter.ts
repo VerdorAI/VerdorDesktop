@@ -265,6 +265,7 @@ import type {
   RotateAutomationWebhookSecretResultDto,
   RunAutomationInputDto,
   RunAutomationResultDto,
+  RuntimeMonitorSnapshotDto,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -386,6 +387,14 @@ interface WebNodeSlot {
 // ==============================
 // 导出配置接口、Web 适配器类与工厂函数
 // ==============================
+
+/** 纯静态 `VerdorWeb` 触发工作台内同源任务管理器浮动面板的自定义浏览器事件名（`design/0101`）。 */
+export const VERDOR_WEB_OPEN_TASK_MANAGER_EVENT = 'verdor:web:open-task-manager';
+
+/** {@link VERDOR_WEB_OPEN_TASK_MANAGER_EVENT} 事件的强类型 `detail` 载荷。 */
+export interface WebOpenTaskManagerEventDetail {
+  readonly nodeId?: string;
+}
 
 /**
  * {@link WebConnectAdapter} 的构造配置项。
@@ -908,6 +917,42 @@ export class WebConnectAdapter implements VerdorClient {
     req: import('@shared/types/index').LogoutHarnessInput,
   ): Promise<import('@shared/types/index').LogoutHarnessResponse__Output> {
     return serviceRpc.logoutHarnessViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 在纯静态 `VerdorWeb` 中派发类型化窗口事件，唤出/聚焦工作台顶层同源任务管理器浮动面板（`design/0101`）。 */
+  async openTaskManager(nodeId?: string): Promise<void> {
+    const explicit = typeof nodeId === 'string' && nodeId.trim() ? nodeId.trim() : undefined;
+    const targetNodeId = explicit ?? this.resolveTargetNodeId();
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      const detail: WebOpenTaskManagerEventDetail = {
+        ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+      };
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent(VERDOR_WEB_OPEN_TASK_MANAGER_EVENT, { detail }));
+      }
+    }
+  }
+
+  /** 拉取目标远端节点的一次只读运行时观测快照（经 Connect-Web 并归一化，`design/0101`）。 */
+  getRuntimeMonitorSnapshot(opts?: {
+    readonly includeChildProcesses?: boolean;
+  }): Promise<RuntimeMonitorSnapshotDto> {
+    return serviceRpc.getRuntimeMonitorSnapshotViaConnect(this.getEndpointConfig(), opts);
+  }
+
+  /** 订阅目标远端节点的只读运行时观测流（经 Connect-Web Envelope/NDJSON 流并归一化，`design/0101`）。 */
+  watchRuntimeMonitor(
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: unknown) => void,
+  ): () => void {
+    return this.root.streamHub.startWatchRuntimeMonitor(
+      this.getEndpointConfig(),
+      opts,
+      onSnapshot,
+      onError,
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 在远端工作区创建新会话。 */

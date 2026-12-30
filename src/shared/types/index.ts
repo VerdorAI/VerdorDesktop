@@ -45,5 +45,6 @@ export * from './artifact';
 export * from './native-tool';
 export * from './notifications';
 export * from './proxy';
+export * from './task-manager';
 export * from './error-info';
 export * from './error-reasons';

@@ -199,4 +199,16 @@ html[data-palette="moon"][data-theme="light"],
     #000000 62%,
     #000000 100%
   );
+
+  /* 原生任务管理器语义观测色板（月白 · 黛 / 竹黄 / 赭 / 紫棠 / 完成绿 / 灰，design/0101） */
+  --monitor-series-0: #2d4a6b;
+  --monitor-series-1: #7f5a20;
+  --monitor-series-2: #944a22;
+  --monitor-series-3: #6a4f7c;
+  --monitor-series-4: #14652e;
+  --monitor-series-5: #86878f;
+  --monitor-track-bg: rgba(29, 30, 34, 0.08);
+  --monitor-seg-track: rgba(29, 30, 34, 0.06);
+  --monitor-seg-active: #ffffff;
+  --monitor-row-hover: rgba(29, 30, 34, 0.035);
 }

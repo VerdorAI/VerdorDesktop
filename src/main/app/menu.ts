@@ -14,6 +14,9 @@ import type { WindowManager } from './window-manager';
 // 导出菜单配置接口与安装函数
 // ==============================
 
+/** 默认任务管理器快捷键组合（渲染层格式，`design/0101`）。 */
+export const DEFAULT_TASK_MANAGER_SHORTCUT = 'mod+shift+m';
+
 /**
  * `[Main]` 安装原生操作系统应用菜单所需配置项。
  */
@@ -30,6 +33,104 @@ export interface ApplicationMenuOptions {
    * 未提供时默认调用 `app.quit()`。
    */
   onDirectQuit?: () => void;
+  /**
+   * 点击「窗口 → 任务管理器」或按下对应菜单加速键时的单实例唤出回调（`design/0101`）。
+   */
+  onOpenTaskManager?: () => void;
+  /**
+   * 任务管理器自定义快捷键（渲染层格式如 `'mod+shift+m'`），用于镜像同步原生菜单加速键，
+   * 防止硬编码加速键劫持用户改绑；缺省时回退 {@link DEFAULT_TASK_MANAGER_SHORTCUT}。
+   */
+  taskManagerShortcut?: string;
+}
+
+/**
+ * 将渲染层快捷键组合字符串（如 `'mod+shift+m'`）转换为 Electron 原生菜单 `Accelerator`（如 `'CmdOrCtrl+Shift+M'`）。
+ *
+ * @remarks
+ * - `'none'` / `'off'` / `'disabled'` 显式表示用户已清空加速键，返回 `undefined`；
+ * - 缺省或非法表达式时回退至 `fallback`（默认 `'CmdOrCtrl+Shift+M'`）。
+ */
+export function comboToElectronAccelerator(
+  combo: string | null | undefined,
+  fallback: string | undefined = 'CmdOrCtrl+Shift+M',
+): string | undefined {
+  if (combo === undefined || combo === null) {
+    return fallback;
+  }
+  const trimmed = combo.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  const lowered = trimmed.toLowerCase();
+  if (lowered === 'none' || lowered === 'off' || lowered === 'disabled') {
+    return undefined;
+  }
+
+  // 先处理以 `+` 作为主键的组合（如 `mod++`、`mod+shift++` 或单独 `+`），避免 split('+') 吞掉加号（Carbon P2-1）
+  const rawParts: string[] = [];
+  if (lowered === '+') {
+    rawParts.push('+');
+  } else if (lowered.endsWith('++')) {
+    const prefix = lowered.slice(0, -2);
+    for (const part of prefix.split('+')) {
+      const cleaned = part.trim();
+      if (cleaned) rawParts.push(cleaned);
+    }
+    rawParts.push('+');
+  } else {
+    for (const part of lowered.split('+')) {
+      const cleaned = part.trim();
+      if (cleaned) rawParts.push(cleaned);
+    }
+  }
+  if (rawParts.length === 0) {
+    return fallback;
+  }
+
+  const modifiers: string[] = [];
+  const seenModifiers = new Set<string>();
+  let primaryKey = '';
+
+  const addModifier = (mod: string) => {
+    if (!seenModifiers.has(mod)) {
+      seenModifiers.add(mod);
+      modifiers.push(mod);
+    }
+  };
+
+  for (const part of rawParts) {
+    switch (part) {
+      case 'mod':
+      case 'cmdorctrl':
+        addModifier('CmdOrCtrl');
+        break;
+      case 'ctrl':
+      case 'control':
+        addModifier('Control');
+        break;
+      case 'meta':
+      case 'cmd':
+      case 'command':
+        addModifier(process.platform === 'darwin' ? 'Command' : 'Super');
+        break;
+      case 'alt':
+      case 'option':
+        addModifier('Alt');
+        break;
+      case 'shift':
+        addModifier('Shift');
+        break;
+      default:
+        primaryKey = mapPrimaryKeyToElectronAccelerator(part);
+        break;
+    }
+  }
+
+  if (!primaryKey) {
+    return fallback;
+  }
+  return modifiers.length > 0 ? `${modifiers.join('+')}+${primaryKey}` : primaryKey;
 }
 
 /**
@@ -132,17 +233,87 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
     },
     {
       label: tMain('nav:menu.window'),
-      submenu: isMac
-        ? [
-            { role: 'minimize' },
-            { role: 'zoom' },
-            { type: 'separator' },
-            { role: 'front' },
-          ]
-        : [{ role: 'minimize' }, { role: 'close' }],
+      submenu: (() => {
+        const taskManagerAccelerator = comboToElectronAccelerator(
+          options.taskManagerShortcut ?? DEFAULT_TASK_MANAGER_SHORTCUT,
+        );
+        const taskManagerItem: MenuItemConstructorOptions = {
+          label: tMain('nav:menu.taskManager'),
+          ...(taskManagerAccelerator ? { accelerator: taskManagerAccelerator } : {}),
+          click: () => {
+            options.onOpenTaskManager?.();
+          },
+        };
+        return isMac
+          ? [
+              { role: 'minimize' },
+              { role: 'zoom' },
+              { type: 'separator' },
+              taskManagerItem,
+              { type: 'separator' },
+              { role: 'front' },
+            ]
+          : [
+              { role: 'minimize' },
+              taskManagerItem,
+              { type: 'separator' },
+              { role: 'close' },
+            ];
+      })(),
     },
   );
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
+}
+
+// ==============================
+// 私有键位到 Electron Accelerator 映射辅助
+// ==============================
+
+const SPECIAL_ELECTRON_KEYS: Readonly<Record<string, string>> = {
+  space: 'Space',
+  enter: 'Return',
+  return: 'Return',
+  escape: 'Escape',
+  esc: 'Escape',
+  tab: 'Tab',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  insert: 'Insert',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+  arrowup: 'Up',
+  up: 'Up',
+  arrowdown: 'Down',
+  down: 'Down',
+  arrowleft: 'Left',
+  left: 'Left',
+  arrowright: 'Right',
+  right: 'Right',
+  '+': 'Plus',
+  plus: 'Plus',
+  minus: '-',
+};
+
+function mapPrimaryKeyToElectronAccelerator(key: string): string {
+  if (SPECIAL_ELECTRON_KEYS[key]) {
+    return SPECIAL_ELECTRON_KEYS[key]!;
+  }
+  if (/^[a-z]$/.test(key)) {
+    return key.toUpperCase();
+  }
+  if (/^[0-9]$/.test(key)) {
+    return key;
+  }
+  if (/^f([1-9]|1[0-9]|2[0-4])$/.test(key)) {
+    return key.toUpperCase();
+  }
+  if (/^[,./\\[\];'`=-]$/.test(key)) {
+    return key;
+  }
+  return '';
 }

@@ -205,4 +205,16 @@ html[data-theme="dark"],
     rgba(0, 0, 0, 0.54) 62%,
     rgba(0, 0, 0, 0.54) 100%
   );
+
+  /* 原生任务管理器语义观测色板（漆夜 · 黛 / 朱批 / 金徽 / 紫棠 / 完成绿 / 灰，design/0101） */
+  --monitor-series-0: #86a6d6;
+  --monitor-series-1: #e58266;
+  --monitor-series-2: #d9a24d;
+  --monitor-series-3: #c4a3d6;
+  --monitor-series-4: #56c46b;
+  --monitor-series-5: #7d7a73;
+  --monitor-track-bg: rgba(255, 255, 255, 0.07);
+  --monitor-seg-track: rgba(255, 255, 255, 0.055);
+  --monitor-seg-active: #272724;
+  --monitor-row-hover: rgba(255, 255, 255, 0.032);
 }

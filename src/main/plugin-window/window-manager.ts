@@ -36,6 +36,11 @@ import {
   type ColorPalette,
 } from '../../shared/types/preferences';
 import {
+  NATIVE_TASK_MANAGER_PLACEMENT_KEY,
+  type AuxiliaryPanelWindowKind,
+  type NativePanelViewId,
+} from '../../shared/types/task-manager';
+import {
   normalizePluginWindowCommandNotice,
   type ClosePluginWindowInput,
   type ClosePluginWindowResult,
@@ -96,6 +101,10 @@ import {
   clampBoundsToDisplays,
   clampPluginWindowSize,
   computeNormalizedPlacement,
+  NATIVE_TASK_MANAGER_DEFAULT_HEIGHT_PX,
+  NATIVE_TASK_MANAGER_DEFAULT_WIDTH_PX,
+  NATIVE_TASK_MANAGER_MIN_HEIGHT_PX,
+  NATIVE_TASK_MANAGER_MIN_WIDTH_PX,
   OVERLAY_MAX_EDGE_PX,
   OVERLAY_MIN_EDGE_PX,
   PANEL_MAX_WORKAREA_RATIO,
@@ -304,6 +313,11 @@ export interface PluginWindowManagerOptions {
 interface ManagedPluginWindow {
   readonly id: string;
   readonly runtimeKey: string;
+  /** 窗口归属分类：开放插件（`'plugin'`）与原生内置面板（`'native'`，享六处严格隔离护栏）。 */
+  readonly windowKind: AuxiliaryPanelWindowKind;
+  readonly nativeViewId?: NativePanelViewId;
+  targetNodeId?: string;
+  readonly rawPlacementKey?: string;
   readonly nodeId: string;
   readonly daemonId: string;
   readonly pluginId: string;
@@ -351,6 +365,32 @@ interface ManagedPluginWindow {
 const INITIAL_PANEL_BACKGROUNDS: Record<ColorPalette, { readonly light: string; readonly dark: string }> = {
   qinqi: { light: '#f7f6f3', dark: '#141413' },
   moon: { light: '#f6f5f1', dark: '#121419' },
+};
+
+const NATIVE_TASK_MANAGER_BLUEPRINT: PluginWindowBlueprintDto = {
+  windowKey: 'task-manager',
+  preset: 'panel',
+  title: '任务管理器',
+  icon: 'activity',
+  autoOpenOnEnable: false,
+  allowPopOutFromTab: false,
+  uiMode: 'declarative',
+  entry: '',
+  viewId: 'task-manager',
+  staticViewPath: '',
+  chromeMode: 'standard',
+  defaultWidth: NATIVE_TASK_MANAGER_DEFAULT_WIDTH_PX,
+  defaultHeight: NATIVE_TASK_MANAGER_DEFAULT_HEIGHT_PX,
+  minWidth: NATIVE_TASK_MANAGER_MIN_WIDTH_PX,
+  minHeight: NATIVE_TASK_MANAGER_MIN_HEIGHT_PX,
+  maxWidth: 0,
+  maxHeight: 0,
+  resizable: true,
+  alwaysOnTop: false,
+  transparent: false,
+  clickThrough: 'none',
+  snapToEdge: false,
+  showOnAllWorkspaces: false,
 };
 
 // ==============================
@@ -483,6 +523,7 @@ export class PluginWindowManager {
     this.pluginCatalog.set(`${resolvedNode}::${cleanId}`, plugin);
     const perms = [...(plugin.grantedPermissions ?? [])];
     for (const item of this.instances.values()) {
+      if (item.windowKind !== 'plugin') continue;
       if (item.nodeId !== resolvedNode || item.pluginId !== cleanId) continue;
       item.grantedPermissions = perms;
       if (item.originHash) {
@@ -771,6 +812,7 @@ export class PluginWindowManager {
     const managed: ManagedPluginWindow = {
       id: runtimeKey,
       runtimeKey,
+      windowKind: 'plugin',
       nodeId,
       daemonId,
       pluginId,
@@ -920,7 +962,189 @@ export class PluginWindowManager {
     return { ok: true, window: this.toInstanceDto(managed) };
   }
 
-  /** 关闭指定独立窗口，或按 `(nodeId, pluginId)` 批量关闭窗口。 */
+  /**
+   * 单实例幂等唤出或聚焦 Verdor 原生内置独立面板窗口（当前支持 `'task-manager'`，`design/0101`）。
+   *
+   * @remarks
+   * 100% 复用 `panel` 独立窗口构造（`frame: false`、`plugin-window.html?kind=native&view=task-manager`、
+   * `dist/preload/plugin-window.cjs`、`placement-store` 原始键 `'native::task-manager'`、`⌘W`/`Ctrl+W` 与
+   * `QuitGuard` 广播），同时经由 `windowKind: 'native'` 与插件窗口六大逻辑完全隔离。
+   */
+  public async openNativePanel(
+    viewId: NativePanelViewId,
+    opts?: { readonly nodeId?: string },
+  ): Promise<void> {
+    if (this.disposed) return;
+    if (viewId !== 'task-manager') return;
+
+    const runtimeKey = NATIVE_TASK_MANAGER_PLACEMENT_KEY;
+    const requestedNodeId = opts?.nodeId?.trim() || '';
+    const resolvedTargetNodeId = requestedNodeId || this.resolveNodeId(undefined);
+
+    const existing = this.instances.get(runtimeKey);
+    if (existing && !existing.win.isDestroyed()) {
+      if (existing.win.isMinimized?.()) {
+        existing.win.restore?.();
+      }
+      if (requestedNodeId && requestedNodeId !== existing.targetNodeId) {
+        existing.targetNodeId = requestedNodeId;
+        this.pushContextToWindow(existing);
+      }
+      this.showManagedWindow(existing, true);
+      return;
+    }
+
+    const displays = this.getDisplays();
+    const primary = this.getPrimaryDisplay(displays);
+    const savedPlacement = this.placementStore.getPlacementByRawKey(NATIVE_TASK_MANAGER_PLACEMENT_KEY);
+    const initialBounds = resolveInitialPluginWindowBounds({
+      preset: 'panel',
+      blueprint: NATIVE_TASK_MANAGER_BLUEPRINT,
+      savedPlacement,
+      displays,
+      primaryDisplay: primary,
+    });
+
+    const targetDisplay = pickBestDisplayForRect(initialBounds, displays, primary);
+    const maxWorkW = Math.max(
+      NATIVE_TASK_MANAGER_MIN_WIDTH_PX,
+      Math.floor(targetDisplay.workArea.width * PANEL_MAX_WORKAREA_RATIO),
+    );
+    const maxWorkH = Math.max(
+      NATIVE_TASK_MANAGER_MIN_HEIGHT_PX,
+      Math.floor(targetDisplay.workArea.height * PANEL_MAX_WORKAREA_RATIO),
+    );
+    const alwaysOnTop = Boolean(savedPlacement?.alwaysOnTop);
+    const title = tMain('nav:menu.taskManager');
+
+    const windowOptions: BrowserWindowConstructorOptions = {
+      x: initialBounds.x,
+      y: initialBounds.y,
+      width: initialBounds.width,
+      height: initialBounds.height,
+      minWidth: NATIVE_TASK_MANAGER_MIN_WIDTH_PX,
+      minHeight: NATIVE_TASK_MANAGER_MIN_HEIGHT_PX,
+      maxWidth: maxWorkW,
+      maxHeight: maxWorkH,
+      frame: false,
+      transparent: false,
+      backgroundColor: this.resolvePanelBackgroundColor(),
+      resizable: true,
+      focusable: true,
+      alwaysOnTop,
+      show: false,
+      title,
+      webPreferences: {
+        preload: this.preloadPath,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        spellcheck: false,
+        backgroundThrottling: false,
+      },
+    };
+
+    const win = this.createBrowserWindow(windowOptions);
+    markAuxiliaryWindow(win, 'native-panel');
+
+    const managed: ManagedPluginWindow = {
+      id: runtimeKey,
+      runtimeKey,
+      windowKind: 'native',
+      nativeViewId: viewId,
+      targetNodeId: resolvedTargetNodeId,
+      rawPlacementKey: NATIVE_TASK_MANAGER_PLACEMENT_KEY,
+      nodeId: resolvedTargetNodeId,
+      daemonId: this.resolveDaemonId(resolvedTargetNodeId),
+      pluginId: '',
+      pluginDisplayName: title,
+      pluginIcon: 'activity',
+      windowKey: viewId,
+      preset: 'panel',
+      uiMode: 'declarative',
+      chromeMode: 'standard',
+      workspaceRoot: '',
+      sessionId: '',
+      blueprint: NATIVE_TASK_MANAGER_BLUEPRINT,
+      win,
+      webContentsId: typeof win.webContents?.id === 'number' ? win.webContents.id : null,
+      title,
+      viewId,
+      entry: '',
+      iframeUrl: '',
+      expectedOrigin: '',
+      originHash: '',
+      alwaysOnTop,
+      resizable: true,
+      allowDockToRightSide: false,
+      autoOpenedNotice: false,
+      grantedPermissions: [],
+      summary: null,
+      viewRefreshSeq: 0,
+      contentProtectionByPlugin: false,
+      dockedEdge: null,
+      lockedWidth: initialBounds.width,
+      lockedHeight: initialBounds.height,
+      visible: false,
+      focused: false,
+      ready: false,
+      lastIgnoreMouseEvents: null,
+      interactiveRegions: [],
+      allZeroBitmapSinceMs: null,
+      allZeroFallbackTimer: null,
+      allZeroFallbackActive: false,
+      customMenuItems: [],
+      pointerVectorSubscribed: false,
+    };
+
+    this.applyAlwaysOnTop(managed, alwaysOnTop);
+    this.syncContentProtection(managed);
+    this.attachWindowLifecycleListeners(managed);
+
+    this.instances.set(runtimeKey, managed);
+    if (typeof win.webContents?.id === 'number') {
+      this.instancesByWebContentsId.set(win.webContents.id, managed);
+    }
+
+    this.loadPluginWindowPage(win, {
+      kind: 'native',
+      view: viewId,
+      role: 'window',
+      preset: 'panel',
+      windowId: runtimeKey,
+    });
+
+    this.showManagedWindow(managed, true);
+  }
+
+  /** 原地更新原生面板窗口当前观测的目标设备节点并推送最新上下文（`design/0101`）。 */
+  public setNativePanelTargetNode(win: BrowserWindow, nodeId: string): void {
+    const clean = (nodeId ?? '').trim();
+    if (!clean) return;
+    const managed = this.findNativeManagedByWindow(win);
+    if (!managed || managed.win.isDestroyed()) return;
+    managed.targetNodeId = clean;
+    this.pushContextToWindow(managed);
+  }
+
+  /** 读取原生面板窗口当前观测的目标设备节点 ID（非原生窗口返回 `null`）。 */
+  public getNativePanelTargetNode(win: BrowserWindow): string | null {
+    const managed = this.findNativeManagedByWindow(win);
+    if (!managed || managed.win.isDestroyed()) return null;
+    return managed.targetNodeId ?? null;
+  }
+
+  /** 获取当前存活的原生面板窗口实例（未打开或已销毁时返回 `null`）。 */
+  public getNativePanelWindow(viewId: NativePanelViewId = 'task-manager'): BrowserWindow | null {
+    const runtimeKey = viewId === 'task-manager' ? NATIVE_TASK_MANAGER_PLACEMENT_KEY : `native::${viewId}`;
+    const managed = this.instances.get(runtimeKey);
+    if (!managed || managed.windowKind !== 'native' || managed.win.isDestroyed()) {
+      return null;
+    }
+    return managed.win;
+  }
+
+  /** 关闭指定独立窗口，或按 `(nodeId, pluginId)` 批量关闭插件窗口（严格跳过原生内置窗口）。 */
   public closeWindow(input: ClosePluginWindowInput = {}): ClosePluginWindowResult {
     const filterNode = input.nodeId?.trim();
     const filterPlugin = input.pluginId?.trim().toLowerCase();
@@ -928,6 +1152,7 @@ export class PluginWindowManager {
 
     const targets: ManagedPluginWindow[] = [];
     for (const item of this.instances.values()) {
+      if (item.windowKind !== 'plugin') continue;
       if (filterNode && item.nodeId !== filterNode) continue;
       if (filterPlugin && item.pluginId !== filterPlugin) continue;
       if (filterKey && item.windowKey !== filterKey) continue;
@@ -941,14 +1166,14 @@ export class PluginWindowManager {
     return { ok: true, closedCount: targets.length };
   }
 
-  /** 列出当前存活的插件独立窗口脱敏快照（可按 `nodeId` / `pluginId` / `preset` 过滤）。 */
+  /** 列出当前存活的插件独立窗口脱敏快照（可按 `nodeId` / `pluginId` / `preset` 过滤，严格跳过原生窗口）。 */
   public listWindows(input: ListPluginWindowsInput = {}): ListPluginWindowsResult {
     const filterNode = input.nodeId?.trim();
     const filterPlugin = input.pluginId?.trim().toLowerCase();
     const filterPreset = input.preset;
     const windows: PluginOpenWindowInstanceDto[] = [];
     for (const item of this.instances.values()) {
-      if (item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.win.isDestroyed()) continue;
       if (filterNode && item.nodeId !== filterNode) continue;
       if (filterPlugin && item.pluginId !== filterPlugin) continue;
       if (filterPreset && item.preset !== filterPreset) continue;
@@ -995,7 +1220,7 @@ export class PluginWindowManager {
     const nodeId = this.resolveNodeId(input.nodeId);
     const runtimeKey = buildPluginWindowRuntimeKey(nodeId, input.pluginId, input.windowKey);
     const managed = this.instances.get(runtimeKey);
-    if (!managed) {
+    if (!managed || managed.windowKind !== 'plugin') {
       return { ok: false, pluginId: input.pluginId, windowKey: input.windowKey };
     }
     const dockedEvent: PluginWindowDockedEvent = {
@@ -1028,6 +1253,7 @@ export class PluginWindowManager {
       Boolean(input.suppressed),
     );
     for (const item of this.instances.values()) {
+      if (item.windowKind !== 'plugin') continue;
       if (item.daemonId === daemonId && item.pluginId === input.pluginId.trim().toLowerCase()) {
         this.pushContextToWindow(item);
       }
@@ -1049,7 +1275,7 @@ export class PluginWindowManager {
     const touchedPlugins = new Map<string, { nodeId: string; pluginId: string; workspaceRoot: string }>();
 
     for (const item of this.instances.values()) {
-      if (item.preset !== 'overlay' || item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.preset !== 'overlay' || item.win.isDestroyed()) continue;
       affectedCount += 1;
       if (this.overlaysHidden) {
         this.dragController.endDrag(item.runtimeKey);
@@ -1185,12 +1411,20 @@ export class PluginWindowManager {
     }
   }
 
-  /** 单台设备断开连接时精确落盘并销毁归属该 `nodeId` 的全部独立窗口与弹出卡，绝不影响其他在线设备。 */
+  /**
+   * 单台设备断开连接时精确落盘并销毁归属该 `nodeId` 的全部插件独立窗口与弹出卡；
+   * 严格跳过 `windowKind !== 'plugin'` 的原生任务管理器窗口（保留静帧并仅推送上下文刷新，绝不销毁）。
+   */
   public handleNodeDisconnected(nodeId: string): void {
     const clean = (nodeId ?? '').trim();
     if (!clean) return;
     this.placementStore.flushPendingSaves();
     this.closeWindow({ nodeId: clean });
+    for (const item of this.instances.values()) {
+      if (item.windowKind !== 'plugin' && !item.win.isDestroyed()) {
+        this.pushContextToWindow(item);
+      }
+    }
   }
 
   /** Computer Use 截屏期间自动对全部 `overlay` 开启 `setContentProtection(true)`，结束后还原插件原设定。 */
@@ -1216,10 +1450,14 @@ export class PluginWindowManager {
     this.broadcastContextRefresh();
   }
 
-  /** 语言、主题、配色或动效偏好变更时同步推送全部存活插件独立窗口。 */
+  /** 语言、主题、配色或动效偏好变更时同步推送全部存活独立窗口（含原生面板窗口）。 */
   public broadcastContextRefresh(): void {
     for (const item of this.instances.values()) {
       if (item.win.isDestroyed()) continue;
+      if (item.windowKind === 'native' && item.nativeViewId === 'task-manager') {
+        item.title = tMain('nav:menu.taskManager');
+        item.win.setTitle?.(item.title);
+      }
       this.pushContextToWindow(item);
     }
   }
@@ -1299,13 +1537,13 @@ export class PluginWindowManager {
     return Boolean(this.instances.get(runtimeKey)?.allZeroFallbackActive);
   }
 
-  /** 构造系统托盘所需的独立窗口与悬浮扩展总控快照。 */
+  /** 构造系统托盘所需的独立窗口与悬浮扩展总控快照（严格跳过原生内置窗口）。 */
   public getTraySnapshot(): PluginWindowsTraySnapshot {
     const connectedCount = this.getConnectedDeviceCount();
     const windows: PluginWindowTrayItem[] = [];
     let overlayCount = 0;
     for (const item of this.instances.values()) {
-      if (item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.win.isDestroyed()) continue;
       if (item.preset === 'overlay') overlayCount += 1;
       const deviceMeta = this.resolveDeviceDisplayMeta(item.nodeId);
       windows.push({
@@ -1327,8 +1565,35 @@ export class PluginWindowManager {
     };
   }
 
-  /** 构造指定独立窗口的原生安全逃生右键菜单模板（顶部最多 4 项插件动作 + 底部固定宿主安全组）。 */
+  /** 构造指定独立窗口的原生安全逃生右键菜单模板（原生窗口仅含置顶/聚焦主窗/关闭三项，插件窗口含顶部最多 4 项自定义动作 + 宿主安全组）。 */
   public buildNativeContextMenuTemplate(managed: ManagedPluginWindow): MenuItemConstructorOptions[] {
+    if (managed.windowKind === 'native') {
+      return [
+        {
+          label: managed.alwaysOnTop
+            ? tMain('nav:pluginWindowMenu.unpinWindow')
+            : tMain('nav:pluginWindowMenu.pinWindow'),
+          click: () => {
+            this.applyAlwaysOnTop(managed, !managed.alwaysOnTop);
+            this.pushContextToWindow(managed);
+            this.schedulePersistWindowPlacement(managed);
+          },
+        },
+        {
+          label: tMain('nav:pluginWindowMenu.focusMainWindow'),
+          click: () => {
+            this.callbacks.focusMainWindow?.();
+          },
+        },
+        {
+          label: tMain('nav:pluginWindowMenu.closeWindow'),
+          click: () => {
+            this.destroyManagedWindow(managed, true);
+          },
+        },
+      ];
+    }
+
     const connectedCount = this.getConnectedDeviceCount();
     const deviceMeta = this.resolveDeviceDisplayMeta(managed.nodeId);
     const headerLabel =
@@ -1501,7 +1766,7 @@ export class PluginWindowManager {
     let globalOverlays = 0;
 
     for (const item of this.instances.values()) {
-      if (item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.win.isDestroyed()) continue;
       if (item.preset === 'overlay') globalOverlays += 1;
       else globalPanels += 1;
 
@@ -1533,7 +1798,7 @@ export class PluginWindowManager {
   ): number {
     let count = 0;
     for (const item of this.instances.values()) {
-      if (item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.win.isDestroyed()) continue;
       if (
         item.preset === 'overlay' &&
         item.pluginId === pluginId &&
@@ -1629,12 +1894,16 @@ export class PluginWindowManager {
     win.on('focus', () => {
       managed.focused = true;
       this.pushContextToWindow(managed);
-      void this.reportWindowStateToDaemon(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      if (managed.windowKind === 'plugin') {
+        void this.reportWindowStateToDaemon(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      }
     });
     win.on('blur', () => {
       managed.focused = false;
       this.pushContextToWindow(managed);
-      void this.reportWindowStateToDaemon(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      if (managed.windowKind === 'plugin') {
+        void this.reportWindowStateToDaemon(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      }
     });
     win.on('move', () => {
       if (!this.dragController.isDragging(managed.runtimeKey)) {
@@ -1647,7 +1916,9 @@ export class PluginWindowManager {
       managed.lockedWidth = Math.round(bounds.width);
       managed.lockedHeight = Math.round(bounds.height);
       this.schedulePersistWindowPlacement(managed);
-      this.emitListAndReportState(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      if (managed.windowKind === 'plugin') {
+        this.emitListAndReportState(managed.nodeId, managed.pluginId, managed.workspaceRoot);
+      }
     });
     win.on('closed', () => {
       this.cleanupAfterWindowClosed(managed);
@@ -1680,7 +1951,7 @@ export class PluginWindowManager {
       clearTimeout(managed.allZeroFallbackTimer);
       managed.allZeroFallbackTimer = null;
     }
-    if (existed) {
+    if (existed && managed.windowKind === 'plugin') {
       this.emitListAndReportState(managed.nodeId, managed.pluginId, managed.workspaceRoot);
     }
   }
@@ -1695,6 +1966,10 @@ export class PluginWindowManager {
       alwaysOnTop: managed.alwaysOnTop,
       dockedEdge: managed.dockedEdge,
     });
+    if (managed.windowKind === 'native' && managed.rawPlacementKey) {
+      this.placementStore.scheduleSavePlacementByRawKey(managed.rawPlacementKey, normalized);
+      return;
+    }
     this.placementStore.scheduleSavePlacement(
       managed.daemonId,
       managed.pluginId,
@@ -1754,10 +2029,12 @@ export class PluginWindowManager {
     const motionMode: 'full' | 'reduced' | 'off' =
       prefs.motionMode === 'reduced' || prefs.motionMode === 'off' ? prefs.motionMode : 'full';
     const reducedMotion = motionMode !== 'full';
-    const deviceMeta = this.resolveDeviceDisplayMeta(managed.nodeId);
-    const pointerVectorGranted = managed.grantedPermissions.some(
-      (p) => p.trim().toLowerCase() === 'window:pointer_vector',
-    );
+    const effectiveNodeId =
+      managed.windowKind === 'native' ? (managed.targetNodeId || managed.nodeId) : managed.nodeId;
+    const deviceMeta = this.resolveDeviceDisplayMeta(effectiveNodeId);
+    const pointerVectorGranted =
+      managed.windowKind === 'plugin' &&
+      managed.grantedPermissions.some((p) => p.trim().toLowerCase() === 'window:pointer_vector');
     const powerState: 'ac' | 'battery' | 'locked' | 'hidden' = this.screenLocked
       ? 'locked'
       : !managed.visible
@@ -1767,16 +2044,20 @@ export class PluginWindowManager {
     return {
       windowId: managed.id,
       role: 'window',
-      nodeId: managed.nodeId,
-      daemonId: managed.daemonId,
+      windowKind: managed.windowKind,
+      ...(managed.nativeViewId ? { nativeViewId: managed.nativeViewId } : {}),
+      ...(managed.windowKind === 'native' ? { targetNodeId: effectiveNodeId } : {}),
+      nodeId: effectiveNodeId,
+      daemonId: managed.windowKind === 'native' ? this.resolveDaemonId(effectiveNodeId) : managed.daemonId,
       pluginId: managed.pluginId,
-      pluginDisplayName: managed.pluginDisplayName,
+      pluginDisplayName:
+        managed.windowKind === 'native' ? tMain('nav:menu.taskManager') : managed.pluginDisplayName,
       pluginIcon: managed.pluginIcon,
       windowKey: managed.windowKey,
       preset: managed.preset,
       uiMode: managed.uiMode,
       chromeMode: managed.chromeMode,
-      title: managed.title,
+      title: managed.windowKind === 'native' ? tMain('nav:menu.taskManager') : managed.title,
       viewId: managed.viewId,
       entry: managed.entry,
       iframeUrl: managed.iframeUrl,
@@ -1795,16 +2076,16 @@ export class PluginWindowManager {
       focused: managed.focused,
       alwaysOnTop: managed.alwaysOnTop,
       resizable: managed.resizable,
-      allowDockToRightSide: managed.allowDockToRightSide,
-      autoOpenedNotice: managed.autoOpenedNotice,
-      autoPopupSuppressed: this.placementStore.isAutoPopupSuppressed(
-        managed.daemonId,
-        managed.pluginId,
-      ),
+      allowDockToRightSide: managed.windowKind === 'plugin' && managed.allowDockToRightSide,
+      autoOpenedNotice: managed.windowKind === 'plugin' && managed.autoOpenedNotice,
+      autoPopupSuppressed:
+        managed.windowKind === 'plugin' &&
+        this.placementStore.isAutoPopupSuppressed(managed.daemonId, managed.pluginId),
       locale: getMainLocale(),
       capabilities: {
         independentOsWindow: true,
-        pixelClickThrough: managed.preset === 'overlay' && !this.waylandSession,
+        pixelClickThrough:
+          managed.windowKind === 'plugin' && managed.preset === 'overlay' && !this.waylandSession,
         pointerVectorGranted,
       },
       ...(managed.summary ? { summary: managed.summary } : {}),
@@ -1859,9 +2140,10 @@ export class PluginWindowManager {
     pluginId: string,
     workspaceRoot: string,
   ): Promise<void> {
+    if (!pluginId || pluginId.startsWith('native::')) return;
     const windows: PluginOpenWindowInstanceDto[] = [];
     for (const item of this.instances.values()) {
-      if (item.win.isDestroyed()) continue;
+      if (item.windowKind !== 'plugin' || item.win.isDestroyed()) continue;
       if (item.nodeId === nodeId && item.pluginId === pluginId) {
         windows.push(this.toInstanceDto(item));
       }
@@ -1904,6 +2186,36 @@ export class PluginWindowManager {
 
     const kind = typeof rawReq?.kind === 'string' ? rawReq.kind : '';
     const payload = (rawReq?.payload ?? {}) as Record<string, unknown>;
+
+    // 原生内置面板窗口严格仅放行 4 项宿主基础控制（零插件动作、零收拢右侧栏、零自动弹窗抑制）
+    if (owner.windowKind === 'native') {
+      switch (kind) {
+        case 'togglePin': {
+          this.applyAlwaysOnTop(owner, !owner.alwaysOnTop);
+          this.pushContextToWindow(owner);
+          this.schedulePersistWindowPlacement(owner);
+          return { ok: true, alwaysOnTop: owner.alwaysOnTop };
+        }
+        case 'close': {
+          this.destroyManagedWindow(owner, true);
+          return { ok: true, closedCount: 1 };
+        }
+        case 'focusMainWindow': {
+          this.callbacks.focusMainWindow?.();
+          return undefined;
+        }
+        case 'showContextMenu': {
+          if (typeof Menu?.buildFromTemplate === 'function' && !owner.win.isDestroyed()) {
+            const template = this.buildNativeContextMenuTemplate(owner);
+            const menu = Menu.buildFromTemplate(template);
+            menu.popup({ window: owner.win });
+          }
+          return undefined;
+        }
+        default:
+          throw new Error(`PERMISSION_DENIED: Native panel does not allow action "${kind}"`);
+      }
+    }
 
     switch (kind) {
       case 'open': {
@@ -2173,7 +2485,7 @@ export class PluginWindowManager {
     payload: { readonly opaque?: boolean },
   ): void => {
     const owner = this.instancesByWebContentsId.get(event.sender.id);
-    if (!owner) return;
+    if (!owner || owner.windowKind !== 'plugin') return;
     this.applyOverlayHitTestResult(owner.runtimeKey, Boolean(payload?.opaque));
   };
 
@@ -2182,7 +2494,7 @@ export class PluginWindowManager {
     payload: { readonly phase?: string },
   ): void => {
     const owner = this.instancesByWebContentsId.get(event.sender.id);
-    if (!owner || owner.win.isDestroyed()) return;
+    if (!owner || owner.windowKind !== 'plugin' || owner.win.isDestroyed()) return;
     if (payload?.phase === 'begin') {
       this.popoverController.hide(owner.runtimeKey);
       if (owner.preset === 'overlay') {
@@ -2220,6 +2532,23 @@ export class PluginWindowManager {
       this.dragController.endDrag(owner.runtimeKey);
     }
   };
+
+  private findNativeManagedByWindow(win: BrowserWindow | null | undefined): ManagedPluginWindow | null {
+    if (!win) return null;
+    const wcId = typeof win.webContents?.id === 'number' ? win.webContents.id : null;
+    if (wcId !== null) {
+      const byWc = this.instancesByWebContentsId.get(wcId);
+      if (byWc && byWc.windowKind === 'native') {
+        return byWc;
+      }
+    }
+    for (const item of this.instances.values()) {
+      if (item.windowKind === 'native' && item.win === win) {
+        return item;
+      }
+    }
+    return null;
+  }
 
   private resolveOwnerBySenderId(webContentsId: number): ManagedPluginWindow | null {
     const direct = this.instancesByWebContentsId.get(webContentsId);

@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { I18nextProvider } from 'react-i18next';
 import { LazyMotion, MotionConfig, domAnimation } from 'motion/react';
 import type { QuitGuardState } from '@shared/contracts/apis/quit-guard';
 import type {
@@ -18,6 +19,7 @@ import type {
   PluginWindowPopoverBootstrapPayload,
   PluginWindowPreloadApi,
 } from '@shared/types/plugin';
+import { changeRendererLanguage, initRendererI18n, rendererI18n } from '@/i18n';
 import { OverlayWindowShell } from './OverlayWindowShell';
 import { PanelWindowShell } from './PanelWindowShell';
 import { PopoverWindowShell } from './PopoverWindowShell';
@@ -29,14 +31,16 @@ import { PopoverWindowShell } from './PopoverWindowShell';
 function readUrlRoleAndPreset(): {
   readonly role: 'window' | 'popover';
   readonly preset: 'panel' | 'overlay';
+  readonly kind: 'plugin' | 'native';
 } {
   if (typeof window === 'undefined') {
-    return { role: 'window', preset: 'panel' };
+    return { role: 'window', preset: 'panel', kind: 'plugin' };
   }
   const params = new URLSearchParams(window.location.search);
   const role = params.get('role') === 'popover' ? 'popover' : 'window';
   const preset = params.get('preset') === 'overlay' ? 'overlay' : 'panel';
-  return { role, preset };
+  const kind = params.get('kind') === 'native' ? 'native' : 'plugin';
+  return { role, preset, kind };
 }
 
 function syncDocumentAppearance(params: {
@@ -92,6 +96,41 @@ export const PluginWindowHostApp: React.FC<PluginWindowHostAppProps> = ({ apiOve
     readonly seq: number;
   } | null>(null);
   const [quitGuardState, setQuitGuardState] = React.useState<QuitGuardState | null>(null);
+  const [nativeI18nReady, setNativeI18nReady] = React.useState<boolean>(() =>
+    rendererI18n.isInitialized,
+  );
+
+  const isNativeWindow =
+    bootstrap?.windowKind === 'native' || initialQuery.kind === 'native';
+
+  // 原生内置独立窗口（如任务管理器）按需初始化并热同步 rendererI18n（禁用主窗 title 覆盖，Carbon P1-1）
+  React.useEffect(() => {
+    if (!isNativeWindow) return undefined;
+    let cancelled = false;
+    const targetLocale = bootstrap?.locale ?? 'zh-CN';
+    const task = rendererI18n.isInitialized
+      ? changeRendererLanguage(targetLocale, undefined, { syncDocumentTitle: false })
+      : initRendererI18n({ preference: targetLocale, syncDocumentTitle: false });
+    void task
+      .then(() => {
+        if (cancelled) return;
+        setNativeI18nReady(true);
+        if (typeof document !== 'undefined') {
+          const nativeTitle =
+            bootstrap?.title ||
+            rendererI18n.t('diagnostics:taskManager.title', { defaultValue: 'Verdor' });
+          if (nativeTitle) {
+            document.title = nativeTitle;
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNativeI18nReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrap?.locale, bootstrap?.title, isNativeWindow]);
 
   // 首帧按 URL 查询参数预先设置透明标记，避免 overlay / popover 首帧白闪
   React.useLayoutEffect(() => {
@@ -179,28 +218,35 @@ export const PluginWindowHostApp: React.FC<PluginWindowHostAppProps> = ({ apiOve
       ? Boolean(popoverPayload?.reducedMotion)
       : Boolean(bootstrap?.reducedMotion);
 
+  const content =
+    initialQuery.role === 'popover' ? (
+      <PopoverWindowShell payload={popoverPayload} api={api} />
+    ) : !bootstrap || (isNativeWindow && !nativeI18nReady) ? null : bootstrap.preset === 'overlay' ? (
+      <OverlayWindowShell
+        bootstrap={bootstrap}
+        api={api}
+        dragState={dragState}
+        pointerVector={pointerVector}
+        lastMenuAction={lastMenuAction}
+      />
+    ) : (
+      <PanelWindowShell
+        bootstrap={bootstrap}
+        api={api}
+        dragState={dragState}
+        pointerVector={pointerVector}
+        lastMenuAction={lastMenuAction}
+        quitGuardState={quitGuardState}
+      />
+    );
+
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
-        {initialQuery.role === 'popover' ? (
-          <PopoverWindowShell payload={popoverPayload} api={api} />
-        ) : !bootstrap ? null : bootstrap.preset === 'overlay' ? (
-          <OverlayWindowShell
-            bootstrap={bootstrap}
-            api={api}
-            dragState={dragState}
-            pointerVector={pointerVector}
-            lastMenuAction={lastMenuAction}
-          />
+        {isNativeWindow ? (
+          <I18nextProvider i18n={rendererI18n}>{content}</I18nextProvider>
         ) : (
-          <PanelWindowShell
-            bootstrap={bootstrap}
-            api={api}
-            dragState={dragState}
-            pointerVector={pointerVector}
-            lastMenuAction={lastMenuAction}
-            quitGuardState={quitGuardState}
-          />
+          content
         )}
       </MotionConfig>
     </LazyMotion>

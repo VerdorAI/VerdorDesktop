@@ -177,11 +177,14 @@ export function detectRendererSystemLocale(): string | readonly string[] | null 
   return null;
 }
 
-/** 同步更新 `document.documentElement.lang` 与 `document.title`。 */
-export function syncDocumentLocale(locale: SupportedLocale): void {
+/** 同步更新 `document.documentElement.lang` 与可选 `document.title`。 */
+export function syncDocumentLocale(locale: SupportedLocale, syncTitle = true): void {
   if (typeof document === 'undefined') return;
   if (document.documentElement) {
     document.documentElement.lang = locale;
+  }
+  if (!syncTitle) {
+    return;
   }
   const fallbackTitle = locale === 'zh-CN' ? '幽篁 · VerdorDesktop' : 'VerdorDesktop';
   const title = rendererI18n.isInitialized
@@ -205,6 +208,8 @@ export interface InitRendererI18nOptions {
   readonly preference?: UiLanguagePreference;
   /** 可选系统语言覆盖值（Electron 可传入 `app.getLocale()` 结果）。 */
   readonly systemLocale?: string | readonly string[] | null;
+  /** 是否同步覆写 `document.title` 为主应用标题，默认 `true`（独立原生子窗口可置 `false`，Carbon P1-1）。 */
+  readonly syncDocumentTitle?: boolean;
 }
 
 /**
@@ -227,20 +232,22 @@ export async function initRendererI18n(
   if (rendererI18n.language !== targetLocale) {
     await rendererI18n.changeLanguage(targetLocale);
   }
-  syncDocumentLocale(targetLocale);
+  syncDocumentLocale(targetLocale, options.syncDocumentTitle ?? true);
   return targetLocale;
 }
 
 /**
- * 热切换渲染进程界面语言（按需动态加载目标语种词典，同步更新 `html[lang]` 与 `document.title`）。
+ * 热切换渲染进程界面语言（按需动态加载目标语种词典，同步更新 `html[lang]` 与可选 `document.title`）。
  *
  * @param preference - 新的界面语言偏好（`'system' | 'zh-CN' | 'en-US'`）
  * @param systemLocale - 可选系统语言标识（仅 `preference === 'system'` 时生效）
+ * @param options - 可选行为配置（独立原生子窗口可传 `{ syncDocumentTitle: false }`）
  * @returns 切换后生效的规范语言标识
  */
 export async function changeRendererLanguage(
   preference: UiLanguagePreference,
   systemLocale?: string | readonly string[] | null,
+  options?: { readonly syncDocumentTitle?: boolean },
 ): Promise<SupportedLocale> {
   const effectiveSystemLocale =
     systemLocale !== undefined ? systemLocale : detectRendererSystemLocale();
@@ -250,7 +257,7 @@ export async function changeRendererLanguage(
   await ensureLocaleLoaded(targetLocale);
   activeRendererLocale = targetLocale;
   await rendererI18n.changeLanguage(targetLocale);
-  syncDocumentLocale(targetLocale);
+  syncDocumentLocale(targetLocale, options?.syncDocumentTitle ?? true);
   return targetLocale;
 }
 

@@ -164,6 +164,7 @@ export interface ProtoGrpcType {
         CreateUserTerminalRequest: MessageTypeDefinition
         CreateUserTerminalResponse: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
+        DaemonRuntimeMetrics: MessageTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
         DaemonUpdateNotice: MessageTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
@@ -220,6 +221,8 @@ export interface ProtoGrpcType {
         GetPluginViewResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        GetRuntimeMonitorSnapshotRequest: MessageTypeDefinition
+        GetRuntimeMonitorSnapshotResponse: MessageTypeDefinition
         GetSessionArchiveSnapshotRequest: MessageTypeDefinition
         GetSessionArchiveSnapshotResponse: MessageTypeDefinition
         GetSessionCommandResultRequest: MessageTypeDefinition
@@ -230,6 +233,8 @@ export interface ProtoGrpcType {
         GetSessionSnapshotResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition
         GetTurnCheckpointDiffResponse: MessageTypeDefinition
+        GoroutineCategory: EnumTypeDefinition
+        GoroutineCategoryCount: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
@@ -248,7 +253,12 @@ export interface ProtoGrpcType {
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         HarnessMultiAccountSupport: EnumTypeDefinition
+        HarnessRuntimeInstance: MessageTypeDefinition
+        HarnessRuntimeLifecycle: EnumTypeDefinition
         HarnessRuntimeState: EnumTypeDefinition
+        HarnessSessionBinding: MessageTypeDefinition
+        HarnessTopologyKind: EnumTypeDefinition
+        HostResourceSummary: MessageTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
         ImportCompatibilityStatus: EnumTypeDefinition
         ImportEnvRequirement: MessageTypeDefinition
@@ -318,6 +328,8 @@ export interface ProtoGrpcType {
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
         ManageDeliveryCommand: MessageTypeDefinition
+        ManagedProcessCategory: EnumTypeDefinition
+        ManagedProcessMetrics: MessageTypeDefinition
         MarketArtifactSpec: MessageTypeDefinition
         MarketInspection: MessageTypeDefinition
         MarketListingDetail: MessageTypeDefinition
@@ -445,6 +457,7 @@ export interface ProtoGrpcType {
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        RuntimeMonitorSnapshot: MessageTypeDefinition
         RuntimeStateChangedEvent: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
@@ -590,6 +603,7 @@ export interface ProtoGrpcType {
         WatchAttachedEvent: MessageTypeDefinition
         WatchBackgroundRequest: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
+        WatchRuntimeMonitorRequest: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition
         WorkspaceMountToolDetail: MessageTypeDefinition

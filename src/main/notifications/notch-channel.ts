@@ -103,6 +103,11 @@ export class NotchIslandChannel {
     };
   }
 
+  /** 返回当前存活的 `verdor-notch-helper` 子进程 PID；未运行时返回 `null`（只读，`design/0101`）。 */
+  public getHelperPid(): number | null {
+    return this.options.transport.getHelperPid?.() ?? null;
+  }
+
   /** 懒启动并同步最新偏好与后台实况；失败时自动返回 `false` 供上层降级至系统通知。 */
   public async ensureStarted(prefs: NotchHelperPreferencesPayload): Promise<boolean> {
     if (this.disposed) return false;

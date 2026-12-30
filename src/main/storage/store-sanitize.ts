@@ -645,6 +645,16 @@ export function sanitizePreferences(
       defaults.pluginWindows,
     );
   }
+  if (typeof input.taskManagerShortcut === 'string') {
+    const trimmedShortcut = input.taskManagerShortcut.trim();
+    if (
+      trimmedShortcut.length > 0 &&
+      trimmedShortcut.length <= 64 &&
+      !/[\r\n\0]/.test(trimmedShortcut)
+    ) {
+      sanitized.taskManagerShortcut = trimmedShortcut;
+    }
+  }
 
   return sanitized;
 }

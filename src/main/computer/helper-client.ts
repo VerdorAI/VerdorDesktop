@@ -180,6 +180,8 @@ export interface ComputerHelperTransport {
   release(params: { readonly leaseId: string; readonly reason?: string }): Promise<void>;
   shutdown(reason?: string): Promise<void>;
   onUnexpectedExit?(listener: (info: { code: number | null; signal: string | null }) => void): () => void;
+  /** 返回当前存活辅助子进程的操作系统 PID；未运行或已退出时返回 `null`（只读，`design/0101`）。 */
+  getHelperPid?(): number | null;
 }
 
 /**
@@ -537,6 +539,15 @@ export class ComputerHelperClient implements ComputerHelperTransport {
   >();
 
   public constructor(private readonly resolveOpts: ResolveHelperExecutableOptions = {}) {}
+
+  /** 返回当前存活的 `verdor-computer-helper` 子进程 PID；未运行或已退出时返回 `null`（只读，`design/0101`）。 */
+  public getHelperPid(): number | null {
+    const child = this.child;
+    if (!child || child.killed || child.exitCode !== null) {
+      return null;
+    }
+    return typeof child.pid === 'number' && child.pid > 0 ? child.pid : null;
+  }
 
   public onUnexpectedExit(
     listener: (info: { code: number | null; signal: string | null }) => void,

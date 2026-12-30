@@ -35,6 +35,7 @@ export {
   getAuxiliaryWindowKind,
   getFocusedAuxiliaryPanelWindow,
   hasFocusedAuxiliaryPanelWindow,
+  isAuxiliaryPanelWindow,
   isAuxiliaryWindow,
   isAuxiliaryWindowOfKind,
   isPluginAuxiliaryWindow,
@@ -116,7 +117,12 @@ export {
   type IsolatedRuntimeScope,
   type ResolveDesktopRuntimeContextOptions,
 } from './runtime-isolation';
-export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
+export {
+  comboToElectronAccelerator,
+  DEFAULT_TASK_MANAGER_SHORTCUT,
+  setupApplicationMenu,
+  type ApplicationMenuOptions,
+} from './menu';
 export {
   TrayManager,
   type ComputerTrayStatus,

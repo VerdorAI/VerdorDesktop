@@ -338,6 +338,17 @@ export class DesktopStore {
         current.pluginWindows,
       );
     }
+    if ('taskManagerShortcut' in patch) {
+      const trimmed =
+        typeof patch.taskManagerShortcut === 'string'
+          ? patch.taskManagerShortcut.trim().slice(0, 64)
+          : '';
+      if (trimmed && !/[\r\n\0]/.test(trimmed)) {
+        merged.taskManagerShortcut = trimmed;
+      } else {
+        delete merged.taskManagerShortcut;
+      }
+    }
     return merged;
   }
 

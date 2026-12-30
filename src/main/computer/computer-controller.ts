@@ -264,6 +264,11 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   // 控制浮窗与托盘回调处理
   // ==============================
 
+  /** 返回当前存活的 `verdor-computer-helper` 子进程 PID；未运行时返回 `null`（只读，`design/0101`）。 */
+  public getHelperPid(): number | null {
+    return this.helperClient.getHelperPid?.() ?? null;
+  }
+
   public handleControlWindowIntent(intent: ComputerControlIntent): void {
     if (this.disposed) return;
     if (intent === 'takeover') {

@@ -41,6 +41,16 @@
   --color-lapis: var(--verdor-lapis);
   --color-lapis-foreground: var(--verdor-lapis-foreground);
   --color-review: var(--review);
+
+  --font-mono: "Verdor JetBrains Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-xs: var(--verdor-radius-xs);
+  --radius-sm: var(--verdor-radius-sm);
+  --radius-md: var(--verdor-radius-md);
+  --radius-lg: var(--verdor-radius-lg);
+  --radius-xl: var(--verdor-radius-xl);
+  --radius-2xl: var(--verdor-radius-2xl);
 }
 
 :root {

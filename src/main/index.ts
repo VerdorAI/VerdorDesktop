@@ -58,6 +58,10 @@ import {
   type DesktopRuntimeContext,
 } from './app';
 import { PluginWindowManager } from './plugin-window';
+import {
+  LocalClientMetricsCollector,
+  type ExternalHelperDescriptor,
+} from './monitor/client-metrics';
 import { ConnectionManager } from './connection-manager';
 import { resolveVerdorPaths } from './daemon/paths';
 import {
@@ -518,12 +522,40 @@ if (hasSingleInstanceLock) {
     });
     const uninstallQuitGuard = installQuitGuardHandlers(quitGuard);
 
+    const clientMetrics = new LocalClientMetricsCollector({
+      getBrowserViewPids: () => browserSurfaces.getActiveWebContentsPids(),
+      getExternalHelpers: () => {
+        const helpers: ExternalHelperDescriptor[] = [];
+        const notchPid = notificationOrchestrator?.getHelperPid() ?? null;
+        if (notchPid) {
+          helpers.push({ pid: notchPid, role: 'helper-notch', label: 'verdor-notch-helper' });
+        }
+        const computerPid = computerController.getHelperPid();
+        if (computerPid) {
+          helpers.push({
+            pid: computerPid,
+            role: 'helper-computer',
+            label: 'verdor-computer-helper',
+          });
+        }
+        return helpers;
+      },
+      getSidecarDaemonPid: () => connectionManager.getEphemeralSidecarPid(),
+    });
+
+    let lastTaskManagerShortcut = initialPrefs.taskManagerShortcut ?? '';
     const rebuildApplicationMenu = () => {
       if (!windowManager) return;
+      const latestPrefs = connectionManager.getStore().loadPreferences();
+      lastTaskManagerShortcut = latestPrefs.taskManagerShortcut ?? '';
       setupApplicationMenu({
         windowManager,
         onQuitAccelerator: () => quitGuard.handleMenuAccelerator(),
         onDirectQuit: () => app.quit(),
+        onOpenTaskManager: () => {
+          void pluginWindowManager?.openNativePanel('task-manager');
+        },
+        taskManagerShortcut: latestPrefs.taskManagerShortcut,
       });
     };
 
@@ -572,6 +604,11 @@ if (hasSingleInstanceLock) {
         },
         onPreferencesUpdated: () => {
           pluginWindowManager?.broadcastContextRefresh();
+          const nextShortcut =
+            connectionManager.getStore().loadPreferences().taskManagerShortcut ?? '';
+          if (nextShortcut !== lastTaskManagerShortcut) {
+            rebuildApplicationMenu();
+          }
         },
         artifactDeps: {
           cache: artifactCache,
@@ -579,6 +616,7 @@ if (hasSingleInstanceLock) {
           networkGuard,
         },
         pluginWindows: pluginWindowManager,
+        clientMetrics,
       },
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager, {

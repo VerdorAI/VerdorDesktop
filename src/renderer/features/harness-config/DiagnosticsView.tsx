@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
-import { Check, CheckCircle2, Copy, Download, RefreshCw, XCircle } from 'lucide-react';
+import { Activity, Check, CheckCircle2, Copy, Download, RefreshCw, XCircle } from 'lucide-react';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   GetDiagnosticsResponse__Output,
@@ -212,6 +212,20 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            data-slot="diagnostics-open-task-manager-btn"
+            onClick={() => {
+              setDiagnosticsModalOpen(false);
+              void getVerdorClient()
+                .openTaskManager?.(effectiveNodeId ?? undefined)
+                .catch(() => {});
+            }}
+          >
+            <Activity className="size-3.5" strokeWidth={1.75} />
+            {t('view.openTaskManager')}
+          </Button>
           <Button
             variant="default"
             size="sm"

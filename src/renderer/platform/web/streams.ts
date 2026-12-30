@@ -12,6 +12,7 @@
 import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/protocol';
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
+  DEFAULT_TASK_MANAGER_INTERVAL_MS,
   normalizeApprovalExecution,
   normalizeBackgroundTaskSummary,
   normalizeContinuationMarkerProto,
@@ -27,6 +28,7 @@ import {
   normalizePendingApproval,
   normalizePlanUpdatedEvent,
   normalizePluginToolProgressCallback,
+  normalizeRuntimeMonitorSnapshot,
   normalizeSessionConfigOptions,
   normalizeSessionEditDiff,
   normalizeSessionPlanSnapshots,
@@ -52,6 +54,7 @@ import {
   type InstallHarnessInput,
   type InstallHarnessStreamEnvelope,
   type NoticeFrame__Output,
+  type RuntimeMonitorSnapshotDto,
   type SerializedBackgroundFrame,
   type SessionServerFrame__Output,
   type SessionSnapshotRefreshEvent,
@@ -228,6 +231,11 @@ export class WebStreamHub {
     string,
     { nodeId?: string; taskId: string; controller: AbortController }
   >();
+  private readonly runtimeMonitorStreams = new Map<
+    string,
+    { nodeId?: string; controller: AbortController }
+  >();
+  private runtimeMonitorStreamSeq = 0;
   private readonly backgroundOffsets = new Map<string, string>();
   private readonly backgroundRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly backgroundReconnectSteps = new Map<string, number>();
@@ -1546,6 +1554,12 @@ export class WebStreamHub {
         this.backgroundStreams.delete(scopedKey);
       }
     }
+    for (const [streamKey, entry] of Array.from(this.runtimeMonitorStreams.entries())) {
+      if (entry.nodeId === target) {
+        entry.controller.abort();
+        this.runtimeMonitorStreams.delete(streamKey);
+      }
+    }
   }
 
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
@@ -1616,6 +1630,10 @@ export class WebStreamHub {
       entry.controller.abort();
     }
     this.backgroundStreams.clear();
+    for (const entry of this.runtimeMonitorStreams.values()) {
+      entry.controller.abort();
+    }
+    this.runtimeMonitorStreams.clear();
     for (const entry of this.sessionBatchers.values()) {
       entry.batcher.flush();
       entry.batcher.dispose();
@@ -1686,12 +1704,207 @@ export class WebStreamHub {
     for (const entry of this.backgroundStreams.values()) {
       entry.controller.abort();
     }
+    for (const entry of this.runtimeMonitorStreams.values()) {
+      entry.controller.abort();
+    }
     this.sessionStreams.clear();
     this.bootstrapStreams.clear();
     this.harnessInstallStreams.clear();
     this.harnessAuthStreams.clear();
     this.continuationSummaryStreams.clear();
     this.backgroundStreams.clear();
+    this.runtimeMonitorStreams.clear();
+  }
+
+  /**
+   * 订阅远端节点只读运行时观测流（`NodeService/WatchRuntimeMonitor`，兼容 Connect Envelope 与 NDJSON，`design/0101`）。
+   */
+  startWatchRuntimeMonitor(
+    endpoint: ConnectEndpointConfig,
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: unknown) => void,
+    nodeId?: string,
+  ): () => void {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const streamKey = `rm-${++this.runtimeMonitorStreamSeq}`;
+    const controller = new AbortController();
+    this.runtimeMonitorStreams.set(streamKey, { nodeId: effectiveNodeId, controller });
+
+    const intervalMs =
+      typeof opts.intervalMs === 'number' && Number.isFinite(opts.intervalMs) && opts.intervalMs > 0
+        ? Math.round(opts.intervalMs)
+        : DEFAULT_TASK_MANAGER_INTERVAL_MS;
+    const includeChildProcesses = opts.includeChildProcesses ?? true;
+
+    void this.consumeRuntimeMonitorStream(
+      endpoint,
+      { intervalMs, includeChildProcesses },
+      controller.signal,
+      onSnapshot,
+      onError,
+    ).finally(() => {
+      const current = this.runtimeMonitorStreams.get(streamKey);
+      if (current?.controller === controller) {
+        this.runtimeMonitorStreams.delete(streamKey);
+      }
+    });
+
+    let cancelled = false;
+    return () => {
+      if (cancelled) return;
+      cancelled = true;
+      this.runtimeMonitorStreams.delete(streamKey);
+      controller.abort();
+    };
+  }
+
+  private async consumeRuntimeMonitorStream(
+    endpoint: ConnectEndpointConfig,
+    req: { readonly intervalMs: number; readonly includeChildProcesses: boolean },
+    signal: AbortSignal,
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: unknown) => void,
+  ): Promise<void> {
+    if (!endpoint.baseUrl) {
+      if (!signal.aborted) {
+        onError?.(new Error('WatchRuntimeMonitor: node is not connected'));
+      }
+      return;
+    }
+
+    const url = `${endpoint.baseUrl}/verdor.core.v1.NodeService/WatchRuntimeMonitor`;
+    const bodyJson = JSON.stringify({
+      intervalMs: req.intervalMs,
+      includeChildProcesses: req.includeChildProcesses,
+    });
+
+    try {
+      const fetcher = resolveEndpointFetcher(endpoint, url);
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
+
+      const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+        body: new Uint8Array(reqEnvelope),
+        signal,
+      });
+
+      if ((response.status === 415 || response.status === 400) && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: bodyJson,
+          signal,
+        });
+      }
+
+      if (!response.ok || !response.body) {
+        if (!signal.aborted) {
+          const rawErrBody = await response.text().catch(() => '');
+          const isUnimpl =
+            response.status === 404 ||
+            response.status === 501 ||
+            /\bunimplemented\b/i.test(rawErrBody);
+          const err = new Error(
+            isUnimpl
+              ? `UNIMPLEMENTED: WatchRuntimeMonitor HTTP ${response.status}`
+              : `WatchRuntimeMonitor HTTP ${response.status}${rawErrBody ? `: ${rawErrBody.slice(0, 160)}` : ''}`,
+          ) as ErrorWithStructuredInfo;
+          if (isUnimpl) {
+            err.grpcCode = 12;
+          }
+          onError?.(err);
+        }
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
+      const decoder = new TextDecoder();
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
+
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const endErr = parseConnectEndStreamError(
+                  decoder.decode(env.data),
+                  'WatchRuntimeMonitor stream ended with error',
+                );
+                if (endErr) {
+                  throw endErr;
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              const parsed = JSON.parse(jsonLine) as unknown;
+              onSnapshot(normalizeRuntimeMonitorSnapshot(parsed));
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                const parsed = JSON.parse(trimmed) as unknown;
+                onSnapshot(normalizeRuntimeMonitorSnapshot(parsed));
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            buffer += decoder.decode();
+            if (buffer.trim() && !signal.aborted) {
+              const parsed = JSON.parse(buffer.trim()) as unknown;
+              onSnapshot(normalizeRuntimeMonitorSnapshot(parsed));
+            }
+          }
+        }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
+      }
+
+      if (!signal.aborted) {
+        onError?.(new Error('WatchRuntimeMonitor stream ended'));
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        onError?.(err);
+      }
+    }
   }
 
   private emitBootstrapEnvelope(envelope: CreateSessionStreamEnvelope): void {

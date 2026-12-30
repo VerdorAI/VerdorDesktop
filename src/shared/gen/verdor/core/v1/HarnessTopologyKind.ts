@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/node.proto
+
+export const HarnessTopologyKind = {
+  HARNESS_TOPOLOGY_KIND_UNSPECIFIED: 'HARNESS_TOPOLOGY_KIND_UNSPECIFIED',
+  HARNESS_TOPOLOGY_KIND_POOLED: 'HARNESS_TOPOLOGY_KIND_POOLED',
+  HARNESS_TOPOLOGY_KIND_DEDICATED: 'HARNESS_TOPOLOGY_KIND_DEDICATED',
+  HARNESS_TOPOLOGY_KIND_IN_PROCESS: 'HARNESS_TOPOLOGY_KIND_IN_PROCESS',
+} as const;
+
+export type HarnessTopologyKind =
+  | 'HARNESS_TOPOLOGY_KIND_UNSPECIFIED'
+  | 0
+  | 'HARNESS_TOPOLOGY_KIND_POOLED'
+  | 1
+  | 'HARNESS_TOPOLOGY_KIND_DEDICATED'
+  | 2
+  | 'HARNESS_TOPOLOGY_KIND_IN_PROCESS'
+  | 3
+
+export type HarnessTopologyKind__Output = typeof HarnessTopologyKind[keyof typeof HarnessTopologyKind]

@@ -16,6 +16,7 @@ import { GlobalMediaLightboxHost } from '@/components/common/MediaLightboxModal'
 import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { PluginFloatingPanelLayer } from '@/features/plugins/PluginFloatingPanelLayer';
+import { WebTaskManagerFloatingPanel } from '@/features/task-manager/WebTaskManagerFloatingPanel';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { WorkspaceSidebarPanel } from '@/features/projects';
 import { ArtifactsSidebarPanel } from '@/features/artifacts/ArtifactsSidebarPanel';
@@ -24,7 +25,13 @@ import { UsageSidebarPanel } from '@/features/usage/UsageSidebarPanel';
 import { MarketSidebarPanel } from '@/features/market/MarketSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
+import {
+  DEFAULT_OPEN_TASK_MANAGER_COMBO,
+  dismissTopmostEscapeLayer,
+  isMacPlatform,
+  OPEN_TASK_MANAGER_SHORTCUT_ID,
+  registerKeybindings,
+} from '@/lib/keybindings';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
 import { clearLaunchEmblemSnapshot } from '@/lib/launchHandoff';
 import {
@@ -341,6 +348,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           } else {
             void navigate({ to: '/connect' });
           }
+        },
+      },
+      {
+        id: 'workbench.openTaskManager',
+        combo: customKeybindings[OPEN_TASK_MANAGER_SHORTCUT_ID] || DEFAULT_OPEN_TASK_MANAGER_COMBO,
+        description: t('commandPalette.actions.openTaskManager'),
+        allowInInput: true,
+        handler: () => {
+          const conn = useConnectionStore.getState();
+          const targetNodeId =
+            conn.getPreferredTargetNodeId() ??
+            conn.focusedNodeId ??
+            conn.activeNodeId ??
+            extractNodeIdFromPath(pathnameRef.current) ??
+            undefined;
+          void getVerdorClient()
+            .openTaskManager?.(targetNodeId)
+            .catch(() => {});
         },
       },
       {
@@ -946,6 +971,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
       {/* 4. 工作台专属浮层（全局设置大卡片、L3 诊断弹窗、日志导出与 Toast 队列已统一常驻挂载于 AppRootLayout） */}
       <PluginFloatingPanelLayer />
+      <WebTaskManagerFloatingPanel />
       <MagicSendGenieOverlay />
       <CommandPalette />
       <EditSessionModal />

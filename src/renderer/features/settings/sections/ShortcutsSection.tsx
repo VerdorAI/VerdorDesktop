@@ -16,8 +16,10 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   ASK_QUESTION_SKIP_SHORTCUT_ID,
   DEFAULT_ASK_QUESTION_SKIP_COMBO,
+  DEFAULT_OPEN_TASK_MANAGER_COMBO,
   formatKeybindingTokens,
   isMacPlatform,
+  OPEN_TASK_MANAGER_SHORTCUT_ID,
   serializeKeyboardEventCombo,
 } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -86,6 +88,12 @@ const SHORTCUT_BLUEPRINTS: readonly ShortcutBlueprint[] = Object.freeze([
   },
   { id: 'send-message', group: 'editing', defaultCombo: 'mod+enter', editable: false },
   { id: 'dismiss-overlay', group: 'system', defaultCombo: 'escape', editable: false },
+  {
+    id: OPEN_TASK_MANAGER_SHORTCUT_ID,
+    group: 'system',
+    defaultCombo: DEFAULT_OPEN_TASK_MANAGER_COMBO,
+    editable: true,
+  },
   { id: 'quit-app', group: 'system', defaultCombo: 'mod+q', editable: false },
 ]);
 

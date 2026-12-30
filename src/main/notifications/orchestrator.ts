@@ -132,6 +132,11 @@ export class NotificationOrchestrator {
     this.emitStatusChanged();
   }
 
+  /** 返回当前存活的 macOS 灵动岛辅助子进程 PID；未运行或非 macOS 返回 `null`（只读，`design/0101`）。 */
+  public getHelperPid(): number | null {
+    return this.options.notchChannel?.getHelperPid() ?? null;
+  }
+
   /** 查询面向前端设置页与托盘的完整运行态状态快照。 */
   public getStatus(): NotificationRuntimeStatus {
     const notchSnap = this.options.notchChannel?.getSnapshot();

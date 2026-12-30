@@ -278,7 +278,12 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
       }
 
       if (event.sessionId) {
-        useUiStore.getState().closeSettingsModal();
+        const ui = useUiStore.getState();
+        ui.closeSettingsModal();
+        ui.setDiagnosticsModalOpen(false);
+        ui.setCommandPaletteOpen(false);
+        ui.setExportLogsModalOpen(false);
+        ui.closeEditSessionModal();
         if (targetNodeId) {
           void router.navigate({
             to: '/nodes/$nodeId/sessions/$sessionId',

@@ -17,10 +17,22 @@ import type { NotificationOrchestrator } from '../notifications';
 // 导出跨平台通知与灵动岛 IPC 注册函数
 // ==============================
 
+/** `[Main]` {@link registerNotificationsIpc} 可选生命周期回调。 */
+export interface RegisterNotificationsIpcOptions {
+  /**
+   * 渲染层 `<NotificationsCoordinator />` 首次及后续上报聚焦上下文时触发；
+   * 此时 `onNavigate` 监听已完成挂载，可供任务管理器冷重建跳转队列安全冲刷（Carbon P0-1）。
+   */
+  readonly onRendererContextReported?: (webContentsId: number) => void;
+}
+
 /**
  * `[Main]` 注册跨平台系统通知与 macOS 刘海灵动岛相关的 `ipcMain.handle` 处理器。
  */
-export function registerNotificationsIpc(orchestrator: NotificationOrchestrator): string[] {
+export function registerNotificationsIpc(
+  orchestrator: NotificationOrchestrator,
+  options?: RegisterNotificationsIpcOptions,
+): string[] {
   ipcMain.handle(IPC_INVOKE.notificationsGetStatus, () => orchestrator.getStatus());
   ipcMain.handle(
     IPC_INVOKE.notificationsSendTest,
@@ -33,9 +45,12 @@ export function registerNotificationsIpc(orchestrator: NotificationOrchestrator)
   );
   ipcMain.handle(
     IPC_INVOKE.notificationsReportContext,
-    (_evt, context: NotificationFocusContext) => {
+    (evt, context: NotificationFocusContext) => {
       if (context && typeof context === 'object') {
         orchestrator.reportFocusContext(context);
+      }
+      if (typeof evt?.sender?.id === 'number') {
+        options?.onRendererContextReported?.(evt.sender.id);
       }
     },
   );

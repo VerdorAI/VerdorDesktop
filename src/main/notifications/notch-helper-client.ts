@@ -266,6 +266,15 @@ export class NotchHelperClient implements NotchHelperTransport {
 
   public constructor(private readonly resolveOpts: ResolveNotchHelperOptions = {}) {}
 
+  /** 返回当前存活的 `verdor-notch-helper` 子进程 PID；未运行或已退出时返回 `null`（只读，`design/0101`）。 */
+  public getHelperPid(): number | null {
+    const child = this.child;
+    if (!child || child.killed || child.exitCode !== null) {
+      return null;
+    }
+    return typeof child.pid === 'number' && child.pid > 0 ? child.pid : null;
+  }
+
   public onAction(listener: (event: NotchHelperActionEvent) => void): () => void {
     this.actionListeners.add(listener);
     return () => this.actionListeners.delete(listener);

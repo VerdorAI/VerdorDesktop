@@ -1467,6 +1467,11 @@
           "description": "Close dialogs, confirmations, settings, and drawers one layer at a time",
           "keywords": "逐层关闭浮层 关闭 退出 弹窗 dismiss overlay close escape"
         },
+        "open-task-manager": {
+          "label": "Open Task Manager",
+          "description": "Inspect live goroutines, agent processes, and CPU/RAM in a read-only window",
+          "keywords": "task manager monitor goroutines cpu ram memory 任务管理器 进程 协程"
+        },
         "quit-app": {
           "label": "Safely Quit App",
           "description": "Press twice or hold to confirm quitting and avoid accidental closes",

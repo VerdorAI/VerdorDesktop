@@ -19,6 +19,7 @@ import type {
   LogoutHarnessInput,
   LogoutHarnessResponse__Output,
   RemoteNodeProfile,
+  RuntimeMonitorSnapshotDto,
   StartHarnessAuthInput,
   StartHarnessAuthStreamEnvelope,
   UninstallHarnessInput,
@@ -235,6 +236,21 @@ export interface ConnectionDesktopApi {
 
   /** 退出指定外部编码助手登录态。 */
   logoutHarness?(req: LogoutHarnessInput): Promise<LogoutHarnessResponse__Output>;
+
+  /** 单实例唤出或聚焦原生任务管理器（Electron 打开同源独立 `panel` 窗，Web 打开同源浮动面板，`design/0101`）。 */
+  openTaskManager?(nodeId?: string): Promise<void>;
+
+  /** 读取目标守护节点的一次只读运行时观测快照（供任务管理器双运行时复用，`design/0101`）。 */
+  getRuntimeMonitorSnapshot?(opts?: {
+    readonly includeChildProcesses?: boolean;
+  }): Promise<RuntimeMonitorSnapshotDto>;
+
+  /** 订阅目标守护节点的只读运行时观测实时流（纯静态 Web 端直连 Connect-Web 流，`design/0101`）。 */
+  watchRuntimeMonitor?(
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: unknown) => void,
+  ): () => void;
 }
 
 /**

@@ -73,6 +73,7 @@ import {
   normalizeResolveModelMetadataResponse,
   normalizeRotateAutomationWebhookSecretResult,
   normalizeRunAutomationResult,
+  normalizeRuntimeMonitorSnapshot,
   normalizeScanLocalSkillsResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
@@ -247,6 +248,7 @@ import {
   type RotateAutomationWebhookSecretResultDto,
   type RunAutomationInputDto,
   type RunAutomationResultDto,
+  type RuntimeMonitorSnapshotDto,
   type ScanLocalSkillsInput,
   type ScanLocalSkillsResult,
   type SendSessionCommandInput,
@@ -741,6 +743,20 @@ export async function logoutHarnessViaConnect(
     ...(req.accountId ? { accountId: req.accountId } : {}),
   });
   return normalizeLogoutHarnessResponse(res);
+}
+
+/** 拉取远端节点的一次只读运行时观测快照（`NodeService/GetRuntimeMonitorSnapshot`，`design/0101`）。 @internal */
+export async function getRuntimeMonitorSnapshotViaConnect(
+  endpoint: ConnectEndpointConfig,
+  opts: { readonly includeChildProcesses?: boolean } = {},
+): Promise<RuntimeMonitorSnapshotDto> {
+  const res = await invokeConnectUnary<
+    { includeChildProcesses: boolean },
+    { snapshot?: unknown }
+  >(endpoint, 'verdor.core.v1.NodeService', 'GetRuntimeMonitorSnapshot', {
+    includeChildProcesses: opts.includeChildProcesses ?? true,
+  });
+  return normalizeRuntimeMonitorSnapshot(res?.snapshot ?? res);
 }
 
 /** 在远端工作区创建新会话（支持 `parentSessionId`、`spawnPurpose` 与 `providerId`）。 @internal */

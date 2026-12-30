@@ -306,6 +306,12 @@ export interface CommandPaletteBuildInput {
   /** 打开 L3 按需系统诊断与排障详情弹窗。 */
   openDiagnosticsModal: () => void;
 
+  /** 打开原生只读任务管理器（`design/0101`）。 */
+  openTaskManager?: () => void;
+
+  /** 格式化后的任务管理器快捷键提示。 */
+  shortcutTaskManager?: string;
+
   /** 打开设置「关于与更新」诊断日志导出弹层（design/0077）。 */
   openExportLogsModal?: () => void;
 
@@ -823,6 +829,15 @@ export function buildCommandPaletteActionGroups(
             useUiStore.getState().openSettingsModal('proxy');
           }
         }),
+    },
+    {
+      key: 'open-task-manager',
+      value: t('commandPalette.keywords.openTaskManager'),
+      label: t('commandPalette.actions.openTaskManager'),
+      icon: Activity,
+      shortcut: input.shortcutTaskManager,
+      dataSlot: 'command-item-task-manager',
+      onSelect: () => input.runAndClose(() => input.openTaskManager?.()),
     },
     {
       key: 'open-diagnostics-modal',

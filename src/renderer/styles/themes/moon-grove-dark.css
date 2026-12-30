@@ -199,4 +199,16 @@ html[data-palette="moon"].dark,
     rgba(0, 0, 0, 0.54) 62%,
     rgba(0, 0, 0, 0.54) 100%
   );
+
+  /* 原生任务管理器语义观测色板（夜黛 · 月魄 / 竹黄 / 琥珀 / 紫棠 / 完成绿 / 灰，design/0101） */
+  --monitor-series-0: #a3b8da;
+  --monitor-series-1: #d4af6e;
+  --monitor-series-2: #e3905f;
+  --monitor-series-3: #c4a3d6;
+  --monitor-series-4: #56c46b;
+  --monitor-series-5: #787c86;
+  --monitor-track-bg: rgba(255, 255, 255, 0.075);
+  --monitor-seg-track: rgba(255, 255, 255, 0.055);
+  --monitor-seg-active: #23262e;
+  --monitor-row-hover: rgba(255, 255, 255, 0.032);
 }

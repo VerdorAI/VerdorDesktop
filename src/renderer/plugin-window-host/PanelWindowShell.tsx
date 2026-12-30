@@ -30,7 +30,9 @@ import type {
   PluginWindowPointerVectorPayload,
   PluginWindowPreloadApi,
 } from '@shared/types/plugin';
+import type { TaskManagerDataSource } from '@shared/types/task-manager';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
+import { TaskManagerView } from '@/features/task-manager';
 import { cn } from '@/lib/utils';
 import { SpriteSheetRuntimeContext } from '@/features/plugins/sdui/primitives/SduiSpriteSheetNode';
 import type { SduiActionContext } from '@/features/plugins/sdui/sduiStyles';
@@ -87,6 +89,8 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   quitGuardState,
 }) => {
   const strings = resolvePluginWindowStrings(bootstrap.locale);
+  const isNativeTaskManager =
+    bootstrap.windowKind === 'native' && bootstrap.nativeViewId === 'task-manager';
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const lastRefreshSeqRef = React.useRef(bootstrap.viewRefreshSeq ?? 0);
   const framelessDraggingRef = React.useRef(false);
@@ -103,7 +107,7 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   const [loadingView, setLoadingView] = React.useState(bootstrap.uiMode === 'declarative');
 
   const loadDeclarativeView = React.useCallback(async () => {
-    if (bootstrap.uiMode !== 'declarative') return;
+    if (isNativeTaskManager || bootstrap.uiMode !== 'declarative') return;
     setLoadingView(true);
     try {
       const res = await api.getPluginView({
@@ -127,14 +131,16 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   }, [api, bootstrap.initialState, bootstrap.sessionId, bootstrap.uiMode, bootstrap.viewId, bootstrap.workspaceRoot]);
 
   React.useEffect(() => {
-    if (bootstrap.uiMode === 'declarative') {
+    if (!isNativeTaskManager && bootstrap.uiMode === 'declarative') {
       void loadDeclarativeView();
     }
-  }, [bootstrap.uiMode, bootstrap.viewRefreshSeq, loadDeclarativeView]);
+  }, [bootstrap.uiMode, bootstrap.viewRefreshSeq, isNativeTaskManager, loadDeclarativeView]);
 
   // HTML 沙箱模式：窗口缩放与靠边指针防断触保护层
   React.useEffect(() => {
-    if (bootstrap.uiMode !== 'html' || typeof window === 'undefined') return undefined;
+    if (isNativeTaskManager || bootstrap.uiMode !== 'html' || typeof window === 'undefined') {
+      return undefined;
+    }
     let releaseTimer: ReturnType<typeof setTimeout> | null = null;
     const armShield = () => {
       setResizeShieldActive(true);
@@ -186,9 +192,9 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   }, [bootstrap]);
 
   React.useEffect(() => {
-    if (bootstrap.uiMode !== 'html') return;
+    if (isNativeTaskManager || bootstrap.uiMode !== 'html') return;
     pushWindowContext();
-  }, [bootstrap, pushWindowContext]);
+  }, [bootstrap, isNativeTaskManager, pushWindowContext]);
 
   React.useEffect(() => {
     const seq = bootstrap.viewRefreshSeq ?? 0;
@@ -228,7 +234,7 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
   }, [bootstrap.expectedOrigin, bootstrap.uiMode, lastMenuAction]);
 
   React.useEffect(() => {
-    if (bootstrap.uiMode !== 'html') return undefined;
+    if (isNativeTaskManager || bootstrap.uiMode !== 'html') return undefined;
     const handler = createPluginWindowIframeMessageHandler({
       getIframeWindow: () => iframeRef.current?.contentWindow,
       expectedOrigin: bootstrap.expectedOrigin,
@@ -385,6 +391,79 @@ export const PanelWindowShell: React.FC<PanelWindowShellProps> = ({
       reducedMotion: bootstrap.reducedMotion,
     };
   }, [bootstrap.initialState, bootstrap.reducedMotion]);
+
+  const nativeTaskManagerDataSource = React.useMemo<TaskManagerDataSource | null>(() => {
+    if (!isNativeTaskManager || !api.taskManager) return null;
+    const tm = api.taskManager;
+    return {
+      runtime: 'electron-window',
+      listObservableDevices: () => tm.listObservableDevices(),
+      getSnapshot: (nodeId) => tm.getSnapshot(nodeId, { includeChildProcesses: true }),
+      subscribe: (nodeId, intervalMs, onSnapshot, onStatus) =>
+        tm.subscribe({ nodeId, intervalMs }, onSnapshot, onStatus),
+      focusSession: (nodeId, sessionId) => tm.focusSessionInMainWindow(nodeId, sessionId),
+    };
+  }, [api.taskManager, isNativeTaskManager]);
+
+  if (isNativeTaskManager && nativeTaskManagerDataSource) {
+    return (
+      <div
+        data-slot="native-panel-window-shell"
+        data-window-kind="native"
+        data-native-view="task-manager"
+        className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none"
+      >
+        {/* 聚焦原生独立面板时复用同源 QuitGuard 防误退横幅 */}
+        {showQuitGuard && quitGuardState ? (
+          <div
+            role="status"
+            aria-live="assertive"
+            data-slot="plugin-panel-quit-guard-banner"
+            className="pointer-events-none fixed top-11 left-1/2 z-[var(--z-toast)] -translate-x-1/2"
+          >
+            <div className="popover-glass flex items-center gap-2.5 rounded-xl border border-destructive/45 px-3 py-2 text-[12px]">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-destructive/12 text-destructive">
+                {quitGuardState.phase === 'quitting' ? (
+                  <Check className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Power className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {quitGuardState.phase === 'quitting'
+                    ? strings.quitGuardQuittingTitle
+                    : strings.quitGuardTitle}
+                </div>
+                <div className="truncate text-[10.5px] text-muted-foreground">
+                  {quitGuardState.phase === 'quitting'
+                    ? strings.quitGuardQuittingSubtitle
+                    : strings.quitGuardSubtitle}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <TaskManagerView
+          dataSource={nativeTaskManagerDataSource}
+          initialNodeId={bootstrap.targetNodeId || bootstrap.nodeId}
+          windowChrome={{
+            alwaysOnTop: bootstrap.alwaysOnTop,
+            onTogglePin: () => void api.togglePin().catch(() => {}),
+            onClose: () => void api.closeWindow().catch(() => {}),
+            onHeaderContextMenu: (e) => {
+              e.preventDefault();
+              void api.showContextMenu({ x: Math.round(e.clientX), y: Math.round(e.clientY) }).catch(() => {});
+            },
+            onTargetNodeChanged: (nodeId) => {
+              void api.taskManager?.switchTargetNode(nodeId).catch(() => {});
+            },
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div

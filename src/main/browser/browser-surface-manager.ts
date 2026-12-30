@@ -272,6 +272,22 @@ export class BrowserSurfaceManager {
     return surface.view.webContents;
   }
 
+  /** 返回当前全部未销毁原生浏览器 `WebContentsView` 对应的操作系统进程 PID 列表（只读，`design/0101`）。 */
+  public getActiveWebContentsPids(): number[] {
+    const pids = new Set<number>();
+    for (const surface of this.surfaces.values()) {
+      const contents = surface.view.webContents;
+      if (contents.isDestroyed()) continue;
+      if (typeof contents.getOSProcessId === 'function') {
+        const pid = contents.getOSProcessId();
+        if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+          pids.add(pid);
+        }
+      }
+    }
+    return Array.from(pids);
+  }
+
   /** 返回指定表面最近同步的边界矩形。 */
   public getSurfaceBounds(paneKey: BrowserSurfaceKey): BrowserViewportBounds | undefined {
     return this.surfaces.get(paneKey)?.bounds;

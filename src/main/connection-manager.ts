@@ -2335,6 +2335,37 @@ export class ConnectionManager extends EventEmitter {
     return this.rpc.logoutHarness(req, nodeId);
   }
 
+  /** 拉取指定（或当前聚焦）设备的一次只读运行时观测快照（`design/0101`）。 */
+  public getRuntimeMonitorSnapshot(
+    opts?: { readonly includeChildProcesses?: boolean },
+    nodeId?: string,
+  ): Promise<import('../shared/types').RuntimeMonitorSnapshotDto> {
+    const target = this.resolvePoolNodeIdForMonitor(nodeId);
+    return target
+      ? this.rpc.forNode(target).getRuntimeMonitorSnapshot(opts)
+      : this.rpc.getRuntimeMonitorSnapshot(opts);
+  }
+
+  /** 订阅指定（或当前聚焦）设备的只读运行时观测实时流（`design/0101`）。 */
+  public watchRuntimeMonitor(
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: import('../shared/types').RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: Error) => void,
+    nodeId?: string,
+  ): () => void {
+    const target = this.resolvePoolNodeIdForMonitor(nodeId);
+    return target
+      ? this.rpc.forNode(target).watchRuntimeMonitor(opts, onSnapshot, onError)
+      : this.rpc.watchRuntimeMonitor(opts, onSnapshot, onError);
+  }
+
+  private resolvePoolNodeIdForMonitor(nodeId?: string): string | undefined {
+    const trimmed = nodeId?.trim();
+    if (!trimmed) return undefined;
+    const resolved = this.deviceRegistry.resolveDeviceId(trimmed);
+    return this.slots.get(resolved)?.poolNodeId ?? resolved;
+  }
+
   public async probeLocalWorkload(): Promise<{
     readonly ok: boolean;
     readonly mode: ConnectionMode | null;

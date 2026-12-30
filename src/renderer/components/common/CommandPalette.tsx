@@ -21,9 +21,13 @@ import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-
 import { resolveDeviceDisplayName } from '@/features/sidebar/deviceDisplayHelpers';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { formatKeybindingHint } from '@/lib/keybindings';
+import {
+  DEFAULT_OPEN_TASK_MANAGER_COMBO,
+  formatKeybindingHint,
+  OPEN_TASK_MANAGER_SHORTCUT_ID,
+} from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import {
   resolvePreferredTargetNodeId,
   useConnectionStore,
@@ -402,6 +406,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     () => formatKeybindingHint(customKeybindings['toggle-right-panel'] || 'mod+.'),
     [customKeybindings],
   );
+  const shortcutTaskManager = React.useMemo(
+    () =>
+      formatKeybindingHint(
+        customKeybindings[OPEN_TASK_MANAGER_SHORTCUT_ID] || DEFAULT_OPEN_TASK_MANAGER_COMBO,
+      ),
+    [customKeybindings],
+  );
+
+  const openTaskManager = React.useCallback(() => {
+    void getVerdorClient()
+      .openTaskManager?.(preferredTargetNodeId ?? effectiveNodeId ?? undefined)
+      .catch(() => {});
+  }, [effectiveNodeId, preferredTargetNodeId]);
 
   const openDiagnosticsModal = React.useCallback(() => {
     setDiagnosticsModalOpen(true);
@@ -501,6 +518,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         setMotionMode,
         pushToast,
         openDiagnosticsModal,
+        openTaskManager,
+        shortcutTaskManager,
         openExportLogsModal,
         openSettingsModal,
         t,

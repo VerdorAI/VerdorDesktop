@@ -8,7 +8,9 @@
  */
 
 export {
+  VERDOR_WEB_OPEN_TASK_MANAGER_EVENT,
   WebConnectAdapter,
   createWebAdapter,
   type WebAdapterOptions,
+  type WebOpenTaskManagerEventDetail,
 } from './web/adapter';

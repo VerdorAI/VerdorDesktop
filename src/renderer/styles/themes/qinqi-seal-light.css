@@ -206,4 +206,16 @@ html[data-theme="light"],
     #000000 62%,
     #000000 100%
   );
+
+  /* 原生任务管理器语义观测色板（素笺 · 墨 / 黛 / 朱批 / 金徽 / 紫棠 / 灰，design/0101） */
+  --monitor-series-0: #3c6194;
+  --monitor-series-1: #a43e28;
+  --monitor-series-2: #855712;
+  --monitor-series-3: #6a4f7c;
+  --monitor-series-4: #14652e;
+  --monitor-series-5: #8a867e;
+  --monitor-track-bg: rgba(28, 27, 25, 0.08);
+  --monitor-seg-track: rgba(28, 27, 25, 0.06);
+  --monitor-seg-active: #ffffff;
+  --monitor-row-hover: rgba(28, 27, 25, 0.035);
 }

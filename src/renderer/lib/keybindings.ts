@@ -17,6 +17,12 @@ export const ASK_QUESTION_SKIP_SHORTCUT_ID = 'ask-question-skip';
 /** 交互问答浮层「跳过当前题目」默认快捷键组合（与 `Enter` 前进同键区，输入框内同样可用）。 */
 export const DEFAULT_ASK_QUESTION_SKIP_COMBO = 'shift+enter';
 
+/** 原生任务管理器「打开任务管理器」快捷键在 `customKeybindings` 中的稳定动作标识（`design/0101`）。 */
+export const OPEN_TASK_MANAGER_SHORTCUT_ID = 'open-task-manager';
+
+/** 原生任务管理器默认全局快捷键组合（macOS `⇧⌘M` / Windows·Linux `Ctrl+Shift+M`）。 */
+export const DEFAULT_OPEN_TASK_MANAGER_COMBO = 'mod+shift+m';
+
 /**
  * 单条全局快捷键绑定定义。
  */

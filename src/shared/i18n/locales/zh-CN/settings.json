@@ -1467,6 +1467,11 @@
           "description": "按优先级依次关闭弹窗、确认框、设置页与侧滑层",
           "keywords": "逐层关闭浮层 关闭 退出 弹窗 dismiss overlay close escape"
         },
+        "open-task-manager": {
+          "label": "打开任务管理器",
+          "description": "在独立只读窗口中实时查看协程、智能体与 CPU 内存占用",
+          "keywords": "任务管理器 进程 协程 内存 CPU 监控 task manager monitor"
+        },
         "quit-app": {
           "label": "安全退出应用",
           "description": "连按两次或持续长按确认退出，防止编码时误触关闭",

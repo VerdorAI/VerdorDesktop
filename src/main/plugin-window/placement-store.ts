@@ -36,6 +36,15 @@ export const PANEL_DEFAULT_HEIGHT_PX = 640;
 /** `panel` 独立面板占所属显示器工作区的最大宽高比例上限（`design/0091 §2.2`）。 */
 export const PANEL_MAX_WORKAREA_RATIO = 0.85;
 
+/** 原生任务管理器独立面板默认逻辑宽度（CSS px，`design/0101`）。 */
+export const NATIVE_TASK_MANAGER_DEFAULT_WIDTH_PX = 1080;
+/** 原生任务管理器独立面板默认逻辑高度（CSS px，`design/0101`）。 */
+export const NATIVE_TASK_MANAGER_DEFAULT_HEIGHT_PX = 720;
+/** 原生任务管理器独立面板最小逻辑宽度（CSS px，`design/0101`）。 */
+export const NATIVE_TASK_MANAGER_MIN_WIDTH_PX = 720;
+/** 原生任务管理器独立面板最小逻辑高度（CSS px，`design/0101`）。 */
+export const NATIVE_TASK_MANAGER_MIN_HEIGHT_PX = 480;
+
 /** `overlay` 透明悬浮挂件最小单边尺寸（CSS px，`design/0091 §2.2`）。 */
 export const OVERLAY_MIN_EDGE_PX = 48;
 /** `overlay` 透明悬浮挂件最大单边尺寸（CSS px，`design/0091 §2.2`）。 */
@@ -325,7 +334,15 @@ export class PluginWindowPlacementStore {
     pluginId: string,
     windowKey: string,
   ): PluginWindowPlacementDto | null {
-    const key = buildPlacementKey(daemonId, pluginId, windowKey);
+    return this.getPlacementByRawKey(buildPlacementKey(daemonId, pluginId, windowKey));
+  }
+
+  /**
+   * 按原始持久化键（如原生窗口键 `'native::task-manager'`）读取几何记忆，无需伪造三段式插件键（`design/0101`）。
+   */
+  public getPlacementByRawKey(rawKey: string): PluginWindowPlacementDto | null {
+    const key = rawKey.trim();
+    if (!key) return null;
     const pending = this.pendingPlacements.get(key);
     if (pending) return pending;
     const snap = this.getSnapshot();
@@ -339,7 +356,21 @@ export class PluginWindowPlacementStore {
     windowKey: string,
     placement: PluginWindowPlacementDto,
   ): void {
-    const key = buildPlacementKey(daemonId, pluginId, windowKey);
+    this.scheduleSavePlacementByRawKey(
+      buildPlacementKey(daemonId, pluginId, windowKey),
+      placement,
+    );
+  }
+
+  /**
+   * 按原始持久化键（如 `'native::task-manager'`）防抖安排保存窗口几何位置，复用同一落盘与 `flushSync()` 管线（`design/0101`）。
+   */
+  public scheduleSavePlacementByRawKey(
+    rawKey: string,
+    placement: PluginWindowPlacementDto,
+  ): void {
+    const key = rawKey.trim();
+    if (!key) return;
     this.pendingPlacements.set(key, placement);
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
@@ -352,6 +383,11 @@ export class PluginWindowPlacementStore {
       this.flushTimer = null;
       this.flushPendingSaves();
     }, this.debounceMs);
+  }
+
+  /** {@link flushPendingSaves} 的同步刷盘语义别名。 */
+  public flushSync(): void {
+    this.flushPendingSaves();
   }
 
   /** 立即将全部挂起的防抖几何快照同步刷盘（窗口关闭或应用退出前调用）。 */

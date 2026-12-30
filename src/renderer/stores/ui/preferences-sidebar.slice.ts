@@ -41,6 +41,10 @@ import {
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { changeRendererLanguage, getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
+import {
+  DEFAULT_OPEN_TASK_MANAGER_COMBO,
+  OPEN_TASK_MANAGER_SHORTCUT_ID,
+} from '@/lib/keybindings';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '../connection.store';
 import { isSessionRecentlyDeleted } from '../session/helpers';
@@ -816,6 +820,17 @@ export const createPreferencesSidebarSlice: StateCreator<
 
       set(nextState);
       useConnectionStore.getState().hydratePreferences(prefs);
+      // 启动水合时若本地 localStorage 已自定义任务管理器快捷键且与主进程偏好不同步，立即镜像回主进程菜单（Carbon P2-1）
+      const persistedTaskManagerCombo = get().customKeybindings[OPEN_TASK_MANAGER_SHORTCUT_ID];
+      if (
+        typeof persistedTaskManagerCombo === 'string' &&
+        persistedTaskManagerCombo.trim() &&
+        persistedTaskManagerCombo.trim() !== (prefs.taskManagerShortcut ?? DEFAULT_OPEN_TASK_MANAGER_COMBO)
+      ) {
+        void getVerdorClient()
+          .updatePreferences({ taskManagerShortcut: persistedTaskManagerCombo.trim() })
+          .catch(() => {});
+      }
       syncDocumentThemeAndMotion({
         resolvedTheme,
         colorPalette,
@@ -1625,6 +1640,12 @@ export const createPreferencesSidebarSlice: StateCreator<
       savePersistedCustomKeybindings(next);
       return { customKeybindings: next };
     });
+    // 将任务管理器自定义快捷键同步镜像至主进程偏好以重建原生菜单加速键，防硬编码快捷键劫持（design/0101 P1-4）
+    if (id === OPEN_TASK_MANAGER_SHORTCUT_ID) {
+      void getVerdorClient()
+        .updatePreferences({ taskManagerShortcut: trimmed })
+        .catch(() => {});
+    }
   },
 
   resetCustomKeybinding: (id) => {
@@ -1635,11 +1656,19 @@ export const createPreferencesSidebarSlice: StateCreator<
       savePersistedCustomKeybindings(next);
       return { customKeybindings: next };
     });
+    if (id === OPEN_TASK_MANAGER_SHORTCUT_ID) {
+      void getVerdorClient()
+        .updatePreferences({ taskManagerShortcut: DEFAULT_OPEN_TASK_MANAGER_COMBO })
+        .catch(() => {});
+    }
   },
 
   resetAllCustomKeybindings: () => {
     savePersistedCustomKeybindings({});
     set({ customKeybindings: {} });
+    void getVerdorClient()
+      .updatePreferences({ taskManagerShortcut: DEFAULT_OPEN_TASK_MANAGER_COMBO })
+      .catch(() => {});
   },
 
   adjustPopoverOpenCount: (delta) => {

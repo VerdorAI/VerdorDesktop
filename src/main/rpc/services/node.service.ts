@@ -5,10 +5,12 @@
 import * as grpc from '@grpc/grpc-js';
 import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
 import {
+  DEFAULT_TASK_MANAGER_INTERVAL_MS,
   normalizeCheckHarnessCatalogUpdatesResponse,
   normalizeHarnessInfo,
   normalizeInstallHarnessResponse,
   normalizeLogoutHarnessResponse,
+  normalizeRuntimeMonitorSnapshot,
   normalizeStartHarnessAuthResponse,
   normalizeUninstallHarnessResponse,
   normalizeWarmupHarnessResponse,
@@ -26,6 +28,7 @@ import {
   type IssueDirectCredentialResponse__Output,
   type LogoutHarnessInput,
   type LogoutHarnessResponse__Output,
+  type RuntimeMonitorSnapshotDto,
   type StartHarnessAuthInput,
   type StartHarnessAuthStreamEnvelope,
   type UninstallHarnessInput,
@@ -600,5 +603,94 @@ export class NodeRpcService {
         },
       );
     });
+  }
+
+  /**
+   * 获取目标节点的一次只读运行时观测快照（`NodeService.GetRuntimeMonitorSnapshot`，`design/0101`）。
+   */
+  public getRuntimeMonitorSnapshot(
+    opts: { readonly includeChildProcesses?: boolean } = {},
+    nodeId?: string,
+  ): Promise<RuntimeMonitorSnapshotDto> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.getRuntimeMonitorSnapshot(
+        { includeChildProcesses: opts.includeChildProcesses ?? true },
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeRuntimeMonitorSnapshot(res?.snapshot ?? res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 订阅目标节点的只读运行时观测流（`NodeService.WatchRuntimeMonitor`，`design/0101`）。
+   *
+   * @returns 幂等取消函数，调用后立即终止服务端流并释放采样循环。
+   */
+  public watchRuntimeMonitor(
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: Error) => void,
+    nodeId?: string,
+  ): () => void {
+    const conn = this.pool.require('NodeService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
+    const requestedInterval =
+      typeof opts.intervalMs === 'number' && Number.isFinite(opts.intervalMs) && opts.intervalMs > 0
+        ? Math.round(opts.intervalMs)
+        : DEFAULT_TASK_MANAGER_INTERVAL_MS;
+
+    const stream = conn.node.watchRuntimeMonitor(
+      {
+        intervalMs: requestedInterval,
+        includeChildProcesses: opts.includeChildProcesses ?? true,
+      },
+      conn.buildMetadata(),
+    );
+
+    let stopped = false;
+    const stopOnce = () => {
+      if (stopped) return;
+      stopped = true;
+      releaseInFlight();
+    };
+
+    stream.on('data', (rawFrame) => {
+      if (stopped) return;
+      onSnapshot(normalizeRuntimeMonitorSnapshot(rawFrame));
+    });
+
+    stream.on('error', (err: grpc.ServiceError | Error) => {
+      if (stopped) return;
+      stopOnce();
+      if ('code' in err && err.code === grpc.status.CANCELLED) {
+        return;
+      }
+      onError?.(formatGrpcError(err));
+    });
+
+    stream.on('end', () => {
+      if (stopped) return;
+      stopOnce();
+      onError?.(new Error('WatchRuntimeMonitor stream ended'));
+    });
+
+    return () => {
+      if (stopped) return;
+      stopOnce();
+      try {
+        stream.cancel();
+      } catch {
+        // 忽略流取消竞态异常
+      }
+    };
   }
 }

@@ -218,6 +218,7 @@ import type {
   RotateAutomationWebhookSecretResultDto,
   RunAutomationInputDto,
   RunAutomationResultDto,
+  RuntimeMonitorSnapshotDto,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
   ScanLocalSkillsInput,
@@ -938,6 +939,24 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<LogoutHarnessResponse__Output> {
     return this.nodeService.logoutHarness(req, nodeId);
+  }
+
+  /** 拉取目标节点的一次只读运行时观测快照，详见 {@link NodeRpcService.getRuntimeMonitorSnapshot}。 */
+  public getRuntimeMonitorSnapshot(
+    opts?: { readonly includeChildProcesses?: boolean },
+    nodeId?: string,
+  ): Promise<RuntimeMonitorSnapshotDto> {
+    return this.nodeService.getRuntimeMonitorSnapshot(opts, nodeId);
+  }
+
+  /** 订阅目标节点的只读运行时观测实时流，详见 {@link NodeRpcService.watchRuntimeMonitor}。 */
+  public watchRuntimeMonitor(
+    opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },
+    onSnapshot: (snapshot: RuntimeMonitorSnapshotDto) => void,
+    onError?: (err: Error) => void,
+    nodeId?: string,
+  ): () => void {
+    return this.nodeService.watchRuntimeMonitor(opts, onSnapshot, onError, nodeId);
   }
 
   /** 经由已连 Daemon 查询其自身可用版本更新，详见 {@link NodeRpcService.checkDaemonUpdate}。 */
@@ -2436,6 +2455,7 @@ const FACADE_NODE_ID_ARG_INDEX: Readonly<Record<string, number>> = {
   killBackgroundTask: 2,
   browserImportCookies: 2,
   // 3 参（nodeId 在第 3 位）
+  watchRuntimeMonitor: 3,
   listSessionMessages: 3,
   resizePty: 3,
   claimViewport: 3,
@@ -2449,6 +2469,7 @@ const SUBSERVICE_NODE_ID_ARG_INDEX: Readonly<Record<string, Readonly<Record<stri
     installHarnessStream: 2,
     startHarnessAuthStream: 2,
     updateDaemon: 2,
+    watchRuntimeMonitor: 3,
   },
   sessionService: {
     listTagDefinitions: 0,

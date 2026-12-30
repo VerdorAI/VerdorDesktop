@@ -12,7 +12,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import { IPC_PLUGIN_WINDOW } from '../shared/contracts/channels';
+import { IPC_PLUGIN_WINDOW, IPC_TASK_MANAGER } from '../shared/contracts/channels';
 import type { QuitGuardState } from '../shared/contracts/apis/quit-guard';
 import type {
   PluginWindowBootstrapPayload,
@@ -21,6 +21,12 @@ import type {
   PluginWindowPopoverBootstrapPayload,
   PluginWindowPreloadApi,
 } from '../shared/types/plugin';
+import type {
+  CombinedRuntimeSnapshotDto,
+  ObservableDeviceSummaryDto,
+  TaskManagerPreloadApi,
+  TaskManagerStreamStatusDto,
+} from '../shared/types/task-manager';
 
 // ==============================
 // 私有单向事件订阅包装（绝不透传裸 IpcRendererEvent）
@@ -45,6 +51,77 @@ function subscribePluginWindowEvent<T>(channel: string, cb: (payload: T) => void
 function invokeAction<T>(kind: string, payload?: unknown): Promise<T> {
   return ipcRenderer.invoke(IPC_PLUGIN_WINDOW.action, { kind, payload }) as Promise<T>;
 }
+
+let nextTaskManagerSubSeq = 0;
+
+/**
+ * 原生任务管理器专用强只读受限桥接（物理零写/零终止方法；主进程逐调用核验 `'native-panel'` 身份，`design/0101`）。
+ */
+const taskManagerApi: TaskManagerPreloadApi = {
+  listObservableDevices: () =>
+    ipcRenderer.invoke(IPC_TASK_MANAGER.listDevices) as Promise<
+      readonly ObservableDeviceSummaryDto[]
+    >,
+
+  switchTargetNode: (nodeId: string) =>
+    ipcRenderer.invoke(IPC_TASK_MANAGER.switchTargetNode, nodeId) as Promise<void>,
+
+  getSnapshot: (nodeId: string, opts?: { readonly includeChildProcesses?: boolean }) =>
+    ipcRenderer.invoke(
+      IPC_TASK_MANAGER.getSnapshot,
+      nodeId,
+      opts,
+    ) as Promise<CombinedRuntimeSnapshotDto>,
+
+  subscribe: (params, onSnapshot, onStatus) => {
+    const subId = `tm-${++nextTaskManagerSubSeq}-${Date.now().toString(36)}`;
+    let disposed = false;
+
+    const onFrame = (
+      _event: IpcRendererEvent,
+      envelope: { readonly subId?: string; readonly snapshot?: CombinedRuntimeSnapshotDto },
+    ) => {
+      if (disposed || envelope?.subId !== subId || !envelope.snapshot) return;
+      onSnapshot(envelope.snapshot);
+    };
+    const onStatusEvent = (
+      _event: IpcRendererEvent,
+      envelope: { readonly subId?: string; readonly status?: TaskManagerStreamStatusDto },
+    ) => {
+      if (disposed || envelope?.subId !== subId || !envelope.status) return;
+      onStatus(envelope.status);
+    };
+
+    ipcRenderer.on(IPC_TASK_MANAGER.frame, onFrame);
+    ipcRenderer.on(IPC_TASK_MANAGER.status, onStatusEvent);
+
+    void ipcRenderer
+      .invoke(IPC_TASK_MANAGER.subscribe, {
+        subId,
+        nodeId: params.nodeId,
+        intervalMs: params.intervalMs,
+      })
+      .catch((err) => {
+        if (disposed) return;
+        onStatus({
+          state: 'error',
+          nodeId: params.nodeId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      ipcRenderer.removeListener(IPC_TASK_MANAGER.frame, onFrame);
+      ipcRenderer.removeListener(IPC_TASK_MANAGER.status, onStatusEvent);
+      void ipcRenderer.invoke(IPC_TASK_MANAGER.unsubscribe, { subId }).catch(() => undefined);
+    };
+  },
+
+  focusSessionInMainWindow: (nodeId: string, sessionId: string) =>
+    ipcRenderer.invoke(IPC_TASK_MANAGER.focusSession, { nodeId, sessionId }) as Promise<boolean>,
+};
 
 // ==============================
 // 独立插件窗口极简白名单桥接实现
@@ -148,6 +225,8 @@ const pluginWindowApi: PluginWindowPreloadApi = {
 
   requestComposeQuote: (text) =>
     invokeAction('composeQuote', { text: typeof text === 'string' ? text : '' }),
+
+  taskManager: taskManagerApi,
 };
 
 contextBridge.exposeInMainWorld('verdorPluginWindow', pluginWindowApi);

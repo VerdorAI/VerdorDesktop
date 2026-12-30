@@ -59,7 +59,13 @@ export {
   type SupportedTransport,
 } from './capabilities';
 export { ElectronIpcAdapter, createElectronAdapter } from './electron-adapter';
-export { WebConnectAdapter, createWebAdapter, type WebAdapterOptions } from './web-adapter';
+export {
+  VERDOR_WEB_OPEN_TASK_MANAGER_EVENT,
+  WebConnectAdapter,
+  createWebAdapter,
+  type WebAdapterOptions,
+  type WebOpenTaskManagerEventDetail,
+} from './web-adapter';
 export {
   detectRuntime,
   getPlatformCapabilities,

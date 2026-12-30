@@ -20,9 +20,14 @@ export interface ProtoGrpcType {
         CreateDirectPairLinkRequest: MessageTypeDefinition
         CreateDirectPairLinkResponse: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
+        DaemonRuntimeMetrics: MessageTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
         DirectCredentialSummary: MessageTypeDefinition
         DirectEndpointInfo: MessageTypeDefinition
+        GetRuntimeMonitorSnapshotRequest: MessageTypeDefinition
+        GetRuntimeMonitorSnapshotResponse: MessageTypeDefinition
+        GoroutineCategory: EnumTypeDefinition
+        GoroutineCategoryCount: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
@@ -40,6 +45,11 @@ export interface ProtoGrpcType {
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         HarnessMultiAccountSupport: EnumTypeDefinition
+        HarnessRuntimeInstance: MessageTypeDefinition
+        HarnessRuntimeLifecycle: EnumTypeDefinition
+        HarnessSessionBinding: MessageTypeDefinition
+        HarnessTopologyKind: EnumTypeDefinition
+        HostResourceSummary: MessageTypeDefinition
         InstallHarnessRequest: MessageTypeDefinition
         InstallHarnessResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
@@ -52,11 +62,14 @@ export interface ProtoGrpcType {
         ListHarnessesResponse: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
+        ManagedProcessCategory: EnumTypeDefinition
+        ManagedProcessMetrics: MessageTypeDefinition
         MarketplaceLiveMetrics: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         PromptImageCapability: EnumTypeDefinition
         RevokeDirectCredentialRequest: MessageTypeDefinition
         RevokeDirectCredentialResponse: MessageTypeDefinition
+        RuntimeMonitorSnapshot: MessageTypeDefinition
         SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
@@ -78,6 +91,7 @@ export interface ProtoGrpcType {
         UsageMetrics: MessageTypeDefinition
         WarmupHarnessRequest: MessageTypeDefinition
         WarmupHarnessResponse: MessageTypeDefinition
+        WatchRuntimeMonitorRequest: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

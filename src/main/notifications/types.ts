@@ -130,4 +130,6 @@ export interface NotchHelperTransport {
   onScreenGeometryChanged(listener: (event: NotchScreenGeometryEvent) => void): () => void;
   onHoverStateChanged(listener: (event: NotchHoverStateEvent) => void): () => void;
   onUnexpectedExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void;
+  /** 返回当前存活辅助子进程的操作系统 PID；未运行或已退出时返回 `null`（只读，`design/0101`）。 */
+  getHelperPid?(): number | null;
 }

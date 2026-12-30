@@ -114,6 +114,8 @@ export type ConnectionPreloadApi = Pick<
   | 'startHarnessAuthStreamCancel'
   | 'onHarnessAuthFrame'
   | 'logoutHarness'
+  | 'openTaskManager'
+  | 'getRuntimeMonitorSnapshot'
   | 'onConnectionState'
   | 'onNotice'
   | 'onCallbackFrame'
@@ -194,6 +196,9 @@ export function createConnectionApi(
     onHarnessAuthFrame: (cb) =>
       subscribeIpcEvent<StartHarnessAuthStreamEnvelope>(IPC_EVENTS.harnessAuthFrame, cb),
     logoutHarness: (req: LogoutHarnessInput) => invoke(IPC_INVOKE.nodeLogoutHarness, req),
+    openTaskManager: (nodeId?: string) => invoke(IPC_INVOKE.taskManagerOpen, nodeId),
+    getRuntimeMonitorSnapshot: (opts?: { readonly includeChildProcesses?: boolean }) =>
+      invoke(IPC_INVOKE.nodeGetRuntimeMonitorSnapshot, opts),
 
     onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
     onNotice: (cb) => subscribeIpcEvent<WithNodeId<NoticeFrame__Output>>(IPC_EVENTS.noticeFrame, cb),

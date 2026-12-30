@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
+  Activity,
   Check,
   ChevronsUpDown,
   Laptop,
@@ -980,7 +981,27 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
 
               <div className="my-1.5 h-px bg-border/60" />
 
-              {/* 底行：直达设置「设备与连接」 */}
+              {/* 底行：打开原生只读任务管理器（design/0101）与设置「设备与连接」 */}
+              <button
+                type="button"
+                data-slot="node-switcher-open-task-manager"
+                onClick={() => {
+                  setOpen(false);
+                  const targetNodeId =
+                    (viewScope !== 'all' && devicesById[viewScope] ? viewScope : undefined) ??
+                    focusedPoolDevice?.deviceId ??
+                    activeNodeId ??
+                    undefined;
+                  void getVerdorClient()
+                    .openTaskManager?.(targetNodeId)
+                    .catch(() => {});
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <Activity className="size-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{t('sidebar.nodeSwitcher.openTaskManager')}</span>
+              </button>
+
               <button
                 type="button"
                 data-slot="node-switcher-manage-devices"
@@ -1214,6 +1235,21 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                     ? t('sidebar.nodeSwitcher.manageHubPairing')
                     : t('sidebar.nodeSwitcher.pasteHubPairingLink')}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                data-slot="node-switcher-open-task-manager"
+                onClick={() => {
+                  setOpen(false);
+                  void getVerdorClient()
+                    .openTaskManager?.(activeNodeId ?? undefined)
+                    .catch(() => {});
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <Activity className="size-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{t('sidebar.nodeSwitcher.openTaskManager')}</span>
               </button>
 
               <button

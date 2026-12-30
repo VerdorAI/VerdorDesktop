@@ -46,6 +46,7 @@ import { normalizePluginWindowCommandNotice } from '../../shared/types/plugin';
 import { isAuxiliaryWindow, type WindowManager } from '../app';
 import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
 import type { ComputerController } from '../computer';
+import type { LocalClientMetricsCollector } from '../monitor/client-metrics';
 import type { PluginWindowManager } from '../plugin-window';
 import { registerBrowserIpc } from './browser.ipc';
 import { registerComputerIpc } from './computer.ipc';
@@ -65,6 +66,7 @@ import { registerProjectIpc } from './project.ipc';
 import { registerProxyIpc } from './proxy.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerShellIpc } from './shell.ipc';
+import { registerTaskManagerIpc } from './task-manager.ipc';
 import { registerUpdaterIpc } from './updater.ipc';
 import { registerUsageIpc } from './usage.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
@@ -124,6 +126,7 @@ export function registerVerdorIpc(
     readonly onPreferencesUpdated?: () => void;
     readonly artifactDeps?: RegisterArtifactIpcDeps;
     readonly pluginWindows?: PluginWindowManager;
+    readonly clientMetrics?: LocalClientMetricsCollector;
   },
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
@@ -173,6 +176,15 @@ export function registerVerdorIpc(
   updater?.on('stateChanged', onUpdaterStateChanged);
   proxyManager.on('stateChanged', onProxyLocalStateChanged);
 
+  const taskManagerIpc = options?.clientMetrics
+    ? registerTaskManagerIpc({
+        manager,
+        windows,
+        pluginWindows: options.pluginWindows,
+        clientMetrics: options.clientMetrics,
+      })
+    : null;
+
   const registeredChannels = [
     ...registerConnectionIpc(manager, {
       onPreferencesUpdated: () => {
@@ -197,9 +209,16 @@ export function registerVerdorIpc(
     ...registerAutomationIpc(manager),
     ...registerArtifactIpc(manager, options?.artifactDeps),
     ...registerDiagnosticsIpc(manager, updater),
+    ...(taskManagerIpc ? taskManagerIpc.channels : []),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
-    ...(notifications ? registerNotificationsIpc(notifications) : []),
+    ...(notifications
+      ? registerNotificationsIpc(notifications, {
+          onRendererContextReported: (wcId) => {
+            taskManagerIpc?.notifyMainWindowRendererReady(wcId);
+          },
+        })
+      : []),
   ];
 
   let disposed = false;
@@ -208,6 +227,7 @@ export function registerVerdorIpc(
       return;
     }
     disposed = true;
+    taskManagerIpc?.dispose();
     manager.off('stateChanged', onStateChanged);
     manager.off('devicesStateChanged', onDevicesStateChanged);
     manager.off('notice', onNotice);

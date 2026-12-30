@@ -1610,6 +1610,8 @@ export interface DesktopPreferences {
   networkProxy?: DesktopNetworkProxyPreferences;
   /** 插件独立窗口几何记忆、自动弹窗抑制名单与悬浮扩展全局显隐偏好（`design/0091`）。 */
   pluginWindows?: PluginWindowDesktopPreferences;
+  /** 原生任务管理器自定义快捷键镜像（如 `'mod+shift+m'`），供主进程同步应用菜单加速键防劫持（`design/0101`）。 */
+  taskManagerShortcut?: string;
 }
 
 // ==============================

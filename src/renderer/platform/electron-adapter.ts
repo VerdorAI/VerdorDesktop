@@ -285,6 +285,7 @@ import {
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
+  RuntimeMonitorSnapshotDto,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -718,6 +719,24 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: NodeService.LogoutHarness'));
     }
     return this.bridge.logoutHarness(req);
+  }
+
+  /** 单实例唤出或聚焦原生任务管理器独立面板窗口（`design/0101`）。 */
+  openTaskManager(nodeId?: string): Promise<void> {
+    if (typeof this.bridge.openTaskManager !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: taskManagerOpen'));
+    }
+    return this.bridge.openTaskManager(nodeId);
+  }
+
+  /** 拉取目标节点的一次只读运行时观测快照（`design/0101`）。 */
+  getRuntimeMonitorSnapshot(opts?: {
+    readonly includeChildProcesses?: boolean;
+  }): Promise<RuntimeMonitorSnapshotDto> {
+    if (typeof this.bridge.getRuntimeMonitorSnapshot !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: NodeService.GetRuntimeMonitorSnapshot'));
+    }
+    return this.bridge.getRuntimeMonitorSnapshot(opts);
   }
 
   /** 在指定工作区创建新的 Agent 会话。 */

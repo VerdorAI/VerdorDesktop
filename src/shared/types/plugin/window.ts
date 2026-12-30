@@ -14,6 +14,11 @@ import type { SupportedLocale } from '../../i18n/index';
 import type { DeviceColorId } from '../connection';
 import type { ColorPalette } from '../preferences';
 import type {
+  AuxiliaryPanelWindowKind,
+  NativePanelViewId,
+  TaskManagerPreloadApi,
+} from '../task-manager';
+import type {
   GetPluginViewInput,
   GetPluginViewResult,
   InvokePluginActionInput,
@@ -648,6 +653,12 @@ export type HostToPluginWindowMessage =
 export interface PluginWindowBootstrapPayload {
   readonly windowId: string;
   readonly role: 'window' | 'popover';
+  /** 窗口归属分类：缺省或 `'plugin'` 为开放插件独立窗口；`'native'` 为 Verdor 原生内置窗口（`design/0101`）。 */
+  readonly windowKind?: AuxiliaryPanelWindowKind;
+  /** `windowKind === 'native'` 时的原生内置视图标识（当前仅 `'task-manager'`）。 */
+  readonly nativeViewId?: NativePanelViewId;
+  /** `windowKind === 'native'` 时当前观测的目标设备节点 ID。 */
+  readonly targetNodeId?: string;
   readonly nodeId: string;
   readonly daemonId: string;
   readonly pluginId: string;
@@ -786,6 +797,8 @@ export interface PluginWindowPreloadApi {
   requestUiNavigate(target: PluginUiNavigateTargetDto): Promise<void>;
   /** 向主工作台输入框请求插入引用文本。 */
   requestComposeQuote(text: string): Promise<void>;
+  /** 原生任务管理器专用受限只读通道（仅 `windowKind === 'native'` 窗口获主进程放行，`design/0101`）。 */
+  readonly taskManager?: TaskManagerPreloadApi;
 }
 
 // ==============================
@@ -820,8 +833,14 @@ export function sanitizePluginWindowPreferences(
       ? src.placements
       : fallback?.placements;
   if (rawPlacements && typeof rawPlacements === 'object' && !Array.isArray(rawPlacements)) {
+    const entries = Object.entries(rawPlacements as Record<string, unknown>);
+    // 优先保留 `native::*` 原生内置窗口几何记忆，避免插件窗口达到 200 条上限时挤出原生任务管理器坐标（design/0101）。
+    const orderedEntries = [
+      ...entries.filter(([k]) => k.trim().startsWith('native::')),
+      ...entries.filter(([k]) => !k.trim().startsWith('native::')),
+    ];
     let count = 0;
-    for (const [rawKey, rawVal] of Object.entries(rawPlacements as Record<string, unknown>)) {
+    for (const [rawKey, rawVal] of orderedEntries) {
       if (count >= MAX_PLUGIN_WINDOW_PLACEMENTS) break;
       const key = rawKey.replace(/[\r\n\0]/g, '').trim();
       if (!key || key.length > 256 || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) {

@@ -95,6 +95,10 @@ export const IPC_INVOKE = {
   nodeStartHarnessAuthCancel: 'verdor:node:start-harness-auth-cancel',
   /** NodeService：退出指定外部助手的登录态并排空旧连接。 */
   nodeLogoutHarness: 'verdor:node:logout-harness',
+  /** NodeService：获取当前节点的一次只读运行时观测快照（design/0101）。 */
+  nodeGetRuntimeMonitorSnapshot: 'verdor:node:get-runtime-monitor-snapshot',
+  /** 原生任务管理器：单实例唤出或聚焦原生任务管理器独立面板窗口（design/0101）。 */
+  taskManagerOpen: 'verdor:task-manager:open',
 
   /** SessionService：在指定工作区创建新的 Agent 会话。 */
   sessionCreate: 'verdor:session:create',
@@ -808,4 +812,35 @@ export const IPC_PLUGIN_WINDOW = {
   hitTest: 'verdor:plugin-window:hit-test',
   /** 宿主壳向主进程通知指针拖拽开始/结束（单向 `ipcRenderer.send`）。 */
   dragEvent: 'verdor:plugin-window:drag-event',
+} as const;
+
+// ==============================
+// 原生任务管理器同源独立窗口专用只读微通道（仅 'native-panel' 放行，design/0101）
+// ==============================
+
+/**
+ * Verdor 内部原生任务管理器专用受限只读 IPC 通道映射表。
+ *
+ * @remarks
+ * 仅供 `src/preload/plugin-window.ts` 与 `src/main/ipc/task-manager.ipc.ts` 之间通信使用；
+ * 主进程对全部调用强制校验发送方 `getAuxiliaryWindowKind(win) === 'native-panel'`，
+ * 第三方插件窗口调用一律返回 `PERMISSION_DENIED`，且通道物理层面严禁提供任何写/终止操作。
+ */
+export const IPC_TASK_MANAGER = {
+  /** 列举当前已连接或可观测设备摘要。 */
+  listDevices: 'verdor:task-manager:list-devices',
+  /** 原地切换任务管理器窗口当前观测的目标设备节点。 */
+  switchTargetNode: 'verdor:task-manager:switch-target-node',
+  /** 拉取目标设备的一次完整只读合并快照（本机含桌面端进程树）。 */
+  getSnapshot: 'verdor:task-manager:get-snapshot',
+  /** 启动指定设备的只读实时快照订阅流。 */
+  subscribe: 'verdor:task-manager:subscribe',
+  /** 取消指定的只读实时快照订阅流。 */
+  unsubscribe: 'verdor:task-manager:unsubscribe',
+  /** 只读定位跳转：唤醒主窗口并定位到指定设备下的持久对话（零修改操作）。 */
+  focusSession: 'verdor:task-manager:focus-session',
+  /** 主进程向任务管理器独立窗口单播推送只读合并快照帧。 */
+  frame: 'verdor:task-manager:frame',
+  /** 主进程向任务管理器独立窗口单播推送连接/流状态变更通知。 */
+  status: 'verdor:task-manager:status',
 } as const;

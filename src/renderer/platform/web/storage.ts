@@ -520,6 +520,15 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     } else {
       delete result.pluginWindows;
     }
+    if (
+      typeof candidate.taskManagerShortcut === 'string' &&
+      candidate.taskManagerShortcut.trim() &&
+      candidate.taskManagerShortcut.trim().length <= 64
+    ) {
+      result.taskManagerShortcut = candidate.taskManagerShortcut.trim();
+    } else {
+      delete result.taskManagerShortcut;
+    }
     if (candidate.sidebarWorkspaceOrder !== undefined) {
       result.sidebarWorkspaceOrder = normalizeSidebarWorkspaceOrder(
         candidate.sidebarWorkspaceOrder,
