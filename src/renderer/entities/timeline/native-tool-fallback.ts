@@ -19,8 +19,10 @@ export type LegacyNativeToolDomain =
   | 'artifact'
   | 'comment'
   | 'computer'
+  | 'subsession'
   | 'workspace_mount'
   | 'automation'
+  | 'skill'
   | 'session_meta';
 
 /** 历史存量工具解包后的规范工具名与可选参数对象。 */
@@ -40,7 +42,17 @@ export interface LegacyNativeToolHint {
 
 const PROXY_WRAPPER_RE = /^(?:[a-z0-9_-]+:)?(?:call_mcp_tool|use_mcp_tool|mcp_call)$/i;
 const VERDOR_PREFIX_RE =
-  /^(?:mcp__verdor-core__|verdor-core[/:.]|mcp__verdor__|verdor[/:.])/i;
+  /^(?:(?:default_api|functions):)?(?:mcp__verdor-core(?:[_-][a-z0-9-]+)?__|mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?|verdor-core(?:[_-][a-z0-9-]+)?(?:__|[/:.])|mcp__verdor__|verdor[/:.])/i;
+const SUBSESSION_TOOL_NAMES = new Set([
+  'spawn_subsession',
+  'create_new_session',
+  'list_subsessions',
+  'read_subsession',
+  'wait_subsessions',
+  'message_subsession',
+  'cancel_subsession',
+  'list_available_providers',
+]);
 const AUTOMATION_TOOL_NAMES = new Set([
   'list_automations',
   'get_automation',
@@ -165,6 +177,22 @@ export function deriveLegacyNativeToolHint(
       action: canonicalName.slice('verdor_computer_'.length),
       canonicalName,
       unwrappedInput: null, // C5 严格脱敏：降级分支亦不透传任何 Computer 入参
+    };
+  }
+  if (canonicalName === 'verdor_read_skill' || canonicalName === 'verdor_list_skills') {
+    return {
+      domain: 'skill',
+      action: canonicalName === 'verdor_read_skill' ? 'read' : 'list',
+      canonicalName,
+      unwrappedInput,
+    };
+  }
+  if (SUBSESSION_TOOL_NAMES.has(canonicalName)) {
+    return {
+      domain: 'subsession',
+      action: canonicalName,
+      canonicalName,
+      unwrappedInput,
     };
   }
   if (canonicalName === 'request_project_mount' || canonicalName === 'verdor_list_registered_repos') {

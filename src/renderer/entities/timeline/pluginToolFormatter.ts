@@ -23,7 +23,7 @@ interface ParsedPluginToolInvocation {
 }
 
 const DIRECT_PLUGIN_TOOL_RE =
-  /^(?:mcp__[^_]+(?:-[^_]+)*__)?plugin__([a-z0-9][a-z0-9._-]*)__([a-z0-9][a-z0-9._-]*)$/i;
+  /^(?:(?:default_api|functions):)?(?:mcp__[^_]+(?:-[^_]+)*__|mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?)?plugin__([a-z0-9][a-z0-9._-]*)__([a-z0-9][a-z0-9._-]*)$/i;
 const MCP_WRAPPER_TOOLS = new Set(['call_mcp_tool', 'use_mcp_tool', 'mcp_call']);
 
 function extractNestedArgsRecord(input: JsonRecord | null): JsonRecord | null {

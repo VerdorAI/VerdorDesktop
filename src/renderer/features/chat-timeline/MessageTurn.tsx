@@ -43,6 +43,8 @@ export interface MessageTurnProps {
   hasSubsequentAskReply?: boolean;
   /** 上一轮末尾链内节点向下接力给本轮首节点（如跨轮 `ask_reply`）的语义轨色。 */
   leadingChainTone?: SemanticRailTone | null;
+  /** 上一轮末尾是否以 AI 结项正文收尾（为 `true` 时本轮首条 `ask_reply` 独立脱轨展示）。 */
+  precededByAssistantProse?: boolean;
   /** 非阻塞时间线问答卡提交用户选择时的自定义回调（兼容保留）。 */
   onSubmitQuestionReply?: (replyPrompt: string, toolCallId: string) => Promise<void> | void;
   /** 标识是否源于历史快照回放或虚拟列表重挂载，用于抑制入场动画重复触发。 */
@@ -96,6 +98,7 @@ export const MessageTurn = React.memo(function MessageTurn({
   blockedQuestionToolIds,
   hasSubsequentAskReply = false,
   leadingChainTone = null,
+  precededByAssistantProse = false,
   onSubmitQuestionReply: _onSubmitQuestionReply,
   capabilities,
   onOpenDiff,
@@ -135,6 +138,7 @@ export const MessageTurn = React.memo(function MessageTurn({
         isLatestTurn,
         hasSubsequentAskReply,
         leadingChainTone,
+        precededByAssistantProse,
         trailingChainTone: hasSubsequentAskReply ? 'lapis' : null,
         pendingApprovalToolIds: blockedQuestionToolIds,
         liveTailTone,
@@ -154,6 +158,7 @@ export const MessageTurn = React.memo(function MessageTurn({
       isLatestTurn,
       hasSubsequentAskReply,
       leadingChainTone,
+      precededByAssistantProse,
       blockedQuestionToolIds,
       liveTailTone,
       forceChainedForLiveTail,

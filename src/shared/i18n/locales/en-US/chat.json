@@ -1444,7 +1444,8 @@
     },
     "skill": {
       "list": "Listed available skills",
-      "read": "Read skill guide"
+      "read": "Read skill guide",
+      "countBadge": "{{count}} skills"
     },
     "sessionMeta": {
       "manageTags": "Updated session tags",

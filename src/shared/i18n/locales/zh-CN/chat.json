@@ -1444,7 +1444,8 @@
     },
     "skill": {
       "list": "查看可用技能",
-      "read": "读取技能指南"
+      "read": "读取技能指南",
+      "countBadge": "共 {{count}} 项"
     },
     "sessionMeta": {
       "manageTags": "管理会话标签",

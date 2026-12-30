@@ -246,13 +246,18 @@ export const GenericNativeToolCard: React.FC<GenericNativeToolCardProps> = React
 
         case 'skill': {
           const d = meta.skill;
-          const key = d?.action === 'read' ? 'nativeTools.skill.read' : 'nativeTools.skill.list';
+          const isRead = d?.action === 'read';
+          const key = isRead ? 'nativeTools.skill.read' : 'nativeTools.skill.list';
+          const badges: string[] = [];
+          if (!isRead && d?.skillCount && d.skillCount > 0) {
+            badges.push(t('nativeTools.skill.countBadge', { count: d.skillCount }));
+          }
           return {
             icon: <BookOpen className={iconClass} strokeWidth={1.75} />,
             verbKey: 'skill',
             label: t(key),
             secondary: d?.skillName || undefined,
-            badges: [],
+            badges,
           };
         }
 

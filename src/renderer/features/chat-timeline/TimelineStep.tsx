@@ -971,7 +971,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   const filePath = rawFilePath || tool.activity.filePath;
 
   // MCP 名称可能含 read_file / edit 等动词，运行中仍应允许手动查看调用参数。
-  const isMcp = /^(?:mcp(?:__|[.:/]|$)|call_mcp_tool$|use_mcp_tool$|mcp_call$)/i.test(tool.toolName.trim());
+  const isMcp = /^(?:mcp(?:__|_|[.:/]|$)|call_mcp_tool$|use_mcp_tool$|mcp_call$)/i.test(tool.toolName.trim());
   // 分支 3：文件读写只显示单行与实时增删统计，详情由悬浮卡和右侧面板承载。
   if (isReadOrEdit && !(isRunning && isMcp)) {
     return (

@@ -30,8 +30,17 @@ export { parseDiffStats } from './diff-parser';
 // 私有基础动词启发式分类
 // ==============================
 
+const VERDOR_CORE_TRANSPORT_PREFIX_RE =
+  /^(?:(?:default_api|functions):)?(?:mcp__verdor-core(?:[_-][a-z0-9-]+)?__|mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?|verdor-core(?:[_-][a-z0-9-]+)?(?:__|[/:.]))/i;
+
+function stripVerdorCoreTransportPrefix(rawToolName: string): string {
+  const trimmed = rawToolName.trim();
+  const stripped = trimmed.replace(VERDOR_CORE_TRANSPORT_PREFIX_RE, '').trim();
+  return stripped || trimmed;
+}
+
 function extractToolBaseName(normalizedToolName: string): string {
-  let candidate = normalizedToolName.trim();
+  let candidate = stripVerdorCoreTransportPrefix(normalizedToolName);
   if (!candidate) return '';
   const doubleUnderscoreIdx = candidate.lastIndexOf('__');
   if (doubleUnderscoreIdx >= 0 && doubleUnderscoreIdx + 2 < candidate.length) {
@@ -1019,13 +1028,16 @@ export function classifyActivityStep(
       const mcpTool = readStringField(input, ['ToolName', 'tool_name', 'toolName', 'name']);
       const mcpServer = readStringField(input, ['ServerName', 'server_name', 'serverName', 'server']);
       if (mcpTool) {
-        const cleanTool = mcpTool.replace(/^mcp__[^_]+__/, '');
+        const cleanTool = mcpTool.replace(
+          /^(?:mcp__[^_]+(?:-[^_]+)*__|mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?)/i,
+          '',
+        );
         target = mcpServer && mcpServer !== 'verdor-core' ? `${mcpServer} / ${cleanTool}` : cleanTool;
       } else {
         target = filePath || query || command || toolName;
       }
     } else {
-      target = filePath || query || command || toolName;
+      target = filePath || query || command || stripVerdorCoreTransportPrefix(toolName);
     }
   }
 

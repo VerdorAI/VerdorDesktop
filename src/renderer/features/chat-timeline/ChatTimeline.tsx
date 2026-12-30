@@ -75,6 +75,7 @@ import {
   estimateTimelineBlockHeight,
   flattenTurnToBlocks,
   FLOW_VIRTUAL_THRESHOLD,
+  resolveTurnEndsWithFinalProse,
   resolveTurnTrailingRailTone,
   type TimelineRenderBlock,
 } from './timelineBlocks';
@@ -1406,7 +1407,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   // 将所有已提交历史轮次通过 WeakMap 记忆化的纯函数拍平为唯一单层有序渲染块序列（design/0052 §2.4B）；
   // 布局门禁未放行、快照加载中或首帧未解锁异步挂载时直接短路返回空序列，避免与 RightSide / 悬浮看板动画争抢主线程。
-  const { committedBlocks, firstBlockKeyByTurnId, activeTurnLeadingChainTone } = React.useMemo(() => {
+  const {
+    committedBlocks,
+    firstBlockKeyByTurnId,
+    activeTurnLeadingChainTone,
+    activeTurnPrecededByProse,
+  } = React.useMemo(() => {
     void displayRevision;
     const flat: TimelineRenderBlock[] = [];
     const firstKeyMap = new Map<string, string>();
@@ -1415,14 +1421,18 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         committedBlocks: flat,
         firstBlockKeyByTurnId: firstKeyMap,
         activeTurnLeadingChainTone: null as SemanticRailTone | null,
+        activeTurnPrecededByProse: false,
       };
     }
     let pendingLeadingTone: SemanticRailTone | null = null;
+    let prevEndedWithProse = false;
     for (const turn of effectiveCommittedTurns) {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
       const entry = timelineCache.get(turn.turnId);
       const followedByAsk = turnIdsFollowedByAskReply.has(turn.turnId);
-      const leadingChainTone = turnStartsWithAskQuestionReply(turn) ? pendingLeadingTone : null;
+      const startsWithAsk = turnStartsWithAskQuestionReply(turn);
+      const leadingChainTone = startsWithAsk ? pendingLeadingTone : null;
+      const precededByAssistantProse = startsWithAsk && prevEndedWithProse;
       const turnBlocks = flattenTurnToBlocks(turn, {
         mode: timelineDisplayMode,
         recentCount: timelineRecentCount,
@@ -1433,11 +1443,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         isLatestTurn,
         hasSubsequentAskReply: followedByAsk,
         leadingChainTone,
+        precededByAssistantProse,
         trailingChainTone: followedByAsk ? 'lapis' : null,
         pendingApprovalToolIds: isLatestTurn ? blockedQuestionToolIds : undefined,
         continuationMarker: markerByFirstTurnId.get(turn.turnId) ?? null,
       });
       pendingLeadingTone = followedByAsk ? resolveTurnTrailingRailTone(turnBlocks) : null;
+      prevEndedWithProse = resolveTurnEndsWithFinalProse(turnBlocks);
       const firstContentBlock = turnBlocks.find((b) => b.kind !== 'continuation_marker');
       if (firstContentBlock && !firstKeyMap.has(turn.turnId)) {
         firstKeyMap.set(turn.turnId, firstContentBlock.key);
@@ -1450,6 +1462,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       committedBlocks: flat,
       firstBlockKeyByTurnId: firstKeyMap,
       activeTurnLeadingChainTone: activeTurnStartsWithAskReply ? pendingLeadingTone : null,
+      activeTurnPrecededByProse: activeTurnStartsWithAskReply && prevEndedWithProse,
     };
   }, [
     activeTurnStartsWithAskReply,
@@ -1777,6 +1790,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       <ActiveTurnTail
         animatedStepIds={animatedStepIdsRef.current}
         leadingChainTone={activeTurnLeadingChainTone}
+        precededByAssistantProse={activeTurnPrecededByProse}
         onTailUpdate={handleTailUpdate}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}

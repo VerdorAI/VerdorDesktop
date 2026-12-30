@@ -95,6 +95,8 @@ export type TimelineRenderBlock =
       readonly item: MessageTimelineItem;
       readonly reply: ParsedAskQuestionReply;
       readonly rail: SemanticRailMeta;
+      /** 上方存在 AI 正文回复时作为独立新发回执展示，不接入语义左轨竖线。 */
+      readonly standalone?: boolean;
     }
   | {
       readonly kind: 'steer_or_followup';
@@ -245,6 +247,8 @@ export interface FlattenTurnOptions {
   readonly hasSubsequentAskReply?: boolean;
   /** 上一轮末尾链内节点向下接力给本轮首节点（如跨轮 `ask_reply`）的语义轨色。 */
   readonly leadingChainTone?: SemanticRailTone | null;
+  /** 上一轮末尾是否以 AI 正常正文（`final_prose`）收尾；为 `true` 时本轮首条 `ask_reply` 当做新发内容独立脱轨展示。 */
+  readonly precededByAssistantProse?: boolean;
   /** 本轮末尾链内节点向下接力给下一轮首节点（如 `hasSubsequentAskReply` 时的 `'lapis'`）的语义轨色。 */
   readonly trailingChainTone?: SemanticRailTone | null;
   /** 当前等待用户在输入舱 `DockedRim` 审批的 `toolCallId` 集合（用于呈现 `amber-spin`）。 */
@@ -313,6 +317,10 @@ const AGENT_SELF_ACTION_TOOL_NAMES = new Set([
 function extractNormalizedToolBaseName(toolName: string): string {
   let candidate = (toolName || '').trim().toLowerCase();
   if (!candidate) return '';
+  candidate = candidate.replace(
+    /^(?:(?:default_api|functions):)?mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?/i,
+    '',
+  );
   const doubleUnderscoreIdx = candidate.lastIndexOf('__');
   if (doubleUnderscoreIdx >= 0 && doubleUnderscoreIdx + 2 < candidate.length) {
     candidate = candidate.slice(doubleUnderscoreIdx + 2);
@@ -472,8 +480,10 @@ function isChainableBlock(
   if (block.kind === 'system_notice') {
     return block.rail !== undefined;
   }
+  if (block.kind === 'ask_reply') {
+    return !block.standalone;
+  }
   return (
-    block.kind === 'ask_reply' ||
     block.kind === 'interim_prose' ||
     block.kind === 'activity_segment_toggle' ||
     block.kind === 'tool_group_inline' ||
@@ -807,6 +817,21 @@ export function resolveTurnTrailingRailTone(
   return null;
 }
 
+/**
+ * 判断某轮最后一个可见内容块是否为贴左的 AI 结项正文（`final_prose`），
+ * 供下一轮以 `ask_reply` 开场时区分「上方有文字 → 独立新发」与「上方无文字 → 语义轨连贯」。
+ */
+export function resolveTurnEndsWithFinalProse(
+  blocks: readonly TimelineRenderBlock[],
+): boolean {
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]!;
+    if (block.kind === 'turn_footer_actions' || block.kind === 'turn_failed_notice') continue;
+    return block.kind === 'final_prose';
+  }
+  return false;
+}
+
 // ==============================
 // 导出阶段三：轮次拍平与 WeakMap 记忆化缓存
 // ==============================
@@ -829,6 +854,7 @@ function buildFlattenCacheKey(options: FlattenTurnOptions): string {
     options.isLatestTurn ? '1' : '0',
     options.hasSubsequentAskReply ? '1' : '0',
     options.leadingChainTone ?? '',
+    options.precededByAssistantProse ? '1' : '0',
     options.trailingChainTone ?? '',
     options.forceChainedForLiveTail ? '1' : '0',
     options.liveTailTone ?? '',
@@ -906,13 +932,20 @@ export function flattenTurnToBlocks(
   const cleanedAssistantByIdx = new Map<number, string>();
   const assistantTexts: string[] = [];
 
-  const isSubTurnUserBarrier = (seg: TurnSegment): boolean => {
+  const isAskReplySegment = (seg: TurnSegment): boolean => {
     if (seg.kind === 'user') {
-      if (seg.item.attachments?.length) return true;
-      return !parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(seg.item.text));
+      if (seg.item.attachments?.length) return false;
+      return Boolean(parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(seg.item.text)));
     }
     if (seg.kind === 'steer' || seg.kind === 'follow_up') {
-      return !parseAskUserQuestionReplyMessage(seg.item.text);
+      return Boolean(parseAskUserQuestionReplyMessage(seg.item.text));
+    }
+    return false;
+  };
+
+  const isSubTurnUserBarrier = (seg: TurnSegment): boolean => {
+    if (seg.kind === 'user' || seg.kind === 'steer' || seg.kind === 'follow_up') {
+      return !isAskReplySegment(seg);
     }
     return false;
   };
@@ -930,10 +963,54 @@ export function flattenTurnToBlocks(
     }
   }
 
+  // AskQuestion 规则：
+  // - 若 AskQuestion / ask_reply 上方紧邻有效 AI 正文（同轮前驱非空 assistant，或位于轮首且上一轮以正文收尾），
+  //   则该正文不得默认连上 Timeline（保持 final_prose），且该 ask_reply 当做独立新发内容不接入语义左轨；
+  // - 若 AskQuestion / ask_reply 上方无正文（上面是工具/思考），则当做连贯内容接入语义左轨。
+  const standaloneAskReplyIndices = new Set<number>();
+  const questionAfterProseBarrierIndices = new Set<number>();
+  let prevVisibleKind: 'none' | 'assistant' | 'other' = 'none';
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (seg.kind === 'assistant') {
+      const cleaned = cleanedAssistantByIdx.get(i) ?? '';
+      if (cleaned.trim().length > 0) {
+        prevVisibleKind = 'assistant';
+      }
+      continue;
+    }
+    if (isAskReplySegment(seg)) {
+      const precededByProse =
+        prevVisibleKind === 'assistant' ||
+        (prevVisibleKind === 'none' && Boolean(options.precededByAssistantProse));
+      if (precededByProse) {
+        standaloneAskReplyIndices.add(i);
+      }
+      prevVisibleKind = 'other';
+      continue;
+    }
+    if (
+      seg.kind === 'activity' &&
+      seg.nodes.length > 0 &&
+      isQuestionToolItem(seg.nodes[0]!) &&
+      prevVisibleKind === 'assistant'
+    ) {
+      questionAfterProseBarrierIndices.add(i);
+      prevVisibleKind = 'other';
+      continue;
+    }
+    prevVisibleKind = 'other';
+  }
+
   let hasChainNodeAfter = false;
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i]!;
-    if (isSubTurnUserBarrier(seg)) {
+    if (isSubTurnUserBarrier(seg) || standaloneAskReplyIndices.has(i)) {
+      hasChainNodeAfter = false;
+      continue;
+    }
+    if (questionAfterProseBarrierIndices.has(i)) {
+      // 未被抑制的 AskQuestion 工具位于正文之后：绝不将上方正文默认拽入 Timeline
       hasChainNodeAfter = false;
       continue;
     }
@@ -942,7 +1019,7 @@ export function flattenTurnToBlocks(
       continue;
     }
     if (seg.kind === 'user' || seg.kind === 'steer' || seg.kind === 'follow_up') {
-      // 非普通用户屏障即 ask_reply（链内青金石里程碑节点）
+      // 非屏障 ask_reply（上方无正文）：连贯接入语义左轨
       hasChainNodeAfter = true;
       continue;
     }
@@ -993,6 +1070,7 @@ export function flattenTurnToBlocks(
         ? parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(seg.item.text))
         : null;
       if (askReply) {
+        const standalone = standaloneAskReplyIndices.has(segIdx);
         rawBlocks.push({
           kind: 'ask_reply',
           key: resolveStableUserBlockKey('ask-reply', turn.turnId, seg.item, usedStableUserKeys),
@@ -1001,6 +1079,7 @@ export function flattenTurnToBlocks(
           item: seg.item,
           reply: askReply,
           rail: defaultRailMeta('lapis-solid', 'lapis', 11, 'text'),
+          ...(standalone ? { standalone: true } : {}),
         });
         continue;
       }
@@ -1020,6 +1099,7 @@ export function flattenTurnToBlocks(
     if (seg.kind === 'steer' || seg.kind === 'follow_up') {
       const askReply = parseAskUserQuestionReplyMessage(seg.item.text);
       if (askReply) {
+        const standalone = standaloneAskReplyIndices.has(segIdx);
         rawBlocks.push({
           kind: 'ask_reply',
           key: resolveStableUserBlockKey('ask-reply', turn.turnId, seg.item, usedStableUserKeys),
@@ -1028,6 +1108,7 @@ export function flattenTurnToBlocks(
           item: seg.item,
           reply: askReply,
           rail: defaultRailMeta('lapis-solid', 'lapis', 11, 'text'),
+          ...(standalone ? { standalone: true } : {}),
         });
         continue;
       }
@@ -1411,8 +1492,33 @@ export function flattenTurnToBlocks(
     }
   }
 
+  let lastContentBlock: TimelineRenderBlock | undefined;
+  for (let i = rawBlocks.length - 1; i >= 0; i -= 1) {
+    const candidate = rawBlocks[i]!;
+    if (
+      candidate.kind === 'continuation_marker' ||
+      candidate.kind === 'turn_failed_notice' ||
+      candidate.kind === 'turn_footer_actions'
+    ) {
+      continue;
+    }
+    lastContentBlock = candidate;
+    break;
+  }
+  // 当本轮末尾没有结项正文（仍为可入链的过程节点）且紧接跨轮 ask_reply 时，
+  // 上下两轮属于连贯过程流，绝不在中间插入复制/检查点底栏劈断语义竖线。
+  const chainsContinuouslyIntoNextAskReply = Boolean(
+    options.hasSubsequentAskReply &&
+      lastContentBlock !== undefined &&
+      isChainableBlock(lastContentBlock),
+  );
+
   const assistantPlainText = assistantTexts.join('\n\n').trim();
-  if (!options.isActiveTurn && assistantPlainText.length > 0) {
+  if (
+    !options.isActiveTurn &&
+    assistantPlainText.length > 0 &&
+    !chainsContinuouslyIntoNextAskReply
+  ) {
     rawBlocks.push({
       kind: 'turn_footer_actions',
       key: `footer:${turn.turnId}`,

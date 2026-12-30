@@ -46,6 +46,8 @@ export interface ActiveTurnTailProps {
   onOpenCheckpoints?: () => void;
   /** 上一已提交轮次末尾链内节点向下接力给当前活跃轮次首节点（如跨轮 `ask_reply`）的语义轨色。 */
   leadingChainTone?: SemanticRailTone | null;
+  /** 上一已提交轮次末尾是否以 AI 结项正文收尾（为 `true` 时活跃轮首条 `ask_reply` 独立脱轨展示）。 */
+  precededByAssistantProse?: boolean;
 }
 
 // ==============================
@@ -69,6 +71,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   onOpenDiff,
   onOpenCheckpoints,
   leadingChainTone = null,
+  precededByAssistantProse = false,
 }: ActiveTurnTailProps) {
   const { locale } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -296,6 +299,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         isHydrated={false}
         hydratedItemIds={hydratedItemIds}
         leadingChainTone={leadingChainTone}
+        precededByAssistantProse={precededByAssistantProse}
         animatedStepIds={animatedStepIds}
         blockedQuestionToolIds={blockedQuestionToolIds}
         capabilities={capabilities}

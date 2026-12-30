@@ -874,7 +874,10 @@ function normalizeArchiveApprovalAction(raw: unknown): SessionArchiveApprovalWor
  * 如 `verdor-core__request_session_archive`、`mcp__verdor-core__request_session_archive`）。
  */
 export function isSessionArchiveApprovalTool(toolName?: string | null): boolean {
-  const normalized = (toolName || '').trim().toLowerCase();
+  const normalized = (toolName || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:(?:default_api|functions):)?mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?/i, '');
   if (!normalized) return false;
   if (normalized === 'request_session_archive') return true;
   const tail = normalized.split(/(?:__|[:./])/).filter(Boolean).at(-1) ?? normalized;

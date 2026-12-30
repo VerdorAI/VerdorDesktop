@@ -536,6 +536,9 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           railMode="semantic"
         />
       );
+      if (block.standalone) {
+        return wrapTurnAnchor(receipt, 'pt-1.5 pb-3');
+      }
       return wrapTurnAnchor(
         <SemanticRailItem
           rail={block.rail}

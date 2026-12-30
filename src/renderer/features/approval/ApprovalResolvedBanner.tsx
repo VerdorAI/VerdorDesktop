@@ -185,6 +185,14 @@ export function formatReadableApprovalToolName(rawToolName?: string): string {
       return server === 'verdor-core' ? rest.join(' / ') : `${server} / ${rest.join(' / ')}`;
     }
   }
+  const singleVerdorPrefix =
+    /^(?:(?:default_api|functions):)?mcp_verdor-core(?:-[a-z0-9-]+)?_(?:[0-9a-f]{6,}_)?/i;
+  if (singleVerdorPrefix.test(trimmed)) {
+    const stripped = trimmed.replace(singleVerdorPrefix, '').trim();
+    if (stripped) {
+      return formatReadableApprovalToolName(stripped);
+    }
+  }
   if (lower.startsWith('plugin__')) {
     const parts = trimmed.slice(8).split('__').filter(Boolean);
     if (parts.length >= 2) {
