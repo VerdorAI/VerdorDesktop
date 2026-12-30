@@ -3,13 +3,15 @@
  *
  * @remarks
  * 对应设计与规范见 `design/0011`、`design/0071`、`design/0078`、`design/0084`、`spec/0008`、
- * `spec/0020`、`incidents/0015` 与 `BUG 0100`；
- * 采用细粒度 `useShallow` 与外部子代理结构等值去抖，彻底隔离 50fps 字符流输出造成的无效重渲染，
- * 并统一编排工作区、智能体、产物、终端与插件状态卡片的拖拽排序与宽屏 Bento 布局。
+ * `spec/0020`、`plan/0107`、`incidents/0015` 与 `BUG 0100`；
+ * - 采用细粒度 `useShallow` 与外部子代理结构等值去抖，彻底隔离 50fps 字符流输出造成的无效重渲染；
+ * - 跨会话切换时采取「模块级差量演进」而非整栈隐退：保留模块外壳静止并原位触发交叉高斯模糊与卡高平滑过渡，
+ *   退场模块冻结快照先锁槽滑出再平滑收缝，新增模块先占位撑开再自右缘错拍滑入，彻底杜绝空白跳动；
+ * - 统一编排工作区、智能体、产物、终端与插件状态卡片的拖拽排序与宽屏 Bento 布局。
  */
 
 import * as React from 'react';
-import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasArtifactsV1Capability, type ArtifactSummaryDto } from '@shared/types/artifact';
 import type { BoardCardId } from '@shared/board-preferences';
 import {
@@ -24,7 +26,14 @@ import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ExternalSubagentState, SessionViewState } from '@/entities/timeline';
 import { useActiveLabelDrag } from '@/components/label-drag';
-import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import {
+  selectLiveOverviewSnapshot,
+  type LiveBoardStatusItem,
+  type LiveDeliverableItem,
+  type LiveOverviewSnapshot,
+  type LiveTerminalItem,
+} from '@/entities/live-overview';
 import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -34,9 +43,8 @@ import {
   useSafeDeferredValue,
 } from '@/lib/asyncRender';
 import {
+  CHOREO_BOARD_DEFERRED_SOFT_SYNC_MS,
   CHOREO_STAGGER_BOARD_CARD_SEC,
-  EASE_MICRO,
-  EASE_OUT_EXPO,
   SPRING_VELVET_CARD,
   SPRING_VELVET_DISMISS,
   TRANSITION_INSTANT,
@@ -58,6 +66,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
+import { useBoardModuleDiffChoreography } from './useBoardModuleDiffChoreography';
 import { useBoardRepositories } from './useBoardRepositories';
 import { useBoardSort } from './useBoardSort';
 import { PluginStatusCard, isCompatibleBoardStatusDrag } from './PluginStatusCard';
@@ -65,10 +74,64 @@ import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
 
 // ==============================
-// 私有常量、子代理去抖与引擎标签解析
+// 私有常量、子代理去抖、引擎标签与跨会话指纹辅助
 // ==============================
 
 const EMPTY_SESSION_TASKS: readonly BackgroundTaskSummary__Output[] = [];
+const CROSS_SESSION_HYDRATION_MORPH_WINDOW_MS = 1500;
+
+type BoardModuleId = 'project' | BoardCardId;
+
+const BOARD_MODULE_IDS: readonly BoardModuleId[] = [
+  'project',
+  'agents',
+  'terminals',
+  'status',
+  'deliverables',
+];
+
+type BoardCardSnapshotPayload =
+  | {
+      readonly kind: 'agents';
+      readonly sessionId: string;
+      readonly agents: LiveOverviewSnapshot['agentsAndWatchers'];
+      readonly activeSubagentId: string | null;
+      readonly configOptions: SessionViewState['configOptions'];
+    }
+  | {
+      readonly kind: 'terminals';
+      readonly sessionId: string;
+      readonly terminals: readonly LiveTerminalItem[];
+    }
+  | {
+      readonly kind: 'status';
+      readonly sessionId: string;
+      readonly workspaceRoot: string;
+      readonly items: readonly LiveBoardStatusItem[];
+    }
+  | {
+      readonly kind: 'deliverables';
+      readonly items: readonly LiveDeliverableItem[];
+    };
+
+interface FrozenBoardBundle {
+  readonly sessionId: string;
+  readonly snapshot: LiveOverviewSnapshot;
+  readonly projectScope: ReturnType<typeof useBoardRepositories>;
+  readonly pendingApprovals: SessionViewState['pendingApprovals'];
+  readonly configOptions: SessionViewState['configOptions'];
+  readonly workspaceRoot: string;
+  readonly activeSubagentId: string | null;
+}
+
+interface ModuleMorphTracker {
+  initialized: boolean;
+  lastSessionId: string;
+  sessionEnteredAt: number;
+  seq: Record<BoardModuleId, number>;
+  lastSig: Record<BoardModuleId, string>;
+  pendingSession: Partial<Record<BoardModuleId, string>>;
+}
 
 /**
  * 判断两份外部子代理列表在看板展示维度上是否实质等价：
@@ -204,6 +267,78 @@ function resolveSessionProviderLabel(
   return undefined;
 }
 
+/** 计算各模块稳定语义指纹（排除 `elapsedLabel` / `uptimeLabel` / `seenVersion` 等高频易变字段，P1-4）。 */
+function computeModuleSignatures(
+  bundle: FrozenBoardBundle,
+): Record<BoardModuleId, string> {
+  const { snapshot, projectScope, pendingApprovals } = bundle;
+  const { project, git, agentsAndWatchers, terminals, pluginStatuses, deliverables } = snapshot;
+
+  const repoSig = projectScope.repos
+    .map((repo) => `${repo.root}:${repo.name}:${repo.branch ?? ''}`)
+    .join('|');
+  const projectSig = [
+    projectScope.projectName ?? '',
+    projectScope.unmounted ? '1' : '0',
+    repoSig,
+    project.name,
+    project.nodeLabel,
+    project.workspaceRoleLabel,
+    project.branch,
+    project.effectiveCwd,
+    project.harnessLabel,
+    project.modelLabel,
+    project.contextPercent ?? '',
+    project.tokensLabel,
+    project.costLabel,
+    pendingApprovals.length,
+    git.isGitRepo ? '1' : '0',
+    git.branch,
+    git.dirtyCount,
+    git.ahead,
+    git.behind,
+  ].join('\u001f');
+
+  const agentsSig = [
+    agentsAndWatchers.totalCount,
+    agentsAndWatchers.subAgents
+      .map((a) => `${a.id}:${a.role}:${a.status}:${a.latestActivity ?? ''}:${a.modelId ?? ''}`)
+      .join('|'),
+    agentsAndWatchers.watchers
+      .map((w) => `${w.id}:${w.label}:${w.active ? '1' : '0'}`)
+      .join('|'),
+  ].join('\u001f');
+
+  const terminalsSig = terminals
+    .map(
+      (item) =>
+        `${item.taskId}:${item.title}:${item.outcome ?? ''}:${item.running ? '1' : '0'}:${item.exitCode ?? ''}:${item.previewPort ?? ''}`,
+    )
+    .join('|');
+
+  const statusSig = pluginStatuses
+    .map(
+      (item) =>
+        `${item.pluginId}:${item.id}:${item.label}:${item.value ?? ''}:${item.tone ?? ''}:${item.lifecycle ?? ''}`,
+    )
+    .join('|');
+
+  const deliverablesSig = deliverables
+    .map(
+      (item) =>
+        `${item.id}:${item.artifactId ?? ''}:${item.title}:${item.version ?? ''}:${item.relativePath}`,
+    )
+    .join('|');
+
+  return {
+    project: projectSig,
+    agents: agentsSig,
+    terminals: terminalsSig,
+    status: statusSig,
+    deliverables: deliverablesSig,
+  };
+}
+
 // ==============================
 // 导出 Props 接口与看板聚合栈组件
 // ==============================
@@ -215,8 +350,9 @@ export interface BoardCardsStackProps {
   /** 外部看板的可见目标；退场期间保留卡片和滚动容器。 */
   visible?: boolean;
   /**
-   * 是否处于 `session-switch` 对话优先入场门禁期：暂停全部看板 RPC 请求并在原列位原地轻隐防串台，
-   * 待对话入场动画完毕后再原地显形并加载数据（`spec/0020` · P1-1）。
+   * 是否处于 `session-switch` 对话优先入场门禁期：暂停全部看板 RPC 请求并原子冻结上一会话快照
+   * 稳驻原列位（零整板隐退闪白）；超过 `180ms` 慢网等待才轻柔展示待同步态，释放后走模块级差量演进
+   * （`spec/0020` · `plan/0107`）。
    *
    * @defaultValue false
    */
@@ -563,18 +699,18 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     [connection.harnesses, overviewView.session],
   );
 
-  // BUG 0207 (P1-Perf-4 / P1-4): 门禁延后期（deferred=true）若已有上一帧快照则连同所属 sessionId 原地冻结复用，
-  // 跳过高开销 selectLiveOverviewSnapshot 同步重算与卡片增删 DOM 抖动，同时保持 <AgentsCard key> 与快照同源，
-  // 杜绝提前用新 sessionId 挂载旧 agents 导致门禁释放后历史子代理集体误播新建高亮与掉落动效。
-  const frozenSnapshotRef = useRef<{
-    readonly sessionId: string;
-    readonly snapshot: ReturnType<typeof selectLiveOverviewSnapshot>;
-  } | null>(null);
-  const snapshotEntry = useMemo(() => {
-    if (deferred && frozenSnapshotRef.current !== null) {
-      return frozenSnapshotRef.current;
+  // 多仓后台 Git 同步遵守 deferred 门禁（P0-3）：门禁期零后台 Git RPC，并随快照打包原子冻结
+  const liveProjectScope = useBoardRepositories(deferred);
+
+  // BUG 0207 / plan 0107 (P0-3): 门禁延后期（deferred=true）若已有上一帧快照则将
+  // sessionId / snapshot / projectScope / pendingApprovals / configOptions / workspaceRoot / activeSubagentId
+  // 原子冻结，防止门禁期内头卡、审批条、模型标签或微缩胶囊出现新旧会话串台。
+  const frozenBundleRef = useRef<FrozenBoardBundle | null>(null);
+  const boardBundle = useMemo<FrozenBoardBundle>(() => {
+    if (deferred && frozenBundleRef.current !== null) {
+      return frozenBundleRef.current;
     }
-    const next = selectLiveOverviewSnapshot({
+    const nextSnapshot = selectLiveOverviewSnapshot({
       view: overviewView as unknown as SessionViewState,
       contextPercent:
         overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
@@ -603,12 +739,22 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         connection.handshake?.hostname ||
         (connection.status === 'connected' ? connection.transportLabel || t('board.connectedNode') : undefined),
     });
-    const entry = { sessionId: activeSessionId || sessionId || '', snapshot: next };
-    frozenSnapshotRef.current = entry;
+    const entry: FrozenBoardBundle = {
+      sessionId: activeSessionId || sessionId || '',
+      snapshot: nextSnapshot,
+      projectScope: liveProjectScope,
+      pendingApprovals: overviewBase.pendingApprovals,
+      configOptions: overviewBase.configOptions,
+      workspaceRoot,
+      activeSubagentId,
+    };
+    frozenBundleRef.current = entry;
     return entry;
   }, [
     deferred,
     overviewView,
+    overviewBase.pendingApprovals,
+    overviewBase.configOptions,
     workspaceRoot,
     canonicalRoot,
     deferredGitStatus,
@@ -629,176 +775,258 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     connection.handshake?.hostname,
     connection.status,
     connection.transportLabel,
+    liveProjectScope,
+    activeSubagentId,
     t,
   ]);
-  const snapshot = snapshotEntry.snapshot;
 
-  const projectScope = useBoardRepositories(deferred);
+  const { snapshot, projectScope } = boardBundle;
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+
+  // 超过 180ms 才对卡片内部动态层开启轻柔待同步态（本地快切零闪烁，慢网优雅反馈，P0-2 / P1-5）
+  const [deferredSoftSync, setDeferredSoftSync] = useState(false);
+  useEffect(() => {
+    if (!deferred || !visible || effectiveMotionMode === 'off') {
+      setDeferredSoftSync(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDeferredSoftSync(true);
+    }, CHOREO_BOARD_DEFERRED_SOFT_SYNC_MS);
+    return () => {
+      clearTimeout(timer);
+      setDeferredSoftSync(false);
+    };
+  }, [deferred, effectiveMotionMode, visible]);
+  const syncPending = deferred && visible && effectiveMotionMode !== 'off' && deferredSoftSync;
+
+  // 跨会话逐模块稳定 morphKey（仅跨会话且语义内容真实改变时递增；同会话 1% 上下文 / 计时器 / 已读标记零误播，P1-4）
+  const morphTrackerRef = useRef<ModuleMorphTracker>({
+    initialized: false,
+    lastSessionId: '',
+    sessionEnteredAt: 0,
+    seq: { project: 0, agents: 0, terminals: 0, status: 0, deliverables: 0 },
+    lastSig: { project: '', agents: '', terminals: '', status: '', deliverables: '' },
+    pendingSession: {},
+  });
+  const moduleSignatures = useMemo(() => computeModuleSignatures(boardBundle), [boardBundle]);
+  const morphKeys = useMemo<Record<BoardModuleId, string>>(() => {
+    const tracker = morphTrackerRef.current;
+    const currentSid = boardBundle.sessionId;
+    const now = Date.now();
+
+    if (!tracker.initialized) {
+      tracker.initialized = true;
+      tracker.lastSessionId = currentSid;
+      tracker.sessionEnteredAt = now;
+      for (const id of BOARD_MODULE_IDS) {
+        tracker.lastSig[id] = moduleSignatures[id];
+      }
+    } else if (!visible || deferred || effectiveMotionMode === 'off') {
+      if (currentSid !== tracker.lastSessionId) {
+        tracker.lastSessionId = currentSid;
+        tracker.sessionEnteredAt = now;
+        tracker.pendingSession = {};
+      }
+      for (const id of BOARD_MODULE_IDS) {
+        tracker.lastSig[id] = moduleSignatures[id];
+      }
+    } else if (currentSid !== tracker.lastSessionId) {
+      const hadPrevSession = Boolean(tracker.lastSessionId);
+      tracker.lastSessionId = currentSid;
+      tracker.sessionEnteredAt = now;
+      tracker.pendingSession = {};
+      for (const id of BOARD_MODULE_IDS) {
+        const nextSig = moduleSignatures[id];
+        if (hadPrevSession && nextSig !== tracker.lastSig[id]) {
+          tracker.seq[id] += 1;
+        } else if (hadPrevSession) {
+          tracker.pendingSession[id] = currentSid;
+        }
+        tracker.lastSig[id] = nextSig;
+      }
+    } else {
+      const withinHydrationWindow =
+        now - tracker.sessionEnteredAt <= CROSS_SESSION_HYDRATION_MORPH_WINDOW_MS;
+      for (const id of BOARD_MODULE_IDS) {
+        const nextSig = moduleSignatures[id];
+        if (
+          withinHydrationWindow &&
+          tracker.pendingSession[id] === currentSid &&
+          nextSig !== tracker.lastSig[id]
+        ) {
+          tracker.seq[id] += 1;
+          delete tracker.pendingSession[id];
+        } else if (!withinHydrationWindow && tracker.pendingSession[id]) {
+          delete tracker.pendingSession[id];
+        }
+        tracker.lastSig[id] = nextSig;
+      }
+    }
+
+    return {
+      project: `project:${tracker.seq.project}`,
+      agents: `agents:${tracker.seq.agents}`,
+      terminals: `terminals:${tracker.seq.terminals}`,
+      status: `status:${tracker.seq.status}`,
+      deliverables: `deliverables:${tracker.seq.deliverables}`,
+    };
+  }, [boardBundle.sessionId, deferred, effectiveMotionMode, moduleSignatures, visible]);
+
   const handleCollapseToPill = useCallback(() => {
     onOverlayCompactChange?.(true);
   }, [onOverlayCompactChange]);
-
-  const projectNode = (
-    <ProjectContextCard
-      project={snapshot.project}
-      git={snapshot.git}
-      paneIdx={paneIdx}
-      embedded={embedded}
-      overlay={overlay}
-      floatingWidthPx={floatingWidthPx}
-      draggingWidth={draggingWidth}
-      onResetFloatingWidth={onResetFloatingWidth}
-      onCollapseToPill={overlay && onOverlayCompactChange ? handleCollapseToPill : undefined}
-      onFloatingWidthPointerDown={onFloatingWidthPointerDown}
-      onFloatingWidthPointerMove={onFloatingWidthPointerMove}
-      onFloatingWidthPointerUp={onFloatingWidthPointerUp}
-      onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
-    />
-  );
-
-  const agentsNode = (
-    <AgentsCard
-      key={snapshotEntry.sessionId || sessionId}
-      agents={snapshot.agentsAndWatchers}
-      activeSubagentId={activeSubagentId}
-      onFocusSession={handleFocusSubSession}
-      onInspectSubagent={handleInspectSubagent}
-      onCancelExternalSubagent={handleCancelExternalSubagent}
-      boardVisible={visible}
-      embedded={embedded}
-      overlay={overlay}
-    />
-  );
-
-  const terminalsNode = (
-    <TerminalsCard
-      terminals={snapshot.terminals}
-      paneIdx={paneIdx}
-      boardVisible={visible}
-      embedded={embedded}
-      overlay={overlay}
-    />
-  );
-
-  const deliverablesNode = (
-    <DeliverablesCard
-      items={snapshot.deliverables}
-      typesCatalog={artifactTypesCatalog}
-      paneIdx={paneIdx}
-      embedded={embedded}
-      overlay={overlay}
-    />
-  );
 
   const isDraggingCompatiblePlugin = Boolean(
     activeLabelDrag?.phase === 'dragging' &&
       isCompatibleBoardStatusDrag(activeLabelDrag.source, plugins, rightSidePluginSlots),
   );
 
-  const statusNode = (
-    <PluginStatusCard
-      items={snapshot.pluginStatuses}
-      statusLimit={statusLimit}
-      workspaceRoot={workspaceRoot}
-      sessionId={activeSessionId || undefined}
-      paneIdx={paneIdx}
-      embedded={embedded}
-      overlay={overlay}
-    />
-  );
-
-  const cards: Record<BoardCardId, React.ReactNode> = {
-    agents: snapshot.agentsAndWatchers.totalCount ? agentsNode : null,
-    terminals: snapshot.terminals.length ? terminalsNode : null,
-    status: snapshot.pluginStatuses.length || isDraggingCompatiblePlugin ? statusNode : null,
-    deliverables: snapshot.deliverables.length ? deliverablesNode : null,
+  const activeCardFlags: Record<BoardCardId, boolean> = {
+    agents: snapshot.agentsAndWatchers.totalCount > 0,
+    terminals: snapshot.terminals.length > 0,
+    status: snapshot.pluginStatuses.length > 0 || isDraggingCompatiblePlugin,
+    deliverables: snapshot.deliverables.length > 0,
   };
-  const ids = order.filter((id) => cards[id] !== null);
+  const ids = order.filter((id) => activeCardFlags[id]);
   const { displayIds, draggingId, preview, ...sortEvents } = useBoardSort(ids);
-  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
-  // 区分「session-switch 原地轻隐恢复」与「正常侧滑展开」，并在门禁释放后 300ms 收敛窗内
-  // 对异步新到达分卡沿用原地轻显（x: 0），杜绝顶部原位柔显而下方新卡从窗外 +388px 甩入的割裂抽搐（P1-1 / P1-2）。
-  const wasDeferredRef = useRef(deferred);
-  const deferredRecoverUntilRef = useRef(0);
-  const justRecoveredFromDeferred = !deferred && wasDeferredRef.current;
-  const withinDeferredRecoverWindow =
-    !deferred && (justRecoveredFromDeferred || Date.now() <= deferredRecoverUntilRef.current);
-  useEffect(() => {
-    if (!deferred && wasDeferredRef.current) {
-      deferredRecoverUntilRef.current = Date.now() + 300;
-    } else if (deferred) {
-      deferredRecoverUntilRef.current = 0;
+  const snapshotByCard = useMemo<Partial<Record<BoardCardId, BoardCardSnapshotPayload>>>(() => {
+    const map: Partial<Record<BoardCardId, BoardCardSnapshotPayload>> = {};
+    if (activeCardFlags.agents) {
+      map.agents = {
+        kind: 'agents',
+        sessionId: boardBundle.sessionId,
+        agents: snapshot.agentsAndWatchers,
+        activeSubagentId: boardBundle.activeSubagentId,
+        configOptions: boardBundle.configOptions,
+      };
     }
-    wasDeferredRef.current = deferred;
-  }, [deferred]);
+    if (activeCardFlags.terminals) {
+      map.terminals = {
+        kind: 'terminals',
+        sessionId: boardBundle.sessionId,
+        terminals: snapshot.terminals,
+      };
+    }
+    if (activeCardFlags.status) {
+      map.status = {
+        kind: 'status',
+        sessionId: boardBundle.sessionId,
+        workspaceRoot: boardBundle.workspaceRoot,
+        items: snapshot.pluginStatuses,
+      };
+    }
+    if (activeCardFlags.deliverables) {
+      map.deliverables = {
+        kind: 'deliverables',
+        items: snapshot.deliverables,
+      };
+    }
+    return map;
+  }, [
+    activeCardFlags.agents,
+    activeCardFlags.deliverables,
+    activeCardFlags.status,
+    activeCardFlags.terminals,
+    boardBundle.activeSubagentId,
+    boardBundle.configOptions,
+    boardBundle.sessionId,
+    boardBundle.workspaceRoot,
+    snapshot.agentsAndWatchers,
+    snapshot.deliverables,
+    snapshot.pluginStatuses,
+    snapshot.terminals,
+  ]);
 
-  const wrapCard = (id: BoardCardId | 'project', index: number) => {
-    const node = id === 'project' ? projectNode : cards[id];
-    const key = id === 'project' ? undefined : id;
-    const isDraggedPlaceholder = key !== undefined && draggingId === key;
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const stackRootRef = useRef<HTMLDivElement | null>(null);
+  const slotGapPx = embedded ? 8 : 10;
+  const { slots, registerSlotElement, markEnterSettled } =
+    useBoardModuleDiffChoreography<BoardCardSnapshotPayload>({
+      visible,
+      deferred,
+      embedded,
+      overlayCompact,
+      displayIds,
+      snapshotByCard,
+      slotGapPx,
+      motionMode: resolvedMotionMode,
+      isWindowVisible,
+      gridContainerRef,
+      stackRootRef,
+    });
 
-    if (embedded) {
+  // 渲染指定模块卡片（退场槽严格使用冻结快照并停钟禁落槽，保留槽不销毁重建壳体）
+  const renderActivityCard = (
+    id: BoardCardId,
+    isExiting: boolean,
+    frozenPayload?: BoardCardSnapshotPayload,
+  ): React.ReactNode => {
+    const payload = (isExiting ? frozenPayload : undefined) ?? snapshotByCard[id] ?? frozenPayload;
+    if (!payload) return null;
+    const cardSyncPending = isExiting ? false : syncPending;
+    const cardMorphKey = isExiting ? undefined : morphKeys[id];
+    const cardBoardVisible = isExiting ? false : visible;
+
+    if (payload.kind === 'agents') {
       return (
-        <div
-          key={id}
-          data-board-key={key}
-          className={`relative min-w-0 rounded-lg ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
-        >
-          {node}
-        </div>
+        <AgentsCard
+          sessionKey={payload.sessionId}
+          agents={payload.agents}
+          activeSubagentId={payload.activeSubagentId}
+          configOptions={payload.configOptions}
+          onFocusSession={handleFocusSubSession}
+          onInspectSubagent={handleInspectSubagent}
+          onCancelExternalSubagent={handleCancelExternalSubagent}
+          boardVisible={cardBoardVisible}
+          embedded={embedded}
+          overlay={overlay}
+          morphKey={cardMorphKey}
+          syncPending={cardSyncPending}
+        />
       );
     }
-
-    const delay = computeStaggerDelaySec(
-      visible ? index : displayIds.length - index,
-      CHOREO_STAGGER_BOARD_CARD_SEC,
-    );
-    const offscreenX = (floatingWidthPx ?? 356) + 32;
-    const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? offscreenX : 0 };
-    const inPlaceHidden = { opacity: 0, x: 0 };
-    const isDeferredHide = visible && deferred;
-    const animateTarget = isDeferredHide
-      ? inPlaceHidden
-      : visible
-        ? { opacity: 1, x: 0 }
-        : hidden;
-    const transition = isDeferredHide
-      ? effectiveMotionMode === 'off'
-        ? TRANSITION_INSTANT
-        : { duration: 0.1, ease: EASE_MICRO }
-      : visible && withinDeferredRecoverWindow
-        ? effectiveMotionMode === 'off'
-          ? TRANSITION_INSTANT
-          : effectiveMotionMode === 'reduced'
-            ? { duration: 0.11, ease: 'easeOut' as const }
-            : { duration: 0.18, ease: EASE_OUT_EXPO, delay }
-        : resolveVelvetTransition(
-            resolvedMotionMode,
-            visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
-            {
-              delaySec: delay,
-              isWindowVisible,
-              dragging: draggingWidth,
-            },
-          );
+    if (payload.kind === 'terminals') {
+      return (
+        <TerminalsCard
+          sessionKey={payload.sessionId}
+          terminals={payload.terminals}
+          paneIdx={paneIdx}
+          boardVisible={cardBoardVisible}
+          embedded={embedded}
+          overlay={overlay}
+          morphKey={cardMorphKey}
+          syncPending={cardSyncPending}
+        />
+      );
+    }
+    if (payload.kind === 'status') {
+      return (
+        <PluginStatusCard
+          items={payload.items}
+          statusLimit={statusLimit}
+          workspaceRoot={payload.workspaceRoot}
+          sessionId={payload.sessionId || undefined}
+          paneIdx={paneIdx}
+          embedded={embedded}
+          overlay={overlay}
+          morphKey={cardMorphKey}
+          syncPending={cardSyncPending}
+          exiting={isExiting}
+        />
+      );
+    }
     return (
-      <m.div
-        key={id}
-        data-board-key={key}
-        initial={
-          visible && !deferred && effectiveMotionMode !== 'off'
-            ? withinDeferredRecoverWindow
-              ? inPlaceHidden
-              : hidden
-            : false
-        }
-        animate={animateTarget}
-        transition={transition}
-        className={`min-w-0 rounded-xl ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
-      >
-        {node}
-      </m.div>
+      <DeliverablesCard
+        items={payload.items}
+        typesCatalog={artifactTypesCatalog}
+        paneIdx={paneIdx}
+        embedded={embedded}
+        overlay={overlay}
+        morphKey={cardMorphKey}
+        syncPending={cardSyncPending}
+      />
     );
   };
 
@@ -810,7 +1038,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     const liveTerminals = snapshot.terminals.filter((item) => item.active ?? item.running).length;
     const liveTotal = liveAgents + liveTerminals;
     const hasPending =
-      overviewBase.pendingApprovals.length > 0 ||
+      boardBundle.pendingApprovals.length > 0 ||
       snapshot.agentsAndWatchers.subAgents.some((a) => a.status === 'approval');
     const pillTitle = projectScope.projectName || snapshot.project.name;
     const pct = snapshot.project.contextPercent;
@@ -819,42 +1047,40 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       scale: effectiveMotionMode === 'full' ? 0.92 : 1,
       x: effectiveMotionMode === 'full' ? 24 : 0,
     };
-    const pillDeferredHidden = { opacity: 0, scale: 1, x: 0 };
-    const pillTransition =
-      visible && deferred
-        ? effectiveMotionMode === 'off'
-          ? TRANSITION_INSTANT
-          : { duration: 0.1, ease: EASE_MICRO }
-        : resolveVelvetTransition(
-            resolvedMotionMode,
-            visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
-            { isWindowVisible },
-          );
+    const pillTransition = resolveVelvetTransition(
+      resolvedMotionMode,
+      visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+      { isWindowVisible },
+    );
     return (
       <m.button
         type="button"
         data-slot="floating-board-compact-pill"
+        data-board-sync-pending={syncPending ? 'true' : undefined}
         aria-label={t('board.expandFromPillAria')}
         title={t('board.expandFromPillTitle')}
         onClick={() => onOverlayCompactChange?.(false)}
         initial={visible && !deferred && effectiveMotionMode !== 'off' ? pillHidden : false}
-        animate={visible ? (deferred ? pillDeferredHidden : { opacity: 1, scale: 1, x: 0 }) : pillHidden}
+        animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
         transition={pillTransition}
         className={`board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary ${
           visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
         <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
-        <span className="max-w-[132px] truncate font-medium">{pillTitle}</span>
+        <span data-board-sync-layer="" className="max-w-[132px] truncate font-medium">
+          <BlurSwapText text={pillTitle} crossfade />
+        </span>
         {pct !== null ? (
           <>
             <span aria-hidden="true" className="h-3 w-px bg-border/80" />
             <span
+              data-board-sync-layer=""
               className={`font-mono text-[11px] font-medium tabular-nums ${
                 pct >= 88 ? 'text-destructive' : pct >= 72 ? 'text-amber' : 'text-emphasis'
               }`}
             >
-              {pct}%
+              <BlurSwapText text={`${pct}%`} />
             </span>
           </>
         ) : null}
@@ -862,6 +1088,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
           <>
             <span aria-hidden="true" className="h-3 w-px bg-border/80" />
             <span
+              data-board-sync-layer=""
               className={`inline-flex items-center gap-1 text-[11px] font-medium ${
                 hasPending ? 'text-amber' : 'text-emphasis'
               }`}
@@ -883,28 +1110,145 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     );
   }
 
+  const offscreenX = embedded ? Math.min((floatingWidthPx ?? 340) + 24, 380) : (floatingWidthPx ?? 356) + 32;
+  const offscreenCardState = { opacity: 0, x: effectiveMotionMode === 'full' ? offscreenX : 0 };
+  const steadyCardState = { opacity: 1, x: 0 };
+
+  const projectNode = (
+    <ProjectContextCard
+      project={snapshot.project}
+      git={snapshot.git}
+      scope={projectScope}
+      pendingApprovals={boardBundle.pendingApprovals}
+      morphKey={morphKeys.project}
+      syncPending={syncPending}
+      boardVisible={visible}
+      contentInert={deferred}
+      paneIdx={paneIdx}
+      embedded={embedded}
+      overlay={overlay}
+      floatingWidthPx={floatingWidthPx}
+      draggingWidth={draggingWidth}
+      onResetFloatingWidth={onResetFloatingWidth}
+      onCollapseToPill={overlay && onOverlayCompactChange ? handleCollapseToPill : undefined}
+      onFloatingWidthPointerDown={onFloatingWidthPointerDown}
+      onFloatingWidthPointerMove={onFloatingWidthPointerMove}
+      onFloatingWidthPointerUp={onFloatingWidthPointerUp}
+      onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
+    />
+  );
+
+  // 直接在 BoardCardsStack JSX 中展开插槽元素（不拆子组件），保持单测浅渲染树可见性与 data-board-key 计数精确（P0-8）
+  const renderSlotItem = (slot: (typeof slots)[number], index: number) => {
+    const isExiting = slot.phase === 'exiting-slide' || slot.phase === 'exiting-collapse';
+    // 首轮 Render 若当前快照已移除该模块但 layout 尚未转入 exiting-slide，先以 frozenSnapshot 保活渲染，
+    // 防止 Commit 提前卸载卡片导致测高归零跳过退场滑出与收缝动画（P0-1）。
+    const isLeaving = isExiting || (!deferred && snapshotByCard[slot.id] === undefined);
+    const isDraggedPlaceholder = !isExiting && draggingId === slot.id;
+    const marginClass = embedded ? 'mt-2' : 'mt-2.5';
+    const radiusClass = embedded ? 'rounded-lg' : 'rounded-xl';
+
+    const wholeStackDelay = computeStaggerDelaySec(
+      visible ? index + 1 : slots.length - (index + 1),
+      CHOREO_STAGGER_BOARD_CARD_SEC,
+    );
+
+    const initialTarget =
+      slot.phase === 'entering-reserve' || slot.phase === 'entering-slide'
+        ? offscreenCardState
+        : !embedded && visible && !deferred && effectiveMotionMode !== 'off'
+          ? offscreenCardState
+          : false;
+
+    const animateTarget =
+      !embedded && !visible
+        ? offscreenCardState
+        : isExiting || slot.phase === 'entering-reserve'
+          ? offscreenCardState
+          : steadyCardState;
+
+    const transition =
+      slot.phase === 'entering-reserve' || slot.phase === 'exiting-collapse'
+        ? TRANSITION_INSTANT
+        : slot.phase === 'exiting-slide'
+          ? resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_DISMISS, {
+              delaySec: slot.delaySec,
+              isWindowVisible,
+              dragging: draggingWidth,
+            })
+          : slot.phase === 'entering-slide'
+            ? resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
+                delaySec: slot.delaySec,
+                isWindowVisible,
+                dragging: draggingWidth,
+              })
+            : embedded
+              ? TRANSITION_INSTANT
+              : resolveVelvetTransition(
+                  resolvedMotionMode,
+                  visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+                  {
+                    delaySec: wholeStackDelay,
+                    isWindowVisible,
+                    dragging: draggingWidth,
+                  },
+                );
+
+    return (
+      <div
+        key={slot.id}
+        ref={(el) => registerSlotElement(slot.id, el)}
+        data-board-key={slot.id}
+        data-board-slot-phase={slot.phase}
+        data-board-exiting={isExiting ? 'true' : undefined}
+        inert={isExiting || deferred || undefined}
+        aria-hidden={isExiting || undefined}
+        className={`board-slot relative min-w-0 ${marginClass} ${radiusClass} ${
+          isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''
+        }`}
+      >
+        <m.div
+          initial={initialTarget}
+          animate={animateTarget}
+          transition={transition}
+          onAnimationComplete={
+            slot.phase === 'entering-slide'
+              ? () => markEnterSettled(slot.id, slot.gen)
+              : undefined
+          }
+          className={`min-w-0 ${radiusClass}`}
+        >
+          {renderActivityCard(slot.id, isLeaving, slot.frozenSnapshot)}
+        </m.div>
+      </div>
+    );
+  };
+
   if (embedded) {
     return (
       <div
+        ref={stackRootRef}
         {...sortEvents}
         data-slot="board-cards-stack"
         data-board-embedded="true"
         data-board-deferred={deferred ? 'true' : undefined}
-        className={`flex min-w-0 flex-col gap-2 transition-opacity duration-100 ${
-          deferred ? 'pointer-events-none opacity-0' : 'opacity-100'
-        }`}
+        data-board-sync-pending={syncPending ? 'true' : undefined}
+        className={`flex min-w-0 flex-col ${deferred ? 'pointer-events-none' : ''}`}
       >
-        {wrapCard('project', 0)}
-        {displayIds.length > 0 ? (
+        <div data-board-slot="project" className="relative min-w-0 rounded-lg">
+          {projectNode}
+        </div>
+        {slots.length > 0 ? (
           <div
+            ref={gridContainerRef}
             data-slot="board-activity-grid"
             className={
-              displayIds.length === 1
-                ? 'grid min-w-0 grid-cols-1 gap-2'
-                : 'grid min-w-0 grid-cols-1 gap-2 @min-[600px]:grid-cols-2 @min-[600px]:items-start @min-[600px]:gap-2.5'
+              slots.length >= 2
+                ? 'grid min-w-0 grid-cols-1 @min-[600px]:mt-2 @min-[600px]:grid-cols-2 @min-[600px]:items-start @min-[600px]:gap-2.5 @min-[600px]:[&>.board-slot]:mt-0'
+                : 'grid min-w-0 grid-cols-1'
             }
           >
-            {displayIds.map((id, index) => wrapCard(id, index + 1))}
+            {slots.map((slot, index) => renderSlotItem(slot, index))}
           </div>
         ) : null}
         {preview}
@@ -912,18 +1256,42 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     );
   }
 
+  const projectDelay = computeStaggerDelaySec(
+    visible ? 0 : slots.length,
+    CHOREO_STAGGER_BOARD_CARD_SEC,
+  );
+  const projectTransition = resolveVelvetTransition(
+    resolvedMotionMode,
+    visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+    {
+      delaySec: projectDelay,
+      isWindowVisible,
+      dragging: draggingWidth,
+    },
+  );
+
   return (
     <div
       {...sortEvents}
       data-slot="board-cards-stack"
       data-board-embedded="false"
       data-board-deferred={deferred ? 'true' : undefined}
-      className={`flex min-w-0 flex-col gap-2.5 ${
+      data-board-sync-pending={syncPending ? 'true' : undefined}
+      className={`flex min-w-0 flex-col ${
         visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
     >
-      {wrapCard('project', 0)}
-      {displayIds.map((id, index) => wrapCard(id, index + 1))}
+      <m.div
+        key="project"
+        data-board-slot="project"
+        initial={visible && !deferred && effectiveMotionMode !== 'off' ? offscreenCardState : false}
+        animate={visible ? steadyCardState : offscreenCardState}
+        transition={projectTransition}
+        className="min-w-0 rounded-xl"
+      >
+        {projectNode}
+      </m.div>
+      {slots.map((slot, index) => renderSlotItem(slot, index))}
       {preview}
     </div>
   );

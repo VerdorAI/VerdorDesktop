@@ -62,11 +62,12 @@ export function RightSideBoardTab({
   return (
     <section
       id={`right-board-${paneIdx}`}
-      inert={!rightOpen}
+      inert={!rightOpen || deferred}
+      aria-busy={deferred || undefined}
       data-slot="right-board-tab"
       className="@container board-embedded-canvas flex h-full min-h-0 select-none flex-col"
     >
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-2.5">
+      <div className="no-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2.5">
         <BoardCardsStack paneIdx={paneIdx} embedded deferred={deferred} />
       </div>
     </section>

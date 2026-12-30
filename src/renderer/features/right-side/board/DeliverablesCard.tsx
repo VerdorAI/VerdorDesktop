@@ -57,12 +57,16 @@ export function DeliverablesCard({
   paneIdx,
   embedded = false,
   overlay = false,
+  morphKey,
+  syncPending = false,
 }: {
   items: readonly LiveDeliverableItem[];
   typesCatalog?: readonly ArtifactTypeDescriptorDto[];
   paneIdx: 0 | 1;
   embedded?: boolean;
   overlay?: boolean;
+  morphKey?: string;
+  syncPending?: boolean;
 }) {
   const { t } = useAppTranslation('rightSide');
   const resolvedTypesCatalog = typesCatalog ?? useArtifactStore.getState().typesCatalog;
@@ -80,6 +84,8 @@ export function DeliverablesCard({
       icon={Package}
       embedded={embedded}
       overlay={overlay}
+      morphKey={morphKey}
+      syncPending={syncPending}
       collapsible
       open={open}
       onToggle={() => setOpen(!open)}

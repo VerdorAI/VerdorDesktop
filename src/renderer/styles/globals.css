@@ -614,6 +614,7 @@ html [data-overlay-portal="true"] .board-card-overlay {
 }
 
 .board-card-drag-placeholder {
+  border-width: 1px !important;
   border-style: dashed !important;
   border-color: color-mix(in srgb, var(--emphasis) 50%, transparent) !important;
   background-color: color-mix(in srgb, var(--emphasis) 5%, transparent) !important;
@@ -623,6 +624,63 @@ html [data-overlay-portal="true"] .board-card-overlay {
 .board-card-drag-placeholder > * {
   opacity: 0;
   pointer-events: none;
+}
+
+/* 实况看板模块级差量演进插槽、交叉高斯模糊叠层与慢网轻柔同步态（design/0011 · spec/0020 · plan/0107） */
+.board-slot {
+  display: block;
+  min-width: 0;
+}
+
+.board-blur-morph-stage {
+  position: relative;
+  display: flow-root;
+  min-width: 0;
+}
+
+.board-blur-morph-stage > div {
+  display: flow-root;
+}
+
+.board-blur-morph-outgoing {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flow-root;
+  pointer-events: none;
+  z-index: 2;
+  will-change: filter, opacity, transform;
+}
+
+[data-board-sync-layer] {
+  transition:
+    opacity 180ms var(--ease-standard),
+    filter 200ms var(--ease-standard);
+}
+
+[data-board-sync-pending="true"] [data-board-sync-layer] {
+  opacity: 0.52;
+  filter: blur(1.4px);
+}
+
+html[data-motion="reduced"] [data-board-sync-layer] {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion="off"] [data-board-sync-layer] {
+  transition: none !important;
+}
+
+html[data-motion="reduced"] [data-board-sync-pending="true"] [data-board-sync-layer],
+html[data-motion="off"] [data-board-sync-pending="true"] [data-board-sync-layer] {
+  filter: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) [data-board-sync-pending="true"] [data-board-sync-layer] {
+    filter: none !important;
+  }
 }
 
 .board-card-drag-clone {

@@ -1266,6 +1266,148 @@ export function createViewSwitchMotionPreset(
 }
 
 // ==============================
+// 实况看板模块级差量演进编排常量与纯计算函数（design/0011 · spec/0020 · plan/0107）
+// ==============================
+
+/** 会话切换 `deferred` 门禁期超过该阈值（ms）才对卡片内部内容施加轻柔待同步态（快切零闪烁）。 */
+export const CHOREO_BOARD_DEFERRED_SOFT_SYNC_MS = 180;
+
+/** 实况看板同模块原地交叉高斯模糊半径（px，严格受 `MAX_TRANSIENT_BLUR_PX` = `3.5px` 钳制）。 */
+export const CHOREO_BOARD_DIFF_BLUR_PX = 3.0;
+
+/** 实况看板同模块交叉高斯模糊旧层虚隐时长（ms，严格 `<= 300ms`）。 */
+export const CHOREO_BOARD_DIFF_BLUR_OUT_MS = 155;
+
+/** 实况看板同模块交叉高斯模糊新层聚焦显影时长（ms，严格 `<= 300ms`）。 */
+export const CHOREO_BOARD_DIFF_BLUR_IN_MS = 245;
+
+/** 实况看板差量演进 Beat 0 → Beat 1 退场卡滑出主体离场后的空间重塑接力时刻（ms）。 */
+export const CHOREO_BOARD_DIFF_EXIT_SLIDE_MS = 165;
+
+/** 实况看板多张退场卡逆序滑出单步错拍间隔（ms）。 */
+export const CHOREO_BOARD_DIFF_EXIT_STAGGER_MS = 30;
+
+/** 实况看板退场卡错拍累计总跨度上限（ms）。 */
+export const CHOREO_BOARD_DIFF_EXIT_STAGGER_CAP_MS = 90;
+
+/** 实况看板 Beat 1 → Beat 2 中间插入新卡等待占位撑开的接力时长（ms）。 */
+export const CHOREO_BOARD_DIFF_MID_INSERT_WAIT_MS = 170;
+
+/** 实况看板 Beat 1 → Beat 2 既有退场又在末尾新增时的接力时长（ms）。 */
+export const CHOREO_BOARD_DIFF_SWAP_WAIT_MS = 120;
+
+/** 实况看板 Beat 1 → Beat 2 无退场且仅末尾追加新卡时的轻呼吸接力时长（ms）。 */
+export const CHOREO_BOARD_DIFF_TAIL_WAIT_MS = 65;
+
+/** {@link computeBoardDiffSchedule} 的输入选项。 */
+export interface BoardDiffScheduleInput {
+  /** 当前有效动效档位（已结合窗口可见性）。 */
+  readonly mode: ResolvedMotionMode;
+  /** 本次差量是否存在需要退场的模块。 */
+  readonly hasExiting: boolean;
+  /** 本次差量是否存在需要入场的新模块。 */
+  readonly hasEntering: boolean;
+  /** 本次新增模块中是否存在位于其他保留模块上方的「中间插入」模块。 */
+  readonly hasMidInsert: boolean;
+}
+
+/** 实况看板三拍差量演进的毫秒级时序计划。 */
+export interface BoardDiffSchedule {
+  /** 多张退场卡单步错拍步长（ms）。 */
+  readonly exitStaggerMs: number;
+  /** 退场卡错拍累计上限（ms）。 */
+  readonly exitStaggerCapMs: number;
+  /** Beat 1 空间重塑（退场槽收缝 ∥ 入场槽撑开）启动延迟（ms）。 */
+  readonly layoutDelayMs: number;
+  /** Beat 2 新增卡自右缘滑入启动延迟（ms）。 */
+  readonly enterDelayMs: number;
+  /** 多张新增卡自上而下错拍步长（ms）。 */
+  readonly enterStaggerMs: number;
+}
+
+/**
+ * 计算实况看板「模块级差量演进」的三拍接力时序（严格遵守 `spec/0020` 条款 6 与条款 8 三级降级）。
+ */
+export function computeBoardDiffSchedule(input: BoardDiffScheduleInput): BoardDiffSchedule {
+  if (input.mode === 'off') {
+    return {
+      exitStaggerMs: 0,
+      exitStaggerCapMs: 0,
+      layoutDelayMs: 0,
+      enterDelayMs: 0,
+      enterStaggerMs: 0,
+    };
+  }
+  if (input.mode === 'reduced') {
+    const reducedLayoutMs = input.hasExiting ? 80 : 0;
+    return {
+      exitStaggerMs: 0,
+      exitStaggerCapMs: 0,
+      layoutDelayMs: reducedLayoutMs,
+      enterDelayMs: input.hasEntering ? reducedLayoutMs : 0,
+      enterStaggerMs: 0,
+    };
+  }
+  const layoutDelayMs = input.hasExiting ? CHOREO_BOARD_DIFF_EXIT_SLIDE_MS : 0;
+  const enterOffsetMs = input.hasMidInsert
+    ? CHOREO_BOARD_DIFF_MID_INSERT_WAIT_MS
+    : input.hasExiting
+      ? CHOREO_BOARD_DIFF_SWAP_WAIT_MS
+      : CHOREO_BOARD_DIFF_TAIL_WAIT_MS;
+  return {
+    exitStaggerMs: CHOREO_BOARD_DIFF_EXIT_STAGGER_MS,
+    exitStaggerCapMs: CHOREO_BOARD_DIFF_EXIT_STAGGER_CAP_MS,
+    layoutDelayMs,
+    enterDelayMs: input.hasEntering ? layoutDelayMs + enterOffsetMs : 0,
+    enterStaggerMs: Math.round(CHOREO_STAGGER_BOARD_CARD_SEC * 1000),
+  };
+}
+
+/** 实况看板保留模块原地交叉高斯模糊 WAAPI 关键帧配置。 */
+export interface BoardCrossBlurKeyframes {
+  readonly outgoingKeyframes: Keyframe[];
+  readonly outgoingDurationMs: number;
+  readonly incomingKeyframes: Keyframe[];
+  readonly incomingDurationMs: number;
+  readonly easing: string;
+}
+
+/**
+ * 构造实况看板保留模块内部交叉高斯模糊的 WAAPI 关键帧（`off` 档返回 `null`，`reduced` 档无模糊纯淡变）。
+ */
+export function createBoardCrossBlurKeyframes(
+  mode: ResolvedMotionMode,
+): BoardCrossBlurKeyframes | null {
+  if (mode === 'off') {
+    return null;
+  }
+  const easing = `cubic-bezier(${EASE_OUT_EXPO.join(',')})`;
+  if (mode === 'reduced') {
+    return {
+      outgoingKeyframes: [{ opacity: 1 }, { opacity: 0 }],
+      outgoingDurationMs: Math.min(95, REDUCED_FADE_MAX_MS),
+      incomingKeyframes: [{ opacity: 0.16 }, { opacity: 1 }],
+      incomingDurationMs: Math.min(115, REDUCED_FADE_MAX_MS),
+      easing,
+    };
+  }
+  const blurPx = clampTransientBlurPx(CHOREO_BOARD_DIFF_BLUR_PX);
+  return {
+    outgoingKeyframes: [
+      { opacity: 1, filter: 'blur(0px)', transform: 'translate3d(0, 0, 0)' },
+      { opacity: 0, filter: `blur(${blurPx}px)`, transform: 'translate3d(0, -1.5px, 0)' },
+    ],
+    outgoingDurationMs: clampTransientDurationMs(CHOREO_BOARD_DIFF_BLUR_OUT_MS),
+    incomingKeyframes: [
+      { opacity: 0.08, filter: `blur(${blurPx}px)`, transform: 'translate3d(0, 2px, 0)' },
+      { opacity: 1, filter: 'blur(0px)', transform: 'translate3d(0, 0, 0)' },
+    ],
+    incomingDurationMs: clampTransientDurationMs(CHOREO_BOARD_DIFF_BLUR_IN_MS),
+    easing,
+  };
+}
+
+// ==============================
 // 动效特性边界包装器（用于测试与独立子树）
 // ==============================
 

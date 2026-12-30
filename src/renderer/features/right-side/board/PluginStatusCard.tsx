@@ -126,6 +126,9 @@ export interface PluginStatusCardProps {
   readonly statusLimit?: number;
   readonly embedded?: boolean;
   readonly overlay?: boolean;
+  readonly morphKey?: string;
+  readonly syncPending?: boolean;
+  readonly exiting?: boolean;
   readonly onOpenPluginDetail?: (pluginId: string) => void;
 }
 
@@ -577,6 +580,9 @@ export function PluginStatusCard({
   statusLimit = 3,
   embedded = false,
   overlay = false,
+  morphKey,
+  syncPending = false,
+  exiting = false,
   onOpenPluginDetail,
 }: PluginStatusCardProps) {
   const { t } = useAppTranslation(['errors', 'rightSide']);
@@ -600,6 +606,11 @@ export function PluginStatusCard({
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [error, setError] = React.useState<StatusCardError | null>(null);
+  const [errorSessionId, setErrorSessionId] = React.useState(sessionId);
+  if (errorSessionId !== sessionId) {
+    setErrorSessionId(sessionId);
+    if (error !== null) setError(null);
+  }
   const [open, setOpen] = React.useState(true);
 
   const handleManualTrack = React.useCallback(
@@ -636,8 +647,9 @@ export function PluginStatusCard({
     priority: 25,
     elementRef: dropContainerRef,
     accepts: (_payload, source) =>
-      isCompatibleBoardStatusDrag(source, plugins, rightSidePluginSlots, boardZoneId),
+      !exiting && isCompatibleBoardStatusDrag(source, plugins, rightSidePluginSlots, boardZoneId),
     onDrop: (payload) => {
+      if (exiting) return false;
       const entity = payload.pluginEntity;
       if (!entity?.pluginId) return false;
       void handleManualTrack(entity, payload.displayName);
@@ -795,12 +807,14 @@ export function PluginStatusCard({
         title={t('rightSide:board.pluginStatus.title')}
         embedded={embedded}
         overlay={overlay}
+        morphKey={morphKey}
+        syncPending={syncPending}
         collapsible
-        open={open || isDraggingAny}
+        open={open || (!exiting && isDraggingAny)}
         onToggle={() => setOpen(!open)}
         aside={active.length + completed.length}
       >
-        {isDraggingAny ? (
+        {!exiting && isDraggingAny ? (
           <div
             data-slot="board-status-drop-slot"
             data-drop-hovered={isHovered ? 'true' : undefined}

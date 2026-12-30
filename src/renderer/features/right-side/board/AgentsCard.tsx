@@ -6,7 +6,7 @@
  * 统一展示当前会话下的协作子会话、外部子代理与后台监视器，支持运行态实时计时、点击聚焦/检视详情及请求取消。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Bot, Radar, Square } from 'lucide-react';
 import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
@@ -15,7 +15,7 @@ import {
   type LiveOverviewSnapshot,
   type LiveSubAgentItem,
 } from '@/entities/live-overview';
-import { formatSubagentModelPresentation } from '@/entities/timeline';
+import { formatSubagentModelPresentation, type SessionViewState } from '@/entities/timeline';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -24,8 +24,10 @@ import { BoardActivity } from './BoardRecord';
 import { useLiveBoardClock } from './useLiveBoardClock';
 
 // ==============================
-// 私有状态文案映射
+// 私有状态文案与空配置常量
 // ==============================
+
+const EMPTY_CONFIG_OPTIONS: SessionViewState['configOptions'] = [];
 
 const statusLabelKey = {
   running: 'board.agents.statusRunning',
@@ -56,12 +58,20 @@ export interface AgentsCardProps {
   onCancelSubSession?: (sessionId: string) => Promise<unknown> | void;
   /** 请求取消运行中外部子代理的回调。 */
   onCancelExternalSubagent?: (subagentId: string) => Promise<unknown> | void;
-  /** 看板当前是否可见（不可见时暂停实时时钟节拍）。 */
+  /** 看板当前是否可见（不可见或退场时暂停实时时钟节拍）。 */
   boardVisible?: boolean;
   /** 是否以右侧栏内嵌分卡样式渲染。 */
   embedded?: boolean;
   /** 是否以窄屏覆盖悬浮分卡样式渲染。 */
   overlay?: boolean;
+  /** 所属会话标识；变更时原位重置历史子代理基线而不销毁重建外层 `<BoardCard>` 壳体（P0-5）。 */
+  sessionKey?: string;
+  /** 跨会话交叉高斯模糊触发键。 */
+  morphKey?: string;
+  /** 慢网门禁期内部轻柔待同步态标记。 */
+  syncPending?: boolean;
+  /** 由聚合层冻结透传的模型配置选项（防止退场与门禁期直读新会话 Store）。 */
+  configOptions?: SessionViewState['configOptions'];
 }
 
 // ==============================
@@ -72,9 +82,17 @@ function isOnline(agent: LiveSubAgentItem) {
   return agent.status === 'running' || agent.status === 'approval';
 }
 
-function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubagent,
-  onCancelSubSession, onCancelExternalSubagent, initialIds,
-}: Omit<AgentsCardProps, 'agents' | 'boardVisible'> & {
+function AgentRow({
+  agent,
+  now,
+  activeSubagentId,
+  onFocusSession,
+  onInspectSubagent,
+  onCancelSubSession,
+  onCancelExternalSubagent,
+  initialIds,
+  configOptions: configOptionsProp,
+}: Omit<AgentsCardProps, 'agents' | 'boardVisible' | 'sessionKey' | 'morphKey' | 'syncPending'> & {
   agent: LiveSubAgentItem;
   now: number;
   initialIds: Set<string>;
@@ -82,8 +100,11 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
   const { t } = useAppTranslation('rightSide');
   const [cancelling, setCancelling] = useState(false);
   const [fresh, setFresh] = useState(() => !initialIds.has(agent.id));
-  const mode = useUiStore((s) => s.isWindowVisible ? s.resolvedMotionMode : 'off');
-  const configOptions = useSessionStore((s) => s.view.configOptions);
+  const mode = useUiStore((s) => (s.isWindowVisible ? s.resolvedMotionMode : 'off'));
+  const storeConfigOptions = useSessionStore((s) =>
+    configOptionsProp !== undefined ? EMPTY_CONFIG_OPTIONS : s.view.configOptions,
+  );
+  const configOptions = configOptionsProp ?? storeConfigOptions;
   useEffect(() => {
     initialIds.add(agent.id);
     if (!fresh) return;
@@ -142,7 +163,13 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
   return (
     <m.div
       layout={mode === 'full' ? 'position' : false}
-      initial={mode === 'off' ? false : mode === 'full' ? { opacity: 0, y: -10, scale: 0.97 } : { opacity: 0 }}
+      initial={
+        fresh && mode !== 'off'
+          ? mode === 'full'
+            ? { opacity: 0, y: -10, scale: 0.97 }
+            : { opacity: 0 }
+          : false
+      }
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: mode === 'full' ? 0.24 : mode === 'off' ? 0 : 0.12, ease: [0.22, 1, 0.36, 1] }}
       data-slot="board-subagent-row"
@@ -219,12 +246,33 @@ export function AgentsCard({
   boardVisible = true,
   embedded = false,
   overlay = false,
+  sessionKey,
+  morphKey,
+  syncPending = false,
+  configOptions,
   ...callbacks
 }: AgentsCardProps) {
   const { t } = useAppTranslation('rightSide');
   const revealSeq = useUiStore((s) => s.subagentRevealSeq);
-  const [initialIds] = useState(() => new Set(agents.subAgents.map((agent) => agent.id)));
+  const effectiveSessionKey = sessionKey ?? '__default__';
+  // P0-5：在 Render 顶部按 sessionKey 幂等建立历史基线 ID 集合，避免外层去掉 key={sessionId} 后
+  // 切换历史会话时整表误标 fresh 或由已挂载 AnimatePresence 误播掉落动画。
+  const seenBySessionRef = useRef<{ key: string; ids: Set<string> } | null>(null);
+  if (!seenBySessionRef.current || seenBySessionRef.current.key !== effectiveSessionKey) {
+    seenBySessionRef.current = {
+      key: effectiveSessionKey,
+      ids: new Set(agents.subAgents.map((agent) => agent.id)),
+    };
+  }
+  const initialIds = seenBySessionRef.current.ids;
   const [collapsedAt, setCollapsedAt] = useState<number>();
+  const prevSessionKeyRef = useRef(effectiveSessionKey);
+  if (prevSessionKeyRef.current !== effectiveSessionKey) {
+    prevSessionKeyRef.current = effectiveSessionKey;
+    if (collapsedAt !== undefined) {
+      setCollapsedAt(undefined);
+    }
+  }
   const open = collapsedAt !== revealSeq;
   const online = agents.subAgents.filter(isOnline);
   const completed = agents.subAgents.filter((agent) => !isOnline(agent));
@@ -245,14 +293,22 @@ export function AgentsCard({
   if (agents.totalCount === 0) return null;
 
   const renderAgent = (agent: LiveSubAgentItem) => (
-    <AgentRow key={agent.id} agent={agent} now={now} initialIds={initialIds} {...callbacks} />
+    <AgentRow
+      key={`${effectiveSessionKey}::${agent.id}`}
+      agent={agent}
+      now={now}
+      initialIds={initialIds}
+      configOptions={configOptions}
+      {...callbacks}
+    />
   );
   const renderWatcher = (watcher: typeof listening[number]) => (
-    <BoardActivity key={watcher.id} icon={<Radar size={15} />} title={watcher.label} subtitle={t('board.agents.backgroundWatcher')}
+    <BoardActivity key={`${effectiveSessionKey}::${watcher.id}`} icon={<Radar size={15} />} title={watcher.label} subtitle={t('board.agents.backgroundWatcher')}
       status={watcher.active ? 'running' : 'cancelled'} label={watcher.active ? t('board.agents.watching') : t('board.agents.stopped')} />
   );
   return (
     <BoardCard icon={Bot} dataSlot="board-agents-card" title={t('board.agents.title')} embedded={embedded} overlay={overlay}
+      morphKey={morphKey} syncPending={syncPending}
       collapsible open={open} onToggle={() => setCollapsedAt(open ? revealSeq : undefined)}
       ariaLabel={open ? t('board.agents.collapseAria') : t('board.agents.expandAria')}
       liveTone={online.some((agent) => agent.status === 'approval') ? 'amber' : liveCount ? 'primary' : null}

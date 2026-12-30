@@ -265,16 +265,27 @@ export function TerminalsCard({
   boardVisible = true,
   embedded = false,
   overlay = false,
+  sessionKey,
+  morphKey,
+  syncPending = false,
 }: {
   terminals: readonly LiveTerminalItem[];
   paneIdx: 0 | 1;
   boardVisible?: boolean;
   embedded?: boolean;
   overlay?: boolean;
+  sessionKey?: string;
+  morphKey?: string;
+  syncPending?: boolean;
 }) {
   const { t } = useAppTranslation('rightSide');
   const [error, setError] = useState('');
   const [open, setOpen] = useState(true);
+  const [errorSessionKey, setErrorSessionKey] = useState(sessionKey);
+  if (errorSessionKey !== sessionKey) {
+    setErrorSessionKey(sessionKey);
+    if (error) setError('');
+  }
   const online = terminals.filter(isTerminalActive);
   const completed = terminals.filter((task) => !isTerminalActive(task));
   const firstPreview = online.find(
@@ -308,6 +319,8 @@ export function TerminalsCard({
       icon={SquareTerminal}
       embedded={embedded}
       overlay={overlay}
+      morphKey={morphKey}
+      syncPending={syncPending}
       collapsible
       open={open}
       onToggle={() => setOpen(!open)}

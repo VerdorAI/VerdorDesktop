@@ -1,5 +1,5 @@
 /**
- * 对话优先入场门禁、右侧延后投影、用户逃生舱与悬浮看板原地轻隐回归测试（spec/0020）。
+ * 对话优先入场门禁、右侧延后投影、用户逃生舱与悬浮看板外壳稳驻冻结（满 180ms 内部轻柔待同步）回归测试（spec/0020 · plan/0107）。
  */
 
 import * as React from 'react';
@@ -66,6 +66,7 @@ import { BoardCardsStack } from '@/features/right-side/board/BoardCardsStack';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useProjectStore } from '@/stores/project.store';
 import {
   enterSessionOptimistic,
   hydrateSessionFromServer,
@@ -82,6 +83,7 @@ afterEach(() => {
   resetConversationEntranceGateForTests();
   resetCoordinatorForTest();
   useSessionStore.getState().reset();
+  useProjectStore.setState({ projectsById: {}, activeMountIdBySession: {} });
   useUiStore.setState({
     rightOpen: false,
     rightBaseWidth: 340,
@@ -256,8 +258,30 @@ describe('对话优先门禁与右侧延后加载契约', () => {
     expect(useUiStore.getState().panes[0].activeTab).toBe('git');
   });
 
-  it('BoardCardsStack 在 deferred 期暂停全部看板 RPC 且原地轻隐（x: 0，零向右飞出抽搐），释放后立即加载并显形', () => {
-    const sessB = makeSessionSummary({ sessionId: 'sess-b', title: 'B 项目', workspaceRoot: '/repo-b' });
+  it('BoardCardsStack 在 deferred 期暂停全部看板 RPC（含多仓 Git）且外壳稳驻不淡出，满 180ms 才轻柔待同步，释放后立即加载', () => {
+    vi.useFakeTimers();
+    const sessB = makeSessionSummary({
+      sessionId: 'sess-b',
+      title: 'B 项目',
+      workspaceRoot: '/repo-b',
+      projectId: 'proj-b',
+      mountedRepos: [
+        {
+          mountId: 'm-1',
+          originRootPath: '/repo-b',
+          activeTargetPath: '/repo-b',
+          mountAlias: '主仓',
+          status: 'active',
+        } as never,
+        {
+          mountId: 'm-2',
+          originRootPath: '/repo-b-sub',
+          activeTargetPath: '/repo-b-sub',
+          mountAlias: '子仓',
+          status: 'active',
+        } as never,
+      ],
+    });
     useSessionStore.setState({
       activeSessionId: 'sess-b',
       view: { ...useSessionStore.getState().view, session: sessB },
@@ -275,7 +299,7 @@ describe('对话优先门禁与右侧延后加载契约', () => {
     const loadSubSpy = vi.spyOn(useSessionStore.getState(), 'loadSubSessions').mockResolvedValue([]);
     const loadGitSpy = vi.spyOn(useWorkspaceStore.getState(), 'loadWorkspaceGit').mockResolvedValue();
 
-    // 1. session-switch 门禁期间（visible=true, deferred=true）：零 RPC 抢跑，卡片原地 opacity: 0, x: 0 轻隐
+    // 1. session-switch 门禁期内（visible=true, deferred=true, t=0）：零 RPC（含多仓后台 Git），外壳保持 opacity: 1, x: 0 稳驻，且 <180ms 不亮待同步态
     const stack = mountHookHarness(bridge, BoardCardsStack, {
       visible: true,
       deferred: true,
@@ -291,9 +315,19 @@ describe('对话优先门禁与右侧延后加载契约', () => {
       stack.getTree(),
       (el) => Boolean(el.props?.animate && typeof el.props.animate === 'object' && 'opacity' in (el.props.animate as Record<string, unknown>)),
     );
-    expect(firstMotionCard?.props.animate).toEqual({ opacity: 0, x: 0 });
+    expect(firstMotionCard?.props.animate).toEqual({ opacity: 1, x: 0 });
+    const stackRootAtT0 = findElement(stack.getTree(), (el) => el.props?.['data-slot'] === 'board-cards-stack');
+    expect(stackRootAtT0?.props['data-board-sync-pending']).toBeUndefined();
 
-    // 2. 门禁释放（deferred=false）：立刻触发看板数据加载并原地显形至 opacity: 1, x: 0
+    // 2. 超过 180ms 仍处于 deferred（模拟慢网加载）：仍零 RPC，但仅内部动态层开启轻柔待同步态
+    vi.advanceTimersByTime(180);
+    stack.rerender();
+    expect(loadArtifactsSpy).not.toHaveBeenCalled();
+    expect(loadGitSpy).not.toHaveBeenCalled();
+    const stackRootSlow = findElement(stack.getTree(), (el) => el.props?.['data-slot'] === 'board-cards-stack');
+    expect(stackRootSlow?.props['data-board-sync-pending']).toBe('true');
+
+    // 3. 门禁释放（deferred=false）：立刻触发全部看板数据加载（含多仓 Git），同步清除待同步态并继续保持 opacity: 1, x: 0
     stack.rerender({
       visible: true,
       deferred: false,
@@ -303,13 +337,16 @@ describe('对话优先门禁与右侧延后加载契约', () => {
     expect(loadArtifactsSpy).toHaveBeenCalledWith('sess-b');
     expect(refreshBoardSpy).toHaveBeenCalled();
     expect(loadSubSpy).toHaveBeenCalledWith('sess-b', { dedupe: true });
-    expect(loadGitSpy).toHaveBeenCalled();
+    expect(loadGitSpy).toHaveBeenCalledWith('/repo-b', { silent: true });
+    expect(loadGitSpy).toHaveBeenCalledWith('/repo-b-sub', { silent: true, background: true });
 
     const visibleMotionCard = findElement(
       stack.getTree(),
       (el) => Boolean(el.props?.animate && typeof el.props.animate === 'object' && 'opacity' in (el.props.animate as Record<string, unknown>)),
     );
     expect(visibleMotionCard?.props.animate).toEqual({ opacity: 1, x: 0 });
+    const stackRootLive = findElement(stack.getTree(), (el) => el.props?.['data-slot'] === 'board-cards-stack');
+    expect(stackRootLive?.props['data-board-sync-pending']).toBeUndefined();
     stack.unmount();
   });
 });

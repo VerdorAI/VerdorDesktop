@@ -6,8 +6,10 @@
  * 统一规范悬浮光学分卡与内嵌素笺分卡的顶栏结构、拖拽排序手柄及 `VelvetCollapse` 折叠动画。
  */
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, ChevronDown, GripVertical, type LucideIcon } from 'lucide-react';
+import { BlurMorphSurface } from '@/components/ui/blur-morph-surface';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -45,6 +47,10 @@ interface BoardCardProps {
   ariaLabel?: string;
   overflowVisible?: boolean;
   dataSlot?: string;
+  /** 跨会话切换交叉高斯模糊触发键；外壳与静态模块头保持静止，仅内部动态内容做交叉模糊与平滑卡高过渡。 */
+  morphKey?: string;
+  /** 慢网门禁期（`>180ms`）内部轻柔待同步态标记。 */
+  syncPending?: boolean;
   children?: ReactNode;
 }
 
@@ -75,15 +81,26 @@ export function BoardCard({
   onToggle,
   ariaLabel,
   dataSlot,
+  morphKey,
+  syncPending = false,
   children,
 }: BoardCardProps) {
   const { t } = useAppTranslation('rightSide');
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [cancelHeightSeq, setCancelHeightSeq] = useState(0);
   const expanded = !collapsible || open;
+
+  const handleToggle = () => {
+    setCancelHeightSeq((seq) => seq + 1);
+    onToggle?.();
+  };
 
   return (
     <section
+      ref={cardRef}
       data-slot={dataSlot}
       data-board-surface={embedded ? 'embedded' : overlay ? 'overlay' : 'column'}
+      data-board-sync-pending={syncPending ? 'true' : undefined}
       className={cn(
         '@container relative min-w-0 p-1.5 text-card-foreground select-none',
         embedded
@@ -105,7 +122,7 @@ export function BoardCard({
             aria-expanded={expanded}
             aria-label={ariaLabel ?? (open ? t('board.collapseCard', { title }) : t('board.expandCard', { title }))}
             aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
-            onClick={onToggle}
+            onClick={handleToggle}
             className="absolute inset-0 touch-none cursor-grab rounded-[inherit] focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing"
           />
         )}
@@ -119,14 +136,22 @@ export function BoardCard({
           {title}
         </h3>
         {aside !== undefined && aside !== null && (
-          <span className="pointer-events-none shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
-            {aside}
+          <span
+            data-board-sync-layer=""
+            className="pointer-events-none shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular-nums"
+          >
+            {typeof aside === 'string' || typeof aside === 'number' ? (
+              <BlurSwapText text={String(aside)} blurPx={2.2} />
+            ) : (
+              aside
+            )}
           </span>
         )}
         <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
           {liveTone && (
             <span
               aria-hidden
+              data-board-sync-layer=""
               className={cn(
                 'pointer-events-none size-1.5 shrink-0 rounded-full',
                 liveTone === 'amber' ? 'bg-amber' : 'bg-primary',
@@ -134,7 +159,11 @@ export function BoardCard({
             />
           )}
           {badge && (
-            <span data-no-sort-drag="true" className="relative z-[1] inline-flex min-w-0 items-center">
+            <span
+              data-no-sort-drag="true"
+              data-board-sync-layer=""
+              className="relative z-[1] inline-flex min-w-0 items-center"
+            >
               {badge}
             </span>
           )}
@@ -156,8 +185,19 @@ export function BoardCard({
         </span>
       </div>
       <VelvetCollapse open={expanded} lazyMount>
-        <div inert={!expanded} className="min-w-0 pt-0.5 pb-0.5">
-          {children}
+        <div
+          inert={!expanded}
+          className="min-w-0 pt-0.5 pb-0.5"
+          onPointerDown={() => setCancelHeightSeq((seq) => seq + 1)}
+        >
+          <BlurMorphSurface
+            morphKey={morphKey}
+            enabled={expanded}
+            heightTargetRef={cardRef}
+            cancelHeightSeq={cancelHeightSeq}
+          >
+            {children}
+          </BlurMorphSurface>
         </div>
       </VelvetCollapse>
     </section>

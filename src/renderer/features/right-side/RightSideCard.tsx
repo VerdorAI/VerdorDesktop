@@ -506,10 +506,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     paneBodyReady,
   ]);
 
+  const isBoardKeepAliveMounted = !browserRuntime || Boolean(mountedKeepAliveTabs.board);
   const shouldMountBoard =
     hasBoardOpen &&
-    (!browserRuntime ||
-      Boolean(mountedKeepAliveTabs.board) ||
+    (isBoardKeepAliveMounted ||
       (effectiveActiveTab === 'board' && paneBodyReady && !isPaneExiting));
   const shouldMountTerminal =
     hasTerminalOpen &&
@@ -1070,7 +1070,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           {shouldMountBoard ? (
             <React.Activity
               mode={
-                effectiveActiveTab === 'board' && paneContentActive && isPaneLiveVisible && !deferred
+                effectiveActiveTab === 'board' &&
+                paneContentActive &&
+                ((isBoardKeepAliveMounted && deferred) ||
+                  (isPaneLiveVisible && !deferred))
                   ? 'visible'
                   : 'hidden'
               }
@@ -1178,7 +1181,14 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                 />
               )}
             </m.div>
-          ) : effectiveActiveTab !== null && paneTransition.showBlank ? (
+          ) : effectiveActiveTab !== null &&
+            paneTransition.showBlank &&
+            !(
+              effectiveActiveTab === 'board' &&
+              shouldMountBoard &&
+              isBoardKeepAliveMounted &&
+              deferred
+            ) ? (
             <div
               data-slot="right-pane-async-blank"
               className="min-h-0 flex-1"

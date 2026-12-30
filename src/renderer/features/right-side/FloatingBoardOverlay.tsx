@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { m, type MotionValue } from 'motion/react';
+import { releaseConversationEntranceImmediately } from '@/app/layout/conversationEntranceGate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
@@ -42,7 +43,7 @@ export function FloatingBoardOverlay({
   rightX?: MotionValue<number>;
   desktop?: boolean;
   placement?: 'embedded' | 'floating';
-  /** 是否处于 `session-switch` 对话优先入场门禁期（保持占列不动、原地轻隐卡片并暂停数据加载，P1-1）。 */
+  /** 是否处于 `session-switch` 对话优先入场门禁期（外壳稳驻冻结、满 180ms 内部轻柔待同步并暂停数据加载，plan/0107）。 */
   deferred?: boolean;
   onDraftWidthChange?: (widthPx: number | null) => void;
 }) {
@@ -90,6 +91,7 @@ export function FloatingBoardOverlay({
   const handleWidthPointerDown = useCallback(
     (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || widthDragRef.current) return;
+      releaseConversationEntranceImmediately();
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       widthDragRef.current = {
@@ -131,8 +133,9 @@ export function FloatingBoardOverlay({
   return (
     <m.aside
       id="floating-board"
-      inert={!visible || deferred}
-      aria-hidden={!visible || deferred}
+      inert={!visible}
+      aria-hidden={!visible}
+      aria-busy={deferred || undefined}
       data-slot="floating-board-overlay"
       data-board-layout={layout}
       data-board-deferred={deferred ? 'true' : undefined}

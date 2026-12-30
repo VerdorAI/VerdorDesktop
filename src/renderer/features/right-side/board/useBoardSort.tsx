@@ -15,7 +15,7 @@ import {
   type PointerEvent,
 } from 'react';
 import type { BoardCardId } from '@shared/board-preferences';
-import { resolveEffectiveMotionMode } from '@/lib/motion';
+import { EASE_PANEL, resolveEffectiveMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
@@ -50,10 +50,12 @@ export function moveVisibleCard(
 
 function captureCardRects(root: HTMLElement): Map<string, DOMRect> {
   const rects = new Map<string, DOMRect>();
-  root.querySelectorAll<HTMLElement>('[data-board-key]').forEach((el) => {
-    const key = el.dataset.boardKey;
-    if (key) rects.set(key, el.getBoundingClientRect());
-  });
+  root
+    .querySelectorAll<HTMLElement>('[data-board-key]:not([data-board-exiting="true"])')
+    .forEach((el) => {
+      const key = el.dataset.boardKey;
+      if (key) rects.set(key, el.getBoundingClientRect());
+    });
   return rects;
 }
 
@@ -67,25 +69,31 @@ function playFlipAnimations(
   if (mode === 'off') return;
   const duration = mode === 'reduced' ? 110 : 240;
 
-  root.querySelectorAll<HTMLElement>('[data-board-key]').forEach((el) => {
-    const key = el.dataset.boardKey;
-    if (!key || key === skipKey) return;
-    const first = firstRects.get(key);
-    if (!first) return;
-    const last = el.getBoundingClientRect();
-    const dx = first.left - last.left;
-    const dy = first.top - last.top;
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-    if (typeof el.animate === 'function') {
-      el.animate(
-        [
-          { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
-          { transform: 'translate3d(0, 0, 0)' },
-        ],
-        { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-      );
-    }
-  });
+  root
+    .querySelectorAll<HTMLElement>('[data-board-key]:not([data-board-exiting="true"])')
+    .forEach((el) => {
+      const key = el.dataset.boardKey;
+      if (!key || key === skipKey) return;
+      const first = firstRects.get(key);
+      if (!first) return;
+      const last = el.getBoundingClientRect();
+      const dx = first.left - last.left;
+      const dy = first.top - last.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      if (typeof el.animate === 'function') {
+        el.animate(
+          [
+            { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
+          ],
+          { duration, easing: `cubic-bezier(${EASE_PANEL.join(',')})` },
+        );
+      }
+    });
+}
+
+function resolveCardVisualElement(slotEl: HTMLElement): HTMLElement {
+  return slotEl.querySelector<HTMLElement>('[data-board-surface]') ?? slotEl;
 }
 
 function sanitizeCloneNode(node: HTMLElement): HTMLElement {
@@ -191,7 +199,7 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
     if (targetEl?.closest('[data-no-sort-drag="true"]')) return;
     const head = targetEl?.closest<HTMLButtonElement>('[data-board-toggle]');
     const source = head?.closest<HTMLElement>('[data-board-key]');
-    if (!head || !source) return;
+    if (!head || !source || source.dataset.boardExiting === 'true') return;
 
     const root = event.currentTarget;
     const id = source.dataset.boardKey as BoardCardId | undefined;
@@ -199,7 +207,8 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
 
     const scroll = root.closest<HTMLElement>('.overflow-y-auto, .overflow-auto');
     const { pointerId, clientX, clientY } = event;
-    const initRect = source.getBoundingClientRect();
+    const visualSource = resolveCardVisualElement(source);
+    const initRect = visualSource.getBoundingClientRect();
     const offsetX = clientX - initRect.left;
     const offsetY = clientY - initRect.top;
 
@@ -214,7 +223,9 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
 
     const updateReorder = (cx: number, cy: number) => {
       const activityRoot = source.parentElement ?? root;
-      const cards = Array.from(activityRoot.querySelectorAll<HTMLElement>(':scope > [data-board-key]'));
+      const cards = Array.from(
+        activityRoot.querySelectorAll<HTMLElement>(':scope > [data-board-key]:not([data-board-exiting="true"])'),
+      );
       if (cards.length < 2) return;
       const isGrid = getComputedStyle(activityRoot).display === 'grid';
       const activeIdx = currentOrder.indexOf(id);
@@ -267,13 +278,25 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
       const finalOrder = [...currentOrder];
       const { resolvedMotionMode, isWindowVisible } = useUiStore.getState();
       const mode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-      const settleTarget = root.querySelector<HTMLElement>(`[data-board-key="${id}"]`);
+      const settleSlot = root.querySelector<HTMLElement>(
+        `[data-board-key="${id}"]:not([data-board-exiting="true"])`,
+      );
+      const settleTarget = settleSlot ? resolveCardVisualElement(settleSlot) : null;
 
       if (clone && settleTarget && mode !== 'off') {
         const dest = settleTarget.getBoundingClientRect();
         const activeClone = clone;
         clone = null;
         const dur = mode === 'reduced' ? 95 : 185;
+        let settled = false;
+        const finishSettle = () => {
+          if (settled) return;
+          settled = true;
+          abortRef.current = null;
+          activeClone.remove();
+          setDraggingId(null);
+          setLiveOrder(null);
+        };
         if (typeof activeClone.animate === 'function') {
           const anim = activeClone.animate(
             [
@@ -288,17 +311,21 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
                 transform: 'scale(1)',
               },
             ],
-            { duration: dur, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+            { duration: dur, easing: `cubic-bezier(${EASE_PANEL.join(',')})`, fill: 'forwards' },
           );
-          anim.onfinish = () => {
-            activeClone.remove();
-            setDraggingId(null);
-            setLiveOrder(null);
+          anim.onfinish = finishSettle;
+          anim.oncancel = finishSettle;
+          // 保持吸合期间 abortRef 有效，若期间卸载或切会话可立即清理孤儿浮卡并解除占位态（P1-5）。
+          abortRef.current = () => {
+            try {
+              anim.cancel();
+            } catch {
+              // 忽略底层动画已回收
+            }
+            finishSettle();
           };
         } else {
-          activeClone.remove();
-          setDraggingId(null);
-          setLiveOrder(null);
+          finishSettle();
         }
       } else {
         cleanupCloneImmediate();
@@ -334,8 +361,8 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
           } catch {
             // 忽略脱离捕获状态
           }
-          const rect = source.getBoundingClientRect();
-          clone = sanitizeCloneNode(source);
+          const rect = visualSource.getBoundingClientRect();
+          clone = sanitizeCloneNode(visualSource);
           clone.classList.add('board-card-drag-clone');
           clone.style.width = `${rect.width}px`;
           clone.style.height = `${rect.height}px`;
