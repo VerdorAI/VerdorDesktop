@@ -15,8 +15,10 @@ import {
   MAX_PERSISTED_FS_FILTER_BYTES,
   SESSION_RIGHT_SIDE_MAX_BYTES,
   SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  isPersistableBrowserUrl,
   parseSessionRightSideStatePayload,
   type PersistedRightFileTabEntry,
+  type PersistedRightPluginViewTabEntry,
   type PersistedSessionRightPaneState,
   type SessionRightSideRecordDto,
   type SessionRightSideStatePayload,
@@ -60,7 +62,8 @@ import {
   resolveEffectiveRightBaseWidth,
 } from './ui/geometry-helpers';
 import { setRightSideActiveSessionProbe, useUiStore } from './ui.store';
-import type { RightFileTabEntry, RightPaneState } from './ui/types';
+import { upsertPluginViewTab } from './ui/plugin-view-tabs';
+import type { RightFileTabEntry, RightPaneState, RightPluginViewTabEntry } from './ui/types';
 import { EXTERNAL_WORKSPACE_ROOT, isVirtualProjectProjectionRoot } from './workspace/helpers';
 import { useWorkspaceStore } from './workspace.store';
 
@@ -1193,6 +1196,28 @@ function toPersistedPane(
       is_external: isExternal,
     });
   }
+  const openPluginViewTabs: PersistedRightPluginViewTabEntry[] = [];
+  const pluginTabCounts = new Map<string, number>();
+  for (const tab of pane.openPluginViewTabs ?? []) {
+    if (openPluginViewTabs.length >= 64) break;
+    if (!tab.pluginId || !tab.entityKey || !tab.viewId) continue;
+    const count = pluginTabCounts.get(tab.pluginId) ?? 0;
+    if (count >= 16) continue;
+    pluginTabCounts.set(tab.pluginId, count + 1);
+    openPluginViewTabs.push({
+      plugin_id: tab.pluginId,
+      entity_key: tab.entityKey,
+      view_id: tab.viewId,
+      ...(tab.title ? { title: tab.title.slice(0, 200) } : {}),
+      ...(tab.subtitle ? { subtitle: tab.subtitle.slice(0, 200) } : {}),
+      ...(tab.entityState ? { entity_state: tab.entityState.slice(0, 32) } : {}),
+      ...(tab.entityKind ? { entity_kind: tab.entityKind.slice(0, 32) } : {}),
+      ...(tab.canonicalUrl && isPersistableBrowserUrl(tab.canonicalUrl)
+        ? { canonical_url: tab.canonicalUrl }
+        : {}),
+      ...(tab.targetKey ? { target_key: tab.targetKey.slice(0, 256) } : {}),
+    });
+  }
   const fsFilter =
     pane.fsFilter.length > MAX_PERSISTED_FS_FILTER_BYTES
       ? pane.fsFilter.slice(0, MAX_PERSISTED_FS_FILTER_BYTES)
@@ -1204,6 +1229,7 @@ function toPersistedPane(
     open_plugin_tabs: [...pane.openPluginTabs],
     active_plugin_tab_id: pane.activePluginTabId ?? '',
     open_file_tabs: openFileTabs,
+    ...(openPluginViewTabs.length > 0 ? { open_plugin_view_tabs: openPluginViewTabs } : {}),
     sheet_open: Boolean(pane.sheetOpen),
     custom_sheet_width: storedCustomSheetWidth,
     selected_item_path: pane.selectedItemPath ?? '',
@@ -1221,15 +1247,44 @@ function toRuntimePane(persisted: PersistedSessionRightPaneState): RightPaneStat
     mode: tab.mode,
     ...(tab.is_external ? { isExternal: true } : {}),
   }));
+  let openPluginViewTabs: RightPluginViewTabEntry[] = (persisted.open_plugin_view_tabs ?? []).map(
+    (tab) => ({
+      pluginId: tab.plugin_id,
+      entityKey: tab.entity_key,
+      viewId: tab.view_id,
+      ...(tab.title ? { title: tab.title } : {}),
+      ...(tab.subtitle ? { subtitle: tab.subtitle } : {}),
+      ...(tab.entity_state ? { entityState: tab.entity_state } : {}),
+      ...(tab.entity_kind ? { entityKind: tab.entity_kind } : {}),
+      ...(tab.canonical_url ? { canonicalUrl: tab.canonical_url } : {}),
+      ...(tab.target_key ? { targetKey: tab.target_key } : {}),
+    }),
+  );
+  const activePluginTabId = persisted.active_plugin_tab_id || null;
+  const selectedItemPath = persisted.selected_item_path || null;
+  const lastActivePluginViewByPlugin: Record<string, string> = {};
+  if (activePluginTabId && selectedItemPath && selectedItemPath !== 'main') {
+    const pluginId = activePluginTabId.slice('plugin:'.length);
+    const seeded = upsertPluginViewTab(openPluginViewTabs, {
+      pluginId,
+      viewId: selectedItemPath,
+    });
+    if (seeded.entityKey) {
+      openPluginViewTabs = seeded.tabs;
+      lastActivePluginViewByPlugin[pluginId] = seeded.resolvedViewId;
+    }
+  }
   return {
     openTabs: [...persisted.open_tabs],
     activeTab: persisted.active_tab || null,
     openPluginTabs: [...persisted.open_plugin_tabs],
-    activePluginTabId: persisted.active_plugin_tab_id || null,
+    activePluginTabId,
     openFileTabs,
+    openPluginViewTabs,
+    lastActivePluginViewByPlugin,
     sheetOpen: persisted.sheet_open,
     customSheetWidth: persisted.custom_sheet_width,
-    selectedItemPath: persisted.selected_item_path || null,
+    selectedItemPath,
     selectedItemRoot: persisted.selected_item_root || null,
     fsViewMode: persisted.fs_view_mode,
     fsFilter: persisted.fs_filter,
@@ -1268,6 +1323,8 @@ function collapseTransientSheetsForSwitch(): void {
             selectedItemPath: null,
             selectedItemRoot: null,
             openFileTabs: [],
+            openPluginViewTabs: [],
+            lastActivePluginViewByPlugin: {},
           },
           {
             ...prev.panes[1],
@@ -1275,6 +1332,8 @@ function collapseTransientSheetsForSwitch(): void {
             selectedItemPath: null,
             selectedItemRoot: null,
             openFileTabs: [],
+            openPluginViewTabs: [],
+            lastActivePluginViewByPlugin: {},
           },
         ],
       }));
@@ -1283,6 +1342,8 @@ function collapseTransientSheetsForSwitch(): void {
 }
 
 function isSameRuntimePaneState(a: RightPaneState, b: RightPaneState): boolean {
+  const aPluginViews = a.openPluginViewTabs ?? [];
+  const bPluginViews = b.openPluginViewTabs ?? [];
   if (
     a.activeTab !== b.activeTab ||
     a.activePluginTabId !== b.activePluginTabId ||
@@ -1294,7 +1355,8 @@ function isSameRuntimePaneState(a: RightPaneState, b: RightPaneState): boolean {
     a.fsFilter !== b.fsFilter ||
     a.openTabs.length !== b.openTabs.length ||
     a.openPluginTabs.length !== b.openPluginTabs.length ||
-    a.openFileTabs.length !== b.openFileTabs.length
+    a.openFileTabs.length !== b.openFileTabs.length ||
+    aPluginViews.length !== bPluginViews.length
   ) {
     return false;
   }
@@ -1313,6 +1375,21 @@ function isSameRuntimePaneState(a: RightPaneState, b: RightPaneState): boolean {
       Boolean(tabA.pinned) !== Boolean(tabB.pinned) ||
       tabA.mode !== tabB.mode ||
       Boolean(tabA.isExternal) !== Boolean(tabB.isExternal)
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < aPluginViews.length; i += 1) {
+    const viewA = aPluginViews[i]!;
+    const viewB = bPluginViews[i]!;
+    if (
+      viewA.pluginId !== viewB.pluginId ||
+      viewA.entityKey !== viewB.entityKey ||
+      viewA.viewId !== viewB.viewId ||
+      (viewA.title ?? '') !== (viewB.title ?? '') ||
+      (viewA.entityState ?? '') !== (viewB.entityState ?? '') ||
+      (viewA.entityKind ?? '') !== (viewB.entityKind ?? '') ||
+      (viewA.canonicalUrl ?? '') !== (viewB.canonicalUrl ?? '')
     ) {
       return false;
     }

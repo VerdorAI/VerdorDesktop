@@ -38,6 +38,8 @@ export interface MarkdownProfileConfig {
   readonly parseAlerts: boolean;
   /** 是否将 `{{ref:...}}` 芯片转译为白名单 `<verdor-ref>` 节点。 */
   readonly parseInlineRefs: boolean;
+  /** 是否在插件讨论流（`plugin-sdui`）中将正文里的 `@用户名` 与 `#编号` 转译为白名单 `<verdor-entity-ref>` 节点。 */
+  readonly parseEntityRefs?: boolean;
   /** 是否从 H1–H4 标题抽取文档目录大纲（TOC）与锚点。 */
   readonly extractToc: boolean;
   /** 是否在预处理阶段启用嵌套代码围栏容错升格（对话三态与 `plugin-sdui` 开启，`file-reader`/`file-hover` 关闭）。 */

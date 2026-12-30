@@ -220,6 +220,17 @@ function renderDragCardLeadingIcon(presentation: InlineLabelPresentation): React
 // 私有物理随风摇曳幽灵标签渲染器
 // ==============================
 
+const useIsoLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+/** 宽幅实体淡化克隆体相对迷你纸签的摇曳倾角阻尼比例与上限（对齐 SidebarDragOverlay）。 */
+const CLONE_GHOST_SWAY_ROTATE_FACTOR = 0.36;
+const CLONE_GHOST_SWAY_MAX_ROTATE_DEG = 8.5;
+const CLONE_GHOST_SWAY_SKEW_FACTOR = 0.35;
+const CLONE_GHOST_SWAY_MAX_SKEW_DEG = 1.5;
+const CLONE_GHOST_LIFT_SCALE = 1.02;
+const CLONE_GHOST_ARMED_SCALE = 1.012;
+
 interface LabelDragGhostProps {
   readonly session: ActiveLabelDragSession;
   readonly effectiveMode: ResolvedMotionMode;
@@ -228,10 +239,24 @@ interface LabelDragGhostProps {
 const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode }) => {
   const { source, pointer, phase, outcome, hoveredZoneId, hoveredZoneKind, dropPoint } = session;
   const isFullMotion = effectiveMode === 'full';
+  const isCloneGhost = Boolean(source.ghostCloneNode);
   const isOverDropZone = phase === 'dragging' && Boolean(hoveredZoneId);
   const isOverTrash =
     (phase === 'dragging' && hoveredZoneKind === 'trash') ||
     (phase === 'settling' && outcome === 'discarded');
+
+  const cloneHostRef = React.useRef<HTMLDivElement | null>(null);
+  useIsoLayoutEffect(() => {
+    const host = cloneHostRef.current;
+    const cloneNode = source.ghostCloneNode;
+    if (!host || !cloneNode) return;
+    host.replaceChildren(cloneNode);
+    return () => {
+      if (cloneNode.parentNode === host) {
+        host.removeChild(cloneNode);
+      }
+    };
+  }, [source.ghostCloneNode]);
 
   const origin = React.useMemo(
     () => computeSwayTransformOrigin(source.grabOffset, source.sourceRect),
@@ -303,6 +328,20 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
       isOverDropZone,
       effectiveMode,
     });
+    if (isCloneGhost) {
+      const clampedRotate = Math.max(
+        -CLONE_GHOST_SWAY_MAX_ROTATE_DEG,
+        Math.min(CLONE_GHOST_SWAY_MAX_ROTATE_DEG, sway.rotateDeg * CLONE_GHOST_SWAY_ROTATE_FACTOR),
+      );
+      const clampedSkew = Math.max(
+        -CLONE_GHOST_SWAY_MAX_SKEW_DEG,
+        Math.min(CLONE_GHOST_SWAY_MAX_SKEW_DEG, sway.skewXDeg * CLONE_GHOST_SWAY_SKEW_FACTOR),
+      );
+      rawRotate.set(clampedRotate);
+      rawSkewX.set(clampedSkew);
+      rawScale.set(isOverDropZone ? CLONE_GHOST_ARMED_SCALE : CLONE_GHOST_LIFT_SCALE);
+      return;
+    }
     rawRotate.set(sway.rotateDeg);
     rawSkewX.set(sway.skewXDeg);
     rawScale.set(sway.scale);
@@ -315,9 +354,9 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
       ? outcome === 'discarded'
         ? { opacity: 0, scale: isFullMotion ? 0.36 : 0.92 }
         : outcome === 'dropped'
-          ? { opacity: 0, scale: isFullMotion ? 0.72 : 0.96 }
+          ? { opacity: 0, scale: isFullMotion ? (isCloneGhost ? 0.92 : 0.72) : 0.96 }
           : { opacity: 0, scale: 1 }
-      : { opacity: 1, scale: 1 };
+      : { opacity: isCloneGhost ? 0.74 : 1, scale: 1 };
 
   const settleTransition =
     effectiveMode === 'off'
@@ -331,6 +370,7 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
   return (
     <m.div
       data-slot="label-drag-ghost"
+      data-drag-ghost-mode={isCloneGhost ? 'clone' : 'label'}
       data-drag-phase={phase}
       data-drag-outcome={outcome}
       data-motion-mode={effectiveMode}
@@ -338,6 +378,12 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
         position: 'fixed',
         left: 0,
         top: 0,
+        ...(isCloneGhost
+          ? {
+              width: `${source.sourceRect.width}px`,
+              height: `${source.sourceRect.height}px`,
+            }
+          : {}),
         x: isFullMotion ? springX : rawX,
         y: isFullMotion ? springY : rawY,
         rotate: isFullMotion ? swayRotate : 0,
@@ -348,60 +394,74 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
       }}
       className="pointer-events-none select-none"
     >
-      <m.div
-        initial={false}
-        animate={settleAnimate}
-        transition={settleTransition}
-        data-over-dropzone={isOverDropZone ? 'true' : 'false'}
-        data-over-trash={isOverTrash ? 'true' : undefined}
-        className={cn(
-          'verdor-drag-label-card',
-          toneClass,
-          source.compact && 'verdor-drag-label-card--compact',
-        )}
-      >
-        <span
-          className="verdor-drag-label-card__leading"
-          data-leading-icon={source.presentation.leadingIcon}
-          data-leading-icon-tone={source.presentation.leadingIconTone}
-          aria-hidden="true"
+      {isCloneGhost ? (
+        <m.div
+          initial={false}
+          animate={settleAnimate}
+          transition={settleTransition}
+          data-slot="label-drag-clone-ghost"
+          data-over-dropzone={isOverDropZone ? 'true' : 'false'}
+          data-over-trash={isOverTrash ? 'true' : undefined}
+          className="verdor-drag-clone-ghost h-full w-full"
         >
-          {renderDragCardLeadingIcon(source.presentation)}
-        </span>
-        <span className="verdor-drag-label-card__text">
-          {(() => {
-            const hasLineRange = Boolean(source.presentation.lineRange?.trim());
-            const pluginRefSplit =
-              !hasLineRange && source.presentation.kind === 'plugin'
-                ? splitTrailingPluginRefSuffix(source.presentation.displayName)
-                : null;
-            return (
-              <>
-                <span className="verdor-drag-label-card__name">
-                  {pluginRefSplit ? pluginRefSplit.base : source.presentation.displayName}
-                </span>
-                {hasLineRange ? (
-                  <span
-                    data-slot="label-drag-line-range"
-                    className="verdor-drag-label-card__line-range"
-                  >
-                    {source.presentation.lineRange!.trim().startsWith(':')
-                      ? source.presentation.lineRange!.trim()
-                      : `:${source.presentation.lineRange!.trim()}`}
+          <div ref={cloneHostRef} className="h-full w-full" />
+        </m.div>
+      ) : (
+        <m.div
+          initial={false}
+          animate={settleAnimate}
+          transition={settleTransition}
+          data-over-dropzone={isOverDropZone ? 'true' : 'false'}
+          data-over-trash={isOverTrash ? 'true' : undefined}
+          className={cn(
+            'verdor-drag-label-card',
+            toneClass,
+            source.compact && 'verdor-drag-label-card--compact',
+          )}
+        >
+          <span
+            className="verdor-drag-label-card__leading"
+            data-leading-icon={source.presentation.leadingIcon}
+            data-leading-icon-tone={source.presentation.leadingIconTone}
+            aria-hidden="true"
+          >
+            {renderDragCardLeadingIcon(source.presentation)}
+          </span>
+          <span className="verdor-drag-label-card__text">
+            {(() => {
+              const hasLineRange = Boolean(source.presentation.lineRange?.trim());
+              const pluginRefSplit =
+                !hasLineRange && source.presentation.kind === 'plugin'
+                  ? splitTrailingPluginRefSuffix(source.presentation.displayName)
+                  : null;
+              return (
+                <>
+                  <span className="verdor-drag-label-card__name">
+                    {pluginRefSplit ? pluginRefSplit.base : source.presentation.displayName}
                   </span>
-                ) : pluginRefSplit ? (
-                  <span
-                    data-slot="label-drag-ref-suffix"
-                    className="verdor-drag-label-card__ref-suffix"
-                  >
-                    {pluginRefSplit.suffix}
-                  </span>
-                ) : null}
-              </>
-            );
-          })()}
-        </span>
-      </m.div>
+                  {hasLineRange ? (
+                    <span
+                      data-slot="label-drag-line-range"
+                      className="verdor-drag-label-card__line-range"
+                    >
+                      {source.presentation.lineRange!.trim().startsWith(':')
+                        ? source.presentation.lineRange!.trim()
+                        : `:${source.presentation.lineRange!.trim()}`}
+                    </span>
+                  ) : pluginRefSplit ? (
+                    <span
+                      data-slot="label-drag-ref-suffix"
+                      className="verdor-drag-label-card__ref-suffix"
+                    >
+                      {pluginRefSplit.suffix}
+                    </span>
+                  ) : null}
+                </>
+              );
+            })()}
+          </span>
+        </m.div>
+      )}
     </m.div>
   );
 };

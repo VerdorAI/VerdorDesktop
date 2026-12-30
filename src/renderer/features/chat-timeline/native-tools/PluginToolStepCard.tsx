@@ -16,6 +16,7 @@ import * as React from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
   CircleDot,
@@ -167,6 +168,23 @@ function hasPluginCardExtensions(detail?: PluginToolDetail__Output | null): bool
       detail.actions.length > 0 ||
       detail.compactSduiJson.trim(),
   );
+}
+
+/** 过滤已被首行标题/副标题完整呈现的冗余键值字段，避免卡片下方重复堆砌无意义信息。 */
+function filterNonRedundantFields(
+  fields: readonly NonNullable<PluginToolDetail__Output['fields']>[number][],
+  headline: string,
+  detailText: string,
+): readonly NonNullable<PluginToolDetail__Output['fields']>[number][] {
+  const rowText = `${headline} ${detailText}`.toLowerCase();
+  return fields.filter((field) => {
+    const val = field.value.trim();
+    if (!val) return false;
+    if (val.length >= 3 && rowText.includes(val.toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function renderProgressStepStatusIcon(
@@ -393,26 +411,15 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
 
     const iconKey = liveProgress?.icon.trim() || detail?.icon.trim() || 'puzzle';
     const IconComponent = resolvePluginToolIcon(iconKey);
-    const cardTone = isFailed
-      ? 'destructive'
-      : isWaitingState
-        ? 'amber'
-        : normalizePluginTone(liveProgress?.tone || detail?.tone);
 
-    const iconColorClass = isFailed
-      ? 'text-destructive'
-      : isWaitingState
-        ? 'text-[var(--verdor-amber)]'
-        : shouldShimmer && isSemanticRail
-          ? 'verdor-step-running-icon'
-          : cardTone !== 'default'
-            ? TONE_TEXT_CLASS[cardTone]
-            : 'text-muted-foreground';
+    // 前导图标严禁染色（颜色仅允许由左侧 Timeline 语义圆点表达），与内置工具步骤保持中性一致。
+    const iconColorClass =
+      shouldShimmer && isSemanticRail ? 'verdor-step-running-icon' : 'text-muted-foreground';
 
     const iconEl = <IconComponent className={cn('size-3.5 shrink-0', iconColorClass)} strokeWidth={1.75} />;
     const leadingIcon =
       isRunning && !isSemanticRail && !isWaitingState ? (
-        <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
+        <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
       ) : (
         iconEl
       );
@@ -514,7 +521,9 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
       isLiveView && liveProgress && liveProgress.totalSteps > 0 && liveProgress.currentStep > 0,
     );
 
-    const fields = !isLiveView ? (detail?.fields ?? []).slice(0, 6) : [];
+    const fields = !isLiveView
+      ? filterNonRedundantFields((detail?.fields ?? []).slice(0, 6), headline, detailText)
+      : [];
     const rawActions = !isLiveView ? (detail?.actions ?? []).slice(0, 3) : [];
     const pluginAvailable = isPluginAvailableForTimelineActions(pluginInfo);
     const allowedActions = pluginAvailable
@@ -522,12 +531,94 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
       : [];
     const showDisabledFallbackActions =
       !pluginAvailable && !isPluginCatalogHydrating && rawActions.length > 0;
-    const showSduiSection = !isLiveView && hasCompactSdui;
+    const hasCollapsibleDetails = !isLiveView && (hasCompactSdui || fields.length > 0);
     const sduiToggleLabel =
       detail?.compactSduiTitle.trim() ||
       (sduiExpanded
         ? t('nativeTools.plugin.collapseDetails')
         : t('nativeTools.plugin.expandDetails'));
+
+    const renderInlineActionControl = (action: PluginToolAction__Output, idx: number) => {
+      const actionKey = action.id || `${action.kind}:${action.targetId}:${idx}`;
+      const actTone = normalizePluginTone(action.tone);
+      const isBusy = busyActionKey === actionKey;
+      const actionBtnCls = cn(
+        'inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-[11.5px] font-medium tx-fast disabled:cursor-not-allowed disabled:opacity-50',
+        actTone === 'destructive'
+          ? 'text-destructive/90 hover:bg-destructive/10 hover:text-destructive'
+          : 'text-emphasis/90 hover:bg-accent hover:text-emphasis',
+      );
+
+      if (action.requiresConfirmation) {
+        return (
+          <Popover
+            key={actionKey}
+            open={confirmingActionKey === actionKey}
+            onOpenChange={(open) => setConfirmingActionKey(open ? actionKey : null)}
+          >
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-slot="plugin-tool-action-btn"
+                  data-action-id={action.id || action.targetId}
+                  data-action-kind={action.kind}
+                  data-requires-confirmation="true"
+                  disabled={isBusy}
+                  className={actionBtnCls}
+                />
+              }
+            >
+              <span>{action.label}</span>
+              <ArrowUpRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            </PopoverTrigger>
+            <PopoverContent align="end" sideOffset={6} className="w-64 p-2.5 select-none">
+              <p className="text-[12px] font-medium text-foreground">
+                {t('nativeTools.plugin.confirmActionTitle', { label: action.label })}
+              </p>
+              <div className="mt-2.5 flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  data-slot="plugin-tool-action-confirm-cancel"
+                  onClick={() => setConfirmingActionKey(null)}
+                  className="inline-flex h-6.5 cursor-pointer items-center rounded-md border border-border bg-card px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                >
+                  {t('nativeTools.plugin.confirmActionCancel')}
+                </button>
+                <button
+                  type="button"
+                  data-slot="plugin-tool-action-confirm-proceed"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setConfirmingActionKey(null);
+                    void handleRunAction(action, actionKey);
+                  }}
+                  className="inline-flex h-6.5 cursor-pointer items-center rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:opacity-50"
+                >
+                  {t('nativeTools.plugin.confirmActionProceed')}
+                </button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        );
+      }
+
+      return (
+        <button
+          key={actionKey}
+          type="button"
+          data-slot="plugin-tool-action-btn"
+          data-action-id={action.id || action.targetId}
+          data-action-kind={action.kind}
+          disabled={isBusy}
+          onClick={() => void handleRunAction(action, actionKey)}
+          className={actionBtnCls}
+        >
+          <span>{action.label}</span>
+          <ArrowUpRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      );
+    };
 
     return (
       <NativeStepFrame
@@ -545,10 +636,10 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
           data-phase={meta.phase}
           data-live-progress={liveProgress ? 'true' : undefined}
           data-step-running={isRunning ? 'true' : undefined}
-          className="flex w-[calc(100%+0.375rem)] flex-col rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px]"
+          className="flex w-[calc(100%+0.375rem)] flex-col rounded-md pl-1.5 pr-1 -ml-1.5 text-[13px]"
         >
-          {/* 首行：左侧标题组（仅此处挂单通道扫光） + 右侧状态/步序/百分比/展开开关 */}
-          <div className="flex min-h-6 items-center justify-between gap-2">
+          {/* 首行：左侧中性图标与标题摘要 + 右侧内联打开按钮、耗时与按需折叠开关 */}
+          <div data-slot="plugin-tool-header-row" className="flex min-h-6 items-center justify-between gap-2 py-0.5">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               <span
                 data-slot="plugin-tool-shimmer-header"
@@ -604,7 +695,7 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
               <NativePhaseStatusTag tool={tool} phase={meta.phase} />
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               {showStepRatio && liveProgress ? (
                 <span
                   data-slot="plugin-tool-step-ratio"
@@ -624,23 +715,65 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
                   {percent}%
                 </span>
               ) : null}
-              {!isLiveView && pluginDisplayName && badges.length === 0 ? (
+              {!isLiveView &&
+              pluginDisplayName &&
+              badges.length === 0 &&
+              allowedActions.length === 0 &&
+              !showDisabledFallbackActions ? (
                 <span className="shrink-0 rounded-sm bg-muted/75 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                   {t('nativeTools.plugin.sourceBadge', { name: pluginDisplayName })}
                 </span>
               ) : null}
-              {showSduiSection ? (
+              {allowedActions.length > 0 ? (
+                <span
+                  data-slot="plugin-tool-actions"
+                  className="inline-flex shrink-0 items-center gap-1"
+                >
+                  {allowedActions.map(renderInlineActionControl)}
+                </span>
+              ) : null}
+              {showDisabledFallbackActions ? (
+                <span
+                  data-slot="plugin-tool-actions"
+                  className="inline-flex shrink-0 items-center gap-1.5"
+                >
+                  {rawActions.map((action, idx) => (
+                    <button
+                      key={action.id || `disabled-act-${idx}`}
+                      type="button"
+                      data-slot="plugin-tool-action-disabled"
+                      disabled
+                      title={t('nativeTools.plugin.pluginDisabledHint')}
+                      className="inline-flex h-5 shrink-0 cursor-not-allowed items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground opacity-60"
+                    >
+                      <span>{action.label}</span>
+                    </button>
+                  ))}
+                  <span
+                    data-slot="plugin-tool-disabled-hint"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    {t('nativeTools.plugin.pluginDisabledHint')}
+                  </span>
+                </span>
+              ) : null}
+              <NativeStepDuration isRunning={isRunning} durationMs={tool.durationMs} />
+              {hasCollapsibleDetails ? (
                 <button
                   type="button"
                   data-slot="plugin-sdui-toggle"
                   aria-expanded={sduiExpanded}
+                  title={sduiToggleLabel}
+                  aria-label={sduiToggleLabel}
                   onClick={toggleSduiExpanded}
-                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                  className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                 >
-                  <span>{sduiToggleLabel}</span>
+                  {detail?.compactSduiTitle.trim() ? (
+                    <span>{detail.compactSduiTitle.trim()}</span>
+                  ) : null}
                   <ChevronDown
                     className={cn(
-                      'size-3 shrink-0 transition-transform duration-150',
+                      'size-3.5 shrink-0 transition-transform duration-150',
                       sduiExpanded && 'rotate-180',
                     )}
                     strokeWidth={1.75}
@@ -648,7 +781,6 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
                   />
                 </button>
               ) : null}
-              <NativeStepDuration isRunning={isRunning} durationMs={tool.durationMs} />
               {waitingApproval ? <NativeApprovalWaitingTag /> : null}
               {tool.approvalGranted ? <NativeApprovalGrantedTag /> : null}
             </div>
@@ -692,160 +824,41 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
             </ul>
           ) : null}
 
-          {/* 终态紧凑键值摘要（值区显式 select-text） */}
-          {fields.length > 0 ? (
-            <dl
-              data-slot="plugin-tool-fields"
-              className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11.5px]"
-            >
-              {fields.map((field, idx) => {
-                const fTone = normalizePluginTone(field.tone);
-                return (
-                  <React.Fragment key={`${field.label}-${idx}`}>
-                    <dt className="shrink-0 text-muted-foreground">{field.label}</dt>
-                    <dd
-                      className={cn(
-                        'min-w-0 break-words select-text',
-                        field.monospace && 'font-mono',
-                        TONE_TEXT_CLASS[fTone],
-                      )}
-                    >
-                      {field.value}
-                    </dd>
-                  </React.Fragment>
-                );
-              })}
-            </dl>
-          ) : null}
-
-          {/* 终态受控动作按钮区（停用/未安装插件降级为只读禁用态） */}
-          {allowedActions.length > 0 || showDisabledFallbackActions ? (
-            <div
-              data-slot="plugin-tool-actions"
-              className="mt-1.5 flex flex-wrap items-center gap-1.5"
-            >
-              {allowedActions.map((action, idx) => {
-                const actionKey = action.id || `${action.kind}:${action.targetId}:${idx}`;
-                const ActIcon = resolvePluginToolIcon(action.icon || 'external-link');
-                const actTone = normalizePluginTone(action.tone);
-                const isBusy = busyActionKey === actionKey;
-                const actionBtnCls = cn(
-                  'inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11.5px] font-medium tx-fast disabled:cursor-not-allowed disabled:opacity-50',
-                  actTone === 'primary'
-                    ? 'border-emphasis/30 bg-emphasis/10 text-emphasis hover:bg-emphasis/15'
-                    : actTone === 'destructive'
-                      ? 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15'
-                      : actTone === 'amber'
-                        ? 'border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/15'
-                        : actTone === 'done'
-                          ? 'border-[var(--verdor-done)]/30 bg-[var(--verdor-done)]/10 text-[var(--verdor-done)] hover:bg-[var(--verdor-done)]/15'
-                          : 'border-border bg-card text-foreground/90 hover:border-emphasis/40 hover:bg-accent/60 hover:text-foreground',
-                );
-
-                if (action.requiresConfirmation) {
-                  return (
-                    <Popover
-                      key={actionKey}
-                      open={confirmingActionKey === actionKey}
-                      onOpenChange={(open) => setConfirmingActionKey(open ? actionKey : null)}
-                    >
-                      <PopoverTrigger
-                        render={
-                          <button
-                            type="button"
-                            data-slot="plugin-tool-action-btn"
-                            data-action-id={action.id || action.targetId}
-                            data-action-kind={action.kind}
-                            data-requires-confirmation="true"
-                            disabled={isBusy}
-                            className={actionBtnCls}
-                          />
-                        }
-                      >
-                        <ActIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        <span>{action.label}</span>
-                      </PopoverTrigger>
-                      <PopoverContent align="start" sideOffset={6} className="w-64 p-2.5 select-none">
-                        <p className="text-[12px] font-medium text-foreground">
-                          {t('nativeTools.plugin.confirmActionTitle', { label: action.label })}
-                        </p>
-                        <div className="mt-2.5 flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            data-slot="plugin-tool-action-confirm-cancel"
-                            onClick={() => setConfirmingActionKey(null)}
-                            className="inline-flex h-6.5 cursor-pointer items-center rounded-md border border-border bg-card px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-                          >
-                            {t('nativeTools.plugin.confirmActionCancel')}
-                          </button>
-                          <button
-                            type="button"
-                            data-slot="plugin-tool-action-confirm-proceed"
-                            disabled={isBusy}
-                            onClick={() => {
-                              setConfirmingActionKey(null);
-                              void handleRunAction(action, actionKey);
-                            }}
-                            className="inline-flex h-6.5 cursor-pointer items-center rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:opacity-50"
-                          >
-                            {t('nativeTools.plugin.confirmActionProceed')}
-                          </button>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
-                  );
-                }
-
-                return (
-                  <button
-                    key={actionKey}
-                    type="button"
-                    data-slot="plugin-tool-action-btn"
-                    data-action-id={action.id || action.targetId}
-                    data-action-kind={action.kind}
-                    disabled={isBusy}
-                    onClick={() => void handleRunAction(action, actionKey)}
-                    className={actionBtnCls}
-                  >
-                    <ActIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{action.label}</span>
-                  </button>
-                );
-              })}
-
-              {showDisabledFallbackActions ? (
-                <>
-                  {rawActions.map((action, idx) => (
-                    <button
-                      key={action.id || `disabled-act-${idx}`}
-                      type="button"
-                      data-slot="plugin-tool-action-disabled"
-                      disabled
-                      className="inline-flex h-6.5 shrink-0 cursor-not-allowed items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 text-[11.5px] font-medium text-muted-foreground opacity-60"
-                    >
-                      <span>{action.label}</span>
-                    </button>
-                  ))}
-                  <span
-                    data-slot="plugin-tool-disabled-hint"
-                    className="text-[11px] text-muted-foreground"
-                  >
-                    {t('nativeTools.plugin.pluginDisabledHint')}
-                  </span>
-                </>
-              ) : null}
-            </div>
-          ) : null}
-
-          {/* 可选只读紧凑 SDUI 详情折叠区（默认收起） */}
-          {showSduiSection ? (
+          {/* 可选非冗余键值与只读紧凑 SDUI 详情折叠区（默认收起，单行即可表达完毕时不渲染） */}
+          {hasCollapsibleDetails ? (
             <VelvetCollapse
               open={sduiExpanded}
               lazyMount
               onSettled={() => onDetailSettled?.()}
               dataSlot="plugin-sdui-collapse"
             >
-              <CompactTimelineSdui nodes={compactSduiNodes} />
+              <div className="space-y-1.5 pt-1.5">
+                {fields.length > 0 ? (
+                  <dl
+                    data-slot="plugin-tool-fields"
+                    className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11.5px]"
+                  >
+                    {fields.map((field, idx) => {
+                      const fTone = normalizePluginTone(field.tone);
+                      return (
+                        <React.Fragment key={`${field.label}-${idx}`}>
+                          <dt className="shrink-0 text-muted-foreground">{field.label}</dt>
+                          <dd
+                            className={cn(
+                              'min-w-0 break-words select-text',
+                              field.monospace && 'font-mono',
+                              TONE_TEXT_CLASS[fTone],
+                            )}
+                          >
+                            {field.value}
+                          </dd>
+                        </React.Fragment>
+                      );
+                    })}
+                  </dl>
+                ) : null}
+                {hasCompactSdui ? <CompactTimelineSdui nodes={compactSduiNodes} /> : null}
+              </div>
             </VelvetCollapse>
           ) : null}
         </div>

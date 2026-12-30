@@ -60,6 +60,11 @@ import { AdaptiveMarkdownTable } from './blocks/AdaptiveMarkdownTable';
 import { AlertBlock } from './blocks/AlertBlock';
 import { FencedCodeRouter } from './blocks/FencedCodeRouter';
 import { SafeMarkdownImage } from './blocks/SafeMarkdownImage';
+import { MarkdownEntityRefChip, MarkdownEntityRefContext } from './blocks/entityRefContext';
+import {
+  parseGitHubEntityUrlWithAnchor,
+  scheduleSduiThreadJump,
+} from '@/features/plugins/sdui/primitives/threadJumpCoordinator';
 import { MarkdownBlockReveal } from './MarkdownBlockReveal';
 import { slugifyHeading } from './preprocessor';
 import type { MarkdownAlertKind, MarkdownProfileConfig, TocHeading } from './types';
@@ -84,11 +89,13 @@ export const VERDOR_ALLOWED_TAGS: AllowedTags = {
   ...BASE_ALLOWED_TAGS,
   'verdor-ref': ['data-key', 'data-label'],
   'verdor-alert': ['data-kind', 'data-title'],
+  'verdor-entity-ref': ['data-kind', 'data-target', 'data-label'],
 };
 
 /**
  * 按业务场景 Profile 最小权限原则派生 `allowedTags`：
  * 仅 `parseInlineRefs === true` 放行 `<verdor-ref>`，仅 `parseAlerts === true` 放行 `<verdor-alert>`，
+ * 仅 `parseEntityRefs === true` 放行 `<verdor-entity-ref>`，
  * 彻底阻断 `plugin-sdui` 等非信任场景通过手写自定义标签触达宿主文件预览。
  */
 export function getVerdorAllowedTags(profile: MarkdownProfileConfig): AllowedTags {
@@ -96,11 +103,14 @@ export function getVerdorAllowedTags(profile: MarkdownProfileConfig): AllowedTag
     ...BASE_ALLOWED_TAGS,
     ...(profile.parseInlineRefs ? { 'verdor-ref': ['data-key', 'data-label'] } : {}),
     ...(profile.parseAlerts ? { 'verdor-alert': ['data-kind', 'data-title'] } : {}),
+    ...(profile.parseEntityRefs
+      ? { 'verdor-entity-ref': ['data-kind', 'data-target', 'data-label'] }
+      : {}),
   };
 }
 
 /** 内部文本不进行二级 Markdown 解析的自定义白名单标签。 */
-export const VERDOR_LITERAL_TAG_CONTENT: string[] = ['verdor-ref'];
+export const VERDOR_LITERAL_TAG_CONTENT: string[] = ['verdor-ref', 'verdor-entity-ref'];
 
 /** 原样等宽展示、不做语法高亮与行号破坏对齐的语言标识列表。 */
 export const VERDOR_RAW_CODE_LANGUAGES: string[] = [
@@ -115,6 +125,7 @@ export const VERDOR_RAW_CODE_LANGUAGES: string[] = [
 export const VERDOR_REHYPE_PLUGINS = buildVerdorRehypePlugins({
   allowInlineRef: true,
   allowAlert: true,
+  allowEntityRef: true,
 });
 
 const REHYPE_PLUGINS_CACHE = new Map<
@@ -126,12 +137,13 @@ const REHYPE_PLUGINS_CACHE = new Map<
 export function getVerdorRehypePlugins(
   profile: MarkdownProfileConfig,
 ): NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> {
-  const key = `${profile.parseInlineRefs ? '1' : '0'}:${profile.parseAlerts ? '1' : '0'}`;
+  const key = `${profile.parseInlineRefs ? '1' : '0'}:${profile.parseAlerts ? '1' : '0'}:${profile.parseEntityRefs ? '1' : '0'}`;
   const cached = REHYPE_PLUGINS_CACHE.get(key);
   if (cached) return cached;
   const built = buildVerdorRehypePlugins({
     allowInlineRef: profile.parseInlineRefs,
     allowAlert: profile.parseAlerts,
+    allowEntityRef: Boolean(profile.parseEntityRefs),
   });
   REHYPE_PLUGINS_CACHE.set(key, built);
   return built;
@@ -633,6 +645,13 @@ function MarkdownInlineCode({
   );
 }
 
+function MarkdownImageWithLinkContext(
+  props: Omit<React.ComponentProps<typeof SafeMarkdownImage>, 'insideLink'>,
+) {
+  const insideLink = React.useContext(InsideMarkdownLinkContext);
+  return <SafeMarkdownImage {...props} insideLink={insideLink} />;
+}
+
 /** 创建组件映射所需的上下文参数（不依赖易变 `headings`，流式期保持引用稳定）。 */
 export interface BuildMarkdownComponentsOptions {
   readonly profile: MarkdownProfileConfig;
@@ -657,12 +676,13 @@ export function buildMarkdownComponents({
 
   const components: StreamdownComponents = {
     a: LinkRenderer,
-    img: ({ src, alt, title }) => (
+    img: ({ src, alt, title, width }) => (
       <MarkdownBlockReveal blockKind="image" as="span">
-        <SafeMarkdownImage
+        <MarkdownImageWithLinkContext
           src={typeof src === 'string' ? src : undefined}
           alt={typeof alt === 'string' ? alt : undefined}
           title={typeof title === 'string' ? title : undefined}
+          width={typeof width === 'number' || typeof width === 'string' ? width : undefined}
           imagePolicy={profile.imagePolicy}
           baseDir={baseDir}
           workspaceRoot={workspaceRoot}
@@ -731,6 +751,14 @@ export function buildMarkdownComponents({
           data-sd-animate={sdAnimate}
         />
       );
+    },
+    'verdor-entity-ref': (rawProps: Record<string, unknown>) => {
+      if (!profile.parseEntityRefs) return null;
+      const rawKind = readStringAttr(rawProps, 'data-kind', 'dataKind').toLowerCase();
+      const target = readStringAttr(rawProps, 'data-target', 'dataTarget');
+      const label = readStringAttr(rawProps, 'data-label', 'dataLabel');
+      if ((rawKind !== 'user' && rawKind !== 'entity') || !target) return null;
+      return <MarkdownEntityRefChip kind={rawKind} target={target} label={label || target} />;
     },
     'verdor-alert': (rawProps: Record<string, unknown>) => {
       if (!profile.parseAlerts) {
@@ -1028,9 +1056,11 @@ function ExternalSafeOnlyLink({
   href,
   children,
   className,
+  onClick,
   node: _node,
   ...rest
 }: AnchorWithExtraProps) {
+  const entityCtx = React.useContext(MarkdownEntityRefContext);
   const safeHref = typeof href === 'string' ? href.trim() : '';
   const isSafeExternal = /^https?:\/\//i.test(safeHref) || /^mailto:/i.test(safeHref);
   if (!isSafeExternal) {
@@ -1040,11 +1070,46 @@ function ExternalSafeOnlyLink({
       </span>
     );
   }
+  const parsedEntityUrl = entityCtx?.onOpenEntity
+    ? parseGitHubEntityUrlWithAnchor(safeHref)
+    : null;
+  const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    onClick?.(e);
+    if (
+      e.defaultPrevented ||
+      !parsedEntityUrl ||
+      !entityCtx?.onOpenEntity ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      e.button !== 0
+    ) {
+      return;
+    }
+    e.preventDefault();
+    entityCtx.onOpenEntity({
+      repo: parsedEntityUrl.repo,
+      number: parsedEntityUrl.number,
+      entityKind: parsedEntityUrl.entityKind,
+      openViewId: parsedEntityUrl.openViewId,
+    });
+    if (parsedEntityUrl.anchor) {
+      scheduleSduiThreadJump({
+        viewId: parsedEntityUrl.openViewId,
+        anchorId: parsedEntityUrl.anchor.anchorId,
+        rawFragment: parsedEntityUrl.anchor.rawFragment,
+        kind: parsedEntityUrl.anchor.kind,
+        ...(parsedEntityUrl.anchor.numericId ? { numericId: parsedEntityUrl.anchor.numericId } : {}),
+      });
+    }
+  };
   return (
     <a
       href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={parsedEntityUrl ? handleAnchorClick : onClick}
       className={cn(
         'text-emphasis underline decoration-emphasis/40 underline-offset-2 tx-fast hover:decoration-emphasis',
         className,
@@ -1094,9 +1159,11 @@ function extractNodeText(children: React.ReactNode): string {
 function buildVerdorRehypePlugins({
   allowInlineRef,
   allowAlert,
+  allowEntityRef,
 }: {
   readonly allowInlineRef: boolean;
   readonly allowAlert: boolean;
+  readonly allowEntityRef: boolean;
 }) {
   const plugins: NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> = [];
   if (defaultRehypePlugins.raw) {
@@ -1126,6 +1193,7 @@ function buildVerdorRehypePlugins({
       ...Object.keys(BASE_ALLOWED_TAGS),
       ...(allowInlineRef ? ['verdor-ref'] : []),
       ...(allowAlert ? ['verdor-alert'] : []),
+      ...(allowEntityRef ? ['verdor-entity-ref'] : []),
     ];
     const mergedTagNames = Array.from(new Set([...existingTags, ...extraTags]));
     const existingAttrs = opts.attributes ?? {};
@@ -1138,6 +1206,18 @@ function buildVerdorRehypePlugins({
         : {}),
       ...(allowAlert
         ? { 'verdor-alert': ['dataKind', 'dataTitle', 'data-kind', 'data-title'] }
+        : {}),
+      ...(allowEntityRef
+        ? {
+            'verdor-entity-ref': [
+              'dataKind',
+              'dataTarget',
+              'dataLabel',
+              'data-kind',
+              'data-target',
+              'data-label',
+            ],
+          }
         : {}),
     };
     plugins.push([

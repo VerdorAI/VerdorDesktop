@@ -40,7 +40,28 @@ import type { InlineLabelPresentation } from '@shared/types/index';
 interface PendingPointerDrag {
   readonly pointerId: number;
   readonly source: DraggableLabelSource;
+  readonly ghostMode?: 'label' | 'clone';
+  readonly sourceElement?: HTMLElement | null;
   readonly onActivate?: () => void;
+}
+
+/**
+ * 克隆真实源元素 DOM 作为淡化拖拽幽灵体（对齐侧边栏实体拖拽：保持原始尺寸与排印，不折叠为迷你 Label 胶囊）。
+ */
+function sanitizeLabelDragClone(sourceEl: HTMLElement): HTMLElement {
+  const clone = sourceEl.cloneNode(true) as HTMLElement;
+  clone.removeAttribute('id');
+  clone.removeAttribute('data-kb-focus');
+  clone.removeAttribute('data-label-dragging-source');
+  clone.removeAttribute('data-selected');
+  clone.setAttribute('aria-hidden', 'true');
+  clone.style.opacity = '';
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  clone.querySelectorAll('[data-drag-clone-omit="true"]').forEach((el) => el.remove());
+  clone.querySelectorAll('a, button, [tabindex]').forEach((el) => {
+    el.setAttribute('tabindex', '-1');
+  });
+  return clone;
 }
 
 const SETTLE_DROP_DURATION_MS = 190;
@@ -245,6 +266,21 @@ export function shouldAutoCollapseOverlaySheetOnDrag(params: {
   if (!isOverlaySheet || !dragSession || dragSession.phase !== 'dragging') {
     return false;
   }
+  // 插件顶部多视图标签拖拽：指针停留在顶部标签条内时保持 Sheet 展开以支撑横向重排，
+  // 一旦滑离顶部标签带朝向主对话输入舱或看板，立即收起覆盖式 Sheet 露出目标投放区。
+  if (dragSession.source.chipPayload.pluginViewTab) {
+    if (dragSession.hoveredZoneId?.startsWith('plugin-view-tab-list-')) {
+      return false;
+    }
+    if (
+      params.sheetRect &&
+      dragSession.pointer.y <= params.sheetRect.top + 96 &&
+      dragSession.pointer.x >= params.sheetRect.left - 12
+    ) {
+      return false;
+    }
+    return true;
+  }
   if (
     Boolean(dragSession.source.discard) ||
     hasActiveDropZoneOfKind('trash', dragSession.source.chipPayload, dragSession.source) ||
@@ -345,10 +381,17 @@ function handleGlobalPointerMove(event: PointerEvent): void {
     clearSettleTimer();
 
     const hovered = hitTestDropZone(point, activated.source);
+    const ghostCloneNode =
+      activated.ghostMode === 'clone' && activated.sourceElement
+        ? sanitizeLabelDragClone(activated.sourceElement)
+        : null;
+    const resolvedSource: DraggableLabelSource = ghostCloneNode
+      ? { ...activated.source, ghostCloneNode }
+      : activated.source;
     activeSession = {
       sessionId: ++sessionCounter,
       phase: 'dragging',
-      source: activated.source,
+      source: resolvedSource,
       startedAtMs: nowMs(),
       pointer: point,
       hoveredZoneId: hovered?.id ?? null,
@@ -496,6 +539,7 @@ export function startPendingLabelDrag(
     readonly presentation: InlineLabelPresentation;
     readonly chipPayload: DraggableLabelChipPayload;
     readonly compact?: boolean;
+    readonly ghostMode?: 'label' | 'clone';
     readonly targetElement?: HTMLElement | null;
     readonly discard?: DraggableLabelDiscardDescriptor;
     readonly onActivate?: () => void;
@@ -537,6 +581,8 @@ export function startPendingLabelDrag(
       compact: params.compact,
       ...(params.discard ? { discard: params.discard } : {}),
     },
+    ghostMode: params.ghostMode,
+    sourceElement: el,
     onActivate: params.onActivate,
   };
 
@@ -685,11 +731,13 @@ export function useActiveLabelDrag(): ActiveLabelDragSession | null {
 }
 
 /**
- * 判断指定源 ID 的标签当前是否正被物理拎起拖拽（用于让原位标签轻淡占位）。
+ * 判断指定源 ID 的标签当前是否正被物理拎起拖拽（用于让原位标签轻淡占位；`settling` 阶段立即解除，防止快速二次起拖克隆出虚线残影）。
  */
 export function useIsLabelDragSource(sourceId: string | null | undefined): boolean {
   const session = useActiveLabelDrag();
-  return Boolean(sourceId && session && session.source.id === sourceId);
+  return Boolean(
+    sourceId && session && session.phase === 'dragging' && session.source.id === sourceId,
+  );
 }
 
 /**

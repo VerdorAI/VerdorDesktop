@@ -53,6 +53,14 @@ import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUse
 import { isImageFilePath } from '@/components/common/mediaAssetLoader';
 import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { derivePluginMentionOpenViewId } from '@/components/common/pluginMentionVisual';
+import {
+  buildPluginLinkRulesFromPlugins,
+  matchPluginLinkRules,
+} from '@/features/link-preview/linkPatterns';
+import {
+  parseGitHubEntityUrlWithAnchor,
+  scheduleSduiThreadJump,
+} from '@/features/plugins/sdui/primitives/threadJumpCoordinator';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
 import {
@@ -3236,6 +3244,32 @@ const DraftComposer = React.memo(function DraftComposer({
           openRightSideForFile(rawPath);
         }
       } else if (/^https?:\/\//i.test(targetKey)) {
+        const pluginState = usePluginStore.getState();
+        const rules = buildPluginLinkRulesFromPlugins(
+          pluginState.plugins,
+          pluginState.pluginsEnabled,
+        );
+        const ruleMatch = matchPluginLinkRules(targetKey, rules);
+        if (ruleMatch) {
+          const parsedGh = parseGitHubEntityUrlWithAnchor(targetKey);
+          const opened = useUiStore.getState().openPluginInPane(0, ruleMatch.pluginId, {
+            ...(parsedGh?.openViewId ? { viewId: parsedGh.openViewId } : {}),
+            openSheet: true,
+            canonicalUrl: targetKey,
+          });
+          if (opened) {
+            if (parsedGh?.anchor) {
+              scheduleSduiThreadJump({
+                viewId: parsedGh.openViewId,
+                anchorId: parsedGh.anchor.anchorId,
+                rawFragment: parsedGh.anchor.rawFragment,
+                kind: parsedGh.anchor.kind,
+                ...(parsedGh.anchor.numericId ? { numericId: parsedGh.anchor.numericId } : {}),
+              });
+            }
+            return;
+          }
+        }
         useBrowserStore.getState().openUrlInRightBrowser(targetKey);
       }
     },

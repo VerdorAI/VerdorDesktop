@@ -244,6 +244,11 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
       : null;
   const headSha = typeof sliceObj?.headSha === 'string' ? sliceObj.headSha.trim() : undefined;
   const rawPrState = String(sliceObj?.state ?? props.state ?? '').trim().toLowerCase();
+  const viewerLogin = String(sliceObj?.viewerLogin ?? props.viewerLogin ?? '').trim();
+  const bodyAuthor = String(sliceObj?.bodyAuthor ?? props.bodyAuthor ?? '').trim();
+  const viewerIsAuthor = Boolean(
+    viewerLogin && bodyAuthor && viewerLogin.toLowerCase() === bodyAuthor.toLowerCase(),
+  );
   const allowReviewFlag =
     sliceObj?.allowReview !== undefined
       ? sliceObj.allowReview !== false
@@ -256,6 +261,8 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const reviewSubmitActionId =
     typeof props.reviewSubmitActionId === 'string' ? props.reviewSubmitActionId.trim() : '';
   const canSubmitReview = Boolean(reviewSubmitActionId) && allowReviewFlag && stateAllowsReview;
+  const canShowReviewToolbarButton =
+    canSubmitReview && (!viewerIsAuthor || pendingReviews.length > 0);
   const effectiveReviewSubmitActionId = canSubmitReview ? reviewSubmitActionId : '';
   const repoSlug = typeof props.repo === 'string' ? props.repo.trim() : '';
   const targetNumber =
@@ -699,7 +706,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
               { value: 'split', label: t('sdui.diff.modeSplit') },
             ]}
           />
-          {canSubmitReview ? (
+          {canShowReviewToolbarButton ? (
             <SduiPrReviewPopover
               side="bottom"
               align="end"
@@ -709,6 +716,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
               drafts={pendingReviews}
               onClearDrafts={handleClearDrafts}
               reviewSubmitActionId={effectiveReviewSubmitActionId}
+              viewerIsAuthor={viewerIsAuthor}
               onAction={onAction}
               trigger={
                 <button

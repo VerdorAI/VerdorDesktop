@@ -12,7 +12,9 @@ import {
   CircleCheck,
   CircleDot,
   CircleSlash,
+  Clock,
   FileText,
+  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
@@ -22,8 +24,11 @@ import {
   Hash,
   Layers,
   Link2,
+  MinusCircle,
+  Play,
   Puzzle,
   Sparkles,
+  XCircle,
 } from 'lucide-react';
 import {
   computePluginOriginHash,
@@ -43,10 +48,15 @@ import {
 } from '@shared/types/index';
 import { SduiRenderer } from '@/features/plugins/sdui/SduiRenderer';
 import { parseStateJsonSafe } from '@/features/plugins/sdui/viewCache';
+import {
+  hasRegisteredPluginIcon,
+  RightPluginIcon,
+} from '@/features/right-side/RightModuleIcon';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { usePluginStore } from '@/stores/plugin.store';
 
 // ==============================
 // 导出卡片属性与语义色板映射
@@ -178,7 +188,7 @@ export const CUSTOM_CANVAS_IFRAME_TIMEOUT_MS = 2_500;
  * @returns 大写首字母缩写；名称为空时回退 `'?'`
  */
 export function deriveAuthorInitials(name: string): string {
-  const trimmed = name.trim();
+  const trimmed = name.trim().replace(/^@+/, '');
   if (!trimmed) return '?';
   const tokens = trimmed.split(/[\s._-]+/).filter(Boolean);
   if (tokens.length >= 2) {
@@ -386,6 +396,24 @@ function renderBadgeIcon(iconHint?: string, className = 'size-3 shrink-0'): Reac
     case 'circleslash':
     case 'issuenotplanned':
       return <CircleSlash className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'actionpass':
+    case 'actionsuccess':
+      return <CircleCheck className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'actionfail':
+    case 'actionfailure':
+      return <XCircle className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'actionpending':
+    case 'actionrunning':
+    case 'actionqueued':
+      return <Clock className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'actionskipped':
+    case 'actioncancelled':
+      return <MinusCircle className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'play':
+      return <Play className={className} strokeWidth={1.8} aria-hidden="true" />;
+    case 'stack':
+    case 'layers':
+      return <Layers className={className} strokeWidth={1.8} aria-hidden="true" />;
     default:
       return null;
   }
@@ -421,12 +449,14 @@ function getToneAccentColor(tone: LinkCardToneKind, iconHint?: string): string {
 function ToneBadge({
   badge,
   compact = false,
+  preferDot = false,
 }: {
   readonly badge: LinkCardBadgeData;
   readonly compact?: boolean;
+  readonly preferDot?: boolean;
 }) {
   const accentColor = getToneAccentColor(badge.tone, badge.icon);
-  const badgeIcon = renderBadgeIcon(badge.icon, 'size-3 shrink-0');
+  const badgeIcon = preferDot ? null : renderBadgeIcon(badge.icon, 'size-3 shrink-0');
   return (
     <span
       data-slot="link-card-badge"
@@ -485,14 +515,60 @@ function InlineFieldsRow({ fields }: { readonly fields: readonly LinkCardFieldDa
   );
 }
 
-function ReferenceAuthorInline({ author }: { readonly author: LinkCardAuthorData }) {
-  const initials = deriveAuthorInitials(author.name);
+const BRANCH_FIELD_LABEL_RE = /^(?:分支|branch)$/i;
+const INLINE_AUTHOR_NOTE_LABEL_RE = /^(?:指派|优先级|assignee|priority)$/i;
+const ENTITY_STATE_ICON_SET = new Set([
+  'gitpullrequest',
+  'gitpullrequestclosed',
+  'gitpullrequestdraft',
+  'gitmerge',
+  'gitcommithorizontal',
+  'gitcommit',
+  'circledot',
+  'circlecheck',
+  'checkcircle2',
+  'circleslash',
+  'pr',
+  'propen',
+  'prclosed',
+  'prdraft',
+  'prmerged',
+  'commit',
+  'issue',
+  'issueopen',
+  'issueclosed',
+  'issuenotplanned',
+  'actionpass',
+  'actionsuccess',
+  'actionfail',
+  'actionfailure',
+  'actionpending',
+  'actionrunning',
+  'actionqueued',
+  'actionskipped',
+  'actioncancelled',
+  'play',
+  'stack',
+  'layers',
+]);
+const ENTITY_STATE_BADGE_TEXT_RE =
+  /^(?:开放中|已开放|打开|进行中|已关闭|已合并|草稿|open|closed|merged|draft|pr|issue|commit)$/i;
+
+function ReferenceAuthorInline({
+  author,
+  inlineNote,
+}: {
+  readonly author: LinkCardAuthorData;
+  readonly inlineNote?: string;
+}) {
+  const displayName = author.name.trim().replace(/^@+/, '') || 'Unknown';
+  const initials = deriveAuthorInitials(displayName);
   return (
     <div data-slot="reference-author-block" className="flex min-w-0 items-center gap-[7px]">
       {author.avatarDataUrl ? (
         <img
           src={author.avatarDataUrl}
-          alt={author.name || 'author'}
+          alt={displayName}
           data-slot="reference-author-avatar"
           referrerPolicy="no-referrer"
           draggable={false}
@@ -507,9 +583,17 @@ function ReferenceAuthorInline({ author }: { readonly author: LinkCardAuthorData
           {initials}
         </span>
       )}
-      <span className="truncate font-mono text-[11.5px] font-medium text-foreground/85">
-        {author.name || 'Unknown'}
+      <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-foreground/85">
+        {displayName}
       </span>
+      {inlineNote ? (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/55">
+            ·
+          </span>
+          <span className="truncate text-[11.5px] text-muted-foreground">{inlineNote}</span>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -564,37 +648,90 @@ function ReferenceMetaBlocks({
   diffStats,
   badges,
   fields,
+  refStatusColor,
 }: {
   readonly author?: LinkCardAuthorData;
   readonly diffStats?: LinkCardDiffStatsData;
   readonly badges: readonly LinkCardBadgeData[];
   readonly fields: readonly LinkCardFieldData[];
+  readonly refStatusColor: string;
 }) {
+  // 分支流（head → base）已提升至标题正下方渲染；此处仅把 Issue 指派/优先级浓缩至作者流式基线
+  let inlineNote: string | undefined;
+  const remainingFields: LinkCardFieldData[] = [];
+  for (const f of fields) {
+    if (BRANCH_FIELD_LABEL_RE.test(f.label.trim()) && f.value.trim()) {
+      continue;
+    }
+    if (
+      !inlineNote &&
+      author &&
+      !diffStats &&
+      INLINE_AUTHOR_NOTE_LABEL_RE.test(f.label.trim()) &&
+      f.value.trim()
+    ) {
+      inlineNote = f.value.trim();
+      continue;
+    }
+    remainingFields.push(f);
+  }
+
+  const leadBadge = badges[0];
+  const leadHasEntityIcon = Boolean(
+    leadBadge?.icon && ENTITY_STATE_ICON_SET.has(normalizeIconHint(leadBadge.icon)),
+  );
+  // 无 Diff 时（如 Issue / 离线 PR），把状态文字放至作者行右侧（对齐原型「进行中」）
+  const showRightStateText = Boolean(author && !diffStats && leadBadge && leadHasEntityIcon);
+  // 实体的开放/合并/关闭/草稿状态已由标题左侧着色图标（绿 PR / 红关闭 / 紫合并 / 灰草稿）表达，
+  // 绝不作为假「标签」混入下方标签行；标签行仅展示真实打的 Labels 或审阅结论。
+  const skipDuplicateLeadTag =
+    showRightStateText ||
+    Boolean(
+      leadBadge &&
+        leadHasEntityIcon &&
+        ENTITY_STATE_BADGE_TEXT_RE.test(leadBadge.text.trim()),
+    );
+  const tagBadges = skipDuplicateLeadTag ? badges.slice(1) : badges;
+
   const hasStreamRow = Boolean(author || diffStats);
-  const hasBadges = badges.length > 0;
-  const hasFields = fields.length > 0;
+  const hasBadges = tagBadges.length > 0;
+  const hasFields = remainingFields.length > 0;
   if (!hasStreamRow && !hasBadges && !hasFields) return null;
 
   return (
     <div data-slot="reference-meta-blocks" className="mt-3 space-y-2.5">
       {hasStreamRow ? (
         <div className="flex items-center justify-between gap-2.5 text-[11.5px]">
-          {author ? <ReferenceAuthorInline author={author} /> : <span />}
-          {diffStats ? <ReferenceDiffInline diffStats={diffStats} /> : null}
+          {author ? (
+            <ReferenceAuthorInline author={author} inlineNote={inlineNote} />
+          ) : (
+            <span />
+          )}
+          {diffStats ? (
+            <ReferenceDiffInline diffStats={diffStats} />
+          ) : showRightStateText && leadBadge ? (
+            <span
+              data-slot="reference-state-inline"
+              style={{ color: refStatusColor }}
+              className="shrink-0 font-mono text-[11px] font-medium"
+            >
+              {leadBadge.text}
+            </span>
+          ) : null}
         </div>
       ) : null}
 
       {hasBadges ? (
         <div className="flex flex-wrap gap-1.5">
-          {badges.map((badge, idx) => (
-            <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
+          {tagBadges.map((badge, idx) => (
+            <ToneBadge key={`${badge.text}-${idx}`} badge={badge} preferDot />
           ))}
         </div>
       ) : null}
 
       {hasFields ? (
         <div className="flex min-h-3.5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] leading-none text-muted-foreground">
-          {fields.map((field, idx) => (
+          {remainingFields.map((field, idx) => (
             <React.Fragment key={`${field.label}-${idx}`}>
               {idx > 0 ? (
                 <span aria-hidden="true" className="text-muted-foreground/55">
@@ -890,6 +1027,61 @@ function CustomCanvasCard({
   );
 }
 
+function renderFooterSemanticIcon(footerText: string): React.ReactNode {
+  if (!footerText) return null;
+  if (/(?:项检查失败|checks?\s+failed)/i.test(footerText)) {
+    return (
+      <XCircle
+        data-slot="link-card-footer-status-icon"
+        className="size-[13px] shrink-0 text-destructive"
+        strokeWidth={1.85}
+        aria-hidden="true"
+      />
+    );
+  }
+  if (/(?:进行中|pending|running)/i.test(footerText) && /(?:检查|通过|checks?|passed)/i.test(footerText)) {
+    return (
+      <Clock
+        data-slot="link-card-footer-status-icon"
+        className="size-[13px] shrink-0 text-[var(--verdor-amber)]"
+        strokeWidth={1.85}
+        aria-hidden="true"
+      />
+    );
+  }
+  if (/(?:项检查通过|checks?\s+passed)/i.test(footerText)) {
+    return (
+      <CircleCheck
+        data-slot="link-card-footer-status-icon"
+        className="size-[13px] shrink-0 text-[var(--verdor-done)]"
+        strokeWidth={1.85}
+        aria-hidden="true"
+      />
+    );
+  }
+  return null;
+}
+
+const GRID_NON_METRIC_LABEL_RE = /^(?:目标提交|提交|触发方式|触发|分支|仓库|commit|trigger|branch|repo|repository|actor)$/i;
+
+function resolveGridMetricValueClass(label: string, value: string, fieldIndex: number): string {
+  const v = value.trim();
+  if (!v) return '';
+  if (GRID_NON_METRIC_LABEL_RE.test(label.trim()) || fieldIndex >= 2) {
+    return '';
+  }
+  if (/(?:失败|failed|error)/i.test(v)) {
+    return 'text-destructive';
+  }
+  if (/(?:进行中|运行中|排队中|running|pending|queued)/i.test(v)) {
+    return 'text-[var(--verdor-amber)]';
+  }
+  if (/(?:^0\s*违规|通过|passed|success)/i.test(v)) {
+    return 'text-[var(--verdor-done)]';
+  }
+  return '';
+}
+
 function CardFooter({
   card,
   source,
@@ -914,6 +1106,12 @@ function CardFooter({
   const isDuplicateSite =
     Boolean(rawFooter) && Boolean(rawLabel) && rawFooter.toLowerCase() === rawLabel.toLowerCase();
   const displayFooter = isDuplicateSite ? '' : rawFooter;
+  const footerStatusIcon =
+    card.template === 'reference' ? renderFooterSemanticIcon(displayFooter) : null;
+  const pluginActionLabel =
+    card.template === 'reference'
+      ? t('sdui.linkCard.openRightSideLabel')
+      : t('sdui.linkCard.openPluginLabel');
 
   if (!displayFooter && !canOpenPluginPanel && !showOpenBrowserButton) {
     return null;
@@ -925,7 +1123,12 @@ function CardFooter({
       className="mt-3 flex min-h-3.5 items-center justify-between gap-2.5 text-[11.5px] leading-none text-muted-foreground/80"
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        {displayFooter ? <span className="truncate">{displayFooter}</span> : null}
+        {footerStatusIcon}
+        {displayFooter ? (
+          <span className={cn('truncate', footerStatusIcon && 'text-muted-foreground tabular')}>
+            {displayFooter}
+          </span>
+        ) : null}
       </div>
       {canOpenPluginPanel ? (
         <button
@@ -936,7 +1139,7 @@ function CardFooter({
           className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
           title={t('sdui.linkCard.openPluginTitle')}
         >
-          <span>{t('sdui.linkCard.openPluginLabel')}</span>
+          <span>{pluginActionLabel}</span>
           <ArrowUpRight className="-mr-0.5 size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         </button>
       ) : showOpenBrowserButton ? (
@@ -956,12 +1159,143 @@ function CardFooter({
   );
 }
 
+const PLUGIN_RASTER_ICON_EXT_RE = /\.(?:png|jpe?g|webp)$/i;
+
+function resolveFallbackPluginIconKey(pluginId?: string, canonicalUrl?: string): string | null {
+  const pid = (pluginId ?? '').trim().toLowerCase();
+  const url = (canonicalUrl ?? '').trim().toLowerCase();
+  if (pid === 'verdor-github' || pid.includes('github') || url.includes('github.com')) {
+    return 'github';
+  }
+  return null;
+}
+
+function PluginSourceEyebrowIcon({
+  pluginId,
+  canonicalUrl,
+  source,
+  iconHint,
+}: {
+  readonly pluginId?: string;
+  readonly canonicalUrl?: string;
+  readonly source?: PreviewLinkSourceKind;
+  readonly iconHint?: string;
+}) {
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const handshakeDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId);
+  const targetDaemonId =
+    (focusedNodeId ? devicesById[focusedNodeId]?.daemonId : undefined) ||
+    handshakeDaemonId ||
+    focusedNodeId ||
+    'local';
+
+  const pluginInfo = usePluginStore((s) => {
+    const cleanId = (pluginId ?? '').trim();
+    if (!cleanId) return null;
+    if (focusedNodeId && focusedNodeId !== 'default') {
+      if (s.activeNodeId === focusedNodeId) {
+        return s.plugins.find((p) => p.pluginId === cleanId) ?? null;
+      }
+      const bucket = s.byNode[focusedNodeId];
+      if (bucket) {
+        return bucket.plugins.find((p) => p.pluginId === cleanId) ?? null;
+      }
+    }
+    return s.plugins.find((p) => p.pluginId === cleanId) ?? null;
+  });
+
+  const declaredIcon = pluginInfo?.iconAssetPath?.trim() ?? '';
+  const hasRasterAsset = Boolean(
+    pluginId && declaredIcon && PLUGIN_RASTER_ICON_EXT_RE.test(declaredIcon),
+  );
+  const [resolvedRasterSrc, setResolvedRasterSrc] = React.useState<string | null>(null);
+  const [rasterFailed, setRasterFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setRasterFailed(false);
+    setResolvedRasterSrc(null);
+    if (!hasRasterAsset || !pluginId || !declaredIcon) return;
+    let cancelled = false;
+    let client;
+    try {
+      const base = getVerdorClient();
+      client =
+        focusedNodeId && typeof base.forNode === 'function' ? base.forNode(focusedNodeId) : base;
+    } catch {
+      return;
+    }
+    if (typeof client.buildPluginAssetUrl !== 'function') {
+      return;
+    }
+    void client
+      .buildPluginAssetUrl({
+        ...(focusedNodeId ? { nodeId: focusedNodeId } : {}),
+        daemonId: targetDaemonId,
+        pluginId,
+        entry: declaredIcon,
+      })
+      .then((res) => {
+        if (!cancelled && res?.url) {
+          setResolvedRasterSrc(res.url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [declaredIcon, focusedNodeId, hasRasterAsset, pluginId, targetDaemonId]);
+
+  if (resolvedRasterSrc && !rasterFailed) {
+    return (
+      <img
+        src={resolvedRasterSrc}
+        alt=""
+        data-slot="link-card-plugin-icon"
+        data-plugin-icon-kind="asset"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onError={() => setRasterFailed(true)}
+        className="size-4 shrink-0 rounded-sm object-cover"
+      />
+    );
+  }
+
+  const vectorIconKey =
+    (hasRegisteredPluginIcon(declaredIcon) ? declaredIcon : '') ||
+    (hasRegisteredPluginIcon(pluginInfo?.rightSide?.icon) ? pluginInfo?.rightSide?.icon ?? '' : '') ||
+    resolveFallbackPluginIconKey(pluginId, canonicalUrl) ||
+    (source === 'plugin' || pluginId ? 'puzzle' : '');
+
+  if (vectorIconKey) {
+    return (
+      <span
+        data-slot="link-card-plugin-icon"
+        data-plugin-icon-key={vectorIconKey.toLowerCase()}
+        aria-hidden="true"
+        className="inline-flex size-4 shrink-0 items-center justify-center text-foreground/85"
+      >
+        <RightPluginIcon icon={vectorIconKey} className="size-3.5 shrink-0" />
+      </span>
+    );
+  }
+
+  return (
+    <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center">
+      {renderSourceIcon(source, iconHint)}
+    </span>
+  );
+}
+
+const MONO_END_TOKEN_RE = /^(?:#\d+|@[0-9a-f]{5,}|v?\d+\.\d+|[A-Z][A-Z0-9]+-\d+|[a-z0-9._/-]+)$/i;
+
 function TopMetaBar({
   label,
   end,
   source,
   iconHint,
   faviconDataUrl,
+  leadingIconNode,
   leadingStatusDot,
   leadingStatusText,
   leadingBadge,
@@ -971,14 +1305,32 @@ function TopMetaBar({
   readonly source?: PreviewLinkSourceKind;
   readonly iconHint?: string;
   readonly faviconDataUrl?: string;
+  readonly leadingIconNode?: React.ReactNode;
   readonly leadingStatusDot?: string;
   readonly leadingStatusText?: string;
   readonly leadingBadge?: LinkCardBadgeData;
 }) {
-  if (!label && !end && !leadingBadge && !leadingStatusText && !faviconDataUrl) return null;
+  if (
+    !label &&
+    !end &&
+    !leadingBadge &&
+    !leadingStatusText &&
+    !faviconDataUrl &&
+    !leadingIconNode
+  ) {
+    return null;
+  }
+  const splitIdx = label.indexOf(' · ');
+  const labelPrimary = splitIdx > 0 ? label.slice(0, splitIdx) : label;
+  const labelSecondary = splitIdx > 0 ? label.slice(splitIdx + 3) : '';
+  const endIsMono = Boolean(end && MONO_END_TOKEN_RE.test(end.trim()));
+
   return (
-    <div className="flex min-h-4 items-center justify-between gap-2.5 text-[11.5px] leading-none text-muted-foreground">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div
+      data-slot="link-card-eyebrow"
+      className="flex h-4 items-center justify-between gap-2.5 text-[11.5px] leading-4 text-muted-foreground"
+    >
+      <div className="flex min-w-0 items-center gap-1.5 leading-4">
         {leadingStatusDot && leadingStatusText ? (
           <>
             <span
@@ -986,17 +1338,15 @@ function TopMetaBar({
               style={{ backgroundColor: leadingStatusDot }}
               className="size-[7px] shrink-0 rounded-full"
             />
-            <span style={{ color: leadingStatusDot }} className="shrink-0 font-medium">
+            <span style={{ color: leadingStatusDot }} className="inline-flex shrink-0 items-center leading-4 font-medium">
               {leadingStatusText}
             </span>
             {label ? (
-              <span aria-hidden="true" className="text-muted-foreground/55">
+              <span aria-hidden="true" className="inline-flex shrink-0 items-center leading-4 text-muted-foreground/55">
                 ·
               </span>
             ) : null}
           </>
-        ) : iconHint ? (
-          renderSourceIcon(source, iconHint)
         ) : faviconDataUrl ? (
           <img
             src={faviconDataUrl}
@@ -1005,15 +1355,36 @@ function TopMetaBar({
             draggable={false}
             className="size-4 shrink-0 rounded-sm object-cover"
           />
+        ) : leadingIconNode ? (
+          leadingIconNode
         ) : (
-          renderSourceIcon(source, iconHint)
+          <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center">
+            {renderSourceIcon(source, iconHint)}
+          </span>
         )}
-        {label ? <span className="truncate font-medium text-muted-foreground">{label}</span> : null}
+        {labelPrimary ? (
+          <span className="truncate leading-4 font-medium text-muted-foreground">{labelPrimary}</span>
+        ) : null}
+        {labelSecondary ? (
+          <>
+            <span aria-hidden="true" className="inline-flex shrink-0 items-center leading-4 text-muted-foreground/55">
+              ·
+            </span>
+            <span className="inline-flex shrink-0 items-center font-mono text-[11.5px] leading-4 text-muted-foreground tabular">
+              {labelSecondary}
+            </span>
+          </>
+        ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 leading-4">
         {leadingBadge ? <ToneBadge badge={leadingBadge} compact /> : null}
         {end ? (
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular">
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center text-[11.5px] leading-4 text-muted-foreground/75 tabular',
+              endIsMono && 'font-mono',
+            )}
+          >
             {end}
           </span>
         ) : null}
@@ -1150,6 +1521,16 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   const refStatusColor = refLeadBadge
     ? getToneAccentColor(refLeadBadge.tone, refLeadBadge.icon || resolvedIconHint)
     : 'var(--verdor-done)';
+  const refBranchField =
+    effectiveTemplate === 'reference'
+      ? card.fields.find((f) => BRANCH_FIELD_LABEL_RE.test(f.label.trim()) && f.value.trim())
+      : undefined;
+  const refBranchValue = refBranchField?.value.trim() ?? '';
+  const refBranchArrowIdx = refBranchValue.indexOf(' → ');
+  const refBranchHead =
+    refBranchArrowIdx > 0 ? refBranchValue.slice(0, refBranchArrowIdx).trim() : '';
+  const refBranchBase =
+    refBranchArrowIdx > 0 ? refBranchValue.slice(refBranchArrowIdx + 3).trim() : '';
 
   return (
     <div
@@ -1284,12 +1665,21 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             source={source}
             iconHint={resolvedIconHint}
             faviconDataUrl={card.footerIconDataUrl}
+            leadingIconNode={
+              <PluginSourceEyebrowIcon
+                pluginId={pluginId}
+                canonicalUrl={card.canonicalUrl}
+                source={source}
+                iconHint={resolvedIconHint}
+              />
+            }
           />
           {card.title ? (
             <div className="mt-2.5 flex items-start gap-2">
               {refStatusIcon ? (
                 <span
                   aria-hidden="true"
+                  title={refLeadBadge?.text || undefined}
                   style={{ color: refStatusColor }}
                   className="mt-0.5 inline-flex shrink-0"
                 >
@@ -1301,10 +1691,43 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               </div>
             </div>
           ) : null}
-          {card.subtitle ? (
+          {card.subtitle &&
+          card.subtitle.trim().toLowerCase() !==
+            card.label.split(' · ')[0]?.trim().toLowerCase() ? (
             <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
           ) : null}
-          {card.body ? (
+          {refBranchValue ? (
+            <div
+              data-slot="reference-branch-flow"
+              className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] leading-4 text-muted-foreground"
+            >
+              <GitBranch
+                className="size-3 shrink-0 text-muted-foreground/75"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              {refBranchHead && refBranchBase ? (
+                <>
+                  <span className="min-w-0 truncate text-foreground/80" title={refBranchHead}>
+                    {refBranchHead}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">
+                    →
+                  </span>
+                  <span
+                    className="max-w-[48%] shrink-0 truncate text-muted-foreground"
+                    title={refBranchBase}
+                  >
+                    {refBranchBase}
+                  </span>
+                </>
+              ) : (
+                <span className="min-w-0 truncate text-foreground/80" title={refBranchValue}>
+                  {refBranchValue}
+                </span>
+              )}
+            </div>
+          ) : card.body ? (
             <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.56] text-muted-foreground">
               {card.body}
             </p>
@@ -1314,6 +1737,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             diffStats={card.diffStats}
             badges={card.badges}
             fields={card.fields}
+            refStatusColor={refStatusColor}
           />
           <CardFooter
             card={card}
@@ -1361,6 +1785,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
                     className={cn(
                       'mt-0.5 truncate text-[12.5px] font-semibold tracking-[-0.01em] text-foreground',
                       field.mono !== false ? 'font-mono tabular' : '',
+                      resolveGridMetricValueClass(field.label, field.value, idx),
                     )}
                   >
                     {field.value}

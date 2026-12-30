@@ -365,6 +365,9 @@ function renderOutlineEntryIcon(item: OutlineEntry): React.ReactNode {
   if (item.isRoot) {
     return <FileText className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />;
   }
+  if (item.entryKind === 'comment') {
+    return <MessageSquare className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />;
+  }
   if (item.entryKind === 'review') {
     switch (item.reviewState) {
       case 'approved':
@@ -374,7 +377,7 @@ function renderOutlineEntryIcon(item: OutlineEntry): React.ReactNode {
       case 'dismissed':
         return <Ban className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
       default:
-        return <MessageSquare className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
+        return <MessageSquareQuote className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.85} />;
     }
   }
   if (item.entryKind === 'event') {
@@ -545,9 +548,16 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     [merged.bodyAuthorStatus],
   );
   const viewerLogin = String(merged.viewerLogin ?? '').trim();
+  const viewerAuthenticated =
+    typeof merged.viewerAuthenticated === 'boolean' ? merged.viewerAuthenticated : undefined;
   const createdAt = String(merged.bodyCreatedAt ?? '').trim();
   const updatedAt = String(merged.bodyUpdatedAt ?? '').trim();
   const branchFlow = String(merged.branchFlow ?? '').trim();
+  const [fallbackHeadRef, fallbackBaseRef] = React.useMemo(() => {
+    if (!branchFlow.includes('→')) return ['', ''] as const;
+    const parts = branchFlow.split('→').map((s) => s.trim());
+    return [parts[0] ?? '', parts[1] ?? ''] as const;
+  }, [branchFlow]);
   const additions = typeof merged.additions === 'number' ? merged.additions : 0;
   const deletions = typeof merged.deletions === 'number' ? merged.deletions : 0;
   const webUrl = String(merged.url ?? '').trim();
@@ -565,15 +575,25 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const updateMilestoneActionId = String(merged.updateMilestoneActionId ?? '').trim();
   const linkIssueActionId = String(merged.linkIssueActionId ?? '').trim();
   const mergeActionId = String(merged.mergeActionId ?? '').trim();
-  const toggleDraftActionId = String(merged.toggleDraftActionId ?? '').trim();
-  const setStateActionId = String(merged.setStateActionId ?? '').trim();
   const updateBranchActionId = String(merged.updateBranchActionId ?? '').trim();
   const openItemActionId = String(merged.openItemActionId ?? '').trim();
 
-  // 白名单门控：仅开放态与草稿态 PR 允许展示审阅审批入口，加载中/空串/已合并/已关闭一律隐藏（P1-7）。
+  const lifecycle = React.useMemo(
+    () => normalizeLifecycleInfo(merged.lifecycle),
+    [merged.lifecycle],
+  );
+
+  // 白名单门控：仅开放态与草稿态 PR、已登录、仓库未归档且非 PR 发起人本人时展示审阅审批入口（作者不能自审）
   const normState = entityState.toLowerCase();
+  const viewerIsAuthor = Boolean(
+    viewerLogin && author && viewerLogin.toLowerCase() === author.toLowerCase(),
+  );
   const canShowReviewSubmit =
-    Boolean(reviewSubmitActionId) && (normState === 'open' || normState === 'draft');
+    Boolean(reviewSubmitActionId) &&
+    (normState === 'open' || normState === 'draft') &&
+    viewerAuthenticated !== false &&
+    lifecycle?.repoArchived !== true &&
+    !viewerIsAuthor;
 
   const labels = React.useMemo(() => normalizeLabels(merged.labels), [merged.labels]);
   const assignees: NormalizedEntityUser[] = React.useMemo(
@@ -590,10 +610,6 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const deployments = React.useMemo(
     () => normalizeDeployments(merged.deployments),
     [merged.deployments],
-  );
-  const lifecycle = React.useMemo(
-    () => normalizeLifecycleInfo(merged.lifecycle),
-    [merged.lifecycle],
   );
   const participantFallback = t('sdui.thread.participantFallback');
   const hasExplicitTimeline = Array.isArray(merged.timeline) && merged.timeline.length > 0;
@@ -716,6 +732,24 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     clearReviewDrafts(draftViewKey);
   }, [clearReviewDrafts, draftViewKey]);
 
+  const isAwaitingViewerReview = Boolean(
+    viewerLogin &&
+      reviewsSummary?.reviewers.some(
+        (r) =>
+          !r.isTeam &&
+          r.state === 'pending' &&
+          r.login.toLowerCase() === viewerLogin.toLowerCase(),
+      ),
+  );
+  const canShowFooterMerge =
+    isPR &&
+    normState === 'open' &&
+    Boolean(mergeActionId) &&
+    lifecycle?.repoArchived !== true &&
+    viewerAuthenticated !== false &&
+    lifecycle?.viewerCanMerge !== false &&
+    (lifecycle?.allowedMergeMethods === undefined || lifecycle.allowedMergeMethods.length > 0);
+
   const isInitialLoading = loading && !entityState && !author;
 
   return (
@@ -735,19 +769,36 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {entityState ? (
-                  <EntityStatePill
-                    state={entityState}
-                    label={stateLabel}
-                    entityKind={entityKind}
-                    compact
-                  />
-                ) : null}
-                {stateReason ? (
-                  <span className="text-[11px] text-muted-foreground">{stateReason}</span>
-                ) : null}
-              </div>
+              {entityState ? (
+                <div
+                  data-slot="sdui-entity-status-row"
+                  className="flex items-center justify-between gap-2 text-[11.5px]"
+                >
+                  <span className="shrink-0 text-muted-foreground">
+                    {t('sdui.sidebar.status')}
+                  </span>
+                  <span className="inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                    <EntityStatePill
+                      state={entityState}
+                      label={stateLabel}
+                      entityKind={entityKind}
+                      compact
+                      bare
+                    />
+                    {stateReason ? (
+                      <span className="text-[11px] text-muted-foreground">· {stateReason}</span>
+                    ) : null}
+                    {lifecycle?.repoArchived ? (
+                      <span
+                        data-slot="sdui-entity-archived-tag"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        · {t('sdui.sidebar.repoArchivedTag')}
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+              ) : null}
 
               {reviewDecisionDisplay ? (
                 <div
@@ -788,14 +839,64 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                 </div>
               ) : null}
 
-              {branchFlow ? (
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="shrink-0 text-muted-foreground">{t('sdui.sidebar.branch')}</span>
-                  <span className="truncate font-mono text-[11px] text-foreground/90">
-                    {branchFlow}
-                  </span>
-                </div>
-              ) : null}
+              {(() => {
+                const resolvedHead = lifecycle?.headRef || fallbackHeadRef;
+                const resolvedBase = lifecycle?.baseRef || fallbackBaseRef;
+                const headFullTitle =
+                  lifecycle?.isCrossRepository && lifecycle.headRepo && resolvedHead
+                    ? `${lifecycle.headRepo}:${resolvedHead}`
+                    : resolvedHead;
+                if (resolvedHead || resolvedBase) {
+                  return (
+                    <>
+                      {resolvedHead ? (
+                        <div
+                          data-slot="sdui-sidebar-head-branch"
+                          className="flex items-center justify-between gap-2 text-[11.5px]"
+                        >
+                          <span className="shrink-0 text-muted-foreground">
+                            {t('sdui.sidebar.sourceBranch')}
+                          </span>
+                          <span
+                            title={headFullTitle}
+                            className="min-w-0 truncate font-mono text-[11px] text-foreground/90"
+                          >
+                            {resolvedHead}
+                          </span>
+                        </div>
+                      ) : null}
+                      {resolvedBase ? (
+                        <div
+                          data-slot="sdui-sidebar-base-branch"
+                          className="flex items-center justify-between gap-2 text-[11.5px]"
+                        >
+                          <span className="shrink-0 text-muted-foreground">
+                            {t('sdui.sidebar.targetBranch')}
+                          </span>
+                          <span
+                            title={resolvedBase}
+                            className="min-w-0 truncate font-mono text-[11px] text-foreground/90"
+                          >
+                            {resolvedBase}
+                          </span>
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                }
+                if (!branchFlow) return null;
+                return (
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="shrink-0 text-muted-foreground">{t('sdui.sidebar.branch')}</span>
+                    <span
+                      title={branchFlow}
+                      className="min-w-0 truncate font-mono text-[11px] text-foreground/90"
+                    >
+                      {branchFlow}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {additions > 0 || deletions > 0 ? (
                 <div className="flex items-center justify-between gap-2 text-[11.5px]">
@@ -1475,13 +1576,8 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
         ) : null}
       </div>
 
-      {/* 底部操作区：生命周期控制 + 审阅审批 + 引用到对话 */}
-      {canShowReviewSubmit ||
-      mergeActionId ||
-      toggleDraftActionId ||
-      setStateActionId ||
-      quoteActionId ||
-      webUrl ? (
+      {/* 底部操作区：精简高频动作（合并按钮[按状态着色] + 审批 PR + 浏览器/引用/复制底行） */}
+      {canShowFooterMerge || canShowReviewSubmit || quoteActionId || webUrl ? (
         <div
           data-slot="sdui-entity-sidebar-actions"
           className="shrink-0 space-y-1.5 border-t border-border/60 bg-background px-2.5 py-2.5"
@@ -1492,9 +1588,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
             repo={repoSlug}
             number={targetNumber}
             lifecycle={lifecycle}
+            reviewDecision={String(reviewsSummary?.decision ?? merged.reviewDecision ?? '').trim()}
+            reviewsSummary={reviewsSummary}
+            viewerLogin={viewerLogin || undefined}
+            viewerAuthenticated={viewerAuthenticated}
             mergeActionId={mergeActionId || undefined}
-            toggleDraftActionId={toggleDraftActionId || undefined}
-            setStateActionId={setStateActionId || undefined}
             updateBranchActionId={updateBranchActionId || undefined}
             onAction={onAction}
           />
@@ -1508,15 +1606,24 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
               drafts={pendingReviews}
               onClearDrafts={handleClearDrafts}
               reviewSubmitActionId={reviewSubmitActionId}
+              viewerIsAuthor={viewerIsAuthor}
               onAction={onAction}
               trigger={
                 <button
                   type="button"
                   data-sdui-sidebar-review-btn="true"
+                  data-sdui-awaiting-your-review={isAwaitingViewerReview ? 'true' : undefined}
+                  title={isAwaitingViewerReview ? t('sdui.sidebar.awaitingYourReview') : undefined}
                   className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                 >
                   <CheckCircle2 className="size-3.5" strokeWidth={1.9} />
                   <span>{reviewSubmitLabel}</span>
+                  {isAwaitingViewerReview ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
+                    />
+                  ) : null}
                   {pendingReviews.length > 0 ? (
                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-primary-foreground/20 px-1 font-mono text-[10px] tabular-nums">
                       {pendingReviews.length}
@@ -1527,51 +1634,61 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
               }
             />
           ) : null}
-          {quoteActionId ? (
-            <button
-              type="button"
-              onClick={() =>
-                void onAction({
-                  actionId: quoteActionId,
-                  actionKind: 'call_plugin_action',
-                  payloadJson: '{}',
-                })
-              }
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/80 bg-accent/65 px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-ring/45 hover:bg-accent"
+          {webUrl || quoteActionId ? (
+            <div
+              data-slot="sdui-entity-sidebar-utility-row"
+              className="flex items-center gap-1.5"
             >
-              <MessageSquareQuote className="size-3.5 text-primary" strokeWidth={1.8} />
-              <span>{quoteLabel}</span>
-            </button>
-          ) : null}
-          {webUrl ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  void onAction({
-                    actionId: 'open_entity_web',
-                    actionKind: 'open_link',
-                    payloadJson: JSON.stringify({ url: webUrl }),
-                  })
-                }
-                className="flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-md border border-border/60 bg-transparent px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
-              >
-                <ExternalLink className="size-3" strokeWidth={1.75} />
-                <span>{openWebLabel}</span>
-              </button>
-              <button
-                type="button"
-                title={t('sdui.sidebar.copyLink')}
-                aria-label={t('sdui.sidebar.copyLink')}
-                onClick={handleCopyUrl}
-                className="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
-              >
-                {copiedUrl ? (
-                  <Check className="size-3.5 text-diff-add-fg" strokeWidth={2} />
-                ) : (
-                  <Copy className="size-3" strokeWidth={1.75} />
-                )}
-              </button>
+              {webUrl ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onAction({
+                      actionId: 'open_entity_web',
+                      actionKind: 'open_link',
+                      payloadJson: JSON.stringify({ url: webUrl }),
+                    })
+                  }
+                  className="flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-md border border-border/60 bg-transparent px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
+                >
+                  <ExternalLink className="size-3" strokeWidth={1.75} />
+                  <span>{openWebLabel}</span>
+                </button>
+              ) : null}
+              {quoteActionId ? (
+                <button
+                  type="button"
+                  data-sdui-sidebar-quote-btn="true"
+                  title={quoteLabel}
+                  aria-label={quoteLabel}
+                  onClick={() =>
+                    void onAction({
+                      actionId: quoteActionId,
+                      actionKind: 'call_plugin_action',
+                      payloadJson: '{}',
+                    })
+                  }
+                  className="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
+                >
+                  <MessageSquareQuote className="size-3.5" strokeWidth={1.75} />
+                </button>
+              ) : null}
+              {webUrl ? (
+                <button
+                  type="button"
+                  data-sdui-sidebar-copy-btn="true"
+                  title={t('sdui.sidebar.copyLink')}
+                  aria-label={t('sdui.sidebar.copyLink')}
+                  onClick={handleCopyUrl}
+                  className="flex size-7.5 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
+                >
+                  {copiedUrl ? (
+                    <Check className="size-3.5 text-diff-add-fg" strokeWidth={2} />
+                  ) : (
+                    <Copy className="size-3" strokeWidth={1.75} />
+                  )}
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>

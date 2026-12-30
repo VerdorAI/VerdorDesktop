@@ -575,6 +575,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       pane.fsViewMode,
       pane.openFileTabs,
       pane.openPluginTabs,
+      pane.openPluginViewTabs,
       pane.openTabs,
       pane.selectedItemRoot,
     ],

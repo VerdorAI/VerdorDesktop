@@ -23,6 +23,7 @@ import {
   CircleCheck,
   CircleDot,
   CircleSlash,
+  Copy,
   ExternalLink,
   Eye,
   FileDiff,
@@ -32,21 +33,28 @@ import {
   GitMerge,
   GitPullRequestDraft,
   Link2,
+  Loader2,
   Lock,
   MessageSquare,
+  MessageSquareQuote,
   Milestone,
+  MoreHorizontal,
+  Pencil,
   PencilLine,
   Pin,
   PinOff,
   RefreshCw,
   RotateCcw,
   Tag,
+  Trash2,
   Unlock,
   UserCheck,
   UserMinus,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { VerdorMarkdown } from '@/components/markdown';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -943,6 +951,189 @@ function resolveSourceStateClass(state: NormalizedEventSource['state']): string 
 }
 
 // ==============================
+// 导出楼层/评论通用 ⋯ 操作浮层（对齐 GitHub：复制链接 / 引用回复 / 编辑 / 二次确认删除）
+// ==============================
+
+/** {@link SduiThreadPostActionsMenu} 输入属性。 */
+export interface SduiThreadPostActionsMenuProps {
+  /** 楼层或评论锚点标识（`'root'` 或评论/审阅 `id`）。 */
+  readonly anchorId: string;
+  /** 可选直达外部链接（存在时展示「复制链接」）。 */
+  readonly url?: string;
+  /** 是否允许引用回复至底部评论框。 */
+  readonly canQuote?: boolean;
+  /** 点击「引用回复」回调。 */
+  readonly onQuote?: () => void;
+  /** 是否允许编辑该条目正文（主楼 / 本人或有权限评论 / 本人审阅）。 */
+  readonly canEdit?: boolean;
+  /** 点击「编辑」进入行内编辑态回调。 */
+  readonly onEdit?: () => void;
+  /** 是否允许删除该评论（仅评论，主楼与已提交审阅按 GitHub 语义不支持删除）。 */
+  readonly canDelete?: boolean;
+  /** 确认删除回调（返回 `true` 时关闭浮层）。 */
+  readonly onDelete?: () => Promise<boolean>;
+}
+
+/**
+ * `[Renderer]` 主楼、评论与审阅卡片右上角 `⋯` 操作浮层（对齐 GitHub：复制链接 / 引用回复 / 编辑 / 二次确认删除）。
+ */
+export const SduiThreadPostActionsMenu: React.FC<SduiThreadPostActionsMenuProps> = ({
+  anchorId,
+  url,
+  canQuote = false,
+  onQuote,
+  canEdit = false,
+  onEdit,
+  canDelete = false,
+  onDelete,
+}) => {
+  const { t } = useAppTranslation('rightSide');
+  const [open, setOpen] = React.useState(false);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+
+  const hasCopy = Boolean(url && isSafeTimelineHttpUrl(url));
+  const hasQuote = Boolean(canQuote && onQuote);
+  const hasEdit = Boolean(canEdit && onEdit);
+  const hasDelete = Boolean(canDelete && onDelete);
+
+  if (!hasCopy && !hasQuote && !hasEdit && !hasDelete) {
+    return null;
+  }
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setConfirmDelete(false);
+    }
+  };
+
+  const handleCopy = () => {
+    if (!url || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(url).catch(() => {});
+    setOpen(false);
+  };
+
+  const handleQuote = () => {
+    onQuote?.();
+    setOpen(false);
+  };
+
+  const handleEdit = () => {
+    onEdit?.();
+    setOpen(false);
+  };
+
+  const handleDeleteClick = async () => {
+    if (!onDelete || deleting) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setDeleting(true);
+    try {
+      const ok = await onDelete();
+      if (ok) {
+        setOpen(false);
+        setConfirmDelete(false);
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-sdui-post-menu-trigger={anchorId}
+            title={t('sdui.thread.postActionsTitle')}
+            aria-label={t('sdui.thread.postActionsTitle')}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 tx-fast cursor-pointer hover:bg-accent/65 hover:text-foreground"
+          >
+            <MoreHorizontal className="size-3.5" strokeWidth={1.85} />
+          </button>
+        }
+      />
+      <PopoverContent
+        side="bottom"
+        align="end"
+        sideOffset={4}
+        data-sdui-post-menu-popover={anchorId}
+        className="w-40 overflow-hidden p-1 select-none"
+      >
+        {hasCopy ? (
+          <button
+            type="button"
+            data-sdui-post-copy-btn={anchorId}
+            onClick={handleCopy}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65"
+          >
+            <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+            <span className="truncate">{t('sdui.thread.postCopyLink')}</span>
+          </button>
+        ) : null}
+
+        {hasQuote ? (
+          <button
+            type="button"
+            data-sdui-post-quote-btn={anchorId}
+            onClick={handleQuote}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65"
+          >
+            <MessageSquareQuote className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+            <span className="truncate">{t('sdui.thread.postQuoteReply')}</span>
+          </button>
+        ) : null}
+
+        {(hasCopy || hasQuote) && (hasEdit || hasDelete) ? (
+          <div className="my-1 border-t border-border/50" />
+        ) : null}
+
+        {hasEdit ? (
+          <button
+            type="button"
+            data-sdui-post-edit-btn={anchorId}
+            onClick={handleEdit}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65"
+          >
+            <Pencil className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+            <span className="truncate">{t('sdui.thread.postEdit')}</span>
+          </button>
+        ) : null}
+
+        {hasDelete ? (
+          <button
+            type="button"
+            data-sdui-post-delete-btn={anchorId}
+            data-sdui-post-delete-confirm={confirmDelete ? anchorId : undefined}
+            disabled={deleting}
+            onClick={() => void handleDeleteClick()}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] tx-fast cursor-pointer disabled:opacity-50',
+              confirmDelete
+                ? 'bg-destructive/15 font-medium text-destructive hover:bg-destructive/20'
+                : 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive',
+            )}
+          >
+            {deleting ? (
+              <Loader2 className="size-3.5 shrink-0 animate-spin" />
+            ) : (
+              <Trash2 className="size-3.5 shrink-0" strokeWidth={1.8} />
+            )}
+            <span className="truncate">
+              {confirmDelete ? t('sdui.thread.postDeleteConfirm') : t('sdui.thread.postDelete')}
+            </span>
+          </button>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+};
+
+// ==============================
 // 导出时间线分层节点渲染组件
 // ==============================
 
@@ -960,10 +1151,34 @@ export interface SduiThreadReviewCardProps {
   readonly canJumpToDiff: boolean;
   /** 点击行级批注文件路径或「在变更中查看」时触发。 */
   readonly onJumpToDiffFile: (path: string) => void;
+  /** 可选引用回复审阅正文回调。 */
+  readonly onQuote?: (body: string) => void;
+  /** 可选由外层锚点跳转强制展开行级批注折叠区（定位 `#discussion_r*` 批注时启用，向后兼容旧布尔）。 */
+  readonly forceExpandInline?: boolean;
+  /** 单调递增的强制展开序号，确保用户手动折叠后再次点击 `#discussion_r*` 仍可重新展开。 */
+  readonly forceExpandSeq?: number;
+  /** 可选当前高亮中的行级批注锚点 ID（形如 `inline-comment-7001`）。 */
+  readonly highlightedInlineAnchorId?: string | null;
+  /** 是否允许编辑本人审阅正文（对齐 GitHub：已提交审阅仅支持编辑正文，不支持删除）。 */
+  readonly canEdit?: boolean;
+  /** 是否正处于本卡片行内编辑态。 */
+  readonly isEditing?: boolean;
+  /** 行内编辑草稿内容。 */
+  readonly editDraft?: string;
+  /** 是否正在保存审阅正文。 */
+  readonly savingEdit?: boolean;
+  /** 进入审阅正文编辑态回调。 */
+  readonly onStartEdit?: () => void;
+  /** 修改审阅草稿回调。 */
+  readonly onEditDraftChange?: (next: string) => void;
+  /** 取消审阅编辑回调。 */
+  readonly onCancelEdit?: () => void;
+  /** 保存审阅正文回调。 */
+  readonly onSaveEdit?: () => Promise<void>;
 }
 
 /**
- * `[Renderer]` 渲染单条审阅裁决卡片（支持语义配色、无正文紧凑态、撤销说明与可展开行级批注）。
+ * `[Renderer]` 渲染单条审阅裁决卡片（支持语义配色、无正文紧凑态、撤销说明、可展开行级批注与 `⋯` 菜单）。
  */
 export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.memo(
   function SduiThreadReviewCard({
@@ -973,15 +1188,35 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
     inlineAvatarMap,
     canJumpToDiff,
     onJumpToDiffFile,
+    onQuote,
+    forceExpandInline = false,
+    forceExpandSeq = 0,
+    highlightedInlineAnchorId = null,
+    canEdit = false,
+    isEditing = false,
+    editDraft = '',
+    savingEdit = false,
+    onStartEdit,
+    onEditDraftChange,
+    onCancelEdit,
+    onSaveEdit,
   }) {
     const { t } = useAppTranslation('rightSide');
-    const [inlineExpanded, setInlineExpanded] = React.useState(false);
+    const [inlineExpanded, setInlineExpanded] = React.useState(
+      forceExpandInline || forceExpandSeq > 0,
+    );
+
+    React.useEffect(() => {
+      if (forceExpandInline || forceExpandSeq > 0) {
+        setInlineExpanded(true);
+      }
+    }, [forceExpandInline, forceExpandSeq]);
 
     const hasBody = Boolean(entry.body && entry.body.trim());
     const inlineComments = entry.inlineComments ?? [];
     const hasDismissalInfo =
       entry.state === 'dismissed' && Boolean(entry.dismissedBy || entry.dismissalMessage);
-    const isCompact = !hasBody && inlineComments.length === 0 && !hasDismissalInfo;
+    const isCompact = !hasBody && !isEditing && inlineComments.length === 0 && !hasDismissalInfo;
 
     const roleKey = resolveThreadRoleLabelKey(entry.role);
     const roleText = roleKey ? t(roleKey) : '';
@@ -1104,6 +1339,14 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
                 {entry.createdAt}
               </span>
             ) : null}
+            <SduiThreadPostActionsMenu
+              anchorId={entry.id}
+              url={entry.url}
+              canQuote={Boolean(hasBody && onQuote)}
+              onQuote={hasBody && onQuote ? () => onQuote(entry.body!) : undefined}
+              canEdit={Boolean(canEdit && hasBody && !isEditing && onStartEdit)}
+              onEdit={onStartEdit}
+            />
           </div>
         </div>
 
@@ -1123,7 +1366,53 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
           </div>
         ) : null}
 
-        {hasBody ? (
+        {isEditing ? (
+          <div data-slot="sdui-review-inline-editor" className="space-y-2 px-5 py-3.5">
+            <textarea
+              rows={4}
+              data-sdui-edit-review-input={entry.id}
+              value={editDraft}
+              onChange={(e) => onEditDraftChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void onSaveEdit?.();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onCancelEdit?.();
+                }
+              }}
+              placeholder={t('sdui.thread.editCommentPlaceholder')}
+              className="w-full resize-none rounded-md border border-border bg-background p-2.5 font-mono text-[12.5px] leading-relaxed text-foreground placeholder:text-muted-foreground/75 outline-none select-text focus:border-ring"
+            />
+            <div className="flex items-center justify-end gap-2 select-none">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={onCancelEdit}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border/70 px-2.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-45"
+              >
+                <X className="size-3" />
+                <span>{t('sdui.review.cancel')}</span>
+              </button>
+              <button
+                type="button"
+                data-sdui-edit-review-save-btn={entry.id}
+                disabled={!editDraft.trim() || savingEdit}
+                onClick={() => void onSaveEdit?.()}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {savingEdit ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Check className="size-3" strokeWidth={2.2} />
+                )}
+                <span>{t('sdui.thread.editContentSave')}</span>
+              </button>
+            </div>
+          </div>
+        ) : hasBody ? (
           <div className="px-5 py-3.5 text-[13px] leading-relaxed text-foreground select-text">
             <VerdorMarkdown profile="plugin-sdui" content={entry.body!} />
           </div>
@@ -1158,11 +1447,18 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
                         ? `L${ic.line}`
                         : '';
                   const pathLabel = lineBadge ? `${ic.path}:${lineBadge}` : ic.path;
+                  const inlineAnchorId = `inline-comment-${ic.id}`;
+                  const isInlineHighlighted = highlightedInlineAnchorId === inlineAnchorId;
                   return (
                     <div
                       key={ic.id}
                       data-slot="sdui-thread-review-inline-item"
-                      className="space-y-1.5 px-4 py-2.5"
+                      data-sdui-thread-anchor={inlineAnchorId}
+                      data-sdui-inline-highlighted={isInlineHighlighted ? 'true' : undefined}
+                      className={cn(
+                        'space-y-1.5 px-4 py-2.5 transition-[background-color,box-shadow] duration-200',
+                        isInlineHighlighted && 'bg-accent/55 ring-1 ring-inset ring-ring/50',
+                      )}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">

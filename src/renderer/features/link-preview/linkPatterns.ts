@@ -400,7 +400,7 @@ export function resolvePluginLinkOpenTarget(input: {
 // ==============================
 
 const INLINE_CODE_REPO_NUMBER_RE =
-  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*#([1-9][0-9]{0,7})$/;
+  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*#([1-9][0-9]{0,7})(?:#(issuecomment-\d+|pullrequestreview-\d+|discussion_r\d+|r\d+))?$/i;
 
 const INLINE_CODE_REPO_COMMIT_RE =
   /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*@([0-9a-f]{7,40})$/i;
@@ -445,19 +445,37 @@ export function resolveInlineCodePluginLink(
     const owner = numMatch[1]!;
     const repo = numMatch[2]!;
     const num = numMatch[3]!;
+    const anchorFrag = numMatch[4]?.trim() || '';
+    const fragmentSuffix = anchorFrag ? `#${anchorFrag}` : '';
     if (NON_REPO_FILE_EXT_RE.test(repo) && !KNOWN_DOTTED_REPO_NAMES.has(repo.toLowerCase())) {
       return null;
     }
     const candidateHosts = collectPatternHosts(rules, ['/issues/', '/pull/']);
     for (const host of candidateHosts) {
-      // GitHub 等托管平台 `/issues/{n}` 兼容 Issue 与 PR，后端 `ResolveLinkCard` 在检测到 `pull_request` 时自动升格为 PR 卡片
-      const issuesHref = `https://${host}/${owner}/${repo}/issues/${num}`;
-      if (matchPluginLinkRules(issuesHref, rules)) {
-        return { href: issuesHref, displayText: `${owner}/${repo} #${num}` };
+      // 行级批注（#discussion_r* / #r*）与 PR 审阅（#pullrequestreview-*）仅可能属于 PR，优先匹配 `/pull/{n}`
+      const isPrOnlyFragment = /^(?:pullrequestreview-\d+|review-\d+|discussion_r\d+|r\d+)$/i.test(
+        anchorFrag,
+      );
+      const basePullHref = `https://${host}/${owner}/${repo}/pull/${num}`;
+      const baseIssuesHref = `https://${host}/${owner}/${repo}/issues/${num}`;
+      if (isPrOnlyFragment && matchPluginLinkRules(basePullHref, rules)) {
+        return {
+          href: `${basePullHref}${fragmentSuffix}`,
+          displayText: `${owner}/${repo}#${num}#${anchorFrag}`,
+        };
       }
-      const pullHref = `https://${host}/${owner}/${repo}/pull/${num}`;
-      if (matchPluginLinkRules(pullHref, rules)) {
-        return { href: pullHref, displayText: `${owner}/${repo} #${num}` };
+      // GitHub 等托管平台 `/issues/{n}` 兼容 Issue 与 PR，后端 `ResolveLinkCard` 在检测到 `pull_request` 时自动升格为 PR 卡片
+      if (matchPluginLinkRules(baseIssuesHref, rules)) {
+        return {
+          href: `${baseIssuesHref}${fragmentSuffix}`,
+          displayText: anchorFrag ? `${owner}/${repo}#${num}#${anchorFrag}` : `${owner}/${repo} #${num}`,
+        };
+      }
+      if (matchPluginLinkRules(basePullHref, rules)) {
+        return {
+          href: `${basePullHref}${fragmentSuffix}`,
+          displayText: anchorFrag ? `${owner}/${repo}#${num}#${anchorFrag}` : `${owner}/${repo} #${num}`,
+        };
       }
     }
     return null;

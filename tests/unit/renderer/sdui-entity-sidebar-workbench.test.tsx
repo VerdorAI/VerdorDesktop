@@ -193,13 +193,8 @@ function buildRichSidebarProps(): Record<string, unknown> {
       ],
     },
     timeline: [
-      {
-        id: 'rev-1',
-        entryKind: 'review',
-        author: 'carol',
-        state: 'approved',
-        body: 'LGTM',
-      },
+      { id: 'rev-1', entryKind: 'review', author: 'carol', state: 'approved', body: 'LGTM' },
+      { id: 'cmt-1', entryKind: 'comment', author: 'alice', body: 'Follow-up note' },
     ],
   };
 }
@@ -251,16 +246,25 @@ describe('SduiEntitySidebarNode workbench & SduiCommentThreadNode inline editor'
     expect(zhHtml).toContain('#88');
     expect(zhHtml).toContain('data-slot="sdui-deployment-item"');
     expect(zhHtml).toContain('preview');
-    expect(zhHtml).toContain('data-sdui-update-branch-btn="true"');
+    expect(zhHtml).toContain('data-slot="sdui-entity-status-row"');
+    expect(zhHtml).toContain('data-slot="sdui-entity-state-text"');
+    expect(zhHtml).toContain('data-slot="sdui-sidebar-head-branch"');
+    expect(zhHtml).toContain('data-slot="sdui-sidebar-base-branch"');
+    expect(zhHtml).not.toContain('data-slot="sdui-entity-state-pill"');
+    expect(zhHtml).not.toContain('data-sdui-state-actions-trigger');
     expect(zhHtml).toContain('data-sdui-merge-pr-trigger="true"');
-    expect(zhHtml).toContain('data-sdui-toggle-draft-btn="draft"');
-    expect(zhHtml).toContain('data-sdui-toggle-state-btn="closed"');
+    expect(zhHtml).toMatch(/data-sdui-outline-kind="comment"[^>]*>[\s\S]*?<svg/);
+    expect(zhHtml).toContain('data-sdui-merge-tone="amber"');
+    expect(zhHtml).toContain('data-sdui-merge-blocked="true"');
+    expect(zhHtml).not.toContain('data-slot="sdui-pr-merge-readiness"');
+    expect(zhHtml).not.toContain('data-sdui-toggle-draft-btn');
+    expect(zhHtml).not.toContain('data-sdui-toggle-state-btn');
     expect(zhHtml).not.toContain('sdui.sidebar.');
 
     await changeRendererLanguage('en-US');
     const enHtml = renderHtml();
     expect(enHtml).toContain('Assign yourself');
-    expect(enHtml).toContain('Update branch');
+    expect(enHtml).toContain('Status');
     expect(enHtml).toContain('Merge pull request');
     expect(enHtml).not.toContain('sdui.sidebar.');
   });
@@ -312,81 +316,77 @@ describe('SduiEntitySidebarNode workbench & SduiCommentThreadNode inline editor'
       payload: { repo: 'VerdorAI/VerdorDesktop', number: 42, reRequest: 'carol' },
     });
     expect(actions).toContainEqual({
-      actionId: 'open_item',
-      actionKind: 'open_sheet',
+      actionId: 'open_item', actionKind: 'open_sheet',
       payload: {
-        viewId: 'issue-VerdorAI/VerdorDesktop#88',
-        id: 'issue-VerdorAI/VerdorDesktop#88',
-        kind: 'issue',
-        repo: 'VerdorAI/VerdorDesktop',
-        number: 88,
+        viewId: 'issue-VerdorAI/VerdorDesktop#88', id: 'issue-VerdorAI/VerdorDesktop#88',
+        kind: 'issue', repo: 'VerdorAI/VerdorDesktop', number: 88,
         optimisticTitle: '#88 Add PR sidebar pickers',
-        optimisticSubtitle: 'VerdorAI/VerdorDesktop · Issue',
-        skeletonKind: 'document',
+        optimisticSubtitle: 'VerdorAI/VerdorDesktop · Issue', skeletonKind: 'document',
       },
     });
   });
 
-  it('supports inline title and description editing in SduiCommentThreadNode and guards polling via reportInlineEditing', async () => {
+  it('supports separated hover title edit, root/comment action menus (edit & delete), and guards polling', async () => {
     const reportInlineEditing = vi.fn();
     const onAction = vi.fn(async () => true);
     const node = makeNode({ id: 'thread-1', kind: 'comment_thread' });
     const props: Record<string, unknown> = {
-      entityKind: 'pr',
-      repo: 'VerdorAI/VerdorDesktop',
-      number: 42,
-      state: 'open',
-      title: 'Original Title',
-      bodyAuthor: 'konata',
-      bodyMarkdown: 'Original body',
-      bodyRaw: 'Original body',
+      entityKind: 'pr', repo: 'VerdorAI/VerdorDesktop', number: 42, state: 'open',
+      viewerLogin: 'konata', viewerAuthenticated: true, title: 'Original Title',
+      bodyAuthor: 'konata', bodyMarkdown: 'Original body', bodyRaw: 'Original body',
       editContentActionId: 'update_entity_content',
+      editCommentActionId: 'update_entity_comment',
+      deleteCommentActionId: 'delete_entity_comment',
+      timeline: [{ id: '901', entryKind: 'comment', author: 'konata', body: 'My comment' }],
     };
 
     const harness = withHostContext({ reportInlineEditing }, () =>
       mountHookHarness(hookBridge, SduiCommentThreadNode, {
-        node,
-        props,
-        state: {},
-        onStateChange: () => {},
-        onAction,
+        node, props, state: {}, onStateChange: () => {}, onAction,
       }),
     );
     let tree = harness.getTree();
+    expect(findElement(tree, (el) => el.props['data-slot'] === 'sdui-thread-header-top')).toBeTruthy();
+    expect(findElement(tree, (el) => el.props['data-slot'] === 'sdui-thread-header-number')).toBeTruthy();
 
-    const editBtn = findElement(tree, (el) => el.props['data-sdui-edit-content-btn'] === 'true');
-    expect(editBtn).toBeTruthy();
-    (editBtn!.props.onClick as () => void)();
+    // 1. 裸图标编辑标题：仅编辑标题，不展开正文输入区
+    const titleEditBtn = findElement(tree, (el) => el.props['data-sdui-edit-title-btn'] === 'true');
+    expect(titleEditBtn).toBeTruthy();
+    (titleEditBtn!.props.onClick as () => void)();
     tree = withHostContext({ reportInlineEditing }, () => harness.rerender());
-
     expect(reportInlineEditing).toHaveBeenCalledWith(true);
+    expect(findElement(tree, (el) => el.props['data-sdui-edit-body-input'] === 'true')).toBeNull();
     const titleInput = findElement(tree, (el) => el.props['data-sdui-edit-title-input'] === 'true');
-    const bodyInput = findElement(tree, (el) => el.props['data-sdui-edit-body-input'] === 'true');
-    expect(titleInput?.props.value).toBe('Original Title');
-    expect(bodyInput?.props.value).toBe('Original body');
-
-    (titleInput!.props.onChange as (e: { target: { value: string } }) => void)({
-      target: { value: 'Refined Title' },
-    });
-    (bodyInput!.props.onChange as (e: { target: { value: string } }) => void)({
-      target: { value: 'Refined Markdown Body' },
-    });
+    (titleInput!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'Refined Title' } });
     tree = withHostContext({ reportInlineEditing }, () => harness.rerender());
-
-    const saveBtn = findElement(tree, (el) => el.props['data-sdui-edit-save-btn'] === 'true');
-    expect(saveBtn).toBeTruthy();
-    await (saveBtn!.props.onClick as () => Promise<void>)();
-    harness.unmount();
-
+    await (findElement(tree, (el) => el.props['data-sdui-edit-title-save-btn'] === 'true')!.props.onClick as () => Promise<void>)();
     expect(onAction).toHaveBeenCalledWith({
-      actionId: 'update_entity_content',
-      actionKind: 'call_plugin_action',
-      payloadJson: JSON.stringify({
-        repo: 'VerdorAI/VerdorDesktop',
-        number: 42,
-        title: 'Refined Title',
-        body: 'Refined Markdown Body',
-      }),
+      actionId: 'update_entity_content', actionKind: 'call_plugin_action',
+      payloadJson: JSON.stringify({ repo: 'VerdorAI/VerdorDesktop', number: 42, title: 'Refined Title' }),
+    });
+
+    // 2. 主楼 ⋯ 菜单仅编辑正文；本人评论 ⋯ 菜单支持编辑与删除
+    tree = withHostContext({ reportInlineEditing }, () => harness.rerender());
+    const rootMenu = findElement(tree, (el) => el.props.anchorId === 'root' && el.props.canEdit === true);
+    expect(rootMenu).toBeTruthy();
+    (rootMenu!.props.onEdit as () => void)();
+    tree = withHostContext({ reportInlineEditing }, () => harness.rerender());
+    const bodyInput = findElement(tree, (el) => el.props['data-sdui-edit-body-input'] === 'true');
+    (bodyInput!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'Refined Body' } });
+    tree = withHostContext({ reportInlineEditing }, () => harness.rerender());
+    await (findElement(tree, (el) => el.props['data-sdui-edit-save-btn'] === 'true')!.props.onClick as () => Promise<void>)();
+    expect(onAction).toHaveBeenCalledWith({
+      actionId: 'update_entity_content', actionKind: 'call_plugin_action',
+      payloadJson: JSON.stringify({ repo: 'VerdorAI/VerdorDesktop', number: 42, body: 'Refined Body' }),
+    });
+
+    const commentMenu = findElement(tree, (el) => el.props.anchorId === '901' && el.props.canDelete === true);
+    expect(commentMenu?.props.canEdit).toBe(true);
+    await (commentMenu!.props.onDelete as () => Promise<boolean>)();
+    harness.unmount();
+    expect(onAction).toHaveBeenCalledWith({
+      actionId: 'delete_entity_comment', actionKind: 'call_plugin_action',
+      payloadJson: JSON.stringify({ repo: 'VerdorAI/VerdorDesktop', number: 42, commentId: 901 }),
     });
   });
 });

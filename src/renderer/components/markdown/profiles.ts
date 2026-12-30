@@ -114,6 +114,7 @@ export const MARKDOWN_PROFILES: Readonly<Record<MarkdownProfileId, MarkdownProfi
     parseFrontmatter: false,
     parseAlerts: true,
     parseInlineRefs: false,
+    parseEntityRefs: true,
     extractToc: false,
     repairNestedCodeFences: true,
     codeBlockMode: 'compact',

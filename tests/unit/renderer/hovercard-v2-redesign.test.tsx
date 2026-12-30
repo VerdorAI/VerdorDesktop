@@ -6,6 +6,9 @@ import {
   FileSnippetCache,
   ImageHoverCard,
   UniversalLinkCard,
+  classifyLinkTarget,
+  deriveAuthorInitials,
+  resolveLabelPresentation,
 } from '@/features/link-preview';
 import { GitCommitInfoCard } from '@/features/right-side/git/GitCommitInfoCard';
 import { SAMPLE_PNG_DATA_URL, makeCard } from './helpers/link-preview-fixtures';
@@ -150,5 +153,161 @@ describe('HoverCard v2 光学壳体、四角等距与 spec/0015 克制圆角回�
     expect(html).toContain('p-4');
     expect(html).not.toContain('bg-muted/45');
     expect(html).not.toMatch(/\bborder-[tb](?:\/|\b)/);
+  });
+
+  it('PR / Issue / Actions Grid 三类标准 HoverCard 对齐规范（插件图标去 GH、眉栏居中、标题下分支流与四格凹槽）', () => {
+    expect(deriveAuthorInitials('@xiao_lfeng')).toBe('XL');
+
+    const prCard = makeCard({
+      template: 'reference',
+      label: 'verdor-ai/verdor-desktop · #142',
+      end: '2 小时前',
+      title: 'feat(hovercard): 重构光学悬浮壳体与流式元信息排版',
+      subtitle: '',
+      body: '',
+      author: { name: '@xiao_lfeng' },
+      diffStats: { additions: 184, deletions: 42 },
+      badges: [
+        { text: '开放中', tone: 'primary', icon: 'git-pull-request' },
+        { text: '已批准', tone: 'primary' },
+        { text: '设计系统', tone: 'default' },
+      ],
+      fields: [{ label: '分支', value: 'feat/hover-v2 → main', mono: true }],
+      footerText: '3/3 项检查通过',
+      footerIconDataUrl: undefined,
+      canonicalUrl: 'https://github.com/verdor-ai/verdor-desktop/pull/142',
+      openViewId: 'pr-verdor-ai/verdor-desktop#142',
+      openSheet: true,
+    });
+    const prHtml = renderToStaticMarkup(
+      <UniversalLinkCard card={prCard} source="plugin" pluginId="verdor-github" onOpenPlugin={vi.fn()} />,
+    );
+    expect(prHtml).toContain('data-slot="link-card-plugin-icon"');
+    expect(prHtml).toContain('data-plugin-icon-key="github"');
+    expect(prHtml).not.toContain('>GH<');
+    expect(prHtml).toContain('data-slot="link-card-eyebrow"');
+    expect(prHtml).toContain('data-slot="reference-branch-flow"');
+    expect(prHtml).toContain('feat/hover-v2');
+    expect(prHtml).toContain('→');
+    expect(prHtml).toContain('main');
+    expect(prHtml).toContain('>XL<');
+    expect(prHtml).not.toContain('>@xiao_lfeng<');
+    expect(prHtml).toContain('已批准');
+    expect(prHtml).toContain('设计系统');
+    expect(prHtml).not.toContain('>开放中<');
+    expect(prHtml).toContain('title="开放中"');
+    expect(prHtml).toContain('data-slot="link-card-footer-status-icon"');
+    expect(prHtml).toContain('3/3 项检查通过');
+    expect(prHtml).toContain('右侧打开');
+
+    // 无真实标签的 PR（无论开放/已关闭/已合并）绝不把状态当成假标签渲染到标签行，仅由标题状态图标表达
+    const noLabelOpenPrHtml = renderToStaticMarkup(
+      <UniversalLinkCard
+        card={makeCard({
+          template: 'reference',
+          label: 'momentstream/engineering-docs · #973',
+          end: '4 天前',
+          title: 'docs(designs): 明确共用 Langfuse 的生产网络隔离边界',
+          subtitle: '',
+          body: '',
+          author: { name: '@zhiyue' },
+          diffStats: { additions: 10, deletions: 1 },
+          badges: [{ text: '开放中', tone: 'primary', icon: 'git-pull-request' }],
+          fields: [{ label: '分支', value: 'zhiyue/docs-prod-langfuse-boundary → main', mono: true }],
+          footerText: '1/1 项检查通过',
+          footerIconDataUrl: undefined,
+          canonicalUrl: 'https://github.com/momentstream/engineering-docs/pull/973',
+        })}
+        source="plugin"
+        pluginId="verdor-github"
+        onOpenPlugin={vi.fn()}
+      />,
+    );
+    expect(noLabelOpenPrHtml).not.toContain('data-slot="link-card-badge"');
+    expect(noLabelOpenPrHtml).toContain('title="开放中"');
+
+    // 行内 Label 展示不把相对时间 end 误拼到芯片名称里
+    const prRoute = classifyLinkTarget('https://github.com/verdor-ai/verdor-desktop/pull/142', {
+      pluginLinkRules: [
+        {
+          pluginId: 'verdor-github',
+          ruleId: 'pr',
+          patterns: ['https://github.com/{owner}/{repo}/pull/{number}'],
+          icon: 'git-pull-request',
+          openViewIdTemplate: 'pr-{owner}/{repo}#{number}',
+          openSheet: true,
+        },
+      ],
+    });
+    expect(prRoute.kind).toBe('plugin');
+    if (prRoute.kind === 'plugin') {
+      const labelPres = resolveLabelPresentation({
+        route: prRoute,
+        card: prCard,
+      });
+      expect(labelPres.displayName).toBe('verdor-ai/verdor-desktop #142');
+      expect(labelPres.displayName).not.toContain('2 小时前');
+    }
+
+    // Issue 卡：右侧行内状态文字 + 标签微点不重复状态胶囊
+    const issueHtml = renderToStaticMarkup(
+      <UniversalLinkCard
+        card={makeCard({
+          template: 'reference',
+          label: 'verdor-ai/verdor-desktop · #208',
+          end: '5 小时前',
+          title: '统一全仓 HoverCard 光学壳体',
+          subtitle: '',
+          author: { name: '@xiao_lfeng' },
+          badges: [
+            { text: '开放中', tone: 'primary', icon: 'circle-dot' },
+            { text: '设计系统', tone: 'default' },
+            { text: '视觉工艺', tone: 'amber' },
+          ],
+          fields: [],
+          footerText: '4 条评论',
+          canonicalUrl: 'https://github.com/verdor-ai/verdor-desktop/issues/208',
+          openViewId: 'issue-verdor-ai/verdor-desktop#208',
+        })}
+        source="plugin"
+        pluginId="verdor-github"
+        onOpenPlugin={vi.fn()}
+      />,
+    );
+    expect(issueHtml).toContain('data-slot="reference-state-inline"');
+    expect(issueHtml).toContain('设计系统');
+    expect(issueHtml).toContain('视觉工艺');
+
+    // Actions Grid 卡：顶栏状态点 + 单凹槽四格 + 绿/红指标高亮 + 查看详情
+    const actionHtml = renderToStaticMarkup(
+      <UniversalLinkCard
+        card={makeCard({
+          template: 'grid',
+          label: 'release-desktop',
+          end: 'v0.9.4',
+          title: 'VerdorDesktop 四重门禁与公证签名构建',
+          subtitle: '',
+          badges: [{ text: '全部通过', tone: 'primary', icon: 'play' }],
+          fields: [
+            { label: '作业检查', value: '6 / 6 通过', mono: true },
+            { label: '构建耗时', value: '1m 42s', mono: true },
+            { label: '触发方式', value: 'push · xiao_lfeng', mono: false },
+            { label: '目标提交', value: 'VerdorDesktop · 8a96102', mono: true },
+          ],
+          footerText: 'GitHub Actions · 3 分钟前',
+          canonicalUrl: 'https://github.com/verdor-ai/verdor-desktop/actions/runs/9001',
+          openViewId: 'run-verdor-ai/verdor-desktop#9001',
+        })}
+        source="plugin"
+        pluginId="verdor-github"
+        onOpenPlugin={vi.fn()}
+      />,
+    );
+    expect(actionHtml).toContain('data-template="grid"');
+    expect(actionHtml).toContain('全部通过');
+    expect(actionHtml).toContain('data-slot="link-card-grid"');
+    expect(actionHtml).toContain('text-[var(--verdor-done)]');
+    expect(actionHtml).toContain('GitHub Actions · 3 分钟前');
+    expect(actionHtml).toContain('查看详情');
   });
 });

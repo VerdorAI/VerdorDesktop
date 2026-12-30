@@ -584,11 +584,30 @@ export function resolveInlineChipPresentation(
     };
   }
 
-  if (key.startsWith('pr:') || key.startsWith('plugin:') || key.startsWith('linear:') || pluginMeta) {
+  const isStructuredPluginEntityKey =
+    key.startsWith('pr:') ||
+    key.startsWith('issue:') ||
+    key.startsWith('commit:') ||
+    key.startsWith('run:') ||
+    key.startsWith('stack:') ||
+    key.startsWith('plugin:') ||
+    key.startsWith('linear:');
+  if (isStructuredPluginEntityKey || pluginMeta) {
     const tone: InlineLabelTone =
       pluginMeta?.tone ?? (key.includes('linear') ? 'plugin-indigo' : 'plugin');
     const rawIcon =
-      pluginMeta?.leadingIcon ?? (key.startsWith('pr:') ? 'git-pull-request' : key.includes('linear') ? 'layers' : 'puzzle');
+      pluginMeta?.leadingIcon ??
+      (key.startsWith('pr:')
+        ? 'git-pull-request'
+        : key.startsWith('issue:')
+          ? 'circle-dot'
+          : key.startsWith('commit:')
+            ? 'git-commit-horizontal'
+            : key.startsWith('run:')
+              ? 'play'
+              : key.startsWith('stack:') || key.includes('linear')
+                ? 'layers'
+                : 'puzzle');
     const derived = resolvePluginLeadingIconState({
       badge: pluginMeta?.badgeText
         ? { text: pluginMeta.badgeText, tone: 'default', icon: rawIcon }
@@ -601,7 +620,8 @@ export function resolveInlineChipPresentation(
       kind: 'plugin',
       leadingIcon: derived.leadingIcon,
       ...(leadingIconTone ? { leadingIconTone } : {}),
-      displayName: customLabel?.trim() || key.replace(/^(?:pr|plugin|linear):/, ''),
+      displayName:
+        customLabel?.trim() || key.replace(/^(?:pr|issue|commit|run|stack|plugin|linear):/, ''),
       trailing: null,
       tone,
       targetKey: key,
@@ -662,8 +682,21 @@ export function markupToPlainPrompt(markup: string): string {
     if (key.startsWith('img:')) return `@${key.slice(4)}`;
     if (key.startsWith('image:')) return `@${key.slice(6)}`;
     if (key.startsWith('session:')) return `@${key}`;
-    if (key.startsWith('pr:') || key.startsWith('plugin:') || key.startsWith('linear:')) {
-      return `#${label || key}`;
+    if (
+      key.startsWith('pr:') ||
+      key.startsWith('issue:') ||
+      key.startsWith('commit:') ||
+      key.startsWith('run:') ||
+      key.startsWith('stack:') ||
+      key.startsWith('plugin:') ||
+      key.startsWith('linear:')
+    ) {
+      const stripped = key.replace(/^(?:pr|issue|commit|run|stack|plugin|linear):/, '');
+      if (label) {
+        if (label.startsWith('#') || label.startsWith('@')) return label;
+        return key.startsWith('commit:') ? `@${label}` : `#${label}`;
+      }
+      return key.startsWith('commit:') ? `@${stripped}` : `#${stripped}`;
     }
     if (key.startsWith('web:')) return label || key.slice(4);
     if (/^https?:\/\//i.test(key)) return label ? `[${label}](${key})` : key;

@@ -53,6 +53,28 @@ export interface PersistedRightFileTabEntry {
   readonly is_external: boolean;
 }
 
+/** 持久化至 `session_right_sides.state_json` 的单条插件多视图详情标签记录。 */
+export interface PersistedRightPluginViewTabEntry {
+  /** 归属插件唯一标识（如 `'verdor-github'`）。 */
+  readonly plugin_id: string;
+  /** 归一化唯一实体键（如 `'entity:owner/repo#973'`）。 */
+  readonly entity_key: string;
+  /** 绑定的规范插件视图 ID（如 `'pr-owner/repo#973'`）。 */
+  readonly view_id: string;
+  /** 可选展示标题。 */
+  readonly title?: string;
+  /** 可选副标题。 */
+  readonly subtitle?: string;
+  /** 可选实体状态（如 `'open'` / `'merged'` / `'closed'` / `'draft'`）。 */
+  readonly entity_state?: string;
+  /** 可选实体类别（如 `'pr'` / `'issue'`）。 */
+  readonly entity_kind?: string;
+  /** 可选规范化外部链接。 */
+  readonly canonical_url?: string;
+  /** 可选插件实体目标键。 */
+  readonly target_key?: string;
+}
+
 /** 持久化至 `session_right_sides.state_json` 的单个右侧分栏状态（`panes[0]` 或 `panes[1]`）。 */
 export interface PersistedSessionRightPaneState {
   /** 当前分栏已打开的内置模块页签有序列表。 */
@@ -65,6 +87,8 @@ export interface PersistedSessionRightPaneState {
   readonly active_plugin_tab_id: `plugin:${string}` | '';
   /** 文件系统模块已打开的多文件标签列表（最多 32 条）。 */
   readonly open_file_tabs: readonly PersistedRightFileTabEntry[];
+  /** 插件模块已打开的多视图详情标签列表（按会话隔离持久，单插件最多 16 条）。 */
+  readonly open_plugin_view_tabs?: readonly PersistedRightPluginViewTabEntry[];
   /** 是否已弹出全高自适应 Sheet 覆盖层。 */
   readonly sheet_open: boolean;
   /** 用户主动拖拽后记录的自定义 Sheet 宽度（像素），为 `null` 表示使用默认宽。 */
@@ -382,6 +406,57 @@ function normalizePersistedPane(raw: unknown): PersistedSessionRightPaneState {
     }
   }
 
+  const openPluginViewTabs: PersistedRightPluginViewTabEntry[] = [];
+  if (Array.isArray(obj.open_plugin_view_tabs)) {
+    const seenKeys = new Set<string>();
+    const countByPlugin = new Map<string, number>();
+    for (const rawEntry of obj.open_plugin_view_tabs) {
+      if (openPluginViewTabs.length >= 64) break;
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+      const e = rawEntry as Record<string, unknown>;
+      const pluginId = typeof e.plugin_id === 'string' ? e.plugin_id.trim() : '';
+      const entityKey = typeof e.entity_key === 'string' ? e.entity_key.trim() : '';
+      const viewId = typeof e.view_id === 'string' ? e.view_id.trim() : '';
+      if (!pluginId || !entityKey || !viewId) continue;
+      const dedupeKey = `${pluginId}::${entityKey}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      const pluginCount = countByPlugin.get(pluginId) ?? 0;
+      if (pluginCount >= 16) continue;
+      seenKeys.add(dedupeKey);
+      countByPlugin.set(pluginId, pluginCount + 1);
+      const title = typeof e.title === 'string' && e.title.trim() ? e.title.trim().slice(0, 200) : undefined;
+      const subtitle =
+        typeof e.subtitle === 'string' && e.subtitle.trim() ? e.subtitle.trim().slice(0, 200) : undefined;
+      const entityState =
+        typeof e.entity_state === 'string' && e.entity_state.trim()
+          ? e.entity_state.trim().slice(0, 32)
+          : undefined;
+      const entityKind =
+        typeof e.entity_kind === 'string' && e.entity_kind.trim()
+          ? e.entity_kind.trim().slice(0, 32)
+          : undefined;
+      const canonicalUrl =
+        typeof e.canonical_url === 'string' && isPersistableBrowserUrl(e.canonical_url)
+          ? e.canonical_url.trim()
+          : undefined;
+      const targetKey =
+        typeof e.target_key === 'string' && e.target_key.trim()
+          ? e.target_key.trim().slice(0, 256)
+          : undefined;
+      openPluginViewTabs.push({
+        plugin_id: pluginId,
+        entity_key: entityKey,
+        view_id: viewId,
+        ...(title ? { title } : {}),
+        ...(subtitle ? { subtitle } : {}),
+        ...(entityState ? { entity_state: entityState } : {}),
+        ...(entityKind ? { entity_kind: entityKind } : {}),
+        ...(canonicalUrl ? { canonical_url: canonicalUrl } : {}),
+        ...(targetKey ? { target_key: targetKey } : {}),
+      });
+    }
+  }
+
   const customSheetWidth =
     typeof obj.custom_sheet_width === 'number' &&
     Number.isFinite(obj.custom_sheet_width) &&
@@ -401,6 +476,7 @@ function normalizePersistedPane(raw: unknown): PersistedSessionRightPaneState {
     open_plugin_tabs: openPluginTabs,
     active_plugin_tab_id: activePluginTabId,
     open_file_tabs: openFileTabs,
+    ...(openPluginViewTabs.length > 0 ? { open_plugin_view_tabs: openPluginViewTabs } : {}),
     sheet_open: Boolean(obj.sheet_open),
     custom_sheet_width: customSheetWidth,
     selected_item_path: typeof obj.selected_item_path === 'string' ? obj.selected_item_path : '',

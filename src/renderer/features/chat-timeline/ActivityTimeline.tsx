@@ -150,7 +150,7 @@ export function isMilestoneNativeToolNode(node: ToolCallTimelineItem): boolean {
       if (
         p &&
         (p.cardSchemaVersion ?? 0) >= 1 &&
-        (p.actions.length > 0 || p.fields.length > 0 || Boolean(p.compactSduiJson.trim()))
+        (p.actions.length > 0 || Boolean(p.compactSduiJson.trim()))
       ) {
         return true;
       }

@@ -253,6 +253,9 @@ export function useSduiDataSlice<T = unknown>(
     const syncEntry = sharedPluginDataSliceCache.get(sliceCacheKey);
     if (syncEntry?.payloadJson) {
       setPayloadJson((prev) => (prev === syncEntry.payloadJson ? prev : syncEntry.payloadJson));
+    } else if (!refreshBumped) {
+      // 切换到未命中的新切片键时立即清空旧载荷，避免加载期间将上一实体的数据误回写到新视图/新 Tab。
+      setPayloadJson('');
     }
 
     // 不可见槽位收到 refreshNonce 递增时仅记录待刷标志，切回可见再拉取，杜绝后台隐身流量。

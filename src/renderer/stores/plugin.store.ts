@@ -29,6 +29,8 @@ import {
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
 import { clearSduiAvatarCaches } from '@/features/plugins/sdui/primitives/SduiUserAvatar';
+import { clearSduiRemoteImageCaches } from '@/features/plugins/sdui/primitives/SduiRemoteImageResolver';
+import { clearSduiEntityRefCaches } from '@/features/plugins/sdui/primitives/SduiEntityRefProvider';
 import type { SduiPendingReviewDraft } from '@/features/plugins/sdui/primitives/SduiDiffReviewParts';
 import { getVerdorClient } from '@/platform/runtime';
 import { readActiveSessionIdFromBridge } from './activeSessionBridge';
@@ -1886,8 +1888,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         (bridgeSessionAtStart === '' && currentBridgeSession === '');
       const canRunForegroundUiEffect = isSameActiveNode && isSameActiveSession;
 
-      if (isRefreshAction || actionId.startsWith('auth_')) {
+      if (actionId.startsWith('auth_')) {
         clearSduiAvatarCaches({ accountOnly: true });
+        clearSduiRemoteImageCaches();
+        clearSduiEntityRefCaches();
+      } else if (isRefreshAction) {
+        clearSduiAvatarCaches({ accountOnly: true });
+        clearSduiRemoteImageCaches({ failuresOnly: true });
+        clearSduiEntityRefCaches({ failuresOnly: true });
       }
 
       if (res.updatedDocument && canRunForegroundUiEffect) {
@@ -2217,6 +2225,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       if (k.startsWith(nodeGenPrefix) || k.startsWith(draftPrefix)) dirtyBoardSessions.delete(k);
     }
     clearSduiAvatarCaches();
+    clearSduiRemoteImageCaches();
+    clearSduiEntityRefCaches();
     sharedPluginDataSliceCache.invalidateByNode(resolvePluginDaemonId(clean));
     const wasActive = get().activeNodeId === clean;
     if (wasActive) {
@@ -2269,6 +2279,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     dirtyPluginAtByScope.clear();
     dirtyBoardSessions.clear();
     clearSduiAvatarCaches();
+    clearSduiRemoteImageCaches();
+    clearSduiEntityRefCaches();
     sharedPluginDataSliceCache.clear();
     syncRightSideSlots([]);
     set({

@@ -8,7 +8,26 @@
 
 import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { ArrowLeft, ChevronsRight, ExternalLink, PanelRightClose, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronsRight,
+  CircleCheck,
+  CircleDot,
+  CircleSlash,
+  Clock,
+  ExternalLink,
+  GitCommitHorizontal,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+  Layers,
+  PanelRightClose,
+  Play,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   buildFileLabelDragDescriptor,
@@ -16,7 +35,12 @@ import {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
   useActiveLabelDrag,
+  useLabelDropZone,
 } from '@/components/label-drag';
+import {
+  createInlineLabelPresentation,
+  resolvePluginLeadingIconState,
+} from '@/features/link-preview/resolveLabelPresentation';
 import {
   WindowControls,
   shouldRenderCustomWindowControls,
@@ -36,8 +60,13 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { selectMergedTasksForContext, useTerminalStore } from '@/stores/terminal.store';
 import {
+  computeHorizontalTabInsertIndex,
   getRightSideModuleMeta,
+  isNoopHorizontalTabReorder,
+  normalizePluginViewTabIdentity,
+  resolvePluginViewTabEntityDragInfo,
   useUiStore,
+  type PluginViewTabEntityKind,
   type RightPaneState,
   type RightSidePluginSlot,
   type RightSideTabId,
@@ -198,6 +227,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const activateFileTabGuarded = useUiStore((s) => s.activateFileTabGuarded);
   const pinFileTabInPane = useUiStore((s) => s.pinFileTabInPane);
   const closeFileTabGuarded = useUiStore((s) => s.closeFileTabGuarded);
+  const activatePluginViewTabInPane = useUiStore((s) => s.activatePluginViewTabInPane);
+  const closePluginViewTabInPane = useUiStore((s) => s.closePluginViewTabInPane);
+  const reorderPluginViewTabInPane = useUiStore((s) => s.reorderPluginViewTabInPane);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const { activeDrag, dropTarget, startTabPointerDown } = useRightTabDragContext();
   const fileDrafts = useWorkspaceStore((s) => s.fileDrafts);
@@ -380,9 +412,93 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !activePluginSlot &&
     effectiveActiveTab === 'files' &&
     visibleFileTabs.length > 0;
+  const visiblePluginViewTabs = React.useMemo(() => {
+    if (!activePluginSlot || !allowPluginDetail) return [];
+    return (pane.openPluginViewTabs ?? []).filter(
+      (tab) => tab.pluginId === activePluginSlot.pluginId,
+    );
+  }, [activePluginSlot, allowPluginDetail, pane.openPluginViewTabs]);
+  const activePluginEntityKey = React.useMemo(() => {
+    if (!activePluginSlot || !allowPluginDetail) return null;
+    if (!isOverlaySheet && !inlineDetail) return null;
+    if (!pane.selectedItemPath) return null;
+    return normalizePluginViewTabIdentity(pane.selectedItemPath)?.entityKey ?? null;
+  }, [activePluginSlot, allowPluginDetail, inlineDetail, isOverlaySheet, pane.selectedItemPath]);
+  const duplicatePluginRefCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tab of visiblePluginViewTabs) {
+      const norm = normalizePluginViewTabIdentity(tab.viewId);
+      if (norm?.refLabel) {
+        counts.set(norm.refLabel, (counts.get(norm.refLabel) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [visiblePluginViewTabs]);
+  const showDesktopPluginViewTabsBar =
+    !isMobileViewport &&
+    Boolean(activePluginSlot && allowPluginDetail && visiblePluginViewTabs.length > 0);
+  const pluginTabsBarRef = React.useRef<HTMLDivElement | null>(null);
+  const pluginViewTabDropZoneId = `plugin-view-tab-list-pane-${paneIdx}`;
+  const resolvePluginTabInsertIndex = React.useCallback(
+    (clientX: number): number => {
+      const barEl = pluginTabsBarRef.current;
+      if (!barEl) return visiblePluginViewTabs.length;
+      const tabEls = barEl.querySelectorAll<HTMLElement>('[data-slot="plugin-open-tab"]');
+      const rects = Array.from(tabEls).map((el) => {
+        const box = el.getBoundingClientRect();
+        return { left: box.left, width: box.width };
+      });
+      return computeHorizontalTabInsertIndex(clientX, rects);
+    },
+    [visiblePluginViewTabs.length],
+  );
+  useLabelDropZone({
+    id: pluginViewTabDropZoneId,
+    kind: 'plugin-view-tab-list',
+    priority: 30,
+    elementRef: pluginTabsBarRef,
+    disabled: !showDesktopPluginViewTabsBar || !activePluginSlot,
+    accepts: (payload) =>
+      Boolean(
+        activePluginSlot &&
+          payload.pluginViewTab &&
+          payload.pluginViewTab.paneIdx === paneIdx &&
+          payload.pluginViewTab.pluginId === activePluginSlot.pluginId,
+      ),
+    onDrop: (payload, point) => {
+      if (
+        !activePluginSlot ||
+        !payload.pluginViewTab ||
+        payload.pluginViewTab.paneIdx !== paneIdx ||
+        payload.pluginViewTab.pluginId !== activePluginSlot.pluginId
+      ) {
+        return false;
+      }
+      const insertIndex = resolvePluginTabInsertIndex(point.x);
+      reorderPluginViewTabInPane(
+        paneIdx,
+        activePluginSlot.pluginId,
+        payload.pluginViewTab.entityKey,
+        insertIndex,
+      );
+      return true;
+    },
+  });
+  React.useEffect(() => {
+    if (!showDesktopPluginViewTabsBar || !activePluginEntityKey) return;
+    const container = pluginTabsBarRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>(
+      '[data-slot="plugin-open-tab"][data-active="true"]',
+    );
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [activePluginEntityKey, showDesktopPluginViewTabsBar]);
   const showDesktopDetailTitleBar =
     !isMobileViewport &&
     !showDesktopFilesTabsBar &&
+    !showDesktopPluginViewTabsBar &&
     !isHistorySplitActive &&
     !activePluginSlot &&
     effectiveActiveTab !== 'artifacts' &&
@@ -391,6 +507,37 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     (isOverlaySheet ||
       (inlineDetail && effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)));
   const activeLabelDrag = useActiveLabelDrag();
+  const activePluginViewTabDrag =
+    activeLabelDrag?.phase === 'dragging' &&
+    activePluginSlot &&
+    activeLabelDrag.source.chipPayload.pluginViewTab?.paneIdx === paneIdx &&
+    activeLabelDrag.source.chipPayload.pluginViewTab?.pluginId === activePluginSlot.pluginId
+      ? activeLabelDrag.source.chipPayload.pluginViewTab
+      : null;
+  const pluginTabDropInsertIndex = React.useMemo<number | null>(() => {
+    if (
+      !activePluginViewTabDrag ||
+      !activeLabelDrag ||
+      activeLabelDrag.phase !== 'dragging' ||
+      activeLabelDrag.hoveredZoneId !== pluginViewTabDropZoneId
+    ) {
+      return null;
+    }
+    const insertIndex = resolvePluginTabInsertIndex(activeLabelDrag.pointer.x);
+    const fromIndex = visiblePluginViewTabs.findIndex(
+      (tab) => tab.entityKey === activePluginViewTabDrag.entityKey,
+    );
+    if (isNoopHorizontalTabReorder(fromIndex, insertIndex)) {
+      return null;
+    }
+    return insertIndex;
+  }, [
+    activeLabelDrag,
+    activePluginViewTabDrag,
+    pluginViewTabDropZoneId,
+    resolvePluginTabInsertIndex,
+    visiblePluginViewTabs,
+  ]);
   const boardTabRef = React.useRef<HTMLDivElement | null>(null);
   const [isBoardTabPluginDragHover, setIsBoardTabPluginDragHover] = React.useState(false);
 
@@ -958,6 +1105,222 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             });
             })()}
           </div>
+        ) : showDesktopPluginViewTabsBar && activePluginSlot ? (
+          <div
+            ref={pluginTabsBarRef}
+            data-slot="plugin-open-tabs-bar"
+            data-plugin-id={activePluginSlot.pluginId}
+            role="tablist"
+            aria-label={t('shell.openPluginViewTabsAria')}
+            className="no-scrollbar flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-muted/25 px-2 text-[11.5px] select-none"
+          >
+            {visiblePluginViewTabs.map((viewTab, tabIdx) => {
+              const norm = normalizePluginViewTabIdentity(viewTab.viewId);
+              const isActive =
+                activePluginEntityKey !== null && viewTab.entityKey === activePluginEntityKey;
+              const effectiveKind: PluginViewTabEntityKind =
+                viewTab.entityKind === 'pr' || viewTab.entityKind === 'pull_request'
+                  ? 'pr'
+                  : viewTab.entityKind === 'issue'
+                    ? 'issue'
+                    : viewTab.entityKind === 'commit'
+                      ? 'commit'
+                      : viewTab.entityKind === 'run'
+                        ? 'run'
+                        : viewTab.entityKind === 'stack'
+                          ? 'stack'
+                          : (norm?.kind ?? 'generic');
+              const refLabel = norm?.refLabel ?? '';
+              const displayTitle = viewTab.title?.trim() ?? '';
+              const hasDuplicateRef = Boolean(
+                refLabel && (duplicatePluginRefCounts.get(refLabel) ?? 0) > 1,
+              );
+              const closeLabel = [refLabel, displayTitle].filter(Boolean).join(' ') || viewTab.viewId;
+              const tooltipParts = [
+                norm?.repo && refLabel ? `${norm.repo} ${refLabel}` : norm?.repo || refLabel || viewTab.viewId,
+                displayTitle,
+              ].filter(Boolean);
+              const tooltipText = tooltipParts.join(' · ');
+              const dragSourceId = `open-plugin-view-tab:${paneIdx}:${viewTab.pluginId}:${viewTab.entityKey}`;
+              const isDraggingPluginTab =
+                activeLabelDrag?.phase === 'dragging' &&
+                activeLabelDrag.source.id === dragSourceId;
+              return (
+                <React.Fragment key={`${viewTab.pluginId}::${viewTab.entityKey}`}>
+                  <div
+                    data-slot="plugin-open-tab"
+                    data-entity-key={viewTab.entityKey}
+                    data-view-id={viewTab.viewId}
+                    data-active={isActive ? 'true' : 'false'}
+                    data-label-dragging-source={isDraggingPluginTab ? 'true' : undefined}
+                    title={tooltipText}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        closePluginViewTabInPane(paneIdx, activePluginSlot.pluginId, viewTab.entityKey);
+                      }
+                    }}
+                    onPointerDown={
+                      isMobileViewport
+                        ? undefined
+                        : (event) => {
+                            const target = event.target as HTMLElement | null;
+                            if (target?.closest?.('[data-plugin-view-tab-close="true"]')) return;
+                            const dragInfo = resolvePluginViewTabEntityDragInfo(viewTab);
+                            const iconState = resolvePluginLeadingIconState({
+                              fallbackIcon: dragInfo.iconKind,
+                            });
+                            const chipTargetKey = /^https?:\/\//i.test(dragInfo.canonicalUrl)
+                              ? dragInfo.canonicalUrl
+                              : dragInfo.targetKey;
+                            startPendingLabelDrag(event, {
+                              sourceId: dragSourceId,
+                              targetElement: event.currentTarget,
+                              ghostMode: 'clone',
+                              presentation: createInlineLabelPresentation({
+                                kind: 'plugin',
+                                displayName: dragInfo.displayName,
+                                targetKey: chipTargetKey,
+                                leadingIcon: iconState.leadingIcon,
+                                ...(iconState.leadingIconTone
+                                  ? { leadingIconTone: iconState.leadingIconTone }
+                                  : {}),
+                                tone: 'plugin',
+                                trailing: null,
+                              }),
+                              chipPayload: {
+                                targetKey: chipTargetKey,
+                                displayName: dragInfo.displayName,
+                                pluginMeta: {
+                                  tone: 'plugin',
+                                  leadingIcon: iconState.leadingIcon,
+                                  ...(iconState.leadingIconTone
+                                    ? { leadingIconTone: iconState.leadingIconTone }
+                                    : {}),
+                                },
+                                pluginEntity: {
+                                  pluginId: viewTab.pluginId,
+                                  canonicalUrl: dragInfo.canonicalUrl,
+                                  targetKey: dragInfo.targetKey,
+                                  openViewId: viewTab.viewId,
+                                  ...(dragInfo.ruleId ? { ruleId: dragInfo.ruleId } : {}),
+                                },
+                                pluginViewTab: {
+                                  paneIdx,
+                                  pluginId: viewTab.pluginId,
+                                  entityKey: viewTab.entityKey,
+                                  viewId: viewTab.viewId,
+                                },
+                              },
+                            });
+                          }
+                    }
+                    className={cn(
+                      'group relative inline-flex h-7 max-w-[240px] shrink-0 items-center gap-1.5 rounded-md border px-2 tx-fast active:cursor-grabbing',
+                      isActive
+                        ? 'border-border bg-card text-foreground shadow-xs'
+                        : 'border-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                      isDraggingPluginTab && 'border-dashed border-emphasis/45 opacity-30',
+                    )}
+                  >
+                    {pluginTabDropInsertIndex === tabIdx ? (
+                      <span
+                        data-slot="plugin-open-tab-drop-indicator"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -left-[3px] top-1 bottom-1 w-0.5 rounded-full bg-emphasis"
+                      />
+                    ) : null}
+                    {tabIdx === visiblePluginViewTabs.length - 1 &&
+                    pluginTabDropInsertIndex === visiblePluginViewTabs.length ? (
+                      <span
+                        data-slot="plugin-open-tab-drop-indicator"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -right-[3px] top-1 bottom-1 w-0.5 rounded-full bg-emphasis"
+                      />
+                    ) : null}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={(event) => {
+                        if (shouldSuppressLabelDragClick()) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          return;
+                        }
+                        activatePluginViewTabInPane(
+                          paneIdx,
+                          activePluginSlot.pluginId,
+                          viewTab.entityKey,
+                        );
+                      }}
+                      className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
+                    >
+                      <PluginViewTabIcon
+                        kind={effectiveKind}
+                        state={viewTab.entityState}
+                        fallbackIcon={activePluginSlot.icon}
+                      />
+                      {refLabel ? (
+                        <span
+                          data-slot="plugin-open-tab-ref"
+                          className={cn(
+                            'shrink-0 font-mono text-[11px]',
+                            isActive ? 'font-medium text-foreground' : 'text-muted-foreground',
+                          )}
+                        >
+                          {refLabel}
+                        </span>
+                      ) : null}
+                      {displayTitle ? (
+                        <span
+                          data-slot="plugin-open-tab-title"
+                          className={cn(
+                            'truncate text-[11.5px]',
+                            isActive ? 'font-medium' : 'font-normal',
+                          )}
+                        >
+                          {displayTitle}
+                        </span>
+                      ) : !refLabel ? (
+                        <span
+                          data-slot="plugin-open-tab-title"
+                          className="truncate font-mono text-[11.5px] font-medium"
+                        >
+                          {viewTab.viewId}
+                        </span>
+                      ) : null}
+                      {hasDuplicateRef && norm?.shortRepo ? (
+                        <span
+                          data-slot="plugin-open-tab-repo"
+                          className="max-w-[92px] shrink-0 truncate font-mono text-[10px] text-muted-foreground/75"
+                        >
+                          {norm.shortRepo}
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      data-plugin-view-tab-close="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closePluginViewTabInPane(
+                          paneIdx,
+                          activePluginSlot.pluginId,
+                          viewTab.entityKey,
+                        );
+                      }}
+                      aria-label={t('shell.closeTab', { label: closeLabel })}
+                      title={t('shell.closeTab', { label: closeLabel })}
+                      className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
         ) : showDesktopDetailTitleBar ? (
           <div
             data-sheet-header-bar={paneIdx}
@@ -1067,4 +1430,160 @@ function FileOpenTabName({ filePath, fileName, pinned }: FileOpenTabNameProps) {
       {fileName}
     </span>
   );
+}
+
+// ==============================
+// 私有插件多视图标签语义状态图标
+// ==============================
+
+interface PluginViewTabIconProps {
+  readonly kind: PluginViewTabEntityKind;
+  readonly state?: string;
+  readonly fallbackIcon?: string;
+}
+
+function PluginViewTabIcon({ kind, state, fallbackIcon }: PluginViewTabIconProps) {
+  const normState = (state ?? '').trim().toLowerCase();
+  const iconCls = 'size-3.5 shrink-0';
+
+  if (kind === 'pr') {
+    if (normState === 'merged') {
+      return (
+        <GitMerge
+          className={iconCls}
+          style={{ color: 'var(--label-plugin-indigo, var(--verdor-plum))' }}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    if (normState === 'closed') {
+      return (
+        <GitPullRequestClosed
+          className={iconCls}
+          style={{ color: 'var(--destructive)' }}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    if (normState === 'draft') {
+      return (
+        <GitPullRequestDraft
+          className={cn(iconCls, 'text-muted-foreground')}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <GitPullRequest
+        className={iconCls}
+        style={{ color: 'var(--verdor-done)' }}
+        strokeWidth={2}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (kind === 'issue') {
+    if (normState === 'not_planned') {
+      return (
+        <CircleSlash
+          className={cn(iconCls, 'text-muted-foreground')}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    if (normState === 'closed' || normState === 'completed') {
+      return (
+        <CircleCheck
+          className={iconCls}
+          style={{ color: 'var(--label-plugin-indigo, var(--verdor-plum))' }}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <CircleDot
+        className={iconCls}
+        style={{ color: 'var(--verdor-done)' }}
+        strokeWidth={2}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (kind === 'commit') {
+    return (
+      <GitCommitHorizontal
+        className={cn(iconCls, 'text-muted-foreground')}
+        strokeWidth={2}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (kind === 'run') {
+    if (normState === 'success' || normState === 'completed') {
+      return (
+        <CheckCircle2
+          className={iconCls}
+          style={{ color: 'var(--verdor-done)' }}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    if (
+      normState === 'failure' ||
+      normState === 'failed' ||
+      normState === 'timed_out' ||
+      normState === 'cancelled'
+    ) {
+      return (
+        <XCircle
+          className={iconCls}
+          style={{ color: 'var(--destructive)' }}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    if (
+      normState === 'in_progress' ||
+      normState === 'queued' ||
+      normState === 'pending' ||
+      normState === 'waiting'
+    ) {
+      return (
+        <Clock
+          className={cn(iconCls, 'text-amber')}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <Play
+        className={cn(iconCls, 'text-muted-foreground')}
+        strokeWidth={2}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (kind === 'stack') {
+    return (
+      <Layers
+        className={cn(iconCls, 'text-muted-foreground')}
+        strokeWidth={2}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  return <RightPluginIcon icon={fallbackIcon} className={cn(iconCls, 'text-muted-foreground')} />;
 }

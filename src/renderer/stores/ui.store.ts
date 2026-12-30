@@ -39,6 +39,7 @@ export type {
   RightFileTabEntry,
   RightModuleSheetPolicy,
   RightPaneState,
+  RightPluginViewTabEntry,
   RightSideFsViewMode,
   RightSideModuleId,
   RightSideModuleMeta,
@@ -172,5 +173,21 @@ export {
   parseScopedSessionKey,
   resolveDefaultToastDurationMs,
 } from './ui/preferences-sidebar.slice';
+
+export {
+  MAX_PLUGIN_VIEW_TABS_PER_PLUGIN,
+  computeHorizontalTabInsertIndex,
+  derivePluginViewTabInitialState,
+  isNoopHorizontalTabReorder,
+  mergePreferredPluginViewId,
+  normalizePluginViewTabIdentity,
+  reorderPluginViewTabs,
+  resolvePluginViewTabEntityDragInfo,
+  sanitizePluginViewTabTitle,
+  upsertPluginViewTab,
+  type NormalizedPluginViewTabIdentity,
+  type PluginViewTabDragEntityInfo,
+  type PluginViewTabEntityKind,
+} from './ui/plugin-view-tabs';
 
 export { useUiStore } from './ui/store';

@@ -112,11 +112,22 @@ export {
 } from './blocks/FrontmatterCard';
 export {
   ArtifactImageResolverContext,
+  RemoteImageResolverContext,
   SafeMarkdownImage,
   resolveSafeMarkdownImageTarget,
   resolveSafeWorkspaceImagePath,
   type ArtifactImageResolverContextValue,
+  type RemoteImageResolverContextValue,
   type ResolvedArtifactImageAsset,
+  type ResolvedRemoteImageAsset,
   type SafeMarkdownImageProps,
   type SafeMarkdownImageTarget,
 } from './blocks/SafeMarkdownImage';
+export {
+  MarkdownEntityRefChip,
+  MarkdownEntityRefContext,
+  type MarkdownEntityRefChipProps,
+  type MarkdownEntityRefContextValue,
+  type ResolvedEntityRefHoverInfo,
+  type ResolvedEntityUserHoverInfo,
+} from './blocks/entityRefContext';

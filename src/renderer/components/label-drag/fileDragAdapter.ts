@@ -426,7 +426,23 @@ export function shouldAutoCollapseOverlaySheetOnDrag(params: {
     return false;
   }
 
-  // 非编辑器 Sheet（如 Diff 视图 / 只读视图 / 图片视图 / 浏览器）：只要不是正在右栏内部拖拽排序，起拖即自动收起露底
+  // 插件顶部多视图标签拖拽：指针仍在顶部标签条内（含最左槽位）时始终保持 Sheet 展开以支持横向重排；
+  // 一旦向下或向左滑离顶部标签带朝向主对话输入舱或看板，立即收起覆盖式 Sheet 露出目标投放区。
+  if (dragSession.source.chipPayload.pluginViewTab) {
+    if (dragSession.hoveredZoneId?.startsWith('plugin-view-tab-list-')) {
+      return false;
+    }
+    if (
+      sheetRect &&
+      dragSession.pointer.y <= sheetRect.top + 96 &&
+      dragSession.pointer.x >= sheetRect.left - 12
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  // 非编辑器 Sheet（如 Diff 视图 / 只读视图 / 图片视图 / 浏览器 / 插件）：只要不是正在右栏内部拖拽排序，起拖即自动收起露底
   if (!hasActiveEditorDropZone) {
     // 浏览器标签拖拽：空白标签无法投放到对话区不收起；指针仍在右侧标签轨内时保持展开以支持纵向排序；
     // 一旦携有效 URL 向左滑出标签轨，立即收起覆盖式 Sheet（同时释放原生 WebContentsView 遮挡）露出主对话框。

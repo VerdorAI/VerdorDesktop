@@ -41,6 +41,7 @@ import {
   normalizePluginDraftViewId,
   usePluginStore,
 } from '@/stores/plugin.store';
+import { normalizePluginViewTabIdentity, useUiStore } from '@/stores/ui.store';
 import type { SduiNodeProps } from '../sduiStyles';
 import {
   useActivePluginDaemonKey,
@@ -56,27 +57,121 @@ import {
   normalizeThreadTimeline,
   resolveThreadRoleLabelKey,
   SduiThreadCommitGroup,
+  SduiThreadPostActionsMenu,
   SduiThreadReviewCard,
   SduiThreadStatusEventRow,
   type NormalizedEventSource,
+  type NormalizedTimelineEntry,
   type TimelineCommitDrillTarget,
 } from './SduiThreadTimelineParts';
+import {
+  consumePendingSduiThreadJump,
+  isMatchingJumpView,
+  peekPendingSduiThreadJump,
+  SDUI_THREAD_JUMP_EVENT,
+  urlMatchesThreadFragment,
+  type PendingSduiThreadJump,
+  type SduiThreadJumpEventDetail,
+} from './threadJumpCoordinator';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
-import { normalizeUserStatus, SduiUserStatusMoonBadge } from './SduiEntitySidebarPickers';
+import { SduiRemoteImageProvider } from './SduiRemoteImageResolver';
+import { SduiEntityRefProvider } from './SduiEntityRefProvider';
+import {
+  normalizePrReadinessLifecycle,
+  SduiPrReadinessBar,
+} from './SduiPrReadinessBar';
+import {
+  normalizeEntityUsers,
+  normalizeLifecycleInfo,
+  normalizeUserStatus,
+  SduiUserStatusMoonBadge,
+} from './SduiEntitySidebarPickers';
+import type { ResolvedEntityUserHoverInfo } from '@/components/markdown';
 
 // ==============================
 // 导出楼层定位事件与属性契约
 // ==============================
 
-/** 右侧元信息/目录轨向左侧讨论流发送楼层平滑定位信号的自定义事件名。 */
-export const SDUI_THREAD_JUMP_EVENT = 'verdor:sdui-thread-jump';
+export { SDUI_THREAD_JUMP_EVENT, type SduiThreadJumpEventDetail } from './threadJumpCoordinator';
 
-/** {@link SDUI_THREAD_JUMP_EVENT} 事件载荷。 */
-export interface SduiThreadJumpEventDetail {
-  /** 目标楼层锚点 ID（`'root'` 表示主楼，其余为评论、审阅或状态流节点 `id`）。 */
-  readonly anchorId: string;
-  /** 发起跳转的规范化视图 ID（去除 `:rail` 后缀），防止上下一分二双栏串扰。 */
-  readonly viewId?: string;
+interface ResolvedTimelineJump {
+  readonly domAnchorId: string;
+  readonly entryId?: string;
+  readonly expandReviewId?: string;
+}
+
+/** 将待定位评论/审阅/批注/事件锚点解析为时间线内可滚动 DOM 锚点及需展开的审阅卡片 ID。 */
+export function resolveTimelineJumpTarget(
+  jump: Pick<SduiThreadJumpEventDetail, 'anchorId' | 'rawFragment' | 'kind' | 'numericId'>,
+  timeline: readonly NormalizedTimelineEntry[],
+): ResolvedTimelineJump | null {
+  const cleanAnchor = (jump.anchorId ?? '').trim();
+  if (!cleanAnchor) return null;
+  if (cleanAnchor === 'root' || jump.kind === 'root') {
+    return { domAnchorId: 'root' };
+  }
+  const direct = timeline.find((e) => e.id === cleanAnchor);
+  if (direct) {
+    return { domAnchorId: direct.id, entryId: direct.id };
+  }
+  const inlineNumericId =
+    jump.kind === 'inline_comment' && jump.numericId
+      ? jump.numericId
+      : cleanAnchor.startsWith('inline-comment-')
+        ? cleanAnchor.slice('inline-comment-'.length)
+        : undefined;
+  for (const entry of timeline) {
+    if (entry.entryKind !== 'review' || !entry.inlineComments?.length) continue;
+    for (const ic of entry.inlineComments) {
+      if (
+        (inlineNumericId && ic.id === inlineNumericId) ||
+        (jump.rawFragment && urlMatchesThreadFragment(ic.url, jump.rawFragment))
+      ) {
+        return {
+          domAnchorId: `inline-comment-${ic.id}`,
+          entryId: entry.id,
+          expandReviewId: entry.id,
+        };
+      }
+    }
+  }
+  if (jump.rawFragment) {
+    const byUrl = timeline.find(
+      (e) =>
+        (e.entryKind === 'comment' || e.entryKind === 'review') &&
+        urlMatchesThreadFragment(e.url, jump.rawFragment),
+    );
+    if (byUrl) {
+      return { domAnchorId: byUrl.id, entryId: byUrl.id };
+    }
+  }
+  if (jump.numericId) {
+    if (jump.kind === 'review') {
+      const rev = timeline.find(
+        (e) =>
+          e.entryKind === 'review' &&
+          (e.id === `review-${jump.numericId}` || e.id === jump.numericId),
+      );
+      if (rev) return { domAnchorId: rev.id, entryId: rev.id };
+    } else if (jump.kind === 'comment') {
+      const cmt = timeline.find(
+        (e) =>
+          e.entryKind === 'comment' &&
+          (e.id === jump.numericId || e.id === `comment-${jump.numericId}`),
+      );
+      if (cmt) return { domAnchorId: cmt.id, entryId: cmt.id };
+    } else if (jump.kind === 'event') {
+      const evt = timeline.find(
+        (e) =>
+          e.entryKind === 'event' &&
+          (e.id === `event-${jump.numericId}` ||
+            e.id === `ev-${jump.numericId}` ||
+            e.id === jump.numericId),
+      );
+      if (evt) return { domAnchorId: evt.id, entryId: evt.id };
+    }
+  }
+  return null;
 }
 
 /**
@@ -192,7 +287,14 @@ export const EntityStatePill: React.FC<{
   readonly label?: string;
   readonly entityKind?: string;
   readonly compact?: boolean;
-}> = React.memo(function EntityStatePill({ state, label, entityKind, compact = false }) {
+  readonly bare?: boolean;
+}> = React.memo(function EntityStatePill({
+  state,
+  label,
+  entityKind,
+  compact = false,
+  bare = false,
+}) {
   const { t } = useAppTranslation('rightSide');
   const norm = state.trim().toLowerCase();
   if (!norm) return null;
@@ -254,6 +356,23 @@ export const EntityStatePill: React.FC<{
     <CircleDot className={iconCls} strokeWidth={2} />
   );
 
+  if (bare) {
+    return (
+      <span
+        data-slot="sdui-entity-state-text"
+        data-entity-state={norm}
+        style={pillStyle ? { color: pillStyle.color } : undefined}
+        className={cn(
+          'inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium select-none',
+          isDraft && 'text-muted-foreground',
+        )}
+      >
+        {icon}
+        <span>{displayLabel}</span>
+      </span>
+    );
+  }
+
   return (
     <span
       data-slot="sdui-entity-state-pill"
@@ -285,7 +404,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   onAction,
 }) => {
   const { t } = useAppTranslation('rightSide');
-  const { pluginId, workspaceRoot, viewId, sharedStateViewId, reportInlineEditing } =
+  const { pluginId, workspaceRoot, viewId, sharedStateViewId, paneIdx, reportInlineEditing } =
     useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const canonicalViewId = normalizePluginDraftViewId(sharedStateViewId || viewId);
@@ -312,19 +431,41 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
   const avatarResolveDataKey =
     typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
+  const imageResolveDataKey =
+    typeof props.imageResolveDataKey === 'string' ? props.imageResolveDataKey.trim() : undefined;
+  const userHovercardDataKey =
+    typeof props.userHovercardDataKey === 'string' ? props.userHovercardDataKey.trim() : undefined;
+  const entityHovercardDataKey =
+    typeof props.entityHovercardDataKey === 'string'
+      ? props.entityHovercardDataKey.trim()
+      : undefined;
   const [submitting, setSubmitting] = React.useState(false);
   const submittingRef = React.useRef(false);
-  const [isEditingContent, setIsEditingContent] = React.useState(false);
+  const [isEditingTitle, setIsEditingTitle] = React.useState(false);
   const [editTitle, setEditTitle] = React.useState('');
+  const [savingTitle, setSavingTitle] = React.useState(false);
+  const [isEditingBody, setIsEditingBody] = React.useState(false);
   const [editBody, setEditBody] = React.useState('');
-  const [savingContent, setSavingContent] = React.useState(false);
+  const [savingBody, setSavingBody] = React.useState(false);
+  const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
+  const [editCommentBody, setEditCommentBody] = React.useState('');
+  const [savingComment, setSavingComment] = React.useState(false);
+  const [editingReviewId, setEditingReviewId] = React.useState<string | null>(null);
+  const [editReviewBody, setEditReviewBody] = React.useState('');
+  const [savingReview, setSavingReview] = React.useState(false);
   const [filterMode, setFilterMode] = React.useState<'all' | 'discussions'>('all');
   const filterModeRef = React.useRef(filterMode);
   filterModeRef.current = filterMode;
   const [highlightedAnchor, setHighlightedAnchor] = React.useState<string | null>(null);
+  const [forceExpandSeqByReviewId, setForceExpandSeqByReviewId] = React.useState<
+    Readonly<Record<string, number>>
+  >({});
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingJumpAnchorRef = React.useRef<string | null>(null);
+  const pendingJumpRef = React.useRef<
+    (SduiThreadJumpEventDetail & { readonly seq?: number }) | null
+  >(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const replyInputRef = React.useRef<HTMLTextAreaElement>(null);
 
   const mergedSource =
     sliceData && typeof sliceData === 'object' ? { ...props, ...sliceData } : props;
@@ -336,6 +477,10 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     typeof props.diffTabValue === 'string' && props.diffTabValue.trim()
       ? props.diffTabValue.trim()
       : 'changes';
+  const checksTabValue =
+    typeof props.checksTabValue === 'string' && props.checksTabValue.trim()
+      ? props.checksTabValue.trim()
+      : 'checks';
   const diffFileStateKey =
     typeof props.diffFileStateKey === 'string' ? props.diffFileStateKey.trim() : '';
   const diffTargetId = typeof props.diffTargetId === 'string' ? props.diffTargetId.trim() : '';
@@ -347,10 +492,26 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     typeof props.openItemActionId === 'string' ? props.openItemActionId.trim() : '';
   const editContentActionId =
     typeof props.editContentActionId === 'string' ? props.editContentActionId.trim() : '';
+  const editCommentActionId =
+    typeof props.editCommentActionId === 'string' ? props.editCommentActionId.trim() : '';
+  const deleteCommentActionId =
+    typeof props.deleteCommentActionId === 'string' ? props.deleteCommentActionId.trim() : '';
+  const editReviewActionId =
+    typeof props.editReviewActionId === 'string' ? props.editReviewActionId.trim() : '';
 
   const entityKind = String(mergedSource.entityKind ?? '').trim().toLowerCase();
   const repoSlug = String(mergedSource.repo ?? '').trim();
   const number = Math.max(0, Math.trunc(Number(mergedSource.number ?? 0) || 0));
+  const entityWebUrl = String(mergedSource.url ?? '').trim();
+  const viewerLogin = String(mergedSource.viewerLogin ?? '').trim();
+  const viewerAuthenticated =
+    typeof mergedSource.viewerAuthenticated === 'boolean'
+      ? mergedSource.viewerAuthenticated
+      : undefined;
+  const lifecycle = React.useMemo(
+    () => normalizeLifecycleInfo(mergedSource.lifecycle),
+    [mergedSource.lifecycle],
+  );
   const rawTitle = String(mergedSource.title ?? mergedSource.bodyTitle ?? '').trim();
   const displayTitle = stripLeadingNumberPrefix(rawTitle, number);
   const entityState = String(mergedSource.state ?? '').trim();
@@ -371,14 +532,22 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   const bodyRaw =
     typeof mergedSource.bodyRaw === 'string' ? mergedSource.bodyRaw : bodyMarkdown;
 
+  const isAnyInlineEditing =
+    isEditingTitle || isEditingBody || editingCommentId !== null || editingReviewId !== null;
+
   const entityIdentityKey = `${canonicalViewId}::${repoSlug}#${number}`;
   const prevEntityIdentityRef = React.useRef(entityIdentityKey);
   React.useEffect(() => {
     if (prevEntityIdentityRef.current !== entityIdentityKey) {
       prevEntityIdentityRef.current = entityIdentityKey;
-      setIsEditingContent(false);
+      setIsEditingTitle(false);
+      setIsEditingBody(false);
+      setEditingCommentId(null);
+      setEditingReviewId(null);
       setEditTitle('');
       setEditBody('');
+      setEditCommentBody('');
+      setEditReviewBody('');
       setFilterMode('all');
       setHighlightedAnchor(null);
       reportInlineEditing?.(false);
@@ -386,26 +555,74 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   }, [entityIdentityKey, reportInlineEditing]);
 
   React.useEffect(() => {
-    reportInlineEditing?.(isEditingContent);
+    reportInlineEditing?.(isAnyInlineEditing);
     return () => {
-      if (isEditingContent) reportInlineEditing?.(false);
+      if (isAnyInlineEditing) reportInlineEditing?.(false);
     };
-  }, [isEditingContent, reportInlineEditing]);
+  }, [isAnyInlineEditing, reportInlineEditing]);
 
-  const handleStartEditContent = React.useCallback(() => {
+  // 仅当真实切片数据已到达且 (repo, number) 与当前视图身份精确匹配时，回写顶部多视图标签元信息，
+  // 杜绝跨 Tab 切换瞬间旧切片残影污染新 Tab；若 `issue-` 视图水合后确认实为 PR，自动原地升格至完整 PR Sheet 视图。
+  const promotedPrViewRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!sliceData || !pluginId || !canonicalViewId || canonicalViewId === 'main') return;
+    const viewNorm = normalizePluginViewTabIdentity(canonicalViewId);
+    if (viewNorm?.repo && repoSlug && viewNorm.repo.toLowerCase() !== repoSlug.toLowerCase()) {
+      return;
+    }
+    if (viewNorm?.refLabel && number > 0 && viewNorm.refLabel !== `#${number}`) {
+      return;
+    }
+    if (displayTitle || entityState || entityKind || entityWebUrl) {
+      useUiStore.getState().updatePluginViewTabMetaInPane(paneIdx, pluginId, canonicalViewId, {
+        ...(displayTitle ? { title: displayTitle } : {}),
+        ...(entityState ? { entityState } : {}),
+        ...(entityKind ? { entityKind } : {}),
+        ...(entityWebUrl ? { canonicalUrl: entityWebUrl } : {}),
+      });
+    }
+    if (
+      entityKind === 'pr' &&
+      /^issue-/i.test(canonicalViewId) &&
+      promotedPrViewRef.current !== canonicalViewId
+    ) {
+      promotedPrViewRef.current = canonicalViewId;
+      const upgradedViewId = canonicalViewId.replace(/^issue-/i, 'pr-');
+      useUiStore.getState().openPluginInPane(paneIdx, pluginId, {
+        viewId: upgradedViewId,
+        openSheet: true,
+        ...(displayTitle ? { optimisticTitle: displayTitle } : {}),
+        ...(entityWebUrl ? { canonicalUrl: entityWebUrl } : {}),
+        entityKind: 'pr',
+        ...(entityState ? { entityState } : {}),
+      });
+    }
+  }, [
+    canonicalViewId,
+    displayTitle,
+    entityKind,
+    entityState,
+    entityWebUrl,
+    number,
+    paneIdx,
+    pluginId,
+    repoSlug,
+    sliceData,
+  ]);
+
+  const handleStartEditTitle = React.useCallback(() => {
     setEditTitle(displayTitle);
-    setEditBody(bodyRaw);
-    setIsEditingContent(true);
-  }, [bodyRaw, displayTitle]);
+    setIsEditingTitle(true);
+  }, [displayTitle]);
 
-  const handleCancelEditContent = React.useCallback(() => {
-    setIsEditingContent(false);
+  const handleCancelEditTitle = React.useCallback(() => {
+    setIsEditingTitle(false);
   }, []);
 
-  const handleSaveEditContent = React.useCallback(async () => {
+  const handleSaveEditTitle = React.useCallback(async () => {
     const cleanTitle = editTitle.trim();
-    if (!editContentActionId || !cleanTitle || savingContent) return;
-    setSavingContent(true);
+    if (!editContentActionId || !cleanTitle || savingTitle) return;
+    setSavingTitle(true);
     try {
       const ok = await onAction({
         actionId: editContentActionId,
@@ -414,16 +631,132 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
           repo: repoSlug,
           number,
           title: cleanTitle,
+        }),
+      });
+      if (ok !== false) {
+        setIsEditingTitle(false);
+      }
+    } finally {
+      setSavingTitle(false);
+    }
+  }, [editContentActionId, editTitle, number, onAction, repoSlug, savingTitle]);
+
+  const handleStartEditBody = React.useCallback(() => {
+    setEditBody(bodyRaw);
+    setIsEditingBody(true);
+  }, [bodyRaw]);
+
+  const handleCancelEditBody = React.useCallback(() => {
+    setIsEditingBody(false);
+  }, []);
+
+  const handleSaveEditBody = React.useCallback(async () => {
+    if (!editContentActionId || savingBody) return;
+    setSavingBody(true);
+    try {
+      const ok = await onAction({
+        actionId: editContentActionId,
+        actionKind: 'call_plugin_action',
+        payloadJson: JSON.stringify({
+          repo: repoSlug,
+          number,
           body: editBody,
         }),
       });
       if (ok !== false) {
-        setIsEditingContent(false);
+        setIsEditingBody(false);
       }
     } finally {
-      setSavingContent(false);
+      setSavingBody(false);
     }
-  }, [editBody, editContentActionId, editTitle, number, onAction, repoSlug, savingContent]);
+  }, [editBody, editContentActionId, number, onAction, repoSlug, savingBody]);
+
+  const handleQuoteMarkdown = React.useCallback(
+    (sourceText: string) => {
+      const trimmed = sourceText.trim();
+      if (!trimmed) return;
+      const quoted = trimmed
+        .split(/\r?\n/)
+        .map((ln) => `> ${ln}`)
+        .join('\n');
+      const existing = replyDraft.trimEnd();
+      const nextDraft = existing ? `${existing}\n\n${quoted}\n\n` : `${quoted}\n\n`;
+      setReplyDraft(draftViewKey, nextDraft);
+      replyInputRef.current?.focus();
+    },
+    [draftViewKey, replyDraft, setReplyDraft],
+  );
+
+  const handleSaveEditComment = React.useCallback(
+    async (commentId: number) => {
+      const clean = editCommentBody.trim();
+      if (!editCommentActionId || commentId <= 0 || !clean || savingComment) return;
+      setSavingComment(true);
+      try {
+        const ok = await onAction({
+          actionId: editCommentActionId,
+          actionKind: 'call_plugin_action',
+          payloadJson: JSON.stringify({
+            repo: repoSlug,
+            number,
+            commentId,
+            body: editCommentBody,
+          }),
+        });
+        if (ok !== false) {
+          setEditingCommentId(null);
+          setEditCommentBody('');
+        }
+      } finally {
+        setSavingComment(false);
+      }
+    },
+    [editCommentActionId, editCommentBody, number, onAction, repoSlug, savingComment],
+  );
+
+  const handleDeleteComment = React.useCallback(
+    async (commentId: number): Promise<boolean> => {
+      if (!deleteCommentActionId || commentId <= 0) return false;
+      const ok = await onAction({
+        actionId: deleteCommentActionId,
+        actionKind: 'call_plugin_action',
+        payloadJson: JSON.stringify({
+          repo: repoSlug,
+          number,
+          commentId,
+        }),
+      });
+      return ok !== false;
+    },
+    [deleteCommentActionId, number, onAction, repoSlug],
+  );
+
+  const handleSaveEditReview = React.useCallback(
+    async (reviewId: number) => {
+      const clean = editReviewBody.trim();
+      if (!editReviewActionId || reviewId <= 0 || !clean || savingReview) return;
+      setSavingReview(true);
+      try {
+        const ok = await onAction({
+          actionId: editReviewActionId,
+          actionKind: 'call_plugin_action',
+          payloadJson: JSON.stringify({
+            repo: repoSlug,
+            number,
+            reviewId,
+            body: editReviewBody,
+          }),
+        });
+        if (ok !== false) {
+          setEditingReviewId(null);
+          setEditReviewBody('');
+        }
+      } finally {
+        setSavingReview(false);
+      }
+    },
+    [editReviewActionId, editReviewBody, number, onAction, repoSlug, savingReview],
+  );
   const participantFallback = t('sdui.thread.participantFallback');
 
   const timeline = React.useMemo(
@@ -442,33 +775,53 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     () => normalizeReviewsSummary(mergedSource.reviewsSummary),
     [mergedSource.reviewsSummary],
   );
+  const readinessLifecycle = React.useMemo(
+    () => normalizePrReadinessLifecycle(mergedSource.lifecycle),
+    [mergedSource.lifecycle],
+  );
 
-  const { commentOrdinals, commentCount, reviewCount, hasNonDiscussionEntries, latestReviewAnchorId } =
-    React.useMemo(() => {
-      const ordinals = new Map<string, number>();
-      let cCount = 0;
-      let rCount = 0;
-      let nonDisc = false;
-      let latestRev: string | null = null;
-      for (const entry of timeline) {
-        if (entry.entryKind === 'comment') {
-          cCount += 1;
-          ordinals.set(entry.id, cCount);
-        } else if (entry.entryKind === 'review') {
-          rCount += 1;
-          latestRev = entry.id;
-        } else {
-          nonDisc = true;
+  const {
+    commentOrdinals,
+    commentCount,
+    reviewCount,
+    hasNonDiscussionEntries,
+    latestReviewAnchorId,
+    firstUnresolvedReviewAnchorId,
+    firstDiscussionAnchorId,
+  } = React.useMemo(() => {
+    const ordinals = new Map<string, number>();
+    let cCount = 0;
+    let rCount = 0;
+    let nonDisc = false;
+    let latestRev: string | null = null;
+    let firstUnresolved: string | null = null;
+    let firstDisc: string | null = null;
+    for (const entry of timeline) {
+      if (entry.entryKind === 'comment') {
+        cCount += 1;
+        ordinals.set(entry.id, cCount);
+        if (!firstDisc) firstDisc = entry.id;
+      } else if (entry.entryKind === 'review') {
+        rCount += 1;
+        latestRev = entry.id;
+        if (!firstDisc) firstDisc = entry.id;
+        if (!firstUnresolved && entry.inlineComments?.some((ic) => !ic.resolved)) {
+          firstUnresolved = entry.id;
         }
+      } else {
+        nonDisc = true;
       }
-      return {
-        commentOrdinals: ordinals,
-        commentCount: cCount,
-        reviewCount: rCount,
-        hasNonDiscussionEntries: nonDisc,
-        latestReviewAnchorId: latestRev,
-      };
-    }, [timeline]);
+    }
+    return {
+      commentOrdinals: ordinals,
+      commentCount: cCount,
+      reviewCount: rCount,
+      hasNonDiscussionEntries: nonDisc,
+      latestReviewAnchorId: latestRev,
+      firstUnresolvedReviewAnchorId: firstUnresolved,
+      firstDiscussionAnchorId: firstDisc,
+    };
+  }, [timeline]);
 
   const discussionCount = commentCount + reviewCount;
   const visibleTimeline = React.useMemo(
@@ -514,14 +867,17 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     );
     if (!target) return false;
     if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.scrollIntoView({
+        behavior: 'smooth',
+        block: anchorId === 'root' ? 'start' : 'center',
+      });
     }
     setHighlightedAnchor(anchorId);
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = setTimeout(() => {
       highlightTimerRef.current = null;
       setHighlightedAnchor(null);
-    }, 1200);
+    }, 2200);
     return true;
   }, []);
 
@@ -545,6 +901,54 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     },
     [diffFileStateKey, diffTabStateKey, diffTabValue, diffTargetId, onStateChange],
   );
+
+  const handleOpenReadinessChecks = React.useMemo(
+    () =>
+      diffTabStateKey
+        ? () => {
+            onStateChange(diffTabStateKey, checksTabValue);
+          }
+        : undefined,
+    [checksTabValue, diffTabStateKey, onStateChange],
+  );
+
+  const handleOpenReadinessComments = React.useCallback(() => {
+    if (firstUnresolvedReviewAnchorId) {
+      performAnchorScroll(firstUnresolvedReviewAnchorId);
+      return;
+    }
+    if ((readinessLifecycle?.unresolvedThreadCount ?? 0) > 0 && diffTabStateKey) {
+      onStateChange(diffTabStateKey, diffTabValue);
+      return;
+    }
+    if (firstDiscussionAnchorId) {
+      performAnchorScroll(firstDiscussionAnchorId);
+      return;
+    }
+    replyInputRef.current?.focus();
+  }, [
+    diffTabStateKey,
+    diffTabValue,
+    firstDiscussionAnchorId,
+    firstUnresolvedReviewAnchorId,
+    onStateChange,
+    performAnchorScroll,
+    readinessLifecycle?.unresolvedThreadCount,
+  ]);
+
+  const handleOpenReadinessApprovals = React.useMemo(() => {
+    if (latestReviewAnchorId) {
+      return () => {
+        performAnchorScroll(latestReviewAnchorId);
+      };
+    }
+    if (diffTabStateKey) {
+      return () => {
+        onStateChange(diffTabStateKey, diffTabValue);
+      };
+    }
+    return undefined;
+  }, [diffTabStateKey, diffTabValue, latestReviewAnchorId, onStateChange, performAnchorScroll]);
 
   const handleDrillCommit = React.useCallback(
     (target: TimelineCommitDrillTarget) => {
@@ -629,28 +1033,80 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     [onAction, openItemActionId, repoSlug],
   );
 
-  // 监听右侧目录点击触发的楼层定位事件：若目标节点当前被筛选隐藏，则自动切回「全部动态」并在下一帧落位高亮。
+  const effectiveJumpViewId = React.useMemo(() => {
+    if (canonicalViewId) return canonicalViewId;
+    if (repoSlug && number > 0) {
+      return `${entityKind === 'pr' ? 'pr' : 'issue'}-${repoSlug}#${number}`;
+    }
+    return '';
+  }, [canonicalViewId, entityKind, number, repoSlug]);
+
+  const tryExecuteThreadJump = React.useCallback(
+    (
+      jump: SduiThreadJumpEventDetail & { readonly seq?: number },
+    ): 'scrolled' | 'deferred' | 'missed' => {
+      const resolved = resolveTimelineJumpTarget(jump, timelineRef.current);
+      const targetAnchorId = resolved?.domAnchorId ?? jump.anchorId;
+
+      let stateMigrated = false;
+      // 若目标为折叠中的审阅行级批注（#discussion_r*），递增该审阅卡展开序号（支持手动折叠后二次重展）。
+      if (resolved?.expandReviewId) {
+        const revId = resolved.expandReviewId;
+        const alreadyMounted = Boolean(
+          scrollRef.current?.querySelector(`[data-thread-anchor="${CSS.escape(targetAnchorId)}"]`),
+        );
+        if (!alreadyMounted) {
+          stateMigrated = true;
+          setForceExpandSeqByReviewId((prev) => ({
+            ...prev,
+            [revId]: (prev[revId] ?? 0) + 1,
+          }));
+        }
+      }
+      // 若目标被「仅看审阅与评论」筛选隐藏（例如 #event-* 锚点），先自动切回「全部动态」。
+      if (
+        resolved?.entryId &&
+        filterModeRef.current === 'discussions' &&
+        !timelineRef.current.some(
+          (e) =>
+            e.id === resolved.entryId && (e.entryKind === 'comment' || e.entryKind === 'review'),
+        )
+      ) {
+        setFilterMode('all');
+        return 'deferred';
+      }
+      if (performAnchorScroll(targetAnchorId)) {
+        if (jump.seq !== undefined) {
+          consumePendingSduiThreadJump(jump.seq);
+        }
+        return 'scrolled';
+      }
+      return stateMigrated ? 'deferred' : 'missed';
+    },
+    [performAnchorScroll],
+  );
+
+  // 监听外部链接与右侧目录触发的评论/审阅定位事件，并支持首次打开详情时的待定位队列。
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleJump = (ev: Event) => {
       const detail = (ev as CustomEvent<SduiThreadJumpEventDetail>).detail;
-      const anchorId = detail?.anchorId;
-      if (!anchorId) return;
-      if (detail.viewId && canonicalViewId && detail.viewId !== canonicalViewId) {
+      if (!detail?.anchorId) return;
+      if (!isMatchingJumpView(detail.viewId, effectiveJumpViewId)) {
         return;
       }
-      if (performAnchorScroll(anchorId)) {
-        pendingJumpAnchorRef.current = null;
+      const queued: PendingSduiThreadJump | null = effectiveJumpViewId
+        ? peekPendingSduiThreadJump(effectiveJumpViewId)
+        : null;
+      const candidate =
+        queued && queued.anchorId === detail.anchorId
+          ? queued
+          : { ...detail };
+      if (tryExecuteThreadJump(candidate) === 'scrolled') {
+        pendingJumpRef.current = null;
         return;
       }
-      if (
-        anchorId !== 'root' &&
-        filterModeRef.current === 'discussions' &&
-        timelineRef.current.some((e) => e.id === anchorId)
-      ) {
-        pendingJumpAnchorRef.current = anchorId;
-        setFilterMode('all');
-      }
+      pendingJumpRef.current = candidate;
     };
     window.addEventListener(SDUI_THREAD_JUMP_EVENT, handleJump);
     return () => {
@@ -660,20 +1116,44 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
         highlightTimerRef.current = null;
       }
     };
-  }, [canonicalViewId, performAnchorScroll]);
+  }, [effectiveJumpViewId, tryExecuteThreadJump]);
 
+  // 切换详情视图时清空旧视图的强制展开状态与陈旧待跳句柄
   React.useEffect(() => {
-    const pendingAnchor = pendingJumpAnchorRef.current;
-    if (!pendingAnchor) return;
-    if (performAnchorScroll(pendingAnchor)) {
-      pendingJumpAnchorRef.current = null;
+    setForceExpandSeqByReviewId({});
+    pendingJumpRef.current = null;
+  }, [effectiveJumpViewId]);
+
+  // 挂载完成、讨论切片异步水合、筛选切回或行级批注展开后，立即消费当前视图的待定位跳转。
+  React.useEffect(() => {
+    const queued = effectiveJumpViewId ? peekPendingSduiThreadJump(effectiveJumpViewId) : null;
+    const activeJump = pendingJumpRef.current ?? queued;
+    if (!activeJump) return;
+    if (!isMatchingJumpView(activeJump.viewId, effectiveJumpViewId)) {
+      pendingJumpRef.current = null;
       return;
     }
+    const firstTry = tryExecuteThreadJump(activeJump);
+    if (firstTry === 'scrolled') {
+      pendingJumpRef.current = null;
+      return;
+    }
+    pendingJumpRef.current = activeJump;
     if (typeof requestAnimationFrame !== 'function') return;
     const rafId = requestAnimationFrame(() => {
-      const target = pendingJumpAnchorRef.current;
-      if (target && performAnchorScroll(target)) {
-        pendingJumpAnchorRef.current = null;
+      const latest =
+        pendingJumpRef.current ??
+        (effectiveJumpViewId ? peekPendingSduiThreadJump(effectiveJumpViewId) : null);
+      if (!latest) return;
+      const secondTry = tryExecuteThreadJump(latest);
+      if (secondTry === 'scrolled') {
+        pendingJumpRef.current = null;
+      } else if (secondTry === 'missed' && !threadLoading && sliceData !== null) {
+        // 讨论切片已水合完毕且无待展折叠项仍未找到目标锚点（如评论已删除/超分页），主动消费并释放避免长驻挂起
+        if (latest.seq !== undefined) {
+          consumePendingSduiThreadJump(latest.seq);
+        }
+        pendingJumpRef.current = null;
       }
     });
     return () => {
@@ -681,7 +1161,15 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
         cancelAnimationFrame(rafId);
       }
     };
-  }, [filterMode, performAnchorScroll, visibleTimeline]);
+  }, [
+    effectiveJumpViewId,
+    filterMode,
+    forceExpandSeqByReviewId,
+    sliceData,
+    threadLoading,
+    tryExecuteThreadJump,
+    visibleTimeline,
+  ]);
 
   const submitReply = React.useCallback(async () => {
     const clean = replyDraft.trim();
@@ -720,13 +1208,90 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
 
   const isInitialLoading = threadLoading && !displayTitle && !bodyMarkdown && timeline.length === 0;
   const hasHeader = Boolean(displayTitle || number > 0 || entityState);
+  const isArchived = lifecycle?.repoArchived === true;
+  const isUnauthenticated = viewerAuthenticated === false;
+  const viewerHasModerationPerm =
+    lifecycle?.viewerPermission === 'WRITE' ||
+    lifecycle?.viewerPermission === 'MAINTAIN' ||
+    lifecycle?.viewerPermission === 'ADMIN';
+  const viewerIsBodyAuthor = Boolean(
+    viewerLogin && bodyAuthor && viewerLogin.toLowerCase() === bodyAuthor.toLowerCase(),
+  );
   const canEditContent =
     Boolean(editContentActionId) &&
     !isInitialLoading &&
     !threadError &&
-    Boolean(displayTitle || bodyAuthor || entityState);
+    !isArchived &&
+    !isUnauthenticated &&
+    Boolean(displayTitle || bodyAuthor || entityState) &&
+    (lifecycle?.viewerCanUpdate === true ||
+      (lifecycle?.viewerCanUpdate !== false &&
+        (!viewerLogin || !bodyAuthor || viewerIsBodyAuthor || viewerHasModerationPerm)));
+  const canQuoteToReply = Boolean(replyActionId) && !isArchived && !isUnauthenticated;
+
+  const seededHoverUsers = React.useMemo<ResolvedEntityUserHoverInfo[]>(() => {
+    const out: ResolvedEntityUserHoverInfo[] = [];
+    if (bodyAuthor) {
+      out.push({
+        login: bodyAuthor,
+        ...(bodyAuthorAvatar ? { avatarUrl: bodyAuthorAvatar } : {}),
+        ...(bodyAuthorStatus?.indicatesLimitedAvailability ? { statusBusy: true } : {}),
+        ...(bodyAuthorStatus?.emoji ? { statusEmoji: bodyAuthorStatus.emoji } : {}),
+        ...(bodyAuthorStatus?.message ? { statusMessage: bodyAuthorStatus.message } : {}),
+      });
+    }
+    for (const u of normalizeEntityUsers(mergedSource.assignees)) {
+      out.push({
+        login: u.login,
+        ...(u.name ? { name: u.name } : {}),
+        ...(u.avatarUrl ? { avatarUrl: u.avatarUrl } : {}),
+        ...(u.statusBusy ? { statusBusy: true } : {}),
+        ...(u.statusEmoji ? { statusEmoji: u.statusEmoji } : {}),
+        ...(u.statusMessage ? { statusMessage: u.statusMessage } : {}),
+      });
+    }
+    for (const rev of reviewsSummary?.reviewers ?? []) {
+      if (rev.isTeam) continue;
+      out.push({
+        login: rev.login,
+        ...(rev.avatarUrl ? { avatarUrl: rev.avatarUrl } : {}),
+        ...(rev.statusBusy ? { statusBusy: true } : {}),
+        ...(rev.statusEmoji ? { statusEmoji: rev.statusEmoji } : {}),
+        ...(rev.statusMessage ? { statusMessage: rev.statusMessage } : {}),
+      });
+    }
+    for (const entry of timeline) {
+      if (entry.entryKind === 'comment' || entry.entryKind === 'review') {
+        if (entry.author) {
+          out.push({
+            login: entry.author,
+            ...(entry.authorAvatar ? { avatarUrl: entry.authorAvatar } : {}),
+          });
+        }
+      }
+    }
+    return out;
+  }, [
+    bodyAuthor,
+    bodyAuthorAvatar,
+    bodyAuthorStatus,
+    mergedSource.assignees,
+    reviewsSummary?.reviewers,
+    timeline,
+  ]);
 
   return (
+    <SduiRemoteImageProvider resolveDataKey={imageResolveDataKey}>
+    <SduiEntityRefProvider
+      viewerLogin={viewerLogin || undefined}
+      defaultRepo={repoSlug || undefined}
+      userHovercardDataKey={userHovercardDataKey}
+      entityHovercardDataKey={entityHovercardDataKey}
+      inlineAvatarMap={inlineAvatarMap}
+      seededUsers={seededHoverUsers}
+      openItemActionId={openItemActionId || undefined}
+      onAction={onAction}
+    >
     <div
       data-sdui-node={node.id}
       data-sdui-kind="comment_thread"
@@ -752,99 +1317,146 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
             </div>
           ) : (
             <>
-              {/* GitHub 官方同款大号标题 + 状态与整体审阅结论胶囊头 */}
+              {/* 顶部元信息行（双胶囊 + 仓库名左置，#编号右置）+ 悬停裸图标编辑标题 + 精简副信息行 */}
               {hasHeader ? (
                 <header
                   data-slot="sdui-thread-header"
-                  className="mb-5 space-y-2.5 border-b border-border/60 pb-4"
+                  className="mb-5 space-y-2 border-b border-border/60 pb-4"
                 >
-                  {repoSlug ? (
-                    <div className="font-mono text-[11.5px] text-muted-foreground select-none">
-                      {repoSlug}
-                    </div>
-                  ) : null}
-                  <div className="flex items-start justify-between gap-2">
-                    {isEditingContent ? (
-                      <input
-                        type="text"
-                        data-sdui-edit-title-input="true"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleSaveEditContent();
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            handleCancelEditContent();
-                          }
-                        }}
-                        placeholder={t('sdui.thread.editTitlePlaceholder')}
-                        className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-[17px] font-semibold leading-snug text-foreground outline-none select-text focus:border-ring"
-                      />
-                    ) : (
-                      <h2 className="min-w-0 flex-1 text-[19px] font-semibold leading-snug tracking-tight text-foreground select-text">
-                        <span>{displayTitle || (number > 0 ? `#${number}` : '')}</span>
-                        {displayTitle && number > 0 ? (
-                          <span className="ml-2 font-mono text-[17px] font-normal text-muted-foreground/75">
-                            #{number}
+                  <div
+                    data-slot="sdui-thread-header-top"
+                    className="flex flex-wrap items-center justify-between gap-2 select-none"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      {entityState ? (
+                        <EntityStatePill
+                          state={entityState}
+                          label={stateLabel}
+                          entityKind={entityKind}
+                          compact
+                        />
+                      ) : null}
+                      {reviewDecisionSpec ? (
+                        latestReviewAnchorId ? (
+                          <button
+                            type="button"
+                            data-slot="sdui-thread-review-decision"
+                            data-clickable="true"
+                            title={t('sdui.thread.jumpLatestReviewTitle')}
+                            style={reviewDecisionSpec.style}
+                            onClick={() => performAnchorScroll(latestReviewAnchorId)}
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tx-fast cursor-pointer hover:opacity-85',
+                              reviewDecisionSpec.className,
+                            )}
+                          >
+                            {reviewDecisionSpec.icon}
+                            <span>{reviewDecisionSpec.label}</span>
+                          </button>
+                        ) : (
+                          <span
+                            data-slot="sdui-thread-review-decision"
+                            style={reviewDecisionSpec.style}
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                              reviewDecisionSpec.className,
+                            )}
+                          >
+                            {reviewDecisionSpec.icon}
+                            <span>{reviewDecisionSpec.label}</span>
                           </span>
-                        ) : null}
-                      </h2>
-                    )}
-                    {canEditContent && !isEditingContent ? (
-                      <button
-                        type="button"
-                        data-sdui-edit-content-btn="true"
-                        title={t('sdui.thread.editContentBtn')}
-                        onClick={handleStartEditContent}
-                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/70 bg-background px-2 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer select-none hover:bg-accent/60 hover:text-foreground"
+                        )
+                      ) : null}
+                      {repoSlug ? (
+                        <span className="truncate font-mono text-[11.5px] text-muted-foreground">
+                          {repoSlug}
+                        </span>
+                      ) : null}
+                    </div>
+                    {number > 0 ? (
+                      <span
+                        data-slot="sdui-thread-header-number"
+                        className="shrink-0 font-mono text-[12px] font-medium text-muted-foreground/80 tabular-nums"
                       >
-                        <Pencil className="size-3" strokeWidth={1.85} />
-                        <span>{t('sdui.thread.editContentBtn')}</span>
-                      </button>
+                        #{number}
+                      </span>
                     ) : null}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-muted-foreground select-none">
-                    {entityState ? (
-                      <EntityStatePill
-                        state={entityState}
-                        label={stateLabel}
-                        entityKind={entityKind}
-                      />
-                    ) : null}
-                    {reviewDecisionSpec ? (
-                      latestReviewAnchorId ? (
+
+                  <div className="group/title flex items-center justify-between gap-2">
+                    {isEditingTitle ? (
+                      <div
+                        data-slot="sdui-thread-title-editor"
+                        className="flex min-w-0 flex-1 items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          data-sdui-edit-title-input="true"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveEditTitle();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              handleCancelEditTitle();
+                            }
+                          }}
+                          placeholder={t('sdui.thread.editTitlePlaceholder')}
+                          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1 text-[17px] font-semibold leading-snug text-foreground outline-none select-text focus:border-ring"
+                        />
                         <button
                           type="button"
-                          data-slot="sdui-thread-review-decision"
-                          data-clickable="true"
-                          title={t('sdui.thread.jumpLatestReviewTitle')}
-                          style={reviewDecisionSpec.style}
-                          onClick={() => performAnchorScroll(latestReviewAnchorId)}
-                          className={cn(
-                            'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast cursor-pointer hover:opacity-85',
-                            reviewDecisionSpec.className,
-                          )}
+                          data-sdui-edit-title-save-btn="true"
+                          disabled={!editTitle.trim() || savingTitle}
+                          title={t('sdui.thread.editContentSave')}
+                          aria-label={t('sdui.thread.editContentSave')}
+                          onClick={() => void handleSaveEditTitle()}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                         >
-                          {reviewDecisionSpec.icon}
-                          <span>{reviewDecisionSpec.label}</span>
+                          {savingTitle ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Check className="size-3" strokeWidth={2.2} />
+                          )}
+                          <span>{t('sdui.thread.editContentSave')}</span>
                         </button>
-                      ) : (
-                        <span
-                          data-slot="sdui-thread-review-decision"
-                          style={reviewDecisionSpec.style}
-                          className={cn(
-                            'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium',
-                            reviewDecisionSpec.className,
-                          )}
+                        <button
+                          type="button"
+                          data-sdui-edit-title-cancel-btn="true"
+                          disabled={savingTitle}
+                          title={t('sdui.review.cancel')}
+                          aria-label={t('sdui.review.cancel')}
+                          onClick={handleCancelEditTitle}
+                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-45"
                         >
-                          {reviewDecisionSpec.icon}
-                          <span>{reviewDecisionSpec.label}</span>
-                        </span>
-                      )
-                    ) : null}
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <h2 className="min-w-0 flex-1 text-[19px] font-semibold leading-snug tracking-tight text-foreground select-text">
+                          {displayTitle || (number > 0 ? `#${number}` : '')}
+                        </h2>
+                        {canEditContent ? (
+                          <button
+                            type="button"
+                            data-sdui-edit-title-btn="true"
+                            title={t('sdui.thread.editTitleBtn')}
+                            aria-label={t('sdui.thread.editTitleBtn')}
+                            onClick={handleStartEditTitle}
+                            className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground/75 opacity-0 transition-opacity duration-150 cursor-pointer select-none group-hover/title:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                          >
+                            <Pencil className="size-3.5" strokeWidth={1.85} />
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-muted-foreground select-none">
                     {branchFlow ? (
                       <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-foreground/85">
                         {branchFlow}
@@ -877,8 +1489,21 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                 </header>
               ) : null}
 
-              {/* 主楼描述卡片（编辑态常驻渲染以保证正文输入区与保存/取消按钮始终可达） */}
-              {isEditingContent || bodyMarkdown || bodyAuthor ? (
+              {/* PR 顶部三栏就绪摘要条（Checks / Comments / Approvals） */}
+              {entityKind === 'pr' ? (
+                <SduiPrReadinessBar
+                  lifecycle={readinessLifecycle}
+                  reviewsSummary={reviewsSummary}
+                  reviewDecision={String(mergedSource.reviewDecision ?? '')}
+                  commentCount={commentCount}
+                  onOpenChecks={handleOpenReadinessChecks}
+                  onOpenComments={handleOpenReadinessComments}
+                  onOpenApprovals={handleOpenReadinessApprovals}
+                />
+              ) : null}
+
+              {/* 主楼描述卡片（独立通过右上角 ⋯ 菜单触发正文编辑、引用回复与复制链接） */}
+              {isEditingBody || bodyMarkdown || bodyAuthor ? (
                 <article
                   data-slot="sdui-thread-root-post"
                   data-sdui-thread-anchor="root"
@@ -919,10 +1544,18 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                       <span className="rounded-full border border-border/80 bg-muted/65 px-2 py-px text-[10px] font-medium text-foreground/80">
                         {t('sdui.thread.originalPost')}
                       </span>
+                      <SduiThreadPostActionsMenu
+                        anchorId="root"
+                        url={entityWebUrl || undefined}
+                        canQuote={canQuoteToReply && Boolean(bodyRaw.trim())}
+                        onQuote={() => handleQuoteMarkdown(bodyRaw)}
+                        canEdit={canEditContent && !isEditingBody}
+                        onEdit={handleStartEditBody}
+                      />
                     </div>
                   </div>
                   <div className="px-5 py-4 text-[13px] leading-relaxed text-foreground select-text">
-                    {isEditingContent ? (
+                    {isEditingBody ? (
                       <div data-slot="sdui-thread-inline-editor" className="space-y-2.5">
                         <textarea
                           rows={6}
@@ -933,10 +1566,10 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                               e.preventDefault();
-                              void handleSaveEditContent();
+                              void handleSaveEditBody();
                             } else if (e.key === 'Escape') {
                               e.preventDefault();
-                              handleCancelEditContent();
+                              handleCancelEditBody();
                             }
                           }}
                           placeholder={t('sdui.thread.editBodyPlaceholder')}
@@ -946,8 +1579,8 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                           <button
                             type="button"
                             data-sdui-edit-cancel-btn="true"
-                            disabled={savingContent}
-                            onClick={handleCancelEditContent}
+                            disabled={savingBody}
+                            onClick={handleCancelEditBody}
                             className="inline-flex h-7 items-center gap-1 rounded-md border border-border/70 px-2.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-45"
                           >
                             <X className="size-3" />
@@ -956,11 +1589,11 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                           <button
                             type="button"
                             data-sdui-edit-save-btn="true"
-                            disabled={!editTitle.trim() || savingContent}
-                            onClick={() => void handleSaveEditContent()}
+                            disabled={savingBody}
+                            onClick={() => void handleSaveEditBody()}
                             className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            {savingContent ? (
+                            {savingBody ? (
                               <Loader2 className="size-3 animate-spin" />
                             ) : (
                               <Check className="size-3" strokeWidth={2.2} />
@@ -1052,6 +1685,19 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                           : 'h-4';
 
                     if (entry.entryKind === 'review') {
+                      const reviewIdMatch = /^review-(\d+)$/.exec(entry.id);
+                      const numericReviewId = reviewIdMatch ? Number(reviewIdMatch[1]) : 0;
+                      const isReviewOwner = Boolean(
+                        viewerLogin &&
+                          entry.author &&
+                          viewerLogin.toLowerCase() === entry.author.toLowerCase(),
+                      );
+                      const canEditThisReview =
+                        numericReviewId > 0 &&
+                        Boolean(editReviewActionId) &&
+                        !isArchived &&
+                        !isUnauthenticated &&
+                        isReviewOwner;
                       return (
                         <div key={entry.id} className="relative">
                           {connectorHeight ? (
@@ -1063,10 +1709,24 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                           <SduiThreadReviewCard
                             entry={entry}
                             highlighted={highlightedAnchor === entry.id}
+                            forceExpandSeq={forceExpandSeqByReviewId[entry.id] ?? 0}
+                            highlightedInlineAnchorId={highlightedAnchor}
                             avatarResolveDataKey={avatarResolveDataKey}
                             inlineAvatarMap={inlineAvatarMap}
                             canJumpToDiff={canJumpToDiff}
                             onJumpToDiffFile={handleJumpToDiffFile}
+                            onQuote={canQuoteToReply ? handleQuoteMarkdown : undefined}
+                            canEdit={canEditThisReview}
+                            isEditing={editingReviewId === entry.id}
+                            editDraft={editingReviewId === entry.id ? editReviewBody : ''}
+                            savingEdit={savingReview}
+                            onStartEdit={() => {
+                              setEditingReviewId(entry.id);
+                              setEditReviewBody(entry.body ?? '');
+                            }}
+                            onEditDraftChange={setEditReviewBody}
+                            onCancelEdit={() => setEditingReviewId(null)}
+                            onSaveEdit={() => handleSaveEditReview(numericReviewId)}
                           />
                         </div>
                       );
@@ -1124,6 +1784,18 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                       Boolean(bodyAuthor) &&
                       entry.author.toLowerCase() === bodyAuthor.toLowerCase();
                     const ordinal = commentOrdinals.get(entry.id) ?? idx + 1;
+                    const numericCommentId = /^\d+$/.test(entry.id) ? Number(entry.id) : 0;
+                    const isCommentOwner = Boolean(
+                      viewerLogin &&
+                        entry.author &&
+                        viewerLogin.toLowerCase() === entry.author.toLowerCase(),
+                    );
+                    const canManageComment =
+                      numericCommentId > 0 &&
+                      !isArchived &&
+                      !isUnauthenticated &&
+                      (isCommentOwner || viewerHasModerationPerm);
+                    const isEditingThisComment = editingCommentId === entry.id;
                     return (
                       <div key={entry.id} className="relative">
                         {connectorHeight ? (
@@ -1173,10 +1845,75 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                               <span className="font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">
                                 #{ordinal}
                               </span>
+                              <SduiThreadPostActionsMenu
+                                anchorId={entry.id}
+                                url={entry.url}
+                                canQuote={canQuoteToReply && Boolean(entry.body.trim())}
+                                onQuote={() => handleQuoteMarkdown(entry.body)}
+                                canEdit={
+                                  Boolean(editCommentActionId) &&
+                                  canManageComment &&
+                                  !isEditingThisComment
+                                }
+                                onEdit={() => {
+                                  setEditingCommentId(entry.id);
+                                  setEditCommentBody(entry.body);
+                                }}
+                                canDelete={Boolean(deleteCommentActionId) && canManageComment}
+                                onDelete={() => handleDeleteComment(numericCommentId)}
+                              />
                             </div>
                           </div>
                           <div className="px-5 py-3.5 text-[13px] leading-relaxed text-foreground select-text">
-                            <VerdorMarkdown profile="plugin-sdui" content={entry.body} />
+                            {isEditingThisComment ? (
+                              <div data-slot="sdui-comment-inline-editor" className="space-y-2">
+                                <textarea
+                                  rows={4}
+                                  data-sdui-edit-comment-input={entry.id}
+                                  value={editCommentBody}
+                                  onChange={(e) => setEditCommentBody(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleSaveEditComment(numericCommentId);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingCommentId(null);
+                                    }
+                                  }}
+                                  placeholder={t('sdui.thread.editCommentPlaceholder')}
+                                  className="w-full resize-none rounded-md border border-border bg-background p-2.5 font-mono text-[12.5px] leading-relaxed text-foreground placeholder:text-muted-foreground/75 outline-none select-text focus:border-ring"
+                                />
+                                <div className="flex items-center justify-end gap-2 select-none">
+                                  <button
+                                    type="button"
+                                    disabled={savingComment}
+                                    onClick={() => setEditingCommentId(null)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border border-border/70 px-2.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-45"
+                                  >
+                                    <X className="size-3" />
+                                    <span>{t('sdui.review.cancel')}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-sdui-edit-comment-save-btn={entry.id}
+                                    disabled={!editCommentBody.trim() || savingComment}
+                                    onClick={() => void handleSaveEditComment(numericCommentId)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    {savingComment ? (
+                                      <Loader2 className="size-3 animate-spin" />
+                                    ) : (
+                                      <Check className="size-3" strokeWidth={2.2} />
+                                    )}
+                                    <span>{t('sdui.thread.editContentSave')}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <VerdorMarkdown profile="plugin-sdui" content={entry.body} />
+                            )}
                           </div>
                         </article>
                       </div>
@@ -1228,6 +1965,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
         >
           <div className="mx-auto w-full max-w-[840px] overflow-hidden rounded-lg border border-border/80 bg-card/65 transition-[border-color,box-shadow] duration-150 focus-within:border-ring/65 focus-within:ring-1 focus-within:ring-ring/20">
             <textarea
+              ref={replyInputRef}
               rows={2}
               data-sdui-thread-reply-input={node.id}
               value={replyDraft}
@@ -1259,5 +1997,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
         </form>
       ) : null}
     </div>
+    </SduiEntityRefProvider>
+    </SduiRemoteImageProvider>
   );
 };

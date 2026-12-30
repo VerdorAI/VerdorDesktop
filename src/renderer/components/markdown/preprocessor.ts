@@ -114,6 +114,11 @@ export function preprocessMarkdown(
       segment = transformInlineRefsOutsideCodeSpans(segment, knownMentions);
     }
 
+    // 5.5 plugin-sdui 正文 `@username` 提及与 `#xxx` / `owner/repo#xxx` 引用转译（严格跳过围栏、行内代码、URL 与 HTML 标签）
+    if (profile.parseEntityRefs && (segment.includes('@') || segment.includes('#'))) {
+      segment = transformPluginEntityRefsOutsideCodeSpans(segment);
+    }
+
     // 6. 单 `$` 货币金额与环境变量防 KaTeX 误判保护（保留真实行内/块级公式）
     if (profile.enableMath && segment.includes('$')) {
       segment = protectCurrencyDollarsOutsideCodeSpans(segment);
@@ -282,6 +287,57 @@ function transformInlineRefsOutsideCodeSpans(
         const keyAttr = escapeHtmlAttr(part.targetKey);
         const labelAttr = part.displayName ? ` data-label="${escapeHtmlAttr(part.displayName)}"` : '';
         return `<verdor-ref data-key="${keyAttr}"${labelAttr}></verdor-ref>`;
+      })
+      .join('');
+  });
+}
+
+// 保护 HTML 标签、Markdown 链接/图片、裸 URL，避免在链接地址或属性内部误改 @ 与 #。
+const ENTITY_REF_PROTECTED_SPAN_RE =
+  /(<[^>]+>|!?\[[^\]]*\]\([^)\n]*\)|https?:\/\/[^\s<>)\]]+)/g;
+const PLUGIN_USER_MENTION_RE =
+  /(^|[^A-Za-z0-9_`/\\.-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\/[A-Za-z0-9_-]{1,39})?)(?![A-Za-z0-9_-]|\.[A-Za-z]{2,})/g;
+const PLUGIN_ENTITY_REF_RE =
+  /(^|[^A-Za-z0-9_`/\\&#])(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#([1-9]\d{0,6})(?:#(issuecomment-\d+|pullrequestreview-\d+|discussion_r\d+|r\d+))?(?![A-Za-z0-9_])/gi;
+
+function transformPluginEntityRefsOutsideCodeSpans(segment: string): string {
+  return mapOutsideInlineCodeSpans(segment, (plain) => {
+    const pieces = plain.split(ENTITY_REF_PROTECTED_SPAN_RE);
+    return pieces
+      .map((piece, idx) => {
+        if (idx % 2 === 1 || !piece) return piece;
+        let out = piece;
+        if (out.includes('@')) {
+          out = out.replace(
+            PLUGIN_USER_MENTION_RE,
+            (_full, lead: string, handle: string) =>
+              `${lead}<verdor-entity-ref data-kind="user" data-target="${escapeHtmlAttr(handle)}" data-label="${escapeHtmlAttr(`@${handle}`)}"></verdor-entity-ref>`,
+          );
+        }
+        if (out.includes('#')) {
+          // 二次按已生成的 HTML 标签切分，避免触碰刚写入的 <verdor-entity-ref> 属性
+          out = out
+            .split(/(<[^>]+>)/g)
+            .map((sub, subIdx) => {
+              if (subIdx % 2 === 1 || !sub.includes('#')) return sub;
+              return sub.replace(
+                PLUGIN_ENTITY_REF_RE,
+                (
+                  _full,
+                  lead: string,
+                  repoPart: string | undefined,
+                  numStr: string,
+                  anchorFrag: string | undefined,
+                ) => {
+                  const base = repoPart ? `${repoPart}#${numStr}` : `#${numStr}`;
+                  const target = anchorFrag ? `${base}#${anchorFrag}` : base;
+                  return `${lead}<verdor-entity-ref data-kind="entity" data-target="${escapeHtmlAttr(target)}" data-label="${escapeHtmlAttr(target)}"></verdor-entity-ref>`;
+                },
+              );
+            })
+            .join('');
+        }
+        return out;
       })
       .join('');
   });

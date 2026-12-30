@@ -305,6 +305,14 @@ export interface OpenPluginInPaneOptions {
   readonly optimisticSubtitle?: string;
   /** 0ms 乐观 Sheet 骨架屏形态（如 `'diff'`、`'commits'`、`'thread'`）。 */
   readonly skeletonKind?: string;
+  /** 可选规范化外部链接（用于标签拖拽入对话与看板登记）。 */
+  readonly canonicalUrl?: string;
+  /** 可选插件实体目标键（如 `'pr:owner/repo#973'`）。 */
+  readonly targetKey?: string;
+  /** 可选初始实体类别（如 `'pr'` / `'issue'` / `'run'` / `'commit'`）。 */
+  readonly entityKind?: string;
+  /** 可选初始实体状态（如 `'open'` / `'merged'` / `'closed'` / `'draft'` / `'success'` / `'failure'`）。 */
+  readonly entityState?: string;
 }
 
 /**
@@ -341,6 +349,28 @@ export interface RightFileTabEntry {
   readonly isExternal?: boolean;
 }
 
+/** 右侧插件多视图详情标签项（按规范化唯一实体键去重，避免同一 PR/Issue/Commit/Run 重复开 Tab）。 */
+export interface RightPluginViewTabEntry {
+  /** 归属插件唯一标识（如 `'verdor-github'`）。 */
+  readonly pluginId: string;
+  /** 归一化后的唯一实体键（如 `'entity:owner/repo#973'`、`'commit:owner/repo@8a96102'`、`'run:owner/repo#9001'`）。 */
+  readonly entityKey: string;
+  /** 当前绑定到插件后端的规范视图 ID（如 `'pr-owner/repo#973'`）。 */
+  readonly viewId: string;
+  /** 可选乐观或实时水合的展示标题。 */
+  readonly title?: string;
+  /** 可选副标题或来源说明。 */
+  readonly subtitle?: string;
+  /** 可选实时实体状态（如 `'open'` / `'merged'` / `'closed'` / `'draft'` / `'success'` / `'failure'`）。 */
+  readonly entityState?: string;
+  /** 可选实时实体类型覆盖（如 `'pr'` / `'issue'`）。 */
+  readonly entityKind?: string;
+  /** 可选规范化外部 URL（用于从标签拖入对话或看板引用，兼容自建企业域名）。 */
+  readonly canonicalUrl?: string;
+  /** 可选插件实体目标键（如 `'pr:owner/repo#973'`）。 */
+  readonly targetKey?: string;
+}
+
 /**
  * 右侧浮层单张卡片分栏的运行时状态（上/左主卡片为 `panes[0]`，分屏副卡片为 `panes[1]`）。
  */
@@ -355,6 +385,10 @@ export interface RightPaneState {
   activePluginTabId: PluginTabId | null;
   /** 文件系统模块当前已打开的多文件标签列表（支持预览替换与双击固定）。 */
   openFileTabs: RightFileTabEntry[];
+  /** 插件模块当前已打开的多视图详情标签列表（按唯一实体键跨入口去重）。 */
+  openPluginViewTabs?: RightPluginViewTabEntry[];
+  /** 各插件最近一次激活的详情视图 ID 记忆映射（跨模块切走后再点回该插件时自动恢复详情上下文，显式收起回列表时清空）。 */
+  lastActivePluginViewByPlugin?: Readonly<Record<string, string>>;
   /** 是否已弹出全高自适应 Sheet 覆盖层。 */
   sheetOpen: boolean;
   /** 用户拖拽 Sheet 左缘后记录的自定义宽度；为 `null` 时按视口自适应占满默认宽（内置 3/4 屏或插件 `defaultWidthRatio`）。 */
@@ -778,6 +812,39 @@ export interface UiStoreState {
     pluginIdOrTabId: string,
     itemPath?: string | null,
   ) => boolean;
+  /** 激活指定分栏中某个已打开的插件详情标签页并展开其视图。 */
+  activatePluginViewTabInPane: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    entityKey: string,
+  ) => boolean;
+  /** 关闭指定分栏中某个已打开的插件详情标签页；若关闭当前激活标签则自动切至相邻标签，全部关闭后折叠详情。 */
+  closePluginViewTabInPane: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    entityKey: string,
+  ) => void;
+  /** 调整指定分栏中同插件已打开详情标签页的横向展示顺序（`insertIndex` 为插入槽位 `0..N`）。 */
+  reorderPluginViewTabInPane: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    entityKey: string,
+    insertIndex: number,
+  ) => void;
+  /** 原地同步水合后的插件详情标签标题、状态、实体类型与规范链接（无变化时零重绘）。 */
+  updatePluginViewTabMetaInPane: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    viewId: string,
+    patch: {
+      readonly title?: string;
+      readonly subtitle?: string;
+      readonly entityState?: string;
+      readonly entityKind?: string;
+      readonly canonicalUrl?: string;
+      readonly targetKey?: string;
+    },
+  ) => void;
 
   /** 在允许 Sheet 的当前页签中选中条目并展开全高 Sheet，同时自动折叠兄弟分栏 Sheet（互斥）。 */
   selectItemForSheet: (paneIdx: 0 | 1, itemPath: string) => void;

@@ -22,6 +22,10 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { toPluginTabId, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  parseThreadAnchorFromUrl,
+  scheduleSduiThreadJump,
+} from '@/features/plugins/sdui/primitives/threadJumpCoordinator';
 import type { FileSnippetSource } from './FileHoverCard';
 import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
@@ -215,9 +219,12 @@ function buildDraggableChipPayload(params: {
 
   const effectivePluginId =
     pluginId?.trim() || (route.kind === 'plugin' ? route.plugin.pluginId.trim() : '');
+  const hasThreadAnchor = Boolean(parseThreadAnchorFromUrl(route.href));
+  const effectiveCanonicalUrl = hasThreadAnchor ? route.href : route.normalizedUrl;
+  const effectiveTargetKey = hasThreadAnchor ? route.href : presentation.targetKey;
 
   return {
-    targetKey: presentation.targetKey,
+    targetKey: effectiveTargetKey,
     displayName: presentation.displayName,
     pluginMeta:
       presentation.kind === 'plugin'
@@ -233,8 +240,8 @@ function buildDraggableChipPayload(params: {
       ? {
           pluginEntity: {
             pluginId: effectivePluginId,
-            canonicalUrl: route.normalizedUrl,
-            targetKey: presentation.targetKey,
+            canonicalUrl: effectiveCanonicalUrl,
+            targetKey: effectiveTargetKey,
             ...(route.kind === 'plugin' && route.plugin.ruleId
               ? { ruleId: route.plugin.ruleId }
               : {}),
@@ -450,7 +457,7 @@ export function ResolvedSmartThreadLink({
           ? matchedPluginInfo
           : (usePluginStore.getState().plugins.find((p) => p.pluginId === cleanId) ?? null);
       ensurePluginRightSideSlotRegistered(cleanId, pluginInfo);
-      return useUiStore.getState().openPluginInPane(0, cleanId, {
+      const opened = useUiStore.getState().openPluginInPane(0, cleanId, {
         ...(pluginOpenTarget.openViewId ? { viewId: pluginOpenTarget.openViewId } : {}),
         ...(pluginOpenTarget.openSheet !== undefined
           ? { openSheet: pluginOpenTarget.openSheet }
@@ -460,9 +467,24 @@ export function ResolvedSmartThreadLink({
         optimisticTitle:
           resolvedCard?.title || labelPresentation.displayName || linkText || undefined,
         optimisticSubtitle: resolvedCard?.subtitle || undefined,
+        canonicalUrl: resolvedCard?.canonicalUrl || route.href || href || undefined,
       });
+      if (opened && pluginOpenTarget.openViewId) {
+        const threadAnchor = parseThreadAnchorFromUrl(route.href || href);
+        if (threadAnchor) {
+          scheduleSduiThreadJump({
+            viewId: pluginOpenTarget.openViewId,
+            anchorId: threadAnchor.anchorId,
+            rawFragment: threadAnchor.rawFragment,
+            kind: threadAnchor.kind,
+            ...(threadAnchor.numericId ? { numericId: threadAnchor.numericId } : {}),
+          });
+        }
+      }
+      return opened;
     },
     [
+      href,
       labelPresentation.displayName,
       linkText,
       matchedPluginInfo,
@@ -471,6 +493,7 @@ export function ResolvedSmartThreadLink({
       resolvedCard?.subtitle,
       resolvedCard?.title,
       resolvedPluginId,
+      route.href,
     ],
   );
 

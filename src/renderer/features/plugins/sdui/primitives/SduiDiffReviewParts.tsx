@@ -720,6 +720,8 @@ export interface SduiPrReviewPopoverProps {
   readonly onClearDrafts?: () => void;
   /** SDUI 动作派发器（确认成功返回 `true`，失败返回 `false`）。 */
   readonly onAction: SduiActionHandler;
+  /** 当前登录用户是否为该 PR 作者（作者不可批准或请求修改自己的变更，仅允许评论）。 */
+  readonly viewerIsAuthor?: boolean;
   /** 自定义触发器元素（注入 Base UI `PopoverTrigger` 的 `render` 槽位，零嵌套 button）。 */
   readonly trigger: React.ReactElement;
   /** 浮层水平对齐方向。 */
@@ -778,6 +780,7 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
   drafts,
   onClearDrafts,
   onAction,
+  viewerIsAuthor = false,
   trigger,
   align = 'end',
   side = 'bottom',
@@ -795,6 +798,13 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
   const [submitting, setSubmitting] = React.useState(false);
   const submittingRef = React.useRef(false);
 
+  React.useEffect(() => {
+    if (viewerIsAuthor && event !== 'COMMENT') {
+      setEvent('COMMENT');
+    }
+  }, [event, viewerIsAuthor]);
+
+  const effectiveEvent: SduiPrReviewEvent = viewerIsAuthor ? 'COMMENT' : event;
   const effectiveDrafts = drafts ?? storeDraftState?.comments ?? EMPTY_REVIEW_DRAFTS;
   const summary = draftViewKey ? (storeDraftState?.summary ?? '') : localSummary;
   const updateSummary = React.useCallback(
@@ -809,9 +819,10 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
   );
 
   const cleanSummary = summary.trim();
-  const canSubmit = event === 'APPROVE' || cleanSummary.length > 0 || effectiveDrafts.length > 0;
+  const canSubmit =
+    effectiveEvent === 'APPROVE' || cleanSummary.length > 0 || effectiveDrafts.length > 0;
   const activeOption =
-    PR_REVIEW_EVENT_KEYS.find((opt) => opt.value === event) ?? PR_REVIEW_EVENT_KEYS[0]!;
+    PR_REVIEW_EVENT_KEYS.find((opt) => opt.value === effectiveEvent) ?? PR_REVIEW_EVENT_KEYS[0]!;
   const submitShortcut = isMacPlatform() ? '⌘↵' : 'Ctrl+↵';
 
   const handleSubmit = React.useCallback(async () => {
@@ -825,7 +836,7 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
         payloadJson: JSON.stringify({
           ...(repo ? { repo } : {}),
           ...(targetNumber && targetNumber > 0 ? { number: targetNumber } : {}),
-          event,
+          event: effectiveEvent,
           body: cleanSummary,
           comments: effectiveDrafts.map((d) => {
             const endSide = d.side === 'deletions' ? 'LEFT' : 'RIGHT';
@@ -866,7 +877,7 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
     clearReviewDrafts,
     draftViewKey,
     effectiveDrafts,
-    event,
+    effectiveEvent,
     onAction,
     onClearDrafts,
     repo,
@@ -922,18 +933,22 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
 
           <div role="radiogroup" aria-label={t('sdui.review.eventGroupAria')} className="space-y-1">
             {PR_REVIEW_EVENT_KEYS.map((opt) => {
-              const selected = event === opt.value;
+              const isSelfBlocked = viewerIsAuthor && opt.value !== 'COMMENT';
+              const selected = effectiveEvent === opt.value;
               return (
                 <button
                   key={opt.value}
                   type="button"
                   role="radio"
-                  disabled={submitting}
+                  disabled={submitting || isSelfBlocked}
                   aria-checked={selected}
                   data-sdui-pr-review-event={opt.value}
-                  onClick={() => setEvent(opt.value)}
+                  data-sdui-pr-review-event-disabled={isSelfBlocked ? 'true' : undefined}
+                  onClick={() => {
+                    if (!isSelfBlocked) setEvent(opt.value);
+                  }}
                   className={cn(
-                    'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
+                    'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
                     selected
                       ? 'border-border bg-accent/75 text-foreground'
                       : 'border-transparent bg-transparent text-foreground/85 hover:bg-accent/40',
@@ -954,7 +969,9 @@ export const SduiPrReviewPopover: React.FC<SduiPrReviewPopoverProps> = ({
                       <span>{t(opt.labelKey)}</span>
                     </div>
                     <p className="text-[11px] leading-snug text-muted-foreground">
-                      {t(opt.hintKey)}
+                      {isSelfBlocked
+                        ? t('sdui.review.selfReviewDisabledHint')
+                        : t(opt.hintKey)}
                     </p>
                   </div>
                 </button>

@@ -55,6 +55,8 @@ import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
 import { SduiGitGraphNode } from './primitives/SduiGitGraphNode';
 import { SduiQualifierSearchInput } from './primitives/SduiQualifierSearchInput';
 import { SduiSpriteSheetNode } from './primitives/SduiSpriteSheetNode';
+import { SduiAccountPopoverButton } from './primitives/SduiAccountPopoverButton';
+import { SduiEntityToolbarMoreButton } from './primitives/SduiEntitySidebarPickers';
 import { SduiUserAvatar } from './primitives/SduiUserAvatar';
 import { SduiTableNode } from './SduiTableNode';
 import {
@@ -886,7 +888,71 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
         typeof props.avatarResolveTarget === 'string'
           ? props.avatarResolveTarget.trim()
           : undefined;
+      const accountCardDataKey =
+        typeof props.accountCardDataKey === 'string' ? props.accountCardDataKey.trim() : '';
       const hasButtonAvatar = Boolean(avatarDataUrl || (avatarResolveDataKey && avatarResolveTarget));
+      const buttonClassName = cn(
+        'inline-flex items-center justify-center gap-1.5 rounded-md text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+        isGhostButton
+          ? tone === 'primary'
+            ? 'h-6.5 bg-primary px-2.5 text-[11.5px] text-primary-foreground hover:opacity-90'
+            : tone === 'destructive'
+              ? 'h-7 px-2 text-destructive hover:bg-destructive/12'
+              : cn(
+                  'h-7 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                  iconOnly ? 'w-7 px-0' : 'px-2',
+                )
+          : cn(
+              'h-7 border px-2.5',
+              tone === 'primary'
+                ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
+                : tone === 'destructive'
+                  ? 'border-destructive/40 bg-destructive/12 text-destructive hover:bg-destructive/20'
+                  : 'border-border bg-card text-foreground hover:border-emphasis/50 hover:text-emphasis',
+            ),
+      );
+      if (accountCardDataKey) {
+        return (
+          <SduiAccountPopoverButton
+            nodeId={node.id}
+            displayLabel={displayBtnLabel}
+            buttonClassName={buttonClassName}
+            disabled={effectiveDisabled}
+            accountCardDataKey={accountCardDataKey}
+            avatarDataUrl={avatarDataUrl || undefined}
+            avatarResolveDataKey={avatarResolveDataKey}
+            avatarResolveTarget={avatarResolveTarget}
+            accountLogin={typeof props.accountLogin === 'string' ? props.accountLogin : undefined}
+            accountHost={typeof props.accountHost === 'string' ? props.accountHost : undefined}
+            authMethod={typeof props.authMethod === 'string' ? props.authMethod : undefined}
+            authMethodLabel={
+              typeof props.authMethodLabel === 'string' ? props.authMethodLabel : undefined
+            }
+            profileWebUrl={
+              typeof props.profileWebUrl === 'string' ? props.profileWebUrl : undefined
+            }
+            disconnectActionId={
+              typeof props.disconnectActionId === 'string' ? props.disconnectActionId : undefined
+            }
+            disconnectLabel={
+              typeof props.disconnectLabel === 'string' ? props.disconnectLabel : undefined
+            }
+            onAction={onAction}
+          />
+        );
+      }
+      if (props.entityActionsMenu === true) {
+        return (
+          <SduiEntityToolbarMoreButton
+            node={node}
+            props={props}
+            displayLabel={displayBtnLabel}
+            buttonClassName={buttonClassName}
+            disabled={effectiveDisabled}
+            onAction={onAction}
+          />
+        );
+      }
       const btnIcon =
         iconName === 'refresh-cw' ? (
           <RefreshCw
@@ -942,26 +1008,7 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
               payloadJson: node.actionPayloadJson || '{}',
             });
           }}
-          className={cn(
-            'inline-flex items-center justify-center gap-1.5 rounded-md text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
-            isGhostButton
-              ? tone === 'primary'
-                ? 'h-6.5 bg-primary px-2.5 text-[11.5px] text-primary-foreground hover:opacity-90'
-                : tone === 'destructive'
-                  ? 'h-7 px-2 text-destructive hover:bg-destructive/12'
-                  : cn(
-                      'h-7 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-                      iconOnly ? 'w-7 px-0' : 'px-2',
-                    )
-              : cn(
-                  'h-7 border px-2.5',
-                  tone === 'primary'
-                    ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
-                    : tone === 'destructive'
-                      ? 'border-destructive/40 bg-destructive/12 text-destructive hover:bg-destructive/20'
-                      : 'border-border bg-card text-foreground hover:border-emphasis/50 hover:text-emphasis',
-                ),
-          )}
+          className={buttonClassName}
         >
           {btnIcon}
           {!iconOnly ? <span className="truncate">{displayBtnLabel}</span> : null}

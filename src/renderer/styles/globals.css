@@ -2519,6 +2519,7 @@ html[data-motion='off'] .st-dot {
   color: var(--rail-neutral);
 }
 
+.st-dot[data-kind='amber-solid'],
 .st-dot[data-kind='amber-spin'] {
   background: var(--rail-amber);
   color: var(--rail-amber);

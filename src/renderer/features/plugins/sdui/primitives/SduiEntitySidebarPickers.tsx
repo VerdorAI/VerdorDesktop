@@ -20,6 +20,7 @@ import {
   CircleCheck,
   CircleDot,
   CircleSlash,
+  Clock,
   FileWarning,
   GitBranch,
   GitMerge,
@@ -27,18 +28,27 @@ import {
   Loader2,
   MessageSquare,
   Moon,
+  MoreHorizontal,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { useSduiDataSlice, type SduiActionHandler } from './context';
-import type { NormalizedReviewerStatus } from './SduiThreadTimelineParts';
+import type { PluginViewNodeDto } from '@shared/types/index';
+import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
+import type {
+  NormalizedReviewerStatus,
+  NormalizedReviewsSummary,
+} from './SduiThreadTimelineParts';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -119,7 +129,10 @@ export interface NormalizedDeploymentItem {
   readonly creator?: string;
 }
 
-/** PR 生命周期与可合并状态元信息。 */
+/** 仓库支持的三类标准 PR 合并策略。 */
+export type MergeMethodOption = 'squash' | 'merge' | 'rebase';
+
+/** PR / Issue 生命周期、权限边界、允许的合并策略与门禁元信息。 */
 export interface NormalizedLifecycleInfo {
   readonly nodeId?: string;
   readonly isDraft: boolean;
@@ -127,8 +140,24 @@ export interface NormalizedLifecycleInfo {
   readonly headRepo?: string;
   readonly mergeable?: string;
   readonly mergeStateStatus?: string;
+  readonly viewerPermission?: string;
+  readonly viewerCanMerge?: boolean;
+  readonly viewerCanMergeAsAdmin?: boolean;
   readonly viewerCanUpdateBranch?: boolean;
+  readonly viewerCanUpdate?: boolean;
+  readonly viewerCanClose?: boolean;
+  readonly viewerCanReopen?: boolean;
+  readonly allowedMergeMethods?: readonly MergeMethodOption[];
+  readonly canBeRebased?: boolean;
+  readonly deleteBranchOnMerge?: boolean;
+  readonly repoArchived?: boolean;
   readonly autoMergeMethod?: string;
+  readonly checkRollupState?: string;
+  readonly checksTotalCount?: number;
+  readonly checksFailedCount?: number;
+  readonly checksPendingCount?: number;
+  readonly checksWaitingCount?: number;
+  readonly unresolvedThreadCount?: number;
   readonly headRef?: string;
   readonly baseRef?: string;
 }
@@ -278,7 +307,31 @@ export function normalizeDeployments(raw: unknown): NormalizedDeploymentItem[] {
   return out;
 }
 
-/** 归一化 PR 生命周期与合并就绪状态。 */
+function normalizeAllowedMergeMethods(raw: unknown): readonly MergeMethodOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: MergeMethodOption[] = [];
+  const seen = new Set<MergeMethodOption>();
+  for (const item of raw) {
+    const val = String(item ?? '').trim().toLowerCase();
+    if ((val === 'squash' || val === 'merge' || val === 'rebase') && !seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function readOptionalBool(raw: unknown): boolean | undefined {
+  return typeof raw === 'boolean' ? raw : undefined;
+}
+
+function readNonNegInt(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  const n = Math.trunc(raw);
+  return n > 0 ? n : undefined;
+}
+
+/** 归一化 PR / Issue 生命周期、权限边界、允许的合并模式与门禁就绪状态。 */
 export function normalizeLifecycleInfo(raw: unknown): NormalizedLifecycleInfo | null {
   if (!raw || typeof raw !== 'object') return null;
   const rec = raw as Record<string, unknown>;
@@ -286,7 +339,24 @@ export function normalizeLifecycleInfo(raw: unknown): NormalizedLifecycleInfo | 
   const headRepo = String(rec.headRepo ?? '').trim() || undefined;
   const mergeable = String(rec.mergeable ?? '').trim().toUpperCase() || undefined;
   const mergeStateStatus = String(rec.mergeStateStatus ?? '').trim().toUpperCase() || undefined;
+  const viewerPermission = String(rec.viewerPermission ?? '').trim().toUpperCase() || undefined;
+  const viewerCanMerge = readOptionalBool(rec.viewerCanMerge);
+  const viewerCanMergeAsAdmin = readOptionalBool(rec.viewerCanMergeAsAdmin);
+  const viewerCanUpdateBranch = readOptionalBool(rec.viewerCanUpdateBranch);
+  const viewerCanUpdate = readOptionalBool(rec.viewerCanUpdate);
+  const viewerCanClose = readOptionalBool(rec.viewerCanClose);
+  const viewerCanReopen = readOptionalBool(rec.viewerCanReopen);
+  const allowedMergeMethods = normalizeAllowedMergeMethods(rec.allowedMergeMethods);
+  const canBeRebased = readOptionalBool(rec.canBeRebased);
+  const deleteBranchOnMerge = readOptionalBool(rec.deleteBranchOnMerge);
+  const repoArchived = rec.repoArchived === true ? true : undefined;
   const autoMergeMethod = String(rec.autoMergeMethod ?? '').trim().toLowerCase() || undefined;
+  const checkRollupState = String(rec.checkRollupState ?? '').trim().toUpperCase() || undefined;
+  const checksTotalCount = readNonNegInt(rec.checksTotalCount);
+  const checksFailedCount = readNonNegInt(rec.checksFailedCount);
+  const checksPendingCount = readNonNegInt(rec.checksPendingCount);
+  const checksWaitingCount = readNonNegInt(rec.checksWaitingCount);
+  const unresolvedThreadCount = readNonNegInt(rec.unresolvedThreadCount);
   const headRef = String(rec.headRef ?? '').trim() || undefined;
   const baseRef = String(rec.baseRef ?? '').trim() || undefined;
   return {
@@ -296,8 +366,24 @@ export function normalizeLifecycleInfo(raw: unknown): NormalizedLifecycleInfo | 
     ...(headRepo ? { headRepo } : {}),
     ...(mergeable ? { mergeable } : {}),
     ...(mergeStateStatus ? { mergeStateStatus } : {}),
-    ...(rec.viewerCanUpdateBranch === true ? { viewerCanUpdateBranch: true } : {}),
+    ...(viewerPermission ? { viewerPermission } : {}),
+    ...(viewerCanMerge !== undefined ? { viewerCanMerge } : {}),
+    ...(viewerCanMergeAsAdmin !== undefined ? { viewerCanMergeAsAdmin } : {}),
+    ...(viewerCanUpdateBranch !== undefined ? { viewerCanUpdateBranch } : {}),
+    ...(viewerCanUpdate !== undefined ? { viewerCanUpdate } : {}),
+    ...(viewerCanClose !== undefined ? { viewerCanClose } : {}),
+    ...(viewerCanReopen !== undefined ? { viewerCanReopen } : {}),
+    ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
+    ...(canBeRebased !== undefined ? { canBeRebased } : {}),
+    ...(deleteBranchOnMerge !== undefined ? { deleteBranchOnMerge } : {}),
+    ...(repoArchived ? { repoArchived } : {}),
     ...(autoMergeMethod ? { autoMergeMethod } : {}),
+    ...(checkRollupState ? { checkRollupState } : {}),
+    ...(checksTotalCount !== undefined ? { checksTotalCount } : {}),
+    ...(checksFailedCount !== undefined ? { checksFailedCount } : {}),
+    ...(checksPendingCount !== undefined ? { checksPendingCount } : {}),
+    ...(checksWaitingCount !== undefined ? { checksWaitingCount } : {}),
+    ...(unresolvedThreadCount !== undefined ? { unresolvedThreadCount } : {}),
     ...(headRef ? { headRef } : {}),
     ...(baseRef ? { baseRef } : {}),
   };
@@ -1166,7 +1252,350 @@ export const SduiSidebarPickerPopover: React.FC<SduiSidebarPickerPopoverProps> =
 };
 
 // ==============================
-// 导出 PR / Issue 全生命周期操作坞（合并 / 同步分支 / 草稿互转 / 关闭与重开）
+// 导出顶栏与实体低频操作菜单（刷新 / 转为草稿 / 标记为可审阅 / 关闭 / 重新开放）
+// ==============================
+
+export interface SduiEntityStateActionsMenuProps {
+  readonly nodeId?: string;
+  readonly isPR: boolean;
+  readonly entityState: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly lifecycle?: NormalizedLifecycleInfo | null;
+  readonly viewerAuthenticated?: boolean;
+  readonly refreshActionId?: string;
+  readonly refreshLabel?: string;
+  readonly isRefreshing?: boolean;
+  readonly toggleDraftActionId?: string;
+  readonly setStateActionId?: string;
+  readonly disabled?: boolean;
+  readonly triggerTitle?: string;
+  readonly triggerClassName?: string;
+  readonly popoverSide?: 'bottom' | 'left';
+  readonly popoverAlign?: 'start' | 'end';
+  readonly onAction: SduiActionHandler;
+}
+
+/**
+ * `[Renderer]` 实体顶栏右上角 `⋯` 菜单浮层：收口「刷新」与低频生命周期动作（转为草稿 / 标记可审阅 / 关闭 / 重新开放）。
+ */
+export const SduiEntityStateActionsMenu: React.FC<SduiEntityStateActionsMenuProps> = ({
+  nodeId,
+  isPR,
+  entityState,
+  repo,
+  number,
+  lifecycle,
+  viewerAuthenticated,
+  refreshActionId,
+  refreshLabel,
+  isRefreshing = false,
+  toggleDraftActionId,
+  setStateActionId,
+  disabled = false,
+  triggerTitle,
+  triggerClassName,
+  popoverSide = 'bottom',
+  popoverAlign = 'end',
+  onAction,
+}) => {
+  const { t } = useAppTranslation('rightSide');
+  const [open, setOpen] = React.useState(false);
+  const [busyAction, setBusyAction] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setOpen(false);
+  }, [repo, number]);
+
+  const normState = entityState.trim().toLowerCase();
+  const isArchived = lifecycle?.repoArchived === true;
+  const isUnauthenticated = viewerAuthenticated === false;
+  const allowStateMutations = Boolean(normState) && normState !== 'merged' && !isArchived && !isUnauthenticated;
+
+  const canToggleDraft =
+    allowStateMutations &&
+    isPR &&
+    (normState === 'open' || normState === 'draft') &&
+    Boolean(toggleDraftActionId) &&
+    lifecycle?.viewerCanUpdate !== false;
+
+  const canToggleState =
+    allowStateMutations &&
+    Boolean(setStateActionId) &&
+    (normState === 'closed'
+      ? lifecycle?.viewerCanReopen !== false
+      : lifecycle?.viewerCanClose !== false);
+
+  const hasRefresh = Boolean(refreshActionId);
+  const hasStateActions = canToggleDraft || canToggleState;
+  if (!hasRefresh && !hasStateActions) {
+    return null;
+  }
+
+  const runAction = async (
+    key: string,
+    actionId: string,
+    payload: Record<string, unknown> | null,
+  ) => {
+    if (busyAction) return;
+    setBusyAction(key);
+    try {
+      const ok = await onAction({
+        actionId,
+        actionKind: 'call_plugin_action',
+        payloadJson: payload ? JSON.stringify({ repo, number, ...payload }) : '{}',
+      });
+      if (ok !== false) {
+        setOpen(false);
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const resolvedTriggerTitle =
+    triggerTitle ||
+    (hasRefresh ? t('sdui.sidebar.moreActionsTitle') : t('sdui.sidebar.stateActionsTitle'));
+  const resolvedRefreshLabel = refreshLabel?.trim() || t('sdui.sidebar.refreshMenuItem');
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-sdui-node={nodeId}
+            data-sdui-state-actions-trigger="true"
+            disabled={disabled}
+            title={resolvedTriggerTitle}
+            aria-label={resolvedTriggerTitle}
+            className={
+              triggerClassName ||
+              'flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/65 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+            }
+          >
+            <MoreHorizontal className="size-3.5" strokeWidth={1.85} />
+          </button>
+        }
+      />
+      <PopoverContent
+        side={popoverSide}
+        align={popoverAlign}
+        sideOffset={6}
+        data-sdui-state-actions-popover="true"
+        className="w-48 overflow-hidden p-1 select-none"
+      >
+        {hasRefresh && refreshActionId ? (
+          <button
+            type="button"
+            data-sdui-state-actions-refresh="true"
+            disabled={Boolean(busyAction) || isRefreshing}
+            onClick={() => void runAction('refresh', refreshActionId, null)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={cn(
+                'size-3.5 shrink-0 text-muted-foreground',
+                (busyAction === 'refresh' || isRefreshing) && 'animate-spin',
+              )}
+              strokeWidth={1.85}
+            />
+            <span className="truncate">{resolvedRefreshLabel}</span>
+          </button>
+        ) : null}
+
+        {hasRefresh && hasStateActions ? (
+          <div className="my-1 border-t border-border/50" />
+        ) : null}
+
+        {canToggleDraft && toggleDraftActionId ? (
+          <button
+            type="button"
+            data-sdui-toggle-draft-btn={normState === 'draft' ? 'ready' : 'draft'}
+            disabled={Boolean(busyAction)}
+            onClick={() =>
+              void runAction('draft', toggleDraftActionId, {
+                draft: normState !== 'draft',
+                ...(lifecycle?.nodeId ? { nodeId: lifecycle.nodeId } : {}),
+              })
+            }
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65 disabled:opacity-50"
+          >
+            {busyAction === 'draft' ? (
+              <Loader2 className="size-3.5 shrink-0 animate-spin" />
+            ) : normState === 'draft' ? (
+              <CheckCircle2 className="size-3.5 shrink-0 text-[var(--verdor-done)]" strokeWidth={1.9} />
+            ) : (
+              <GitPullRequestDraft className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.85} />
+            )}
+            <span className="truncate">
+              {normState === 'draft'
+                ? t('sdui.sidebar.markReadyBtn')
+                : t('sdui.sidebar.convertToDraftBtn')}
+            </span>
+          </button>
+        ) : null}
+
+        {canToggleDraft && toggleDraftActionId && canToggleState && setStateActionId ? (
+          <div className="my-1 border-t border-border/50" />
+        ) : null}
+
+        {canToggleState && setStateActionId ? (
+          normState === 'closed' ? (
+            <button
+              type="button"
+              data-sdui-toggle-state-btn="open"
+              disabled={Boolean(busyAction)}
+              onClick={() => void runAction('state_open', setStateActionId, { state: 'open' })}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--verdor-done)] tx-fast cursor-pointer hover:bg-accent/65 disabled:opacity-50"
+            >
+              {busyAction === 'state_open' ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <RotateCcw className="size-3.5 shrink-0" strokeWidth={1.9} />
+              )}
+              <span className="truncate">{t('sdui.sidebar.reopenEntityBtn')}</span>
+            </button>
+          ) : isPR ? (
+            <button
+              type="button"
+              data-sdui-toggle-state-btn="closed"
+              disabled={Boolean(busyAction)}
+              onClick={() => void runAction('state_closed', setStateActionId, { state: 'closed' })}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            >
+              {busyAction === 'state_closed' ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <CircleSlash className="size-3.5 shrink-0" strokeWidth={1.85} />
+              )}
+              <span className="truncate">{t('sdui.sidebar.closePrMenuItem')}</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-sdui-toggle-state-btn="closed"
+                disabled={Boolean(busyAction)}
+                onClick={() =>
+                  void runAction('state_completed', setStateActionId, {
+                    state: 'closed',
+                    stateReason: 'completed',
+                  })
+                }
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/65 disabled:opacity-50"
+              >
+                {busyAction === 'state_completed' ? (
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <CircleCheck
+                    className="size-3.5 shrink-0 text-[var(--label-plugin-indigo,var(--verdor-plum))]"
+                    strokeWidth={1.9}
+                  />
+                )}
+                <span className="truncate">{t('sdui.sidebar.closeIssueCompletedMenuItem')}</span>
+              </button>
+              <button
+                type="button"
+                data-sdui-toggle-state-btn="closed-not-planned"
+                disabled={Boolean(busyAction)}
+                onClick={() =>
+                  void runAction('state_not_planned', setStateActionId, {
+                    state: 'closed',
+                    stateReason: 'not_planned',
+                  })
+                }
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/65 hover:text-foreground disabled:opacity-50"
+              >
+                {busyAction === 'state_not_planned' ? (
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <CircleSlash className="size-3.5 shrink-0" strokeWidth={1.85} />
+                )}
+                <span className="truncate">{t('sdui.sidebar.closeIssueNotPlannedMenuItem')}</span>
+              </button>
+            </>
+          )
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+};
+
+export interface SduiEntityToolbarMoreButtonProps {
+  readonly node: PluginViewNodeDto;
+  readonly props: Record<string, unknown>;
+  readonly displayLabel: string;
+  readonly buttonClassName: string;
+  readonly disabled: boolean;
+  readonly onAction: SduiActionHandler;
+}
+
+/**
+ * `[Renderer]` 声明式顶栏 `⋯` 按钮适配层：复用讨论切片缓存（零额外网络请求），
+ * 将「刷新」与实体低频状态操作统一收敛至顶栏右上角菜单。
+ */
+export const SduiEntityToolbarMoreButton: React.FC<SduiEntityToolbarMoreButtonProps> = ({
+  node,
+  props,
+  displayLabel,
+  buttonClassName,
+  disabled,
+  onAction,
+}) => {
+  const { isRefreshing = false } = useSduiHostContext();
+  const dataParams = props.dataParams as Record<string, unknown> | undefined;
+  const { data: sliceData } = useSduiDataSlice<Record<string, unknown>>(node.dataKey, dataParams);
+
+  const merged = React.useMemo(
+    () => (sliceData && typeof sliceData === 'object' ? { ...props, ...sliceData } : props),
+    [props, sliceData],
+  );
+  const entityKind = String(merged.entityKind ?? '').trim().toLowerCase();
+  const isPR = entityKind === 'pr' || entityKind === 'pull_request';
+  const entityState = String(merged.state ?? '').trim();
+  const repoSlug = String(merged.repo ?? '').trim();
+  const targetNumber =
+    typeof merged.number === 'number' && Number.isFinite(merged.number)
+      ? Math.trunc(merged.number)
+      : 0;
+  const viewerAuthenticated =
+    typeof merged.viewerAuthenticated === 'boolean' ? merged.viewerAuthenticated : undefined;
+  const lifecycle = React.useMemo(
+    () => normalizeLifecycleInfo(merged.lifecycle),
+    [merged.lifecycle],
+  );
+  const refreshActionId = String(props.refreshActionId ?? '').trim() || undefined;
+  const refreshLabel = String(props.refreshLabel ?? '').trim() || undefined;
+  const toggleDraftActionId = String(props.toggleDraftActionId ?? '').trim() || undefined;
+  const setStateActionId = String(props.setStateActionId ?? '').trim() || undefined;
+
+  return (
+    <SduiEntityStateActionsMenu
+      nodeId={node.id}
+      isPR={isPR}
+      entityState={entityState}
+      repo={repoSlug}
+      number={targetNumber}
+      lifecycle={lifecycle}
+      viewerAuthenticated={viewerAuthenticated}
+      refreshActionId={refreshActionId}
+      refreshLabel={refreshLabel}
+      isRefreshing={isRefreshing}
+      toggleDraftActionId={toggleDraftActionId}
+      setStateActionId={setStateActionId}
+      disabled={disabled}
+      triggerTitle={displayLabel || undefined}
+      triggerClassName={buttonClassName}
+      popoverSide="bottom"
+      popoverAlign="end"
+      onAction={onAction}
+    />
+  );
+};
+
+// ==============================
+// 导出右下角 PR 合并控制按钮（状态语义着色 + Hover 摘要 + 点击展开门禁详情与动态合并策略）
 // ==============================
 
 export interface SduiPrLifecycleControlsProps {
@@ -1175,17 +1604,40 @@ export interface SduiPrLifecycleControlsProps {
   readonly repo: string;
   readonly number: number;
   readonly lifecycle?: NormalizedLifecycleInfo | null;
+  readonly reviewDecision?: string;
+  readonly reviewsSummary?: NormalizedReviewsSummary | null;
+  readonly viewerLogin?: string;
+  readonly viewerAuthenticated?: boolean;
   readonly mergeActionId?: string;
-  readonly toggleDraftActionId?: string;
-  readonly setStateActionId?: string;
   readonly updateBranchActionId?: string;
   readonly onAction: SduiActionHandler;
 }
 
-type MergeMethodOption = 'merge' | 'squash' | 'rebase';
+const ALL_MERGE_METHODS: readonly MergeMethodOption[] = ['squash', 'merge', 'rebase'];
+
+interface MergeReadinessItem {
+  readonly id: string;
+  readonly slot?: string;
+  readonly tone: 'destructive' | 'amber' | 'info' | 'muted';
+  readonly icon: React.ReactNode;
+  readonly text: string;
+  readonly blocking?: boolean;
+}
+
+function formatAutoMergeMethodName(method: string, t: (key: string) => string): string {
+  switch (method.trim().toLowerCase()) {
+    case 'squash':
+      return t('sdui.sidebar.mergeMethodShortSquash');
+    case 'rebase':
+      return t('sdui.sidebar.mergeMethodShortRebase');
+    default:
+      return t('sdui.sidebar.mergeMethodShortMerge');
+  }
+}
 
 /**
- * `[Renderer]` 渲染 PR 合并策略浮层、冲突与分支同步提示、草稿切换以及 PR / Issue 关闭重开操作条。
+ * `[Renderer]` 渲染右下角 PR 合并控制按钮：将待审批/分支保护/冲突/检查门禁以按钮语义色与 hover 提示呈现，
+ * 点击后在浮层内集中展示全部原因、分支同步动作与仓库允许的动态合并方式。
  */
 export const SduiPrLifecycleControls: React.FC<SduiPrLifecycleControlsProps> = ({
   isPR,
@@ -1193,47 +1645,351 @@ export const SduiPrLifecycleControls: React.FC<SduiPrLifecycleControlsProps> = (
   repo,
   number,
   lifecycle,
+  reviewDecision,
+  reviewsSummary,
+  viewerLogin,
+  viewerAuthenticated,
   mergeActionId,
-  toggleDraftActionId,
-  setStateActionId,
   updateBranchActionId,
   onAction,
 }) => {
   const { t } = useAppTranslation('rightSide');
   const [mergeOpen, setMergeOpen] = React.useState(false);
+  const [tooltipOpen, setTooltipOpen] = React.useState(false);
   const [mergeMethod, setMergeMethod] = React.useState<MergeMethodOption>('squash');
   const [commitTitle, setCommitTitle] = React.useState('');
   const [deleteBranch, setDeleteBranch] = React.useState(false);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
 
-  // 切换目标实体时复位合并浮层草稿，防止残留上一条 PR 的自定义标题与删分支勾选。
+  const allowedMethods = React.useMemo<readonly MergeMethodOption[]>(() => {
+    if (lifecycle?.allowedMergeMethods !== undefined) {
+      return lifecycle.allowedMergeMethods;
+    }
+    return ALL_MERGE_METHODS;
+  }, [lifecycle?.allowedMergeMethods]);
+
+  const selectableMethods = React.useMemo<readonly MergeMethodOption[]>(
+    () => allowedMethods.filter((m) => !(m === 'rebase' && lifecycle?.canBeRebased === false)),
+    [allowedMethods, lifecycle?.canBeRebased],
+  );
+
+  const defaultMergeMethod = React.useMemo<MergeMethodOption | undefined>(() => {
+    const auto = lifecycle?.autoMergeMethod?.toLowerCase();
+    if (
+      (auto === 'squash' || auto === 'merge' || auto === 'rebase') &&
+      selectableMethods.includes(auto)
+    ) {
+      return auto;
+    }
+    return selectableMethods[0];
+  }, [lifecycle?.autoMergeMethod, selectableMethods]);
+
+  const allowedMethodsKey = allowedMethods.join('|');
+  const selectableMethodsKey = selectableMethods.join('|');
+
   React.useEffect(() => {
     setMergeOpen(false);
+    setTooltipOpen(false);
     setCommitTitle('');
     setDeleteBranch(false);
   }, [repo, number]);
 
+  React.useEffect(() => {
+    if (defaultMergeMethod && !selectableMethods.includes(mergeMethod)) {
+      setMergeMethod(defaultMergeMethod);
+    }
+  }, [defaultMergeMethod, mergeMethod, selectableMethods, selectableMethodsKey, allowedMethodsKey]);
+
   const normState = entityState.trim().toLowerCase();
-  if (!normState || normState === 'merged') {
+  if (!isPR || normState !== 'open' || !mergeActionId) {
     return null;
   }
 
+  const isArchived = lifecycle?.repoArchived === true;
+  const isUnauthenticated = viewerAuthenticated === false;
+  const hasMergePermission =
+    !isArchived &&
+    !isUnauthenticated &&
+    (typeof lifecycle?.viewerCanMerge === 'boolean' ? lifecycle.viewerCanMerge : true);
+
+  const hasAnyAllowedMergeMethod = allowedMethods.length > 0;
+  if (!hasMergePermission || !hasAnyAllowedMergeMethod) {
+    return null;
+  }
+
+  const mergeStateStatus = lifecycle?.mergeStateStatus ?? '';
   const isConflicting =
-    isPR &&
-    (lifecycle?.mergeable === 'CONFLICTING' || lifecycle?.mergeStateStatus === 'DIRTY');
-  const isBehind =
-    isPR &&
-    normState === 'open' &&
-    (lifecycle?.mergeStateStatus === 'BEHIND' || lifecycle?.viewerCanUpdateBranch === true);
+    lifecycle?.mergeable === 'CONFLICTING' || mergeStateStatus === 'DIRTY';
+  const isBehind = mergeStateStatus === 'BEHIND';
+  const isBlocked = mergeStateStatus === 'BLOCKED';
+  const isCheckingMergeable =
+    mergeStateStatus === 'UNKNOWN' || lifecycle?.mergeable === 'UNKNOWN';
 
-  const canMerge = isPR && normState === 'open' && Boolean(mergeActionId);
-  const canToggleDraft =
-    isPR && (normState === 'open' || normState === 'draft') && Boolean(toggleDraftActionId);
-  const canToggleState = Boolean(setStateActionId);
+  const canAdminBypass =
+    !isArchived && !isUnauthenticated && lifecycle?.viewerCanMergeAsAdmin === true;
 
-  if (!canMerge && !canToggleDraft && !canToggleState && !isConflicting && !isBehind) {
-    return null;
+  const effectiveMergeMethod: MergeMethodOption | undefined = selectableMethods.includes(mergeMethod)
+    ? mergeMethod
+    : defaultMergeMethod;
+  const hasAnySelectableMergeMethod = Boolean(effectiveMergeMethod);
+
+  const canUpdateBranch =
+    Boolean(updateBranchActionId) &&
+    !isArchived &&
+    !isUnauthenticated &&
+    (lifecycle?.viewerCanUpdateBranch === true ||
+      (isBehind && lifecycle?.viewerCanUpdateBranch !== false));
+
+  // 聚合 PR 待审批、审阅变更请求、检查门禁、未解决讨论、冲突与落后信息（收口于按钮色相、hover tooltip 与点击浮层内）
+  const readinessItems: MergeReadinessItem[] = [];
+  const normDecision = (reviewsSummary?.decision ?? reviewDecision ?? '').trim().toUpperCase();
+  const pendingReviewersCount = reviewsSummary?.pendingCount ?? 0;
+  const changesRequestedCount = reviewsSummary?.changesRequestedCount ?? 0;
+  const isAwaitingViewerReview = Boolean(
+    viewerLogin &&
+      reviewsSummary?.reviewers.some(
+        (r) =>
+          !r.isTeam &&
+          r.state === 'pending' &&
+          r.login.toLowerCase() === viewerLogin.toLowerCase(),
+      ),
+  );
+  const checksFailed = lifecycle?.checksFailedCount ?? 0;
+  const checksPending = lifecycle?.checksPendingCount ?? 0;
+  const checksWaiting = lifecycle?.checksWaitingCount ?? 0;
+  const checkRollupState = lifecycle?.checkRollupState ?? '';
+  const unresolvedThreads = lifecycle?.unresolvedThreadCount ?? 0;
+  let hasSpecificBlockReason = false;
+
+  if (isConflicting) {
+    hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'conflict',
+      slot: 'sdui-pr-conflict-banner',
+      tone: 'destructive',
+      icon: <AlertTriangle className="size-3 shrink-0" strokeWidth={1.9} />,
+      text: t('sdui.sidebar.mergeConflictWarning'),
+      blocking: true,
+    });
   }
+
+  if (isAwaitingViewerReview) {
+    readinessItems.push({
+      id: 'awaiting_your_review',
+      slot: 'sdui-pr-awaiting-your-review',
+      tone: 'amber',
+      icon: <Clock className="size-3 shrink-0" strokeWidth={1.9} />,
+      text: t('sdui.sidebar.awaitingYourReview'),
+    });
+  }
+
+  if (normDecision === 'CHANGES_REQUESTED' || changesRequestedCount > 0) {
+    if (isBlocked || normDecision === 'CHANGES_REQUESTED') {
+      hasSpecificBlockReason = true;
+    }
+    readinessItems.push({
+      id: 'changes_requested',
+      slot: 'sdui-pr-changes-requested',
+      tone: 'destructive',
+      icon: <FileWarning className="size-3 shrink-0" strokeWidth={1.9} />,
+      text:
+        changesRequestedCount > 0
+          ? t('sdui.sidebar.mergeBlockedChangesRequestedCount', {
+              count: changesRequestedCount,
+            })
+          : t('sdui.sidebar.mergeBlockedChangesRequested'),
+      blocking: isBlocked || normDecision === 'CHANGES_REQUESTED',
+    });
+  } else if (normDecision === 'REVIEW_REQUIRED') {
+    hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'review_required',
+      slot: 'sdui-pr-review-required',
+      tone: 'amber',
+      icon: <Clock className="size-3 shrink-0" strokeWidth={1.9} />,
+      text: t('sdui.sidebar.mergeBlockedReviewRequired'),
+      blocking: true,
+    });
+  } else if (pendingReviewersCount > 0 && !isAwaitingViewerReview) {
+    readinessItems.push({
+      id: 'pending_reviewers',
+      slot: 'sdui-pr-pending-reviewers',
+      tone: 'amber',
+      icon: <Clock className="size-3 shrink-0" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.pendingReviewersNotice', { count: pendingReviewersCount }),
+    });
+  }
+
+  if (checksWaiting > 0) {
+    if (isBlocked) hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'checks_waiting_approval',
+      slot: 'sdui-pr-checks-waiting',
+      tone: 'amber',
+      icon: <ShieldAlert className="size-3 shrink-0" strokeWidth={1.9} />,
+      text: t('sdui.sidebar.checksWaitingApproval', { count: checksWaiting }),
+      blocking: isBlocked,
+    });
+  }
+
+  if (checksFailed > 0 || checkRollupState === 'FAILURE' || checkRollupState === 'ERROR') {
+    if (isBlocked) hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'checks_failed',
+      slot: 'sdui-pr-checks-failed',
+      tone: 'destructive',
+      icon: <XCircle className="size-3 shrink-0" strokeWidth={1.9} />,
+      text:
+        checksFailed > 0
+          ? t('sdui.sidebar.checksFailedCount', { count: checksFailed })
+          : t('sdui.sidebar.checksFailedGeneric'),
+      blocking: isBlocked,
+    });
+  }
+
+  if (
+    checksPending > 0 ||
+    (checksFailed === 0 &&
+      checksWaiting === 0 &&
+      (checkRollupState === 'PENDING' || checkRollupState === 'EXPECTED'))
+  ) {
+    if (isBlocked) hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'checks_pending',
+      slot: 'sdui-pr-checks-pending',
+      tone: 'amber',
+      icon: <Clock className="size-3 shrink-0" strokeWidth={1.85} />,
+      text:
+        checksPending > 0
+          ? t('sdui.sidebar.checksPendingCount', { count: checksPending })
+          : t('sdui.sidebar.checksPendingGeneric'),
+      blocking: isBlocked,
+    });
+  }
+
+  if (unresolvedThreads > 0) {
+    if (isBlocked) hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'unresolved_threads',
+      slot: 'sdui-pr-unresolved-threads',
+      tone: 'amber',
+      icon: <MessageSquare className="size-3 shrink-0" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.unresolvedThreadsNotice', { count: unresolvedThreads }),
+      blocking: isBlocked,
+    });
+  }
+
+  if (isBehind) {
+    hasSpecificBlockReason = true;
+    readinessItems.push({
+      id: 'branch_behind',
+      slot: 'sdui-pr-branch-behind',
+      tone: 'amber',
+      icon: <GitBranch className="size-3 shrink-0" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.mergeBranchBehindNotice'),
+      blocking: true,
+    });
+  }
+
+  if (isBlocked && !hasSpecificBlockReason) {
+    readinessItems.push({
+      id: 'branch_protection_blocked',
+      slot: 'sdui-pr-merge-blocked',
+      tone: 'amber',
+      icon: <ShieldAlert className="size-3 shrink-0" strokeWidth={1.9} />,
+      text: t('sdui.sidebar.mergeBlockedByProtection'),
+      blocking: true,
+    });
+  }
+
+  if (!hasAnySelectableMergeMethod) {
+    readinessItems.push({
+      id: 'rebase_only_blocked',
+      slot: 'sdui-pr-rebase-blocked',
+      tone: 'amber',
+      icon: <Ban className="size-3 shrink-0" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.mergeMethodRebaseDisabledHint'),
+      blocking: true,
+    });
+  }
+
+  if (isCheckingMergeable && !isConflicting && !isBlocked) {
+    readinessItems.push({
+      id: 'merge_checking',
+      tone: 'muted',
+      icon: <Loader2 className="size-3 shrink-0 animate-spin" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.mergeStatusChecking'),
+    });
+  }
+
+  if (lifecycle?.autoMergeMethod) {
+    readinessItems.push({
+      id: 'auto_merge',
+      slot: 'sdui-pr-auto-merge',
+      tone: 'info',
+      icon: <GitMerge className="size-3 shrink-0" strokeWidth={1.85} />,
+      text: t('sdui.sidebar.autoMergeEnabledNotice', {
+        method: formatAutoMergeMethodName(lifecycle.autoMergeMethod, t),
+      }),
+    });
+  }
+
+  const isMergeBlocked = isBlocked || isBehind;
+  const isAdminBypassMode =
+    !isConflicting && hasAnySelectableMergeMethod && isMergeBlocked && canAdminBypass;
+  const isConfirmBlocked =
+    isConflicting || !hasAnySelectableMergeMethod || (isMergeBlocked && !canAdminBypass);
+
+  const hasDestructiveReadiness = readinessItems.some((it) => it.tone === 'destructive');
+  const hasAmberReadiness = readinessItems.some((it) => it.tone === 'amber');
+
+  const buttonTone: 'destructive' | 'amber' | 'ready' =
+    isConflicting || hasDestructiveReadiness
+      ? 'destructive'
+      : isConfirmBlocked || isAdminBypassMode || hasAmberReadiness
+        ? 'amber'
+        : 'ready';
+
+  const hoverSummary =
+    readinessItems.length > 0 ? readinessItems.map((it) => it.text).join(' · ') : undefined;
+
+  const triggerIcon =
+    buttonTone === 'destructive' ? (
+      isConflicting ? (
+        <AlertTriangle className="size-3.5 shrink-0" strokeWidth={2} />
+      ) : (
+        <XCircle className="size-3.5 shrink-0" strokeWidth={2} />
+      )
+    ) : buttonTone === 'amber' ? (
+      isBehind && !isBlocked ? (
+        <GitBranch className="size-3.5 shrink-0" strokeWidth={2} />
+      ) : isBlocked || isConfirmBlocked || isAdminBypassMode ? (
+        <ShieldAlert className="size-3.5 shrink-0" strokeWidth={2} />
+      ) : (
+        <Clock className="size-3.5 shrink-0" strokeWidth={2} />
+      )
+    ) : (
+      <GitMerge className="size-3.5 shrink-0" strokeWidth={2} />
+    );
+
+  const triggerStyle: React.CSSProperties =
+    buttonTone === 'destructive'
+      ? {
+          backgroundColor: 'color-mix(in srgb, var(--destructive) 12%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--destructive) 40%, transparent)',
+          color: 'var(--destructive)',
+        }
+      : buttonTone === 'amber'
+        ? {
+            backgroundColor: 'color-mix(in srgb, var(--verdor-amber) 14%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--verdor-amber) 45%, transparent)',
+            color: 'var(--verdor-amber)',
+          }
+        : {
+            backgroundColor: 'color-mix(in srgb, var(--verdor-done) 16%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--verdor-done) 42%, transparent)',
+            color: 'var(--verdor-done)',
+          };
 
   const runAction = async (key: string, actionId: string, payload: Record<string, unknown>) => {
     if (busyAction) return false;
@@ -1251,11 +2007,13 @@ export const SduiPrLifecycleControls: React.FC<SduiPrLifecycleControlsProps> = (
   };
 
   const handleConfirmMerge = async () => {
-    if (!mergeActionId) return;
+    if (!mergeActionId || !effectiveMergeMethod || isConfirmBlocked) return;
     const ok = await runAction('merge', mergeActionId, {
-      mergeMethod,
-      ...(commitTitle.trim() ? { commitTitle: commitTitle.trim() } : {}),
-      deleteBranch,
+      mergeMethod: effectiveMergeMethod,
+      ...(effectiveMergeMethod !== 'rebase' && commitTitle.trim()
+        ? { commitTitle: commitTitle.trim() }
+        : {}),
+      deleteBranch: lifecycle?.deleteBranchOnMerge ? false : deleteBranch,
       ...(lifecycle?.headRef ? { headRef: lifecycle.headRef } : {}),
     });
     if (ok) {
@@ -1264,152 +2022,255 @@ export const SduiPrLifecycleControls: React.FC<SduiPrLifecycleControlsProps> = (
     }
   };
 
+  const mergeMethodCatalog: Record<
+    MergeMethodOption,
+    { readonly label: string; readonly hint: string }
+  > = {
+    squash: {
+      label: t('sdui.sidebar.mergeMethodSquash'),
+      hint: t('sdui.sidebar.mergeMethodSquashHint'),
+    },
+    merge: {
+      label: t('sdui.sidebar.mergeMethodMerge'),
+      hint: t('sdui.sidebar.mergeMethodMergeHint'),
+    },
+    rebase: {
+      label: t('sdui.sidebar.mergeMethodRebase'),
+      hint: t('sdui.sidebar.mergeMethodRebaseHint'),
+    },
+  };
+
+  const mergeTriggerButton = (
+    <button
+      type="button"
+      data-sdui-merge-pr-trigger="true"
+      data-sdui-merge-tone={buttonTone}
+      data-sdui-merge-blocked={isConfirmBlocked ? 'true' : undefined}
+      data-sdui-merge-admin-bypass={isAdminBypassMode ? 'true' : undefined}
+      data-sdui-merge-hint={hoverSummary}
+      aria-label={
+        hoverSummary
+          ? `${isAdminBypassMode ? t('sdui.sidebar.mergePrAdminBypassBtn') : t('sdui.sidebar.mergePrBtn')} · ${hoverSummary}`
+          : undefined
+      }
+      disabled={busyAction === 'merge'}
+      style={triggerStyle}
+      className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {triggerIcon}
+      <span>
+        {isAdminBypassMode
+          ? t('sdui.sidebar.mergePrAdminBypassBtn')
+          : t('sdui.sidebar.mergePrBtn')}
+      </span>
+      <ChevronDown className="size-3 opacity-80" strokeWidth={2} />
+    </button>
+  );
+
   return (
-    <div data-slot="sdui-entity-lifecycle-controls" className="space-y-1.5">
-      {/* 合并冲突提示 */}
-      {isConflicting ? (
-        <div
-          data-slot="sdui-pr-conflict-banner"
-          className="flex items-center gap-1.5 rounded-md border border-destructive/35 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive"
-        >
-          <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.9} />
-          <span>{t('sdui.sidebar.mergeConflictWarning')}</span>
-        </div>
-      ) : null}
-
-      {/* 分支落后于基线：一键同步基线提交 */}
-      {isBehind && updateBranchActionId ? (
-        <button
-          type="button"
-          data-sdui-update-branch-btn="true"
-          disabled={Boolean(busyAction)}
-          onClick={() => void runAction('update_branch', updateBranchActionId, {})}
-          className="flex h-7.5 w-full items-center justify-center gap-1.5 rounded-md border border-border/80 bg-muted/45 px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
-        >
-          {busyAction === 'update_branch' ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <GitBranch className="size-3.5 text-[var(--verdor-amber)]" strokeWidth={1.9} />
-          )}
-          <span>{t('sdui.sidebar.updateBranchBtn')}</span>
-        </button>
-      ) : null}
-
-      {/* PR 合并策略浮层 */}
-      {canMerge && mergeActionId ? (
-        <Popover open={mergeOpen} onOpenChange={setMergeOpen}>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                data-sdui-merge-pr-trigger="true"
-                disabled={isConflicting || Boolean(busyAction)}
-                style={
-                  !isConflicting
-                    ? {
-                        backgroundColor: 'color-mix(in srgb, var(--verdor-done) 16%, transparent)',
-                        borderColor: 'color-mix(in srgb, var(--verdor-done) 42%, transparent)',
-                        color: 'var(--verdor-done)',
-                      }
-                    : undefined
-                }
-                className={cn(
-                  'flex h-8 w-full items-center justify-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45',
-                  isConflicting && 'border-border bg-muted/50 text-muted-foreground',
-                )}
-              >
-                <GitMerge className="size-3.5" strokeWidth={2} />
-                <span>{t('sdui.sidebar.mergePrBtn')}</span>
-                <ChevronDown className="size-3 opacity-80" strokeWidth={2} />
-              </button>
-            }
-          />
-          <PopoverContent
-            side="top"
-            align="end"
-            sideOffset={8}
-            data-sdui-merge-popover="true"
-            className="w-72 space-y-2.5 p-3 select-none"
+    <div data-slot="sdui-entity-lifecycle-controls">
+      <Popover
+        open={mergeOpen}
+        onOpenChange={(next) => {
+          setMergeOpen(next);
+          if (next) setTooltipOpen(false);
+        }}
+      >
+        {readinessItems.length > 0 ? (
+          <Tooltip
+            disabled={mergeOpen}
+            open={tooltipOpen && !mergeOpen}
+            onOpenChange={(next) => setTooltipOpen(next && !mergeOpen)}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-foreground">
-                {t('sdui.sidebar.mergePopoverTitle')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setMergeOpen(false)}
-                className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
+            <TooltipTrigger
+              delay={160}
+              render={<PopoverTrigger render={mergeTriggerButton} />}
+            />
+            <TooltipContent
+              side="top"
+              align="center"
+              sideOffset={8}
+              data-sdui-merge-tooltip="true"
+              className="max-w-64 space-y-1 py-1.5 select-none"
+            >
+              {readinessItems.map((item) => (
+                <div
+                  key={item.id}
+                  data-slot={item.slot}
+                  className={cn(
+                    'flex items-start gap-1.5 text-[11px] leading-snug',
+                    item.tone === 'destructive'
+                      ? 'text-destructive'
+                      : item.tone === 'amber'
+                        ? 'text-[var(--verdor-amber)]'
+                        : item.tone === 'info'
+                          ? 'text-primary'
+                          : 'text-muted-foreground',
+                  )}
+                >
+                  <span className="mt-0.5 shrink-0">{item.icon}</span>
+                  <span className="min-w-0 flex-1">{item.text}</span>
+                </div>
+              ))}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <PopoverTrigger render={mergeTriggerButton} />
+        )}
+        <PopoverContent
+          side="top"
+          align="end"
+          sideOffset={8}
+          data-sdui-merge-popover="true"
+          className="w-72 space-y-2.5 p-3 select-none"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-foreground">
+              {isConfirmBlocked
+                ? t('sdui.sidebar.mergePopoverBlockedTitle')
+                : allowedMethods.length === 1
+                  ? t('sdui.sidebar.mergePopoverSingleTitle')
+                  : t('sdui.sidebar.mergePopoverTitle')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setMergeOpen(false)}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
 
-            <div className="space-y-1">
-              {(
-                [
-                  {
-                    value: 'squash' as const,
-                    label: t('sdui.sidebar.mergeMethodSquash'),
-                    hint: t('sdui.sidebar.mergeMethodSquashHint'),
-                  },
-                  {
-                    value: 'merge' as const,
-                    label: t('sdui.sidebar.mergeMethodMerge'),
-                    hint: t('sdui.sidebar.mergeMethodMergeHint'),
-                  },
-                  {
-                    value: 'rebase' as const,
-                    label: t('sdui.sidebar.mergeMethodRebase'),
-                    hint: t('sdui.sidebar.mergeMethodRebaseHint'),
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = mergeMethod === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    data-sdui-merge-method={opt.value}
-                    onClick={() => setMergeMethod(opt.value)}
+          {/* 门禁与待审批状态详情（点击浮层内展示，绝不常驻占用右下角高度） */}
+          {readinessItems.length > 0 ? (
+            <div
+              data-slot="sdui-pr-merge-readiness"
+              className={cn(
+                'space-y-1 rounded-md border px-2 py-1.5 text-[11px] leading-snug',
+                hasDestructiveReadiness
+                  ? 'border-destructive/35 bg-destructive/10'
+                  : hasAmberReadiness
+                    ? 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10'
+                    : 'border-border/65 bg-muted/35',
+              )}
+            >
+              {readinessItems.map((item) => (
+                <div
+                  key={item.id}
+                  data-slot={item.slot}
+                  data-readiness-kind={item.id}
+                  className={cn(
+                    'flex items-start gap-1.5',
+                    item.tone === 'destructive'
+                      ? 'text-destructive'
+                      : item.tone === 'amber'
+                        ? 'text-[var(--verdor-amber)]'
+                        : item.tone === 'info'
+                          ? 'text-primary'
+                          : 'text-muted-foreground',
+                  )}
+                >
+                  <span className="mt-0.5 shrink-0">{item.icon}</span>
+                  <span className="min-w-0 flex-1">{item.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {/* 分支落后于基线且当前用户有权同步：收口于合并浮层内一键同步 */}
+          {canUpdateBranch && updateBranchActionId ? (
+            <button
+              type="button"
+              data-sdui-update-branch-btn="true"
+              disabled={Boolean(busyAction)}
+              onClick={() => void runAction('update_branch', updateBranchActionId, {})}
+              className="flex h-7.5 w-full items-center justify-center gap-1.5 rounded-md border border-border/80 bg-muted/45 px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
+            >
+              {busyAction === 'update_branch' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <GitBranch className="size-3.5 text-[var(--verdor-amber)]" strokeWidth={1.9} />
+              )}
+              <span>{t('sdui.sidebar.updateBranchBtn')}</span>
+            </button>
+          ) : null}
+
+          {isAdminBypassMode ? (
+            <div
+              data-slot="sdui-merge-admin-bypass-warning"
+              className="flex items-start gap-1.5 rounded-md border border-[var(--verdor-amber)]/40 bg-[var(--verdor-amber)]/10 px-2 py-1.5 text-[11px] leading-snug text-[var(--verdor-amber)]"
+            >
+              <ShieldAlert className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.9} />
+              <span>{t('sdui.sidebar.mergeAdminBypassWarning')}</span>
+            </div>
+          ) : null}
+
+          <div className="space-y-1">
+            {allowedMethods.map((methodKey) => {
+              const opt = mergeMethodCatalog[methodKey];
+              const isMethodDisabled =
+                isConfirmBlocked || (methodKey === 'rebase' && lifecycle?.canBeRebased === false);
+              const active = !isMethodDisabled && effectiveMergeMethod === methodKey;
+              return (
+                <button
+                  key={methodKey}
+                  type="button"
+                  disabled={isMethodDisabled}
+                  data-sdui-merge-method={methodKey}
+                  data-sdui-merge-method-disabled={isMethodDisabled ? 'true' : undefined}
+                  onClick={() => {
+                    if (!isMethodDisabled) setMergeMethod(methodKey);
+                  }}
+                  className={cn(
+                    'flex w-full items-start gap-2 rounded-md border px-2 py-1.5 text-left tx-fast',
+                    isMethodDisabled
+                      ? 'cursor-not-allowed border-border/45 bg-muted/35 opacity-55'
+                      : active
+                        ? 'cursor-pointer border-primary/60 bg-primary/10'
+                        : 'cursor-pointer border-border/60 bg-background hover:bg-accent/50',
+                  )}
+                >
+                  <span
                     className={cn(
-                      'flex w-full items-start gap-2 rounded-md border px-2 py-1.5 text-left tx-fast cursor-pointer',
+                      'mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border',
                       active
-                        ? 'border-primary/60 bg-primary/10'
-                        : 'border-border/60 bg-background hover:bg-accent/50',
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border',
                     )}
                   >
-                    <span
-                      className={cn(
-                        'mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border',
-                        active
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border',
-                      )}
-                    >
-                      {active ? <Check className="size-2.5" strokeWidth={2.5} /> : null}
+                    {active ? <Check className="size-2.5" strokeWidth={2.5} /> : null}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11.5px] font-medium text-foreground">
+                      {opt.label}
                     </span>
-                    <span className="min-w-0">
-                      <span className="block text-[11.5px] font-medium text-foreground">
-                        {opt.label}
-                      </span>
-                      <span className="block text-[10.5px] text-muted-foreground">{opt.hint}</span>
+                    <span className="block text-[10.5px] text-muted-foreground">
+                      {methodKey === 'rebase' && lifecycle?.canBeRebased === false
+                        ? t('sdui.sidebar.mergeMethodRebaseDisabledHint')
+                        : opt.hint}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-            {mergeMethod !== 'rebase' ? (
-              <input
-                type="text"
-                value={commitTitle}
-                onChange={(e) => setCommitTitle(e.target.value)}
-                placeholder={t('sdui.sidebar.mergeCommitTitlePlaceholder')}
-                className="w-full rounded-md border border-border/75 bg-background px-2.5 py-1.5 text-[11.5px] text-foreground placeholder:text-muted-foreground/75 outline-none select-text focus:border-ring"
-              />
-            ) : null}
+          {!isConfirmBlocked && effectiveMergeMethod && effectiveMergeMethod !== 'rebase' ? (
+            <input
+              type="text"
+              value={commitTitle}
+              onChange={(e) => setCommitTitle(e.target.value)}
+              placeholder={t('sdui.sidebar.mergeCommitTitlePlaceholder')}
+              className="w-full rounded-md border border-border/75 bg-background px-2.5 py-1.5 text-[11.5px] text-foreground placeholder:text-muted-foreground/75 outline-none select-text focus:border-ring"
+            />
+          ) : null}
 
-            {!lifecycle?.isCrossRepository ? (
+          {!isConfirmBlocked && !lifecycle?.isCrossRepository ? (
+            lifecycle?.deleteBranchOnMerge ? (
+              <div className="text-[11px] text-muted-foreground">
+                {t('sdui.sidebar.mergeAutoDeleteBranchHint')}
+              </div>
+            ) : (
               <label className="flex items-center gap-2 text-[11.5px] text-foreground/90 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1419,101 +2280,43 @@ export const SduiPrLifecycleControls: React.FC<SduiPrLifecycleControlsProps> = (
                 />
                 <span>{t('sdui.sidebar.mergeDeleteBranchLabel')}</span>
               </label>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() => setMergeOpen(false)}
-                className="h-7 rounded-md px-2.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                {t('sdui.review.cancel')}
-              </button>
-              <button
-                type="button"
-                data-sdui-merge-confirm-btn="true"
-                disabled={busyAction === 'merge'}
-                onClick={() => void handleConfirmMerge()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-50"
-              >
-                {busyAction === 'merge' ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <GitMerge className="size-3" strokeWidth={2} />
-                )}
-                <span>{t('sdui.sidebar.mergeConfirmBtn')}</span>
-              </button>
-            </div>
-          </PopoverContent>
-        </Popover>
-      ) : null}
-
-      {/* 草稿互转 & 关闭/重开 */}
-      {canToggleDraft || canToggleState ? (
-        <div className="flex items-center gap-1.5">
-          {canToggleDraft && toggleDraftActionId ? (
-            <button
-              type="button"
-              data-sdui-toggle-draft-btn={normState === 'draft' ? 'ready' : 'draft'}
-              disabled={Boolean(busyAction)}
-              onClick={() =>
-                void runAction('draft', toggleDraftActionId, {
-                  draft: normState !== 'draft',
-                  ...(lifecycle?.nodeId ? { nodeId: lifecycle.nodeId } : {}),
-                })
-              }
-              className="flex h-7.5 flex-1 items-center justify-center gap-1 rounded-md border border-border/70 bg-transparent px-2 text-[11.5px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent/55 disabled:opacity-50"
-            >
-              {busyAction === 'draft' ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : normState === 'draft' ? (
-                <CheckCircle2 className="size-3 text-[var(--verdor-done)]" strokeWidth={1.9} />
-              ) : (
-                <GitPullRequestDraft className="size-3 text-muted-foreground" strokeWidth={1.85} />
-              )}
-              <span className="truncate">
-                {normState === 'draft'
-                  ? t('sdui.sidebar.markReadyBtn')
-                  : t('sdui.sidebar.convertToDraftBtn')}
-              </span>
-            </button>
+            )
           ) : null}
 
-          {canToggleState && setStateActionId ? (
+          <div className="flex items-center justify-end gap-1.5 pt-0.5">
             <button
               type="button"
-              data-sdui-toggle-state-btn={normState === 'closed' ? 'open' : 'closed'}
-              disabled={Boolean(busyAction)}
-              onClick={() =>
-                void runAction('state', setStateActionId, {
-                  state: normState === 'closed' ? 'open' : 'closed',
-                  ...(!isPR && normState !== 'closed' ? { stateReason: 'completed' } : {}),
-                })
-              }
+              onClick={() => setMergeOpen(false)}
+              className="h-7 rounded-md px-2.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              {t('sdui.review.cancel')}
+            </button>
+            <button
+              type="button"
+              data-sdui-merge-confirm-btn="true"
+              disabled={busyAction === 'merge' || isConfirmBlocked || !effectiveMergeMethod}
+              onClick={() => void handleConfirmMerge()}
               className={cn(
-                'flex h-7.5 items-center justify-center gap-1 rounded-md border border-border/70 bg-transparent px-2 text-[11.5px] tx-fast cursor-pointer hover:bg-accent/55 disabled:opacity-50',
-                canToggleDraft ? 'shrink-0' : 'flex-1',
-                normState === 'closed' ? 'text-[var(--verdor-done)]' : 'text-muted-foreground hover:text-destructive',
+                'inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[11.5px] font-medium tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45',
+                isAdminBypassMode
+                  ? 'bg-[var(--verdor-amber)] text-background'
+                  : 'bg-primary text-primary-foreground',
               )}
             >
-              {busyAction === 'state' ? (
+              {busyAction === 'merge' ? (
                 <Loader2 className="size-3 animate-spin" />
-              ) : normState === 'closed' ? (
-                <RotateCcw className="size-3" strokeWidth={1.9} />
-              ) : isPR ? (
-                <CircleSlash className="size-3" strokeWidth={1.85} />
               ) : (
-                <CircleCheck className="size-3" strokeWidth={1.85} />
+                <GitMerge className="size-3" strokeWidth={2} />
               )}
               <span>
-                {normState === 'closed'
-                  ? t('sdui.sidebar.reopenEntityBtn')
-                  : t('sdui.sidebar.closeEntityBtn')}
+                {isAdminBypassMode
+                  ? t('sdui.sidebar.mergeConfirmAdminBypassBtn')
+                  : t('sdui.sidebar.mergeConfirmBtn')}
               </span>
             </button>
-          ) : null}
-        </div>
-      ) : null}
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 };

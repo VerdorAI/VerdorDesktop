@@ -388,6 +388,14 @@ function formatPluginCardDisplayName(card: LinkCardData | null | undefined): str
   if (!card) return '';
   const label = card.label?.trim() ?? '';
   const end = card.end?.trim() ?? '';
+  // 当 `label` 已携带实体编号或提交哈希（如 `verdor-ai/verdor-desktop · #142`、`repo · 8a96102`）时，
+  // `end` 存放的是相对时间（如 `2 小时前`），行内标签只保留紧凑实体标识，不拼入相对时间。
+  if (label && /\s+·\s+(?:#\d+|@?[0-9a-f]{7,}|[A-Z][A-Z0-9]+-\d+)$/i.test(label)) {
+    return label.replace(/\s+·\s+/, ' ');
+  }
+  if (card.template === 'grid' && label && end) {
+    return `${label} · ${end}`;
+  }
   if (label && end) {
     return `${label} ${end}`;
   }

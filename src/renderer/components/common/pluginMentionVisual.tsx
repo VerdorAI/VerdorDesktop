@@ -17,6 +17,10 @@ import {
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { toPluginTabId, useUiStore } from '@/stores/ui.store';
+import {
+  parseThreadAnchorFromUrl,
+  scheduleSduiThreadJump,
+} from '@/features/plugins/sdui/primitives/threadJumpCoordinator';
 import type { PluginMentionQuote } from '@/stores/workspace.store';
 
 // ==============================
@@ -236,9 +240,22 @@ export function openPluginMentionInRightPanel(
     }
   }
 
-  return ui.openPluginInPane(0, pluginId, {
+  const opened = ui.openPluginInPane(0, pluginId, {
     viewId,
     openSheet: true,
     optimisticTitle: quote.title || quote.label || undefined,
   });
+  if (opened) {
+    const threadAnchor = parseThreadAnchorFromUrl(quote.mentionId);
+    if (threadAnchor) {
+      scheduleSduiThreadJump({
+        viewId,
+        anchorId: threadAnchor.anchorId,
+        rawFragment: threadAnchor.rawFragment,
+        kind: threadAnchor.kind,
+        ...(threadAnchor.numericId ? { numericId: threadAnchor.numericId } : {}),
+      });
+    }
+  }
+  return opened;
 }

@@ -51,6 +51,10 @@ import {
   createInlineLabelPresentation,
   resolvePluginLeadingIconState,
 } from '@/features/link-preview/resolveLabelPresentation';
+import {
+  linkPreviewCache,
+  useLinkPreviewEntry,
+} from '@/features/link-preview/useLinkPreviewCache';
 import { SessionDetailHoverCard } from '@/features/sidebar/SessionDetailHoverCard';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError, presentStructuredError } from '@/lib/presentError';
@@ -62,6 +66,7 @@ import {
   useUiStore,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { BoardCard, BoardCompleted } from './BoardCard';
 import { BoardRecord, recordClass } from './BoardRecord';
 
@@ -338,6 +343,11 @@ const BoardStatusRow: React.FC<{
   const isBeingDragged = useIsLabelDragSource(dragSourceId);
   const pluginLabel = item.pluginLabel || item.pluginDisplayName || item.pluginId;
   const canonicalUrl = (item.canonicalUrl || item.actionUrl || '').trim();
+  const hostId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId ?? 'default') || 'default';
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const previewEntry = useLinkPreviewEntry(hostId, canonicalUrl);
+  const hydratedCard =
+    previewEntry?.status === 'ready' && previewEntry.result?.ok ? previewEntry.result.card : null;
   const canRemove =
     item.removable === true ||
     (item.removable !== false && (item.trackSource === 'manual' || item.trackSource === 'mcp'));
@@ -462,6 +472,22 @@ const BoardStatusRow: React.FC<{
   );
 
   if (canonicalUrl && /^https?:\/\//i.test(canonicalUrl)) {
+    const fallbackCard = {
+      template: 'summary' as const,
+      label: pluginLabel,
+      title: item.label,
+      end: '',
+      subtitle: '',
+      body: subtitleText,
+      badges: item.value
+        ? [{ text: item.value, tone: (item.tone === 'done' ? 'primary' : item.tone) as 'default' | 'primary' | 'muted' | 'destructive' | 'amber' }]
+        : [],
+      fields: [],
+      footerText: '',
+      canonicalUrl,
+      ...(item.openViewId ? { openViewId: item.openViewId } : {}),
+      ...(item.openSheet !== undefined ? { openSheet: item.openSheet } : {}),
+    };
     return (
       <LinkHoverCard
         href={canonicalUrl}
@@ -473,23 +499,17 @@ const BoardStatusRow: React.FC<{
         triggerWrapperClassName="block w-full"
         source="plugin"
         pluginId={item.pluginId}
-        onLinkClick={handleRowClick}
-        card={{
-          template: 'summary',
-          label: pluginLabel,
-          title: item.label,
-          end: '',
-          subtitle: '',
-          body: subtitleText,
-          badges: item.value
-            ? [{ text: item.value, tone: item.tone === 'done' ? 'primary' : item.tone }]
-            : [],
-          fields: [],
-          footerText: canonicalUrl,
-          canonicalUrl,
-          ...(item.openViewId ? { openViewId: item.openViewId } : {}),
-          ...(item.openSheet !== undefined ? { openSheet: item.openSheet } : {}),
+        onHoverStart={() => {
+          void linkPreviewCache.fetch({
+            hostId,
+            url: canonicalUrl,
+            workspaceId: workspaceRoot || undefined,
+            routeKind: 'plugin',
+          });
         }}
+        onLinkClick={handleRowClick}
+        onOpenPlugin={isClickable ? () => onActivateRow(item) : undefined}
+        card={hydratedCard ?? fallbackCard}
       >
         <span
           data-slot="board-status-row"

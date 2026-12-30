@@ -440,6 +440,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
           openSheet: true,
           optimisticTitle: activeCandidate.card.title || presentation?.displayName || `#${number}`,
           optimisticSubtitle: activeCandidate.card.subtitle || activeCandidate.repo,
+          canonicalUrl: activeCandidate.canonicalUrl || undefined,
         });
         if (opened) return;
       }

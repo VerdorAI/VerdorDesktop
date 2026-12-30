@@ -29,22 +29,37 @@ import {
   Pin,
   XCircle,
 } from 'lucide-react';
-import type { PluginSemanticTone, PluginViewNodeDto } from '@shared/types/index';
+import type {
+  LinkCardData,
+  PluginLinkPatternRule,
+  PluginSemanticTone,
+  PluginViewNodeDto,
+} from '@shared/types/index';
 import {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
+  useIsLabelDragSource,
   type DraggablePluginEntityPayload,
 } from '@/components/label-drag';
+import { LinkHoverCard } from '@/features/link-preview/LinkHoverCard';
+import { buildPluginLinkRulesFromPlugins } from '@/features/link-preview/linkPatterns';
+import { classifyLinkTarget } from '@/features/link-preview/linkRouter';
 import {
   createInlineLabelPresentation,
   resolvePluginLeadingIconState,
 } from '@/features/link-preview/resolveLabelPresentation';
+import {
+  linkPreviewCache,
+  useLinkPreviewEntry,
+} from '@/features/link-preview/useLinkPreviewCache';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
@@ -206,6 +221,438 @@ function renderSemanticRowIcon(iconKind: string, allowAnimation: boolean): React
   }
 }
 
+function buildCompactRowFallbackCard(params: {
+  readonly item: Record<string, unknown>;
+  readonly title: string;
+  readonly numberText: string;
+  readonly iconKind: string;
+  readonly badge: string;
+  readonly badgeTone: PluginSemanticTone;
+  readonly authorName: string;
+  readonly authorAvatar: string;
+  readonly additions?: number;
+  readonly deletions?: number;
+  readonly canonicalUrl: string;
+  readonly openViewId?: string;
+}): LinkCardData {
+  const repo = typeof params.item.repo === 'string' ? params.item.repo.trim() : '';
+  const itemKind = typeof params.item.kind === 'string' ? params.item.kind.trim().toLowerCase() : '';
+  const head = typeof params.item.head === 'string' ? params.item.head.trim() : '';
+  const base = typeof params.item.base === 'string' ? params.item.base.trim() : '';
+  const branchFlow = head && base ? `${head} → ${base}` : '';
+  const badgeTone: 'default' | 'primary' | 'muted' | 'destructive' | 'amber' =
+    params.badgeTone === 'done'
+      ? 'primary'
+      : params.badgeTone === 'destructive' ||
+          params.badgeTone === 'amber' ||
+          params.badgeTone === 'primary' ||
+          params.badgeTone === 'muted'
+        ? params.badgeTone
+        : 'default';
+  const hasDiff =
+    (typeof params.additions === 'number' && params.additions > 0) ||
+    (typeof params.deletions === 'number' && params.deletions > 0);
+
+  if (itemKind === 'run') {
+    const branch = typeof params.item.branch === 'string' ? params.item.branch.trim() : '';
+    return {
+      template: 'grid',
+      label: repo,
+      end: params.numberText,
+      title: params.title,
+      subtitle: branch,
+      body: '',
+      badges: params.badge
+        ? [
+            {
+              text: params.badge,
+              tone: badgeTone,
+              ...(params.iconKind ? { icon: params.iconKind } : {}),
+            },
+          ]
+        : [],
+      fields: [],
+      footerText: 'GitHub Actions',
+      canonicalUrl: params.canonicalUrl,
+      ...(params.openViewId ? { openViewId: params.openViewId, openSheet: true } : {}),
+    };
+  }
+
+  return {
+    template: 'reference',
+    label: repo,
+    end: params.numberText,
+    title: params.title,
+    subtitle: '',
+    body: '',
+    badges: params.badge
+      ? [
+          {
+            text: params.badge,
+            tone: badgeTone,
+            ...(params.iconKind ? { icon: params.iconKind } : {}),
+          },
+        ]
+      : [],
+    fields: branchFlow ? [{ label: 'Branch', value: branchFlow, mono: true }] : [],
+    footerText: '',
+    canonicalUrl: params.canonicalUrl,
+    ...(params.authorName
+      ? {
+          author: {
+            name: params.authorName,
+            ...(params.authorAvatar ? { avatarDataUrl: params.authorAvatar } : {}),
+          },
+        }
+      : {}),
+    ...(hasDiff
+      ? {
+          diffStats: {
+            additions: params.additions ?? 0,
+            deletions: params.deletions ?? 0,
+          },
+        }
+      : {}),
+    ...(params.openViewId ? { openViewId: params.openViewId, openSheet: true } : {}),
+  };
+}
+
+interface SduiCompactListRowProps {
+  readonly node: PluginViewNodeDto;
+  readonly pluginId: string;
+  readonly item: Record<string, unknown>;
+  readonly itemId: string;
+  readonly isSelected: boolean;
+  readonly allowAnimation: boolean;
+  readonly readonlyCompact: boolean;
+  readonly hostId: string;
+  readonly workspaceRoot: string;
+  readonly pluginLinkRules: readonly PluginLinkPatternRule[];
+  readonly avatarResolveDataKey?: string;
+  readonly inlineAvatarMap?: Readonly<Record<string, string>>;
+  readonly selectedKey: string;
+  readonly onStateChange: (key: string, value: unknown) => void;
+  readonly onAction: SduiActionHandler;
+  readonly onRowMouseEnter: (el: HTMLElement) => void;
+  readonly onDragActivate: () => void;
+}
+
+const SduiCompactListRow: React.FC<SduiCompactListRowProps> = React.memo(function SduiCompactListRow({
+  node,
+  pluginId,
+  item,
+  itemId,
+  isSelected,
+  allowAnimation,
+  readonlyCompact,
+  hostId,
+  workspaceRoot,
+  pluginLinkRules,
+  avatarResolveDataKey,
+  inlineAvatarMap,
+  selectedKey,
+  onStateChange,
+  onAction,
+  onRowMouseEnter,
+  onDragActivate,
+}) {
+  const title = String(item.title ?? item.subject ?? item.label ?? itemId);
+  const rawSubtitle = item.subtitle ? String(item.subtitle) : '';
+  const itemKind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : '';
+  const numberText =
+    itemKind === 'commit'
+      ? (() => {
+          const shaRaw = String(item.shortSha ?? item.number ?? '').trim().replace(/^[@#]/, '');
+          return shaRaw ? `@${shaRaw}` : '';
+        })()
+      : item.number !== undefined && item.number !== null
+        ? `#${String(item.number)}`
+        : '';
+  // 标题行已展示 `#编号` / `@短哈希` 时，去除副标题开头重复的前缀，避免上下两行重复展示同一编号
+  const subtitle =
+    numberText && rawSubtitle.startsWith(numberText)
+      ? rawSubtitle
+          .slice(numberText.length)
+          .replace(/^\s*·\s*/, '')
+          .trim()
+      : rawSubtitle;
+  const iconKind = String(item.icon ?? item.statusIcon ?? item.state ?? '');
+  const additions = typeof item.additions === 'number' ? item.additions : undefined;
+  const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
+  const badge = item.badge ? String(item.badge) : '';
+  const badgeTone = String(item.badgeTone ?? item.tone ?? 'muted') as PluginSemanticTone;
+  const authorName = typeof item.author === 'string' ? item.author.trim() : '';
+  const authorAvatar = typeof item.authorAvatar === 'string' ? item.authorAvatar.trim() : '';
+  const isPinnedBranch = Boolean(item.currentBranch || item.pinned || item.boardTracked);
+  const optSheet = React.useMemo(() => resolveRowOptimisticSheet(node, item), [item, node]);
+  const entity = React.useMemo(
+    () => parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId),
+    [item.pluginEntity, optSheet?.viewId, pluginId],
+  );
+
+  const dragSourceId = `sdui-compact:${pluginId}:${itemId}`;
+  const isBeingDragged = useIsLabelDragSource(dragSourceId);
+  const canonicalUrl = entity?.canonicalUrl?.trim() ?? '';
+  const hasHttpHoverUrl = Boolean(
+    !readonlyCompact && canonicalUrl && /^https?:\/\//i.test(canonicalUrl),
+  );
+  const previewEntry = useLinkPreviewEntry(hostId, hasHttpHoverUrl ? canonicalUrl : '');
+  const hydratedCard =
+    previewEntry?.status === 'ready' && previewEntry.result?.ok ? previewEntry.result.card : null;
+  const resolvedAvatarDataUrl = React.useMemo(() => {
+    if (!authorAvatar) return '';
+    if (authorAvatar.startsWith('data:image/')) return authorAvatar;
+    return inlineAvatarMap?.[authorAvatar] ?? '';
+  }, [authorAvatar, inlineAvatarMap]);
+  const fallbackCard = React.useMemo(
+    () =>
+      hasHttpHoverUrl
+        ? buildCompactRowFallbackCard({
+            item,
+            title,
+            numberText,
+            iconKind,
+            badge,
+            badgeTone,
+            authorName,
+            authorAvatar: resolvedAvatarDataUrl,
+            additions,
+            deletions,
+            canonicalUrl,
+            openViewId: optSheet?.viewId,
+          })
+        : null,
+    [
+      additions,
+      authorName,
+      badge,
+      badgeTone,
+      canonicalUrl,
+      deletions,
+      hasHttpHoverUrl,
+      iconKind,
+      item,
+      numberText,
+      optSheet?.viewId,
+      resolvedAvatarDataUrl,
+      title,
+    ],
+  );
+
+  const handleActivate = React.useCallback(() => {
+    onStateChange(selectedKey, itemId);
+    if (optSheet) {
+      if (pluginId) {
+        usePluginStore.getState().setOptimisticPluginSheet(pluginId, optSheet);
+      }
+      onAction({
+        actionId: node.actionId || '',
+        actionKind: 'open_sheet',
+        payloadJson: JSON.stringify({
+          ...item,
+          viewId: optSheet.viewId,
+          optimisticTitle: optSheet.title,
+          optimisticSubtitle: optSheet.subtitle,
+          skeletonKind: optSheet.skeletonKind,
+          callBackend: Boolean(node.actionId && !node.clientOnly),
+        }),
+      });
+      return;
+    }
+    if (!node.clientOnly && node.actionId) {
+      onAction({
+        actionId: node.actionId,
+        actionKind: node.actionKind || 'call_plugin_action',
+        payloadJson: JSON.stringify(item),
+      });
+    }
+  }, [item, itemId, node.actionId, node.actionKind, node.clientOnly, onAction, onStateChange, optSheet, pluginId, selectedKey]);
+
+  const handlePointerDown = React.useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (readonlyCompact || !entity) return;
+      const displayLabel = numberText ? `${numberText} ${title}` : title;
+      const dragIconState = resolvePluginLeadingIconState({
+        badge: badge
+          ? {
+              text: badge,
+              tone: badgeTone === 'done' ? 'primary' : badgeTone,
+              icon: iconKind || 'git-pull-request',
+            }
+          : undefined,
+        fallbackIcon: iconKind || 'git-pull-request',
+      });
+      const chipTargetKey = /^https?:\/\//i.test(entity.canonicalUrl)
+        ? entity.canonicalUrl
+        : entity.targetKey;
+      startPendingLabelDrag(e, {
+        sourceId: dragSourceId,
+        targetElement: e.currentTarget,
+        ghostMode: 'clone',
+        onActivate: onDragActivate,
+        presentation: createInlineLabelPresentation({
+          kind: 'plugin',
+          displayName: displayLabel,
+          targetKey: chipTargetKey,
+          leadingIcon: dragIconState.leadingIcon,
+          ...(dragIconState.leadingIconTone
+            ? { leadingIconTone: dragIconState.leadingIconTone }
+            : {}),
+          tone: 'plugin',
+          trailing: null,
+        }),
+        chipPayload: {
+          targetKey: chipTargetKey,
+          displayName: displayLabel,
+          pluginMeta: {
+            tone: 'plugin',
+            leadingIcon: dragIconState.leadingIcon,
+            ...(dragIconState.leadingIconTone
+              ? { leadingIconTone: dragIconState.leadingIconTone }
+              : {}),
+          },
+          pluginEntity: entity,
+        },
+        compact: true,
+      });
+    },
+    [badge, badgeTone, dragSourceId, entity, iconKind, numberText, onDragActivate, readonlyCompact, title],
+  );
+
+  const handleLinkClick = React.useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (shouldSuppressLabelDragClick()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      e.preventDefault();
+      handleActivate();
+    },
+    [handleActivate],
+  );
+
+  const rowClassName = cn(
+    'group relative z-[1] flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-1.5 text-left transition-[background-color,color,opacity,border-color] duration-150 ease-out cursor-pointer',
+    entity && !readonlyCompact && 'active:cursor-grabbing',
+    isSelected ? 'bg-accent text-foreground' : 'text-foreground/90',
+    isBeingDragged && 'border-dashed border-emphasis/45 bg-emphasis/5 opacity-30',
+  );
+
+  const rowBody = (
+    <>
+      {isSelected ? (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 my-auto h-4 w-[2.5px] rounded-full bg-primary"
+        />
+      ) : null}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {renderSemanticRowIcon(iconKind, allowAnimation)}
+          {numberText ? (
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+              {numberText}
+            </span>
+          ) : null}
+          <span className="truncate text-[12.5px] font-medium text-foreground">{title}</span>
+          {isPinnedBranch ? (
+            <Pin className="size-3 shrink-0 text-emphasis" strokeWidth={1.8} />
+          ) : null}
+        </div>
+        {additions !== undefined || deletions !== undefined ? (
+          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+            {additions ? <span className="text-diff-add-fg">+{additions}</span> : null}
+            {deletions ? <span className="text-[var(--diff-del-fg)]">-{deletions}</span> : null}
+          </span>
+        ) : badge ? (
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center rounded border px-1.5 py-px text-[10px] font-medium leading-3.5',
+              TONE_BADGE_CLASS[badgeTone] ?? TONE_BADGE_CLASS.muted,
+            )}
+          >
+            {badge}
+          </span>
+        ) : null}
+      </div>
+      {subtitle ? (
+        <div className="flex items-center gap-1.5 pl-5 font-mono text-[10.5px] text-muted-foreground">
+          {authorAvatar ? (
+            <SduiUserAvatar
+              name={authorName || title}
+              avatarUrl={authorAvatar}
+              resolveDataKey={avatarResolveDataKey}
+              inlineAvatarMap={inlineAvatarMap}
+              size="xs"
+            />
+          ) : null}
+          <span className="min-w-0 truncate">{subtitle}</span>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (hasHttpHoverUrl) {
+    return (
+      <LinkHoverCard
+        href={canonicalUrl}
+        route={classifyLinkTarget(canonicalUrl, { pluginLinkRules })}
+        bareTrigger
+        disableNativeDrag
+        defaultSide="left"
+        className="block w-full"
+        triggerWrapperClassName="block w-full"
+        source="plugin"
+        pluginId={entity?.pluginId || pluginId}
+        onHoverStart={() => {
+          void linkPreviewCache.fetch({
+            hostId,
+            url: canonicalUrl,
+            workspaceId: workspaceRoot || undefined,
+            routeKind: 'plugin',
+          });
+        }}
+        onLinkClick={handleLinkClick}
+        onOpenPlugin={handleActivate}
+        card={hydratedCard ?? fallbackCard}
+      >
+        <span
+          data-sdui-compact-item={itemId}
+          data-selected={isSelected ? 'true' : undefined}
+          data-label-dragging-source={isBeingDragged ? 'true' : undefined}
+          onMouseEnter={(e) => onRowMouseEnter(e.currentTarget)}
+          onPointerDown={!readonlyCompact && entity ? handlePointerDown : undefined}
+          className={rowClassName}
+        >
+          {rowBody}
+        </span>
+      </LinkHoverCard>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-sdui-compact-item={itemId}
+      data-selected={isSelected ? 'true' : undefined}
+      data-label-dragging-source={isBeingDragged ? 'true' : undefined}
+      onMouseEnter={(e) => onRowMouseEnter(e.currentTarget)}
+      onPointerDown={!readonlyCompact && entity ? handlePointerDown : undefined}
+      onClick={() => {
+        if (shouldSuppressLabelDragClick()) return;
+        handleActivate();
+      }}
+      className={rowClassName}
+    >
+      {rowBody}
+    </button>
+  );
+});
+
 // ==============================
 // 导出无框紧凑列表原语组件
 // ==============================
@@ -220,7 +667,15 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
   onStateChange,
   onAction,
 }) => {
-  const { pluginId, sessionId } = useSduiHostContext();
+  const { pluginId, sessionId, readonlyCompact = false } = useSduiHostContext();
+  const hostId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId ?? 'default') || 'default';
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const storePlugins = usePluginStore((s) => s.plugins);
+  const storePluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
+  const pluginLinkRules = React.useMemo(
+    () => buildPluginLinkRulesFromPlugins(storePlugins, storePluginsEnabled),
+    [storePlugins, storePluginsEnabled],
+  );
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const allowAnimation = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible) !== 'reduced';
@@ -406,167 +861,27 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
         filteredItems.map((item, idx) => {
           const itemId = String(item[rowKey] ?? item.id ?? idx);
           const isSelected = Boolean(selectedId && selectedId === itemId);
-          const title = String(item.title ?? item.subject ?? item.label ?? itemId);
-          const rawSubtitle = item.subtitle ? String(item.subtitle) : '';
-          const numberText =
-            item.number !== undefined && item.number !== null ? `#${String(item.number)}` : '';
-          // 标题行已展示 `#编号` 时，去除副标题开头重复的 `#编号 · `，避免同一行出现两次编号
-          const subtitle =
-            numberText && rawSubtitle.startsWith(numberText)
-              ? rawSubtitle
-                  .slice(numberText.length)
-                  .replace(/^\s*·\s*/, '')
-                  .trim()
-              : rawSubtitle;
-          const iconKind = String(item.icon ?? item.statusIcon ?? item.state ?? '');
-          const additions = typeof item.additions === 'number' ? item.additions : undefined;
-          const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
-          const badge = item.badge ? String(item.badge) : '';
-          const badgeTone = String(item.badgeTone ?? 'muted') as PluginSemanticTone;
-          const authorName = typeof item.author === 'string' ? item.author.trim() : '';
-          const authorAvatar =
-            typeof item.authorAvatar === 'string' ? item.authorAvatar.trim() : '';
-          const isPinnedBranch = Boolean(item.currentBranch || item.pinned || item.boardTracked);
-          const optSheet = resolveRowOptimisticSheet(node, item);
-          const entity = parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId);
-
           return (
-            <button
+            <SduiCompactListRow
               key={itemId}
-              type="button"
-              data-sdui-compact-item={itemId}
-              data-selected={isSelected ? 'true' : undefined}
-              onMouseEnter={(e) => hoverPlate.moveTo(e.currentTarget)}
-              onPointerDown={
-                entity
-                  ? (e) => {
-                      const displayLabel = numberText ? `${numberText} ${title}` : title;
-                      const dragIconState = resolvePluginLeadingIconState({
-                        badge: badge
-                          ? {
-                              text: badge,
-                              tone: badgeTone === 'done' ? 'primary' : badgeTone,
-                              icon: iconKind || 'git-pull-request',
-                            }
-                          : undefined,
-                        fallbackIcon: iconKind || 'git-pull-request',
-                      });
-                      startPendingLabelDrag(e, {
-                        sourceId: `sdui-compact:${pluginId}:${itemId}`,
-                        presentation: createInlineLabelPresentation({
-                          kind: 'plugin',
-                          displayName: displayLabel,
-                          targetKey: entity.targetKey,
-                          leadingIcon: dragIconState.leadingIcon,
-                          ...(dragIconState.leadingIconTone
-                            ? { leadingIconTone: dragIconState.leadingIconTone }
-                            : {}),
-                          tone: 'plugin',
-                          trailing: null,
-                        }),
-                        chipPayload: {
-                          targetKey: entity.targetKey,
-                          displayName: displayLabel,
-                          pluginMeta: {
-                            tone: 'plugin',
-                            leadingIcon: dragIconState.leadingIcon,
-                            ...(dragIconState.leadingIconTone
-                              ? { leadingIconTone: dragIconState.leadingIconTone }
-                              : {}),
-                          },
-                          pluginEntity: entity,
-                        },
-                        compact: true,
-                      });
-                    }
-                  : undefined
-              }
-              onClick={() => {
-                if (shouldSuppressLabelDragClick()) return;
-                onStateChange(selectedKey, itemId);
-                if (optSheet) {
-                  if (pluginId) {
-                    usePluginStore.getState().setOptimisticPluginSheet(pluginId, optSheet);
-                  }
-                  onAction({
-                    actionId: node.actionId || '',
-                    actionKind: 'open_sheet',
-                    payloadJson: JSON.stringify({
-                      ...item,
-                      viewId: optSheet.viewId,
-                      optimisticTitle: optSheet.title,
-                      optimisticSubtitle: optSheet.subtitle,
-                      skeletonKind: optSheet.skeletonKind,
-                      callBackend: Boolean(node.actionId && !node.clientOnly),
-                    }),
-                  });
-                  return;
-                }
-                if (!node.clientOnly && node.actionId) {
-                  onAction({
-                    actionId: node.actionId,
-                    actionKind: node.actionKind || 'call_plugin_action',
-                    payloadJson: JSON.stringify(item),
-                  });
-                }
-              }}
-              className={cn(
-                'group relative z-[1] flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-[background-color,color] duration-150 ease-out cursor-pointer',
-                isSelected ? 'bg-accent text-foreground' : 'text-foreground/90',
-              )}
-            >
-              {isSelected ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-y-0 left-0 my-auto h-4 w-[2.5px] rounded-full bg-primary"
-                />
-              ) : null}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  {renderSemanticRowIcon(iconKind, allowAnimation)}
-                  {numberText ? (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {numberText}
-                    </span>
-                  ) : null}
-                  <span className="truncate text-[12.5px] font-medium text-foreground">
-                    {title}
-                  </span>
-                  {isPinnedBranch ? (
-                    <Pin className="size-3 shrink-0 text-emphasis" strokeWidth={1.8} />
-                  ) : null}
-                </div>
-                {additions !== undefined || deletions !== undefined ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
-                    {additions ? <span className="text-diff-add-fg">+{additions}</span> : null}
-                    {deletions ? <span className="text-[var(--diff-del-fg)]">-{deletions}</span> : null}
-                  </span>
-                ) : badge ? (
-                  <span
-                    className={cn(
-                      'inline-flex shrink-0 items-center rounded border px-1.5 py-px text-[10px] font-medium leading-3.5',
-                      TONE_BADGE_CLASS[badgeTone] ?? TONE_BADGE_CLASS.muted,
-                    )}
-                  >
-                    {badge}
-                  </span>
-                ) : null}
-              </div>
-              {subtitle ? (
-                <div className="flex items-center gap-1.5 pl-5 font-mono text-[10.5px] text-muted-foreground">
-                  {authorAvatar ? (
-                    <SduiUserAvatar
-                      name={authorName || title}
-                      avatarUrl={authorAvatar}
-                      resolveDataKey={avatarResolveDataKey}
-                      inlineAvatarMap={inlineAvatarMap}
-                      size="xs"
-                    />
-                  ) : null}
-                  <span className="min-w-0 truncate">{subtitle}</span>
-                </div>
-              ) : null}
-            </button>
+              node={node}
+              pluginId={pluginId}
+              item={item}
+              itemId={itemId}
+              isSelected={isSelected}
+              allowAnimation={allowAnimation}
+              readonlyCompact={readonlyCompact}
+              hostId={hostId}
+              workspaceRoot={workspaceRoot}
+              pluginLinkRules={pluginLinkRules}
+              avatarResolveDataKey={avatarResolveDataKey}
+              inlineAvatarMap={inlineAvatarMap}
+              selectedKey={selectedKey}
+              onStateChange={onStateChange}
+              onAction={onAction}
+              onRowMouseEnter={hoverPlate.moveTo}
+              onDragActivate={hoverPlate.hide}
+            />
           );
         })
       )}

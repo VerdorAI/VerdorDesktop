@@ -17,6 +17,7 @@ import {
   type PersistedBrowserPaneState,
   type PersistedBrowserTabEntry,
   type PersistedRightFileTabEntry,
+  type PersistedRightPluginViewTabEntry,
   type PersistedSessionRightPaneState,
   type SessionRightSideStatePayload,
 } from '@shared/types/right-side';
@@ -556,6 +557,37 @@ function sanitizePane(
       ? source.fs_view_mode
       : 'source';
 
+  const openPluginViewTabs: PersistedRightPluginViewTabEntry[] = [];
+  const seenPluginViewKeys = new Set<string>();
+  const pluginViewCounts = new Map<string, number>();
+  const openPluginIdSet = new Set(openPluginTabs.map((pid) => pid.slice('plugin:'.length)));
+  for (const entry of source.open_plugin_view_tabs ?? []) {
+    if (!entry || !entry.plugin_id || !entry.entity_key || !entry.view_id) continue;
+    const pid = entry.plugin_id.trim();
+    const tabId = `plugin:${pid}`;
+    if (ctx.pluginsReady && !ctx.registeredPluginSet.has(tabId)) continue;
+    if (openPluginIdSet.size > 0 && !openPluginIdSet.has(pid)) continue;
+    const dedupeKey = `${pid}::${entry.entity_key}`;
+    if (seenPluginViewKeys.has(dedupeKey)) continue;
+    const count = pluginViewCounts.get(pid) ?? 0;
+    if (count >= 16) continue;
+    seenPluginViewKeys.add(dedupeKey);
+    pluginViewCounts.set(pid, count + 1);
+    openPluginViewTabs.push({
+      plugin_id: pid,
+      entity_key: entry.entity_key.trim(),
+      view_id: entry.view_id.trim(),
+      ...(entry.title ? { title: entry.title.slice(0, 200) } : {}),
+      ...(entry.subtitle ? { subtitle: entry.subtitle.slice(0, 200) } : {}),
+      ...(entry.entity_state ? { entity_state: entry.entity_state.slice(0, 32) } : {}),
+      ...(entry.entity_kind ? { entity_kind: entry.entity_kind.slice(0, 32) } : {}),
+      ...(entry.canonical_url && isPersistableBrowserUrl(entry.canonical_url)
+        ? { canonical_url: entry.canonical_url.trim() }
+        : {}),
+      ...(entry.target_key ? { target_key: entry.target_key.slice(0, 256) } : {}),
+    });
+  }
+
   return {
     pane: {
       open_tabs: openTabs,
@@ -563,6 +595,7 @@ function sanitizePane(
       open_plugin_tabs: openPluginTabs,
       active_plugin_tab_id: activePluginTabId,
       open_file_tabs: openFileTabs,
+      ...(openPluginViewTabs.length > 0 ? { open_plugin_view_tabs: openPluginViewTabs } : {}),
       sheet_open: sheetOpen,
       custom_sheet_width: customSheetWidth,
       selected_item_path: selectedItemPath,

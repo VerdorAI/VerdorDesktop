@@ -26,6 +26,7 @@ export type SemanticRailDotKind =
   | 'bamboo-solid'
   | 'cinnabar-solid'
   | 'lapis-solid'
+  | 'amber-solid'
   | 'neutral-ring'
   | 'neutral-solid'
   | 'running-spin'
@@ -501,6 +502,7 @@ export const SemanticCollapsibleGroup: React.FC<SemanticCollapsibleGroupProps> =
         neckToTone={neckToTone ?? rail.fromTone}
         neckDashed={neckDashed}
         tailBridgeFromTone={tailBridgeFromTone ?? rail.fromTone}
+        itemGapPx={6}
         className={className}
         dataSlot="semantic-collapsible-group"
         groupBody={

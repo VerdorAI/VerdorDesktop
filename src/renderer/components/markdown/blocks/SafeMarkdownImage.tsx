@@ -21,11 +21,19 @@ import {
   type ArtifactImageResolverContextValue,
   type ResolvedArtifactImageAsset,
 } from './artifactImageContext';
+import {
+  RemoteImageResolverContext,
+  type RemoteImageResolverContextValue,
+  type ResolvedRemoteImageAsset,
+} from './remoteImageContext';
 
 export {
   ArtifactImageResolverContext,
+  RemoteImageResolverContext,
   type ArtifactImageResolverContextValue,
+  type RemoteImageResolverContextValue,
   type ResolvedArtifactImageAsset,
+  type ResolvedRemoteImageAsset,
 };
 
 // ==============================
@@ -42,6 +50,10 @@ export interface SafeMarkdownImageProps {
   readonly alt?: string;
   /** 可选悬停标题。 */
   readonly title?: string;
+  /** 可选 HTML `width` 属性（例如 GitHub Retina 截图导出的逻辑像素宽度）。 */
+  readonly width?: number | string;
+  /** 当前图片是否位于 `<a>` 链接内部（为 `true` 时不包外层 `<button>`，避免非法嵌套并保持徽章行内排布）。 */
+  readonly insideLink?: boolean;
   /** 当前业务场景的图片安全策略。 */
   readonly imagePolicy: MarkdownProfileConfig['imagePolicy'];
   /** 文档基准目录（相对 `workspaceRoot` 或其子路径）。 */
@@ -247,6 +259,19 @@ function extractHostname(url: string): string {
   }
 }
 
+function parsePositivePixelWidth(raw: number | string | undefined): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return undefined;
+    const n = Math.round(raw);
+    return n >= 16 && n <= 1600 ? n : undefined;
+  }
+  const clean = raw.trim();
+  if (!/^\d+(?:\.\d+)?(?:px)?$/i.test(clean)) return undefined;
+  const n = Math.round(Number.parseFloat(clean));
+  return n >= 16 && n <= 1600 ? n : undefined;
+}
+
 // ==============================
 // 导出安全图片与灯箱预览组件
 // ==============================
@@ -258,14 +283,21 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
   src,
   alt,
   title,
+  width,
+  insideLink = false,
   imagePolicy,
   baseDir,
   workspaceRoot,
 }: SafeMarkdownImageProps) {
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const artifactImageResolver = React.useContext(ArtifactImageResolverContext);
+  const remoteImageResolver = React.useContext(RemoteImageResolverContext);
   const [remoteAllowedByUser, setRemoteAllowedByUser] = React.useState(false);
   const [remoteError, setRemoteError] = React.useState(false);
+  const [proxiedRemoteUrl, setProxiedRemoteUrl] = React.useState<string | null>(null);
+  const [proxiedRemoteStatus, setProxiedRemoteStatus] = React.useState<
+    'idle' | 'loading' | 'loaded' | 'error'
+  >('idle');
   const [artifactImageUrl, setArtifactImageUrl] = React.useState<string | null>(null);
   const [artifactImageStatus, setArtifactImageStatus] = React.useState<
     'idle' | 'loading' | 'loaded' | 'miss' | 'error'
@@ -274,6 +306,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
   const [workspaceStatus, setWorkspaceStatus] = React.useState<
     'idle' | 'loading' | 'loaded' | 'error'
   >('idle');
+
+  const parsedWidth = React.useMemo(() => parsePositivePixelWidth(width), [width]);
 
   const trimmedSrc = (src ?? '').trim();
   const isRemoteHttp = REMOTE_HTTP_URL_RE.test(trimmedSrc);
@@ -298,6 +332,61 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
   }, [trimmedSrc]);
 
   const blockRemoteInArtifact = Boolean(artifactImageResolver?.blockRemoteImages);
+  const canLoadProxiedRemote = Boolean(
+    remoteImageResolver &&
+      !blockRemoteInArtifact &&
+      imagePolicy !== 'alt-only' &&
+      isRemoteHttp &&
+      trimmedSrc &&
+      (remoteImageResolver.autoLoad !== false || webPreviewEnabled || remoteAllowedByUser),
+  );
+  const syncPeekedRemoteUrl = React.useMemo(() => {
+    if (!canLoadProxiedRemote || !remoteImageResolver?.peekRemoteImage) return null;
+    const hit = remoteImageResolver.peekRemoteImage(trimmedSrc);
+    return hit?.dataUrl?.trim() || null;
+  }, [canLoadProxiedRemote, remoteImageResolver, trimmedSrc]);
+
+  // 通过宿主安全代理（如开放插件 `images:resolve`）拉取远程图片为本地 `data:image/*`，严守 CSP 零放宽
+  React.useEffect(() => {
+    if (!canLoadProxiedRemote || !remoteImageResolver) {
+      setProxiedRemoteUrl(null);
+      setProxiedRemoteStatus('idle');
+      return;
+    }
+    if (syncPeekedRemoteUrl) {
+      setProxiedRemoteUrl(syncPeekedRemoteUrl);
+      setProxiedRemoteStatus('loaded');
+      return;
+    }
+
+    let cancelled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    setProxiedRemoteStatus('loading');
+    setProxiedRemoteUrl(null);
+
+    void remoteImageResolver
+      .resolveRemoteImage(trimmedSrc, controller?.signal)
+      .then((asset) => {
+        if (cancelled) return;
+        const resolved = asset?.dataUrl?.trim();
+        if (!resolved) {
+          setProxiedRemoteStatus('error');
+          return;
+        }
+        setProxiedRemoteUrl(resolved);
+        setProxiedRemoteStatus('loaded');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProxiedRemoteStatus('error');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [canLoadProxiedRemote, remoteImageResolver, syncPeekedRemoteUrl, trimmedSrc]);
 
   const openInlineImageLightbox = React.useCallback(
     (resolvedSrc: string, isRemoteImage: boolean) => {
@@ -493,6 +582,69 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
         </span>
       );
     }
+    if (remoteImageResolver) {
+      const canLoadRemote =
+        remoteImageResolver.autoLoad !== false || webPreviewEnabled || remoteAllowedByUser;
+      if (!canLoadRemote) {
+        const host = extractHostname(trimmedSrc);
+        return (
+          <span
+            data-slot="markdown-remote-image-guard"
+            className="my-2 inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-[12px] text-muted-foreground"
+          >
+            <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>外部图片已隐藏</span>
+            <span className="truncate font-mono text-[11px] text-muted-foreground/85">{host}</span>
+            <button
+              type="button"
+              onClick={() => setRemoteAllowedByUser(true)}
+              className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            >
+              显示图片
+            </button>
+          </span>
+        );
+      }
+      const effectiveProxiedUrl =
+        proxiedRemoteStatus === 'error' ? null : (proxiedRemoteUrl ?? syncPeekedRemoteUrl);
+      if (effectiveProxiedUrl) {
+        return (
+          <RenderImageWithLightbox
+            resolvedSrc={effectiveProxiedUrl}
+            alt={alt}
+            title={title}
+            width={parsedWidth}
+            insideLink={insideLink}
+            isRemote={false}
+            onOpenLightbox={() => openInlineImageLightbox(effectiveProxiedUrl, true)}
+            onError={() => {
+              setProxiedRemoteStatus('error');
+            }}
+          />
+        );
+      }
+      if (proxiedRemoteStatus === 'loading' || proxiedRemoteStatus === 'idle') {
+        return (
+          <span
+            data-slot="markdown-image-loading"
+            className="my-1 inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1 text-[12px] text-muted-foreground"
+          >
+            <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>正在加载图片…</span>
+          </span>
+        );
+      }
+      return (
+        <span
+          data-slot="markdown-image-fallback"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-[12px] text-muted-foreground"
+        >
+          <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span>图片不可用{alt?.trim() ? `（${alt.trim()}）` : ''}</span>
+        </span>
+      );
+    }
+
     const canLoadRemote = webPreviewEnabled || remoteAllowedByUser;
     if (!canLoadRemote) {
       const host = extractHostname(trimmedSrc);
@@ -532,6 +684,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
         resolvedSrc={trimmedSrc}
         alt={alt}
         title={title}
+        width={parsedWidth}
+        insideLink={insideLink}
         isRemote
         onOpenLightbox={() => openInlineImageLightbox(trimmedSrc, true)}
         onError={() => {
@@ -661,6 +815,8 @@ interface RenderImageWithLightboxProps {
   readonly resolvedSrc: string;
   readonly alt?: string;
   readonly title?: string;
+  readonly width?: number;
+  readonly insideLink?: boolean;
   readonly isRemote: boolean;
   readonly onOpenLightbox: () => void;
   readonly onError: () => void;
@@ -670,11 +826,29 @@ function RenderImageWithLightbox({
   resolvedSrc,
   alt,
   title,
+  width,
+  insideLink = false,
   isRemote,
   onOpenLightbox,
   onError,
 }: RenderImageWithLightboxProps) {
   const caption = alt?.trim() || title?.trim() || '图片预览';
+  const imgStyle = width ? ({ width: `${width}px` } as React.CSSProperties) : undefined;
+
+  if (insideLink) {
+    return (
+      <img
+        src={resolvedSrc}
+        alt={alt ?? ''}
+        title={title}
+        style={imgStyle}
+        referrerPolicy={isRemote ? 'no-referrer' : undefined}
+        loading="lazy"
+        onError={onError}
+        className="inline-block max-h-[420px] max-w-full align-middle object-contain"
+      />
+    );
+  }
 
   return (
     <button
@@ -688,10 +862,11 @@ function RenderImageWithLightbox({
         src={resolvedSrc}
         alt={alt ?? ''}
         title={title}
+        style={imgStyle}
         referrerPolicy={isRemote ? 'no-referrer' : undefined}
         loading="lazy"
         onError={onError}
-        className="block max-h-[420px] max-w-full object-contain"
+        className="block max-h-[420px] max-w-full h-auto object-contain"
       />
     </button>
   );

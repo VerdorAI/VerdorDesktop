@@ -10,6 +10,10 @@ import {
   type SduiActionHandler,
   type SduiHostContextValue,
 } from './primitives/context';
+import {
+  extractImageResolveDataKey,
+  SduiRemoteImageProvider,
+} from './primitives/SduiRemoteImageResolver';
 import { SduiNode } from './SduiNode';
 import {
   mergeSduiHostState,
@@ -184,7 +188,16 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
     [document.viewId, hostContext, isEdge],
   );
 
+  const rootImageResolveDataKey = React.useMemo(
+    () => extractImageResolveDataKey(document.root?.propsJson),
+    [document.root?.propsJson],
+  );
+
   return (
-    <SduiHostContext.Provider value={resolvedHostContext}>{content}</SduiHostContext.Provider>
+    <SduiHostContext.Provider value={resolvedHostContext}>
+      <SduiRemoteImageProvider resolveDataKey={rootImageResolveDataKey}>
+        {content}
+      </SduiRemoteImageProvider>
+    </SduiHostContext.Provider>
   );
 };

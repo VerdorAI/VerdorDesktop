@@ -114,7 +114,8 @@ describe('GitHub 对话细节优化、短代码渲染与时间线工具步骤美
     expect(html).toContain('data-slot="link-card-open-plugin"');
     expect(html).not.toContain('data-slot="link-card-open-right-side"');
     expect(html).toContain('data-slot="reference-author-block"');
-    expect(html).toContain('@xiao_lfeng');
+    expect(html).toContain('xiao_lfeng');
+    expect(html).toContain('>XL<');
     expect(html).toContain('data-slot="reference-diff-block"');
     expect(html).toContain('+88');
     expect(html).toContain('-12');

@@ -234,7 +234,7 @@ describe('Carbon audit regressions', () => {
         }),
     );
     let tree = harness.getTree();
-    const editBtn = findElement(tree, (el) => el.props['data-sdui-edit-content-btn'] === 'true');
+    const editBtn = findElement(tree, (el) => el.props['data-sdui-edit-title-btn'] === 'true');
     (editBtn!.props.onClick as () => void)();
     tree = withHostContext({ viewId: 'pr-VerdorAI/VerdorDesktop#42', reportInlineEditing }, () =>
       harness.rerender(),

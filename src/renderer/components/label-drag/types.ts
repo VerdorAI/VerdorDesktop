@@ -65,6 +65,13 @@ export interface DraggableLabelChipPayload {
   };
   /** 可选：插件结构化实体标识（供拖入实况看板「状态」分组完成会话级人工登记置顶，`design/0078`）。 */
   readonly pluginEntity?: DraggablePluginEntityPayload;
+  /** 可选：右侧插件顶部多视图标签拖拽元信息（同时支撑标签条内横向重排与拖入对话/看板引用）。 */
+  readonly pluginViewTab?: {
+    readonly paneIdx: 0 | 1;
+    readonly pluginId: string;
+    readonly entityKey: string;
+    readonly viewId: string;
+  };
 }
 
 /**
@@ -178,6 +185,8 @@ export interface DraggableLabelSource {
   readonly grabOffset: DragPoint;
   /** 是否采用紧凑胶囊视觉尺度。 */
   readonly compact?: boolean;
+  /** 可选实况实体淡化克隆节点（传入时以半透明实体副本替代缩略 Label 胶囊，与侧边栏拖拽视觉一致）。 */
+  readonly ghostCloneNode?: HTMLElement | null;
   /** 可选逆向移除契约；未提供时视为只读源，绝不唤醒顶部回收坞（`design/0084`）。 */
   readonly discard?: DraggableLabelDiscardDescriptor;
 }
@@ -219,6 +228,7 @@ export type LabelDropZoneKind =
   | 'git-stage'
   | 'browser-tab-list'
   | 'terminal-task-list'
+  | 'plugin-view-tab-list'
   | 'board-status'
   | 'trash'
   | 'custom';

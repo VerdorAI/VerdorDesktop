@@ -29,11 +29,17 @@ import {
   usePluginStore,
 } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
+import { derivePluginViewTabInitialState, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { PluginIframeHost } from './PluginIframeHost';
 import { PluginTrustCard } from './PluginTrustCard';
 import { useActivePluginDaemonKey, type SduiHostContextValue } from './sdui/primitives/context';
+import {
+  isMatchingJumpView,
+  peekPendingSduiThreadJump,
+  SDUI_THREAD_JUMP_EVENT,
+  type SduiThreadJumpEventDetail,
+} from './sdui/primitives/threadJumpCoordinator';
 import { SduiRenderer, type SduiActionContext } from './sdui/SduiRenderer';
 import { buildPluginViewCacheKey } from './sdui/viewCache';
 
@@ -196,6 +202,16 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     (s) => s.views[scopedCacheKey] ?? (!workspaceRoot ? s.views[compatCacheKey] : undefined),
   );
   const deferredCachedView = useSafeDeferredValue(cachedView);
+
+  // 将非 PR/Issue 视图（如 Commit、Workflow Run、Stack）水合后的文档标题同步至右侧插件多视图标签栏。
+  React.useEffect(() => {
+    if (slot !== 'sheet') return;
+    const docTitle = cachedView?.document?.title?.trim();
+    if (!docTitle || !pluginId || !effectiveViewId || effectiveViewId === 'main') return;
+    useUiStore.getState().updatePluginViewTabMetaInPane(paneIdx, pluginId, effectiveViewId, {
+      title: docTitle,
+    });
+  }, [cachedView?.document?.title, effectiveViewId, paneIdx, pluginId, slot]);
 
   const activeSharedSheetId =
     sharedStateViewId && !isFallingBackToMain ? sharedStateViewId : '';
@@ -442,6 +458,43 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     [activeSharedSheetId, effectiveViewId, pluginId, sharedSheetView, slot, updateLocalViewState, workspaceRoot],
   );
 
+  // 当携带评论/审查锚点的外部链接定位到当前 Sheet 时，若当前停留在变更/提交/检查子页，自动切回概览页以挂载讨论流并滚动落位。
+  // 每个 pending.seq 至多触发一次自动切页，避免目标锚点不存在时 20s TTL 内锁死用户手动切往变更/提交/检查子页。
+  const appliedJumpSeqRef = React.useRef<string | null>(null);
+  const currentDetailTabRef = React.useRef<unknown>(cachedView?.state?.detail_tab);
+  currentDetailTabRef.current = cachedView?.state?.detail_tab;
+  React.useEffect(() => {
+    if (slot !== 'sheet' || !effectiveViewId) return;
+    const ensureOverviewForJump = (seqKey: string) => {
+      if (appliedJumpSeqRef.current === seqKey) return;
+      appliedJumpSeqRef.current = seqKey;
+      const currentTab = currentDetailTabRef.current;
+      if (typeof currentTab === 'string' && currentTab && currentTab !== 'overview') {
+        handleStateChange('detail_tab', 'overview');
+      }
+    };
+    const initialPending = peekPendingSduiThreadJump(effectiveViewId);
+    if (initialPending) {
+      ensureOverviewForJump(`${effectiveViewId}:${initialPending.seq}`);
+    }
+    if (typeof window === 'undefined') return;
+    const onJump = (ev: Event) => {
+      const detail = (ev as CustomEvent<SduiThreadJumpEventDetail>).detail;
+      if (!detail?.anchorId) return;
+      if (isMatchingJumpView(detail.viewId, effectiveViewId)) {
+        const queued = peekPendingSduiThreadJump(effectiveViewId);
+        const seqKey = queued
+          ? `${effectiveViewId}:${queued.seq}`
+          : `${effectiveViewId}:ev:${detail.anchorId}:${Date.now()}`;
+        ensureOverviewForJump(seqKey);
+      }
+    };
+    window.addEventListener(SDUI_THREAD_JUMP_EVENT, onJump);
+    return () => {
+      window.removeEventListener(SDUI_THREAD_JUMP_EVENT, onJump);
+    };
+  }, [effectiveViewId, handleStateChange, slot]);
+
   const handleAction = React.useCallback(
     async (act: SduiActionContext): Promise<boolean> => {
       setActionError(null);
@@ -478,12 +531,35 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
               : undefined;
           const skeletonKind =
             typeof parsed.skeletonKind === 'string' ? parsed.skeletonKind : undefined;
+          const entityObj =
+            parsed.pluginEntity && typeof parsed.pluginEntity === 'object' && !Array.isArray(parsed.pluginEntity)
+              ? (parsed.pluginEntity as Record<string, unknown>)
+              : null;
+          const canonicalUrl =
+            typeof (entityObj?.canonicalUrl ?? parsed.canonicalUrl ?? parsed.url) === 'string'
+              ? String(entityObj?.canonicalUrl ?? parsed.canonicalUrl ?? parsed.url).trim() || undefined
+              : undefined;
+          const targetKey =
+            typeof (entityObj?.targetKey ?? parsed.targetKey) === 'string'
+              ? String(entityObj?.targetKey ?? parsed.targetKey).trim() || undefined
+              : undefined;
+          const entityKind =
+            typeof parsed.kind === 'string' && parsed.kind.trim()
+              ? parsed.kind.trim().toLowerCase()
+              : undefined;
+          const rawState = typeof parsed.state === 'string' ? parsed.state : undefined;
+          const rawIcon = typeof parsed.icon === 'string' ? parsed.icon : undefined;
+          const entityState = derivePluginViewTabInitialState(rawState, rawIcon) || undefined;
           useUiStore.getState().openPluginInPane(paneIdx, `plugin:${pluginId}`, {
             viewId: targetViewId,
             openSheet: true,
             optimisticTitle,
             optimisticSubtitle,
             skeletonKind,
+            canonicalUrl,
+            targetKey,
+            entityKind,
+            entityState,
           });
         }
         if (!parsed.callBackend || !act.actionId) {

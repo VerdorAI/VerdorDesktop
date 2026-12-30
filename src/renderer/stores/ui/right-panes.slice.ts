@@ -42,10 +42,17 @@ import type {
   PluginTabId,
   RightFileTabEntry,
   RightPaneState,
+  RightPluginViewTabEntry,
   RightSidePluginSlot,
   RightSideTabId,
   UiStoreState,
 } from './types';
+import {
+  normalizePluginViewTabIdentity,
+  reorderPluginViewTabs,
+  sanitizePluginViewTabTitle,
+  upsertPluginViewTab,
+} from './plugin-view-tabs';
 
 // ==============================
 // 文件标签离开前异步脏草稿保护守卫（W1B-TabGuard）
@@ -293,6 +300,10 @@ type RightPanesActions = Pick<
   | 'executePluginNavigateTarget'
   | 'closePluginTabInPane'
   | 'requestPluginSheetOpen'
+  | 'activatePluginViewTabInPane'
+  | 'closePluginViewTabInPane'
+  | 'reorderPluginViewTabInPane'
+  | 'updatePluginViewTabMetaInPane'
   | 'selectItemForSheet'
   | 'selectFolderInFilesPane'
   | 'openFileTabInPane'
@@ -361,7 +372,13 @@ function resolveSheetStateOnTabSwitch(
   nextTab: RightSideTabId | null,
   target: Pick<
     RightPaneState,
-    'sheetOpen' | 'selectedItemPath' | 'selectedItemRoot' | 'openFileTabs' | 'fsViewMode'
+    | 'sheetOpen'
+    | 'selectedItemPath'
+    | 'selectedItemRoot'
+    | 'openFileTabs'
+    | 'openPluginViewTabs'
+    | 'lastActivePluginViewByPlugin'
+    | 'fsViewMode'
   >,
   pluginSlots: Readonly<Record<string, RightSidePluginSlot>>,
   inlineDetailActive = false,
@@ -386,10 +403,25 @@ function resolveSheetStateOnTabSwitch(
         null)
       : null;
 
+  const restoredPluginViewId = (() => {
+    if (!isPluginTabId(nextTab) || !allowSheet || keepsSelection) return null;
+    const pid = nextTab.slice('plugin:'.length);
+    const remembered = target.lastActivePluginViewByPlugin?.[pid]?.trim() ?? '';
+    if (!remembered || remembered === 'main') return null;
+    const openForPlugin = (target.openPluginViewTabs ?? []).filter((tab) => tab.pluginId === pid);
+    const rememberedNorm = normalizePluginViewTabIdentity(remembered);
+    const matched = openForPlugin.find(
+      (tab) =>
+        tab.viewId === remembered ||
+        (rememberedNorm && tab.entityKey === rememberedNorm.entityKey),
+    );
+    return matched?.viewId ?? null;
+  })();
+
   const selectedItemPath = allowSheet
     ? keepsSelection
       ? target.selectedItemPath
-      : (restoredFileTab?.path ?? null)
+      : (restoredFileTab?.path ?? restoredPluginViewId ?? null)
     : null;
 
   const requiresSelectionForSheet =
@@ -701,9 +733,17 @@ export const createRightPanesSlice: StateCreator<
         return false;
       }
       const movedFileTabs = tabId === 'files' ? source.openFileTabs : [];
+      const movedPluginId = isPluginTabId(tabId) ? tabId.slice('plugin:'.length) : '';
+      const sourcePluginViewTabs = source.openPluginViewTabs ?? [];
+      const movedPluginViewTabs = movedPluginId
+        ? sourcePluginViewTabs.filter((item) => item.pluginId === movedPluginId)
+        : [];
       const nextSource: RightPaneState = {
         ...removeTabFromPane(source, tabId, prev.rightSidePluginSlots),
         ...(tabId === 'files' ? { openFileTabs: [] } : {}),
+        ...(movedPluginId
+          ? { openPluginViewTabs: sourcePluginViewTabs.filter((item) => item.pluginId !== movedPluginId) }
+          : {}),
         sheetOpen: false,
       };
       const freshTarget: RightPaneState = {
@@ -713,6 +753,7 @@ export const createRightPanesSlice: StateCreator<
           options.targetIndex,
         ),
         ...(tabId === 'files' ? { openFileTabs: movedFileTabs } : {}),
+        ...(movedPluginViewTabs.length > 0 ? { openPluginViewTabs: movedPluginViewTabs } : {}),
       };
       const nextPanes: [RightPaneState, RightPaneState] = [nextSource, freshTarget];
 
@@ -741,12 +782,21 @@ export const createRightPanesSlice: StateCreator<
 
     const target = prev.panes[toPaneIdx];
     const movedFileTabs = tabId === 'files' ? source.openFileTabs : [];
+    const movedPluginId = isPluginTabId(tabId) ? tabId.slice('plugin:'.length) : '';
+    const sourcePluginViewTabs = source.openPluginViewTabs ?? [];
+    const movedPluginViewTabs = movedPluginId
+      ? sourcePluginViewTabs.filter((item) => item.pluginId === movedPluginId)
+      : [];
     const nextSource: RightPaneState = {
       ...removeTabFromPane(source, tabId, prev.rightSidePluginSlots),
       ...(tabId === 'files' ? { openFileTabs: [] } : {}),
+      ...(movedPluginId
+        ? { openPluginViewTabs: sourcePluginViewTabs.filter((item) => item.pluginId !== movedPluginId) }
+        : {}),
       sheetOpen: false,
     };
     const insertedTarget = insertTabIntoPane(target, tabId, options?.targetIndex);
+    const targetPluginViewTabs = insertedTarget.openPluginViewTabs ?? [];
     const nextTarget: RightPaneState =
       tabId === 'files' && movedFileTabs.length > 0
         ? {
@@ -761,7 +811,22 @@ export const createRightPanesSlice: StateCreator<
               ),
             ],
           }
-        : insertedTarget;
+        : movedPluginViewTabs.length > 0
+          ? {
+              ...insertedTarget,
+              openPluginViewTabs: [
+                ...targetPluginViewTabs,
+                ...movedPluginViewTabs.filter(
+                  (item) =>
+                    !targetPluginViewTabs.some(
+                      (existing) =>
+                        existing.pluginId === item.pluginId &&
+                        existing.entityKey === item.entityKey,
+                    ),
+                ),
+              ],
+            }
+          : insertedTarget;
 
     let nextRightSplit = true;
     let promotedFromSplit = false;
@@ -1112,30 +1177,63 @@ export const createRightPanesSlice: StateCreator<
     );
 
     const explicitViewId = options?.viewId?.trim() ?? '';
+    const currentActiveEntityKey =
+      target.activePluginTabId === tabId && target.selectedItemPath
+        ? (normalizePluginViewTabIdentity(target.selectedItemPath)?.entityKey ?? null)
+        : null;
+    const upsertedViewTab =
+      explicitViewId && allowPluginSheet
+        ? upsertPluginViewTab(target.openPluginViewTabs ?? [], {
+            pluginId: slot.pluginId,
+            viewId: explicitViewId,
+            title: options?.optimisticTitle,
+            subtitle: options?.optimisticSubtitle,
+            entityKind: options?.entityKind,
+            entityState: options?.entityState,
+            canonicalUrl: options?.canonicalUrl,
+            targetKey: options?.targetKey,
+            slotTitle: slot.title,
+            activeEntityKey: currentActiveEntityKey,
+          })
+        : null;
+    const effectiveExplicitViewId = upsertedViewTab?.entityKey
+      ? upsertedViewTab.resolvedViewId
+      : explicitViewId;
+    const nextOpenPluginViewTabs = upsertedViewTab?.entityKey
+      ? upsertedViewTab.tabs
+      : (target.openPluginViewTabs ?? []);
+
     const requestedOpenSheet =
       options?.openSheet === true
         ? allowPluginSheet && !inlineActive
         : options?.openSheet === false
           ? false
           : baseSheetState.sheetOpen;
-    const resolvedSelectedPath = explicitViewId
-      ? explicitViewId
+    const resolvedSelectedPath = effectiveExplicitViewId
+      ? effectiveExplicitViewId
       : options?.openSheet === false
         ? null
         : options?.openSheet === true && allowPluginSheet
           ? target.selectedItemPath || 'main'
           : baseSheetState.selectedItemPath;
 
+    const nextLastActivePluginView = { ...(target.lastActivePluginViewByPlugin ?? {}) };
+    if (options?.openSheet === false) {
+      delete nextLastActivePluginView[slot.pluginId];
+    } else if (resolvedSelectedPath && resolvedSelectedPath !== 'main') {
+      nextLastActivePluginView[slot.pluginId] = resolvedSelectedPath;
+    }
+
     if (options?.openSheet === false) {
       optimisticPluginSheetSink?.(slot.pluginId, null);
     } else if (
-      explicitViewId ||
+      effectiveExplicitViewId ||
       options?.openSheet === true ||
       options?.optimisticTitle !== undefined ||
       options?.optimisticSubtitle !== undefined ||
       options?.skeletonKind !== undefined
     ) {
-      const targetViewId = explicitViewId || resolvedSelectedPath || 'main';
+      const targetViewId = effectiveExplicitViewId || resolvedSelectedPath || 'main';
       const matchedBlueprint = matchPluginRegisteredView(
         slot.registeredViews,
         targetViewId,
@@ -1158,6 +1256,8 @@ export const createRightPanesSlice: StateCreator<
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
+      openPluginViewTabs: nextOpenPluginViewTabs,
+      lastActivePluginViewByPlugin: nextLastActivePluginView,
       sheetOpen: requestedOpenSheet,
       selectedItemPath: resolvedSelectedPath,
     };
@@ -1332,11 +1432,18 @@ export const createRightPanesSlice: StateCreator<
       prev.rightSidePluginSlots,
       isRightBaseInlineDetail(prev),
     );
+    const closedPluginId = tabId.slice('plugin:'.length);
+    const nextLastActiveMap = { ...(target.lastActivePluginViewByPlugin ?? {}) };
+    delete nextLastActiveMap[closedPluginId];
     const nextPane: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId,
       activeTab,
+      openPluginViewTabs: (target.openPluginViewTabs ?? []).filter(
+        (item) => item.pluginId !== closedPluginId,
+      ),
+      lastActivePluginViewByPlugin: nextLastActiveMap,
       ...sheetState,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
@@ -1377,13 +1484,33 @@ export const createRightPanesSlice: StateCreator<
       ? target.openPluginTabs
       : [...target.openPluginTabs, tabId];
 
+    const explicitItemPath = itemPath?.trim() ?? '';
+    const upsertedViewTab = explicitItemPath
+      ? upsertPluginViewTab(target.openPluginViewTabs ?? [], {
+          pluginId: slot.pluginId,
+          viewId: explicitItemPath,
+          slotTitle: slot.title,
+        })
+      : null;
+    const resolvedItemPath = upsertedViewTab?.entityKey
+      ? upsertedViewTab.resolvedViewId
+      : (itemPath ?? target.selectedItemPath);
+    const nextOpenPluginViewTabs = upsertedViewTab?.entityKey
+      ? upsertedViewTab.tabs
+      : (target.openPluginViewTabs ?? []);
+
     const openSheet = !isRightBaseInlineDetail(prev);
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
+      openPluginViewTabs: nextOpenPluginViewTabs,
+      lastActivePluginViewByPlugin:
+        resolvedItemPath && resolvedItemPath !== 'main'
+          ? { ...(target.lastActivePluginViewByPlugin ?? {}), [slot.pluginId]: resolvedItemPath }
+          : target.lastActivePluginViewByPlugin,
       sheetOpen: openSheet,
-      selectedItemPath: itemPath ?? target.selectedItemPath,
+      selectedItemPath: resolvedItemPath,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
@@ -1399,6 +1526,231 @@ export const createRightPanesSlice: StateCreator<
       panes: nextPanes,
     });
     return true;
+  },
+
+  activatePluginViewTabInPane: (paneIdx, pluginIdOrTabId, entityKey) => {
+    releaseConversationEntranceImmediately();
+    const cleanKey = entityKey.trim();
+    if (!cleanKey) return false;
+    const prev = get();
+    const tabId = isPluginTabId(pluginIdOrTabId)
+      ? pluginIdOrTabId
+      : toPluginTabId(pluginIdOrTabId);
+    const slot = prev.rightSidePluginSlots[tabId];
+    if (!slot || !slot.register || !slot.sheet.enabled || slot.sheet.policy === 'locked-compact') {
+      return false;
+    }
+
+    const target = prev.panes[paneIdx];
+    const found = (target.openPluginViewTabs ?? []).find(
+      (item) => item.pluginId === slot.pluginId && item.entityKey === cleanKey,
+    );
+    if (!found) {
+      return false;
+    }
+
+    const openPluginTabs = target.openPluginTabs.includes(tabId)
+      ? target.openPluginTabs
+      : [...target.openPluginTabs, tabId];
+    const openSheet = !isRightBaseInlineDetail(prev);
+
+    optimisticPluginSheetSink?.(slot.pluginId, {
+      viewId: found.viewId,
+      title: found.title || slot.title,
+      ...(found.subtitle ? { subtitle: found.subtitle } : {}),
+    });
+
+    const nextTarget: RightPaneState = {
+      ...target,
+      openPluginTabs,
+      activePluginTabId: tabId,
+      lastActivePluginViewByPlugin: {
+        ...(target.lastActivePluginViewByPlugin ?? {}),
+        [slot.pluginId]: found.viewId,
+      },
+      sheetOpen: openSheet,
+      selectedItemPath: found.viewId,
+    };
+    const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
+    const other = prev.panes[otherIdx];
+    const nextOther: RightPaneState =
+      openSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextPanes: [RightPaneState, RightPaneState] =
+      paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
+
+    set({
+      rightOpen: true,
+      inspectorOpen: true,
+      ...(prev.filePreviewMaximizedPane === paneIdx ? { filePreviewMaximizedPane: null } : {}),
+      panes: nextPanes,
+    });
+    return true;
+  },
+
+  closePluginViewTabInPane: (paneIdx, pluginIdOrTabId, entityKey) => {
+    releaseConversationEntranceImmediately();
+    const cleanKey = entityKey.trim();
+    const pluginId = isPluginTabId(pluginIdOrTabId)
+      ? pluginIdOrTabId.slice('plugin:'.length)
+      : pluginIdOrTabId.trim();
+    if (!cleanKey || !pluginId) return;
+
+    set((prev) => {
+      const target = prev.panes[paneIdx];
+      const currentTabs = target.openPluginViewTabs ?? [];
+      const idx = currentTabs.findIndex(
+        (item) => item.pluginId === pluginId && item.entityKey === cleanKey,
+      );
+      if (idx === -1) return prev;
+
+      const closedTab = currentTabs[idx];
+      const nextTabs = currentTabs.filter((_, i) => i !== idx);
+      const remainingForPlugin = nextTabs.filter((item) => item.pluginId === pluginId);
+
+      const activePluginId = target.activePluginTabId
+        ? target.activePluginTabId.slice('plugin:'.length)
+        : '';
+      const selectedIdentity = normalizePluginViewTabIdentity(target.selectedItemPath);
+      const isClosingSelected =
+        activePluginId === pluginId &&
+        Boolean(target.selectedItemPath) &&
+        (selectedIdentity?.entityKey === cleanKey || target.selectedItemPath === closedTab.viewId);
+
+      let selectedItemPath = target.selectedItemPath;
+      let sheetOpen = target.sheetOpen;
+
+      const nextLastActiveMap = { ...(target.lastActivePluginViewByPlugin ?? {}) };
+      if (isClosingSelected) {
+        if (remainingForPlugin.length > 0) {
+          const priorCount = currentTabs
+            .slice(0, idx)
+            .filter((item) => item.pluginId === pluginId).length;
+          const nextTab = remainingForPlugin[Math.min(priorCount, remainingForPlugin.length - 1)];
+          selectedItemPath = nextTab.viewId;
+          nextLastActiveMap[pluginId] = nextTab.viewId;
+          sheetOpen = target.sheetOpen && !isRightBaseInlineDetail(prev);
+          const slot = prev.rightSidePluginSlots[toPluginTabId(pluginId)];
+          optimisticPluginSheetSink?.(pluginId, {
+            viewId: nextTab.viewId,
+            title: nextTab.title || slot?.title || pluginId,
+            ...(nextTab.subtitle ? { subtitle: nextTab.subtitle } : {}),
+          });
+        } else {
+          selectedItemPath = null;
+          delete nextLastActiveMap[pluginId];
+          sheetOpen = false;
+          optimisticPluginSheetSink?.(pluginId, null);
+        }
+      } else {
+        const remembered = nextLastActiveMap[pluginId];
+        if (
+          remembered &&
+          (remembered === closedTab.viewId ||
+            normalizePluginViewTabIdentity(remembered)?.entityKey === cleanKey)
+        ) {
+          delete nextLastActiveMap[pluginId];
+        }
+      }
+
+      const nextPane: RightPaneState = {
+        ...target,
+        openPluginViewTabs: nextTabs,
+        lastActivePluginViewByPlugin: nextLastActiveMap,
+        selectedItemPath,
+        sheetOpen,
+      };
+      const panes: [RightPaneState, RightPaneState] =
+        paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+      return { panes };
+    });
+  },
+
+  reorderPluginViewTabInPane: (paneIdx, pluginIdOrTabId, entityKey, insertIndex) => {
+    releaseConversationEntranceImmediately();
+    const cleanKey = entityKey.trim();
+    const pluginId = isPluginTabId(pluginIdOrTabId)
+      ? pluginIdOrTabId.slice('plugin:'.length)
+      : pluginIdOrTabId.trim();
+    if (!cleanKey || !pluginId) return;
+
+    set((prev) => {
+      const target = prev.panes[paneIdx];
+      const currentTabs = target.openPluginViewTabs ?? [];
+      const nextTabs = reorderPluginViewTabs(currentTabs, pluginId, cleanKey, insertIndex);
+      if (
+        nextTabs.length === currentTabs.length &&
+        nextTabs.every((item, idx) => item === currentTabs[idx])
+      ) {
+        return prev;
+      }
+      const nextPane: RightPaneState = {
+        ...target,
+        openPluginViewTabs: nextTabs,
+      };
+      const panes: [RightPaneState, RightPaneState] =
+        paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+      return { panes };
+    });
+  },
+
+  updatePluginViewTabMetaInPane: (paneIdx, pluginIdOrTabId, viewId, patch) => {
+    const pluginId = isPluginTabId(pluginIdOrTabId)
+      ? pluginIdOrTabId.slice('plugin:'.length)
+      : pluginIdOrTabId.trim();
+    const norm = normalizePluginViewTabIdentity(viewId);
+    if (!pluginId || !norm) return;
+
+    set((prev) => {
+      const target = prev.panes[paneIdx];
+      const currentTabs = target.openPluginViewTabs ?? [];
+      const idx = currentTabs.findIndex(
+        (item) => item.pluginId === pluginId && item.entityKey === norm.entityKey,
+      );
+      if (idx === -1) return prev;
+
+      const existing = currentTabs[idx];
+      const slot = prev.rightSidePluginSlots[toPluginTabId(pluginId)];
+      const cleanTitle =
+        patch.title !== undefined
+          ? sanitizePluginViewTabTitle(patch.title, norm.refLabel, slot?.title)
+          : '';
+      const cleanSubtitle = patch.subtitle !== undefined ? patch.subtitle.trim() : '';
+      const cleanState =
+        patch.entityState !== undefined ? patch.entityState.trim().toLowerCase() : '';
+      const cleanKind =
+        patch.entityKind !== undefined ? patch.entityKind.trim().toLowerCase() : '';
+      const cleanCanonicalUrl = patch.canonicalUrl !== undefined ? patch.canonicalUrl.trim() : '';
+      const cleanTargetKey = patch.targetKey !== undefined ? patch.targetKey.trim() : '';
+
+      const nextEntry: RightPluginViewTabEntry = {
+        ...existing,
+        ...(cleanTitle ? { title: cleanTitle } : {}),
+        ...(cleanSubtitle ? { subtitle: cleanSubtitle } : {}),
+        ...(cleanState ? { entityState: cleanState } : {}),
+        ...(cleanKind ? { entityKind: cleanKind } : {}),
+        ...(cleanCanonicalUrl ? { canonicalUrl: cleanCanonicalUrl } : {}),
+        ...(cleanTargetKey ? { targetKey: cleanTargetKey } : {}),
+      };
+      if (
+        nextEntry.title === existing.title &&
+        nextEntry.subtitle === existing.subtitle &&
+        nextEntry.entityState === existing.entityState &&
+        nextEntry.entityKind === existing.entityKind &&
+        nextEntry.canonicalUrl === existing.canonicalUrl &&
+        nextEntry.targetKey === existing.targetKey
+      ) {
+        return prev;
+      }
+
+      const nextTabs = currentTabs.map((item, i) => (i === idx ? nextEntry : item));
+      const nextPane: RightPaneState = {
+        ...target,
+        openPluginViewTabs: nextTabs,
+      };
+      const panes: [RightPaneState, RightPaneState] =
+        paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+      return { panes };
+    });
   },
 
   selectItemForSheet: (paneIdx, itemPath) => {
@@ -1940,10 +2292,22 @@ export const createRightPanesSlice: StateCreator<
         shouldClearSelection && target.selectedItemPath && !target.sheetOpen,
       );
       if (!target.sheetOpen && !exitMax && !clearInlineDetail) return prev;
+      const nextLastActive =
+        shouldClearSelection && target.activePluginTabId
+          ? (() => {
+              const pid = target.activePluginTabId.slice('plugin:'.length);
+              const copy = { ...(target.lastActivePluginViewByPlugin ?? {}) };
+              delete copy[pid];
+              return copy;
+            })()
+          : target.lastActivePluginViewByPlugin;
       const nextPane: RightPaneState = {
         ...target,
         sheetOpen: false,
         ...(shouldClearSelection ? { selectedItemPath: null } : {}),
+        ...(nextLastActive !== target.lastActivePluginViewByPlugin
+          ? { lastActivePluginViewByPlugin: nextLastActive }
+          : {}),
       };
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
@@ -1967,18 +2331,35 @@ export const createRightPanesSlice: StateCreator<
       if (!needsClear0 && !needsClear1 && prev.filePreviewMaximizedPane === null) {
         return prev;
       }
+      const clearPluginLastActive = (pane: RightPaneState, shouldClear: boolean) => {
+        if (!shouldClear || !pane.activePluginTabId) return pane.lastActivePluginViewByPlugin;
+        const pid = pane.activePluginTabId.slice('plugin:'.length);
+        const copy = { ...(pane.lastActivePluginViewByPlugin ?? {}) };
+        delete copy[pid];
+        return copy;
+      };
       return {
         filePreviewMaximizedPane: null,
         panes: [
           {
             ...prev.panes[0],
             sheetOpen: false,
-            ...(clearSel0 ? { selectedItemPath: null } : {}),
+            ...(clearSel0
+              ? {
+                  selectedItemPath: null,
+                  lastActivePluginViewByPlugin: clearPluginLastActive(prev.panes[0], true),
+                }
+              : {}),
           },
           {
             ...prev.panes[1],
             sheetOpen: false,
-            ...(clearSel1 ? { selectedItemPath: null } : {}),
+            ...(clearSel1
+              ? {
+                  selectedItemPath: null,
+                  lastActivePluginViewByPlugin: clearPluginLastActive(prev.panes[1], true),
+                }
+              : {}),
           },
         ],
       };
@@ -2062,15 +2443,22 @@ export const createRightPanesSlice: StateCreator<
 // 从指定分栏移除已注销或取消注册的插件页签，并按索引安全回退激活态。
 function cleanPluginTabFromPane(pane: RightPaneState, tabId: PluginTabId): RightPaneState {
   const openPluginTabs = pane.openPluginTabs.filter((t) => t !== tabId);
+  const removedPluginId = tabId.slice('plugin:'.length);
   const wasActive = pane.activePluginTabId === tabId;
   const activePluginTabId = wasActive ? (openPluginTabs[0] ?? null) : pane.activePluginTabId;
   const activeTab =
     wasActive && !activePluginTabId ? (pane.openTabs[0] ?? null) : pane.activeTab;
+  const nextLastActive = { ...(pane.lastActivePluginViewByPlugin ?? {}) };
+  delete nextLastActive[removedPluginId];
   return {
     ...pane,
     openPluginTabs,
     activePluginTabId,
     activeTab,
+    openPluginViewTabs: (pane.openPluginViewTabs ?? []).filter(
+      (item) => item.pluginId !== removedPluginId,
+    ),
+    lastActivePluginViewByPlugin: nextLastActive,
     sheetOpen: wasActive ? false : pane.sheetOpen,
     selectedItemPath: wasActive ? null : pane.selectedItemPath,
   };

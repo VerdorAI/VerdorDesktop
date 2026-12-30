@@ -398,6 +398,32 @@ export function classifyActivityNodeRail(
   ) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
+  const isRunning =
+    node.status === 'running' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_PREPARING' ||
+    nativePhase === 'NATIVE_TOOL_PHASE_RUNNING';
+
+  // 开放插件步骤卡片（design/0097）：状态语义色仅由时间线左轨圆点与线色表达，行内前导图标保持中性无色。
+  if (node.toolMeta?.detail === 'plugin' && !isRunning) {
+    const rawTone = (node.toolMeta.plugin?.tone ?? '').trim().toLowerCase();
+    switch (rawTone) {
+      case 'destructive':
+      case 'danger':
+      case 'error':
+        return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
+      case 'amber':
+      case 'warning':
+        return { dotKind: 'amber-solid', tone: 'amber' };
+      case 'primary':
+      case 'info':
+        return { dotKind: 'lapis-solid', tone: 'lapis' };
+      case 'muted':
+        return { dotKind: 'neutral-solid', tone: 'neutral' };
+      default:
+        return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+    }
+  }
+
   const isSpecializedNative = Boolean(
     node.toolMeta &&
       (node.toolMeta.detail === 'browser' ||
@@ -410,10 +436,6 @@ export function classifyActivityNodeRail(
     isGitToolCall(node) || isAgentOrOptimizedToolCall(node) || isSpecializedNative
       ? 'lapis'
       : 'bamboo';
-  const isRunning =
-    node.status === 'running' ||
-    nativePhase === 'NATIVE_TOOL_PHASE_PREPARING' ||
-    nativePhase === 'NATIVE_TOOL_PHASE_RUNNING';
   return {
     dotKind: isRunning ? 'running-spin' : `${tone}-solid`,
     tone,
