@@ -174,6 +174,36 @@ const PIN_BTN_IDLE_CLASS =
 
 const ROW_BTN_BASE =
   'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast ';
+const BG_QUAD_CELLS = (
+  <>
+    <span className="verdor-sidebar-bg-quad-cell" data-quad-step="0" />
+    <span className="verdor-sidebar-bg-quad-cell" data-quad-step="1" />
+    <span className="verdor-sidebar-bg-quad-cell" data-quad-step="3" />
+    <span className="verdor-sidebar-bg-quad-cell" data-quad-step="2" />
+  </>
+);
+
+const BG_QUAD_INDICATOR_IDLE = (
+  <span
+    data-slot="session-bg-running-indicator"
+    aria-hidden="true"
+    className="verdor-sidebar-bg-quad"
+  >
+    {BG_QUAD_CELLS}
+  </span>
+);
+
+const BG_QUAD_INDICATOR_ACTIVE = (
+  <span
+    data-slot="session-bg-running-indicator"
+    data-active="true"
+    aria-hidden="true"
+    className="verdor-sidebar-bg-quad"
+  >
+    {BG_QUAD_CELLS}
+  </span>
+);
+
 const ROW_BTN_ARCHIVING =
   `${ROW_BTN_BASE}cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70`;
 const ROW_BTN_OFFLINE =
@@ -340,8 +370,8 @@ export interface SidebarSessionRowProps {
   readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
   /**
    * 当前会话是否存在后台运行中的任务（后台子智能体 / 派生子会话 / `WAITING_ASYNC` / 会话级后台终端与定时任务）。
-   * 仅在普通态与选中态为 `true` 时挂载 1px 暗线绕边流光，待审批/失败/归档/编辑/拖拽/离线态自动暂隐；
-   * 省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
+   * 仅在普通态与选中态为 `true` 时在卡片右上角边框拐角处挂载 12×12px 微凸四格小 R 角顺时针运行指示器，
+   * 待审批/失败/归档/编辑/拖拽/离线态自动暂隐；省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
    */
   readonly hasBackgroundTaskRunning?: boolean;
   /** 会话所属节点 ID（纯标量，供多设备混排路由与标识使用，确保 `React.memo` 零重渲）。 */
@@ -487,7 +517,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
     String(session.foregroundPhase ?? '') === '4';
   const effectiveHasBackgroundRunning =
     hasBackgroundTaskRunning ?? (isWaitingAsync || activeSubSessionCount > 0);
-  const showBackgroundOrbit =
+  const showBackgroundIndicator =
     effectiveHasBackgroundRunning &&
     !isArchiving &&
     !isEditing &&
@@ -884,7 +914,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       data-status-group={sectionId}
       data-section-index={sectionIndex}
       data-actions-active={actionsActive ? 'true' : undefined}
-      data-bg-running={showBackgroundOrbit ? 'true' : undefined}
+      data-bg-running={showBackgroundIndicator ? 'true' : undefined}
       data-sidebar-drag-source={isDragSource ? 'true' : undefined}
       data-sidebar-drag-unpinning={isDragSource && dragSourceUnpinning ? 'true' : undefined}
       data-hover-session-id={isArchiving || isEditing || isDragSource ? undefined : session.sessionId}
@@ -957,20 +987,12 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         </button>
       )}
 
-      {/* 后台智能体或会话级后台终端运行中：仅此时按需挂载等速绕边暗线与贴边柔光泛光层（常态空闲行 0 额外 DOM 与 GPU 层，BUG 0191） */}
-      {showBackgroundOrbit ? (
-        <span
-          data-slot="session-bg-orbit"
-          data-active={isActive ? 'true' : undefined}
-          aria-hidden="true"
-          className="verdor-sidebar-bg-orbit"
-        >
-          <span className="verdor-sidebar-bg-orbit-bloom">
-            <span className="verdor-sidebar-bg-orbit-bloom-ring" />
-          </span>
-          <span className="verdor-sidebar-bg-orbit-ring" />
-        </span>
-      ) : null}
+      {/* 后台任务运行中：仅此时按需在卡片右上角边框拐角挂载 12×12px 微凸四格小 R 角顺时针角标（常态空闲行 0 额外 DOM，BUG 0191） */}
+      {showBackgroundIndicator
+        ? isActive
+          ? BG_QUAD_INDICATOR_ACTIVE
+          : BG_QUAD_INDICATOR_IDLE
+        : null}
 
       {/* Hover / 键盘聚焦 / 菜单展开态右上角快捷操作按钮组（滚动期虚拟列表内严格 0 挂载，BUG 0191） */}
       {!isArchiving && !isEditing && hoverActionsMounted ? (

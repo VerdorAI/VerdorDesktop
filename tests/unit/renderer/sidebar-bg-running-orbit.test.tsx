@@ -1,13 +1,15 @@
 /**
- * `[Test]` 侧栏会话卡片后台运行绕边流光（子智能体 / `WAITING_ASYNC` / 会话级后台终端与定时任务）全链路单测。
+ * `[Test]` 侧栏会话卡片后台运行右上角四格 R 角方格指示器（子智能体 / `WAITING_ASYNC` / 会话级后台终端与定时任务）全链路单测。
  *
  * @remarks
- * 严守 `spec/0003`（`<= 400` 行）与 `spec/0008`：覆盖 `isSessionBackgroundTaskRunning` 分类门控、
+ * 严守 `spec/0003`（`<= 400` 行）、`spec/0008` 与 `spec/0015`：覆盖 `isSessionBackgroundTaskRunning` 分类门控、
  * `selectSidebarRunningBgTaskSig` 多节点隔离与低频稳定性、`applyBackgroundTaskNotice` /
  * `refreshActiveSessionTasks` 单调序号跨机时钟免疫与防提前闪烁、`hydrateSessionTasks`/`refreshSessionTasks`
- * 节点分桶隔离及 `SidebarSessionRow` 共存/暂隐矩阵。
+ * 节点分桶隔离及 `SidebarSessionRow` 右上角四格指示器共存/暂隐与顺时针四步相位矩阵。
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LazyMotion, domMax } from 'motion/react';
@@ -279,33 +281,62 @@ describe('isSessionBackgroundTaskRunning 与多节点低频签名选择器', () 
   });
 });
 
-describe('SidebarSessionRow 暗线绕边展示矩阵', () => {
-  it('普通空闲行与仅主对话常规回复行不挂载绕边，后台任务行在普通态与选中态均挂载绕边', () => {
+describe('SidebarSessionRow 右上角边框四格小 R 角后台指示器矩阵', () => {
+  it('普通空闲行与仅主对话常规回复行不挂载指示器，后台任务行在普通态、选中态与置顶态均独立挂载卡片右上角角标', () => {
     const idleHtml = renderRow(makeRowProps(makeSession('s-idle')));
+    expect(idleHtml).not.toContain('data-slot="session-bg-running-indicator"');
     expect(idleHtml).not.toContain('data-slot="session-bg-orbit"');
     expect(idleHtml).not.toContain('data-bg-running="true"');
 
     const mainRunningHtml = renderRow(makeRowProps(makeSession('s-main'), { indicator: 'running', hasBackgroundTaskRunning: false }));
-    expect(mainRunningHtml).not.toContain('data-slot="session-bg-orbit"');
+    expect(mainRunningHtml).not.toContain('data-slot="session-bg-running-indicator"');
     expect(mainRunningHtml).toContain('data-slot="session-status-spine"');
 
     const bgIdleHtml = renderRow(makeRowProps(makeSession('s-bg-idle'), { hasBackgroundTaskRunning: true }));
-    expect(bgIdleHtml).toContain('data-slot="session-bg-orbit"');
+    expect(bgIdleHtml).toContain('data-slot="session-bg-running-indicator"');
     expect(bgIdleHtml).toContain('data-bg-running="true"');
+    expect(bgIdleHtml).not.toContain('data-slot="session-bg-orbit"');
+    // 独立挂在按钮外层（卡片右上角边框拐角），且 2×2 网格 DOM 顺时针映射顺序：左上(0) -> 右上(1) -> 左下(3) -> 右下(2)
+    expect(bgIdleHtml).toMatch(
+      /<\/button><span[^>]*data-slot="session-bg-running-indicator"[\s\S]*data-quad-step="0"[\s\S]*data-quad-step="1"[\s\S]*data-quad-step="3"[\s\S]*data-quad-step="2"/,
+    );
 
     const bgActiveHtml = renderRow(makeRowProps(makeSession('s-bg-active'), { isActive: true, hasBackgroundTaskRunning: true }));
-    expect(bgActiveHtml).toContain('data-slot="session-bg-orbit"');
+    expect(bgActiveHtml).toContain('data-slot="session-bg-running-indicator"');
     expect(bgActiveHtml).toContain('data-active="true"');
+
+    // 已置顶 + +N -M + 标签胶囊共存时，独立角标不改变第 1 行时间/Pin 与第 2 行联合槽任何结构
+    const bgPinnedWithRightSlotHtml = renderRow(
+      makeRowProps(
+        makeSession('s-bg-pinned', {
+          tags: [{
+            tagId: 't1',
+            name: '我的任务',
+            icon: 'flame',
+            colorToken: 'vermilion',
+            origin: 'TAG_ORIGIN_USER',
+            taggedByModel: '',
+            reason: '',
+            createdUnixMs: '1',
+          }],
+          editDiff: { additions: 448, deletions: 59, filesChanged: 3, updatedUnixMs: '1' },
+        }),
+        { isPinned: true, hasBackgroundTaskRunning: true },
+      ),
+    );
+    expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-pin-indicator"');
+    expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-sidebar-right-slot"');
+    expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-bg-running-indicator"');
 
     expect(
       renderRow(makeRowProps(makeSession('s-wait', { foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' }))),
-    ).toContain('data-slot="session-bg-orbit"');
+    ).toContain('data-slot="session-bg-running-indicator"');
     expect(renderRow(makeRowProps(makeSession('s-sub'), { activeSubSessionCount: 2 }))).toContain(
-      'data-slot="session-bg-orbit"',
+      'data-slot="session-bg-running-indicator"',
     );
   });
 
-  it('待审批、失败、归档、编辑、拖拽占位与离线态暂隐绕边以保障高优先级语义边框清晰', () => {
+  it('待审批、失败、归档、编辑、拖拽占位与离线态暂隐指示器，且 globals.css 严守七档小圆角与降级契约', () => {
     const cases: Array<Partial<SidebarSessionRowProps>> = [
       { indicator: 'approval_needed', hasBackgroundTaskRunning: true },
       { indicator: 'failed', hasBackgroundTaskRunning: true },
@@ -316,8 +347,16 @@ describe('SidebarSessionRow 暗线绕边展示矩阵', () => {
     ];
     for (const override of cases) {
       const html = renderRow(makeRowProps(makeSession('s-suppressed'), override));
-      expect(html).not.toContain('data-slot="session-bg-orbit"');
+      expect(html).not.toContain('data-slot="session-bg-running-indicator"');
       expect(html).not.toContain('data-bg-running="true"');
     }
+
+    const globalsCss = fs.readFileSync(path.resolve(process.cwd(), 'src/renderer/styles/globals.css'), 'utf8');
+    expect(globalsCss).not.toContain('verdor-sidebar-bg-orbit');
+    expect(globalsCss).toContain('.verdor-sidebar-bg-quad');
+    expect(globalsCss).toContain('var(--verdor-radius-xs)');
+    expect(globalsCss).toContain('animation-delay: -1.2s;');
+    expect(globalsCss).toContain('animation-delay: -0.8s;');
+    expect(globalsCss).toContain('animation-delay: -0.4s;');
   });
 });

@@ -651,7 +651,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         }
         // 未知任务仅在明确进入 RUNNING 时即时落壳；
         // Notice 载荷不含 scheduleMeta（durable/automationId），TASK_STATUS_SCHEDULED 不提前落壳，
-        // 交由上层 refreshActiveSessionTasks 拉回完整元数据后再决定是否点亮侧栏绕边。
+        // 交由上层 refreshActiveSessionTasks 拉回完整元数据后再决定是否点亮侧栏后台运行指示器。
         if (parsed.status !== 'TASK_STATUS_RUNNING') {
           return {};
         }

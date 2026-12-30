@@ -3189,198 +3189,137 @@ html[data-motion='off'] .session-row-actions {
   transition: none;
 }
 
-/* 侧栏会话卡片后台任务变速绕边流光与贴边光学微泛光（子智能体 / WAITING_ASYNC / 会话级后台终端与定时任务）：
- * 采用 CSS Motion Path（offset-path: inset(0 round var(--verdor-radius-lg))）配合双半圈对称平滑变速曲线
- * （长边轻快掠过 1.37×、圆角与短边优雅缓冲 0.45×，首尾导数严格 C¹ 连续、无卡顿无 25× 畸变甩尾）；
- * 泛光层先经 2px 圆角镂空遮罩严格裁剪为贴边弧线，再由父级 .verdor-sidebar-bg-orbit-bloom 施加 <=3.5px 高斯柔化，
- * 彻底杜绝切线方向冲出圆角外或被侧栏容器裁出矩形硬边，并与 1px 清晰边线同轨同频 100% 锁相。 */
-@keyframes verdor-sidebar-bg-orbit-travel {
+/* 侧栏会话卡片后台任务右上角边框拐角四格小 R 角顺时针指示器（子智能体 / WAITING_ASYNC / 会话级后台终端与定时任务）：
+ * 收敛原整卡高亮绕边至跨卡片右上角 border 拐角的 12×12px 微凸十字四等分角标（top/right: -2px，
+ * 十字中心略靠内对应 8px 圆角弧顶且严守行间 2px 安全间距；外角取用七档阶梯 --verdor-radius-xs = 2px，
+ * 内角 0 配 1.5px 十字切缝，零遮挡时间 / Pin / Hover 按钮），
+ * 四块按左上(0)→右上(1)→右下(2)→左下(3) 顺时针柔和接力亮起，纯合成层 opacity 关键帧（零重排、零 blur、零 GPU 遮罩）；
+ * 滚动/拖拽/离屏自动暂停，reduced/off 保留静态阶梯明暗降级。 */
+@keyframes verdor-sidebar-bg-quad-step {
   0% {
-    offset-distance: 0%;
-    animation-timing-function: cubic-bezier(0.4, 0.18, 0.6, 0.82);
+    opacity: 0.16;
   }
-  50% {
-    offset-distance: 50%;
-    animation-timing-function: cubic-bezier(0.4, 0.18, 0.6, 0.82);
+  8% {
+    opacity: 0.90;
+  }
+  20% {
+    opacity: 0.84;
+  }
+  36% {
+    opacity: 0.34;
+  }
+  52% {
+    opacity: 0.16;
   }
   100% {
-    offset-distance: 100%;
+    opacity: 0.16;
   }
 }
 
-.verdor-sidebar-bg-orbit {
+.verdor-sidebar-bg-quad {
   position: absolute;
-  inset: 0;
-  border-radius: var(--verdor-radius-lg);
+  top: -2px;
+  right: -2px;
+  z-index: 3;
+  display: inline-grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 1.5px;
+  width: 12px;
+  height: 12px;
   pointer-events: none;
-  overflow: visible;
+  color: color-mix(in srgb, var(--primary) 82%, var(--muted-foreground));
 }
 
-.verdor-sidebar-bg-orbit-bloom {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: visible;
-  filter: blur(2.6px);
-  opacity: 0.68;
+.verdor-sidebar-bg-quad[data-active='true'] {
+  color: var(--primary);
 }
 
-.dark .verdor-sidebar-bg-orbit-bloom,
-html[data-theme='dark'] .verdor-sidebar-bg-orbit-bloom {
-  filter: blur(3.5px);
-  opacity: 0.9;
+.verdor-sidebar-bg-quad-cell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: currentColor;
+  border-radius: 0;
+  opacity: 0.16;
+  animation: verdor-sidebar-bg-quad-step 1.6s linear infinite;
 }
 
-.verdor-sidebar-bg-orbit-bloom-ring,
-.verdor-sidebar-bg-orbit-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--verdor-radius-lg);
-  pointer-events: none;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
-  -webkit-mask-origin: content-box, border-box;
-  -webkit-mask-clip: content-box, border-box;
-  -webkit-mask-composite: xor;
-  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
-  mask-origin: content-box, border-box;
-  mask-clip: content-box, border-box;
-  mask-composite: exclude;
+.verdor-sidebar-bg-quad-cell[data-quad-step='0'] {
+  border-top-left-radius: var(--verdor-radius-xs);
+  animation-delay: 0s;
 }
 
-.verdor-sidebar-bg-orbit-bloom-ring {
-  padding: 2px;
-  background-color: transparent;
+.verdor-sidebar-bg-quad-cell[data-quad-step='1'] {
+  border-top-right-radius: var(--verdor-radius-xs);
+  animation-delay: -1.2s;
 }
 
-.verdor-sidebar-bg-orbit-ring {
-  padding: 1px;
-  background-color: color-mix(in srgb, var(--muted-foreground) 13%, transparent);
+.verdor-sidebar-bg-quad-cell[data-quad-step='2'] {
+  border-bottom-right-radius: var(--verdor-radius-xs);
+  animation-delay: -0.8s;
 }
 
-.verdor-sidebar-bg-orbit-bloom-ring::before,
-.verdor-sidebar-bg-orbit-ring::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 124px;
-  height: 60px;
-  offset-path: inset(0 round var(--verdor-radius-lg));
-  offset-anchor: 74% 50%;
-  offset-rotate: auto;
-  offset-distance: 0%;
-  animation: verdor-sidebar-bg-orbit-travel 3.8s linear infinite;
-  will-change: offset-distance, transform;
+.verdor-sidebar-bg-quad-cell[data-quad-step='3'] {
+  border-bottom-left-radius: var(--verdor-radius-xs);
+  animation-delay: -0.4s;
 }
 
-.verdor-sidebar-bg-orbit-bloom-ring::before {
-  background:
-    radial-gradient(
-      ellipse 24% 46% at 74% 50%,
-      color-mix(in srgb, var(--foreground) 46%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 34%, transparent) 48%,
-      transparent 100%
-    ),
-    radial-gradient(
-      ellipse 48% 48% at 48% 50%,
-      color-mix(in srgb, var(--muted-foreground) 34%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 14%, transparent) 52%,
-      transparent 100%
-    );
-}
-
-.dark .verdor-sidebar-bg-orbit-bloom-ring::before,
-html[data-theme='dark'] .verdor-sidebar-bg-orbit-bloom-ring::before {
-  background:
-    radial-gradient(
-      ellipse 24% 46% at 74% 50%,
-      color-mix(in srgb, var(--foreground) 86%, transparent) 0%,
-      color-mix(in srgb, var(--primary) 62%, transparent) 48%,
-      transparent 100%
-    ),
-    radial-gradient(
-      ellipse 48% 48% at 48% 50%,
-      color-mix(in srgb, var(--primary) 42%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 18%, transparent) 52%,
-      transparent 100%
-    );
-}
-
-.verdor-sidebar-bg-orbit-ring::before {
-  background:
-    radial-gradient(
-      ellipse 24% 46% at 74% 50%,
-      color-mix(in srgb, var(--foreground) 56%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 40%, transparent) 48%,
-      transparent 100%
-    ),
-    radial-gradient(
-      ellipse 48% 48% at 48% 50%,
-      color-mix(in srgb, var(--muted-foreground) 44%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 20%, transparent) 52%,
-      transparent 100%
-    );
-}
-
-.dark .verdor-sidebar-bg-orbit-ring::before,
-html[data-theme='dark'] .verdor-sidebar-bg-orbit-ring::before {
-  background:
-    radial-gradient(
-      ellipse 24% 46% at 74% 50%,
-      color-mix(in srgb, var(--foreground) 72%, transparent) 0%,
-      color-mix(in srgb, var(--primary) 48%, transparent) 48%,
-      transparent 100%
-    ),
-    radial-gradient(
-      ellipse 48% 48% at 48% 50%,
-      color-mix(in srgb, var(--primary) 36%, transparent) 0%,
-      color-mix(in srgb, var(--muted-foreground) 18%, transparent) 52%,
-      transparent 100%
-    );
-}
-
-.verdor-sidebar-bg-orbit[data-active='true'] > .verdor-sidebar-bg-orbit-ring {
-  background-color: transparent;
-}
-
-.verdor-sidebar-drag-ghost .verdor-sidebar-bg-orbit {
+.verdor-sidebar-drag-ghost .verdor-sidebar-bg-quad {
   display: none;
 }
 
-[data-scrolling='true'] .verdor-sidebar-bg-orbit-bloom-ring::before,
-[data-scrolling='true'] .verdor-sidebar-bg-orbit-ring::before,
-body[data-sidebar-reordering='true'] .verdor-sidebar-bg-orbit-bloom-ring::before,
-body[data-sidebar-reordering='true'] .verdor-sidebar-bg-orbit-ring::before {
+[data-scrolling='true'] .verdor-sidebar-bg-quad-cell,
+body[data-sidebar-reordering='true'] .verdor-sidebar-bg-quad-cell,
+html[data-window-visible='false'] .verdor-sidebar-bg-quad-cell {
   animation-play-state: paused;
 }
 
-html[data-window-visible='false'] .verdor-sidebar-bg-orbit-bloom-ring::before,
-html[data-window-visible='false'] .verdor-sidebar-bg-orbit-ring::before {
-  animation-play-state: paused;
-  will-change: auto;
-}
-
-html[data-motion='reduced'] .verdor-sidebar-bg-orbit-bloom,
-html[data-motion='off'] .verdor-sidebar-bg-orbit-bloom {
-  display: none;
-}
-
-html[data-motion='reduced'] .verdor-sidebar-bg-orbit-ring,
-html[data-motion='off'] .verdor-sidebar-bg-orbit-ring {
-  background-color: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
-}
-
-html[data-motion='reduced'] .verdor-sidebar-bg-orbit[data-active='true'] > .verdor-sidebar-bg-orbit-ring,
-html[data-motion='off'] .verdor-sidebar-bg-orbit[data-active='true'] > .verdor-sidebar-bg-orbit-ring {
-  background-color: color-mix(in srgb, var(--muted-foreground) 36%, transparent);
-}
-
-html[data-motion='reduced'] .verdor-sidebar-bg-orbit-ring::before,
-html[data-motion='off'] .verdor-sidebar-bg-orbit-ring::before {
+html[data-motion='reduced'] .verdor-sidebar-bg-quad-cell,
+html[data-motion='off'] .verdor-sidebar-bg-quad-cell {
   animation: none;
-  opacity: 0;
-  will-change: auto;
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-quad-cell[data-quad-step='0'],
+html[data-motion='off'] .verdor-sidebar-bg-quad-cell[data-quad-step='0'] {
+  opacity: 0.88;
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-quad-cell[data-quad-step='1'],
+html[data-motion='off'] .verdor-sidebar-bg-quad-cell[data-quad-step='1'] {
+  opacity: 0.54;
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-quad-cell[data-quad-step='2'],
+html[data-motion='off'] .verdor-sidebar-bg-quad-cell[data-quad-step='2'] {
+  opacity: 0.30;
+}
+
+html[data-motion='reduced'] .verdor-sidebar-bg-quad-cell[data-quad-step='3'],
+html[data-motion='off'] .verdor-sidebar-bg-quad-cell[data-quad-step='3'] {
+  opacity: 0.16;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell {
+    animation: none;
+  }
+
+  html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell[data-quad-step='0'] {
+    opacity: 0.88;
+  }
+
+  html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell[data-quad-step='1'] {
+    opacity: 0.54;
+  }
+
+  html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell[data-quad-step='2'] {
+    opacity: 0.30;
+  }
+
+  html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell[data-quad-step='3'] {
+    opacity: 0.16;
+  }
 }
 
 /* 统一文件内悬浮查找高亮（CSS Custom Highlight API + 行锚点兜底，BUG 0139） */
