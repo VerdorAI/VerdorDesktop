@@ -246,8 +246,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: VerdorDesktop/pnpm-lock.yaml
+          cache: ${{ (matrix.eb_platform != 'mac' || needs.resolve-metadata.outputs.mac_runner == 'macos-latest') && 'pnpm' || '' }}
+          cache-dependency-path: ${{ (matrix.eb_platform != 'mac' || needs.resolve-metadata.outputs.mac_runner == 'macos-latest') && 'VerdorDesktop/pnpm-lock.yaml' || '' }}
 
       - name: Install VerdorDesktop dependencies
         working-directory: VerdorDesktop
@@ -580,5 +580,57 @@ jobs:
           tag_name: ${{ needs.resolve-metadata.outputs.tag }}
           prerelease: ${{ needs.resolve-metadata.outputs.is_prerelease }}
           draft: "false"
-          files: collected/*
           github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload release assets via gh CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          upload_with_retry() {
+            local max_attempts=4
+            local attempt=1
+            while true; do
+              if gh release upload "${TAG}" "$@" --clobber; then
+                return 0
+              fi
+              if [ "${attempt}" -ge "${max_attempts}" ]; then
+                echo "::error::Failed to upload release assets after ${max_attempts} attempts: $*"
+                return 1
+              fi
+              local delay=$((attempt * 10))
+              echo "::warning::Upload failed (attempt ${attempt}/${max_attempts}), retrying in ${delay}s: $*"
+              sleep "${delay}"
+              attempt=$((attempt + 1))
+            done
+          }
+
+          small_files=()
+          large_files=()
+          for f in collected/*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.dmg|*.zip|*.exe|*.AppImage)
+                large_files+=("$f")
+                ;;
+              *)
+                small_files+=("$f")
+                ;;
+            esac
+          done
+
+          if [ "${#small_files[@]}" -gt 0 ]; then
+            echo "Uploading ${#small_files[@]} metadata/checksum/signature assets..."
+            upload_with_retry "${small_files[@]}"
+          fi
+
+          for f in "${large_files[@]}"; do
+            echo "Uploading large installer asset: $(basename "$f")..."
+            upload_with_retry "$f"
+          done
+
+          echo "All $((${#small_files[@]} + ${#large_files[@]})) release assets uploaded successfully."
