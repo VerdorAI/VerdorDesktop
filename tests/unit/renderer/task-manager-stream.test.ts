@@ -102,9 +102,13 @@ describe('useTaskManagerStream（零假数据 · 实体隔离折线 · 重启清
             verdorTotalCpuPercent: 0,
             verdorTotalRssBytes: 312 * 1024 ** 2,
             cpuSampleReady: false,
+            memoryLimitBytes: 0,
+            memoryMetricKind: 'phys_footprint',
+            samplePartial: false,
           },
         }),
         combinedCpuPercent: 0,
+        combinedCpuReady: false,
       }),
     );
     mounted.rerender();
@@ -116,6 +120,26 @@ describe('useTaskManagerStream（零假数据 · 实体隔离折线 · 重启清
     expect(latest.heroHistory.cpu).toEqual([20.9]);
     expect(latest.entityHistories.get('harness:acp-pool:agy:1')?.cpu).toEqual([11.2]);
     expect(latest.entityHistories.get('harness:dedicated:claude:4405')?.cpu).toEqual([4.0]);
+    expect(latest.entityHistories.get('proc:4100:m-4100')?.cpu).toEqual([3.1]);
+
+    // PID 4100 复用为新代际 m-4100-reused 且首帧未就绪：历史键彻底隔离，不串线也不压入假 0%
+    capture.onSnap?.(
+      makeTaskManagerCombinedSnapshot({
+        daemon: makeTaskManagerDaemonSnapshot({
+          processes: [
+            {
+              ...makeTaskManagerDaemonSnapshot().processes[0]!,
+              startTimeMarker: 'm-4100-reused',
+              cpuSampleReady: false,
+              cpuPercent: 0,
+            },
+          ],
+        }),
+      }),
+    );
+    mounted.rerender();
+    expect(latest.entityHistories.get('proc:4100:m-4100-reused')?.cpu).toEqual([]);
+    expect(latest.entityHistories.get('proc:4100:m-4100')?.cpu).toEqual([3.1]);
 
     capture.onStatus?.({ state: 'disconnected', nodeId: 'local-1' });
     mounted.rerender();
@@ -187,9 +211,39 @@ describe('任务管理器双语本地化与只读摘要（Carbon P0-4 / P1-6）'
         descendantProcessCount: 0,
         startedUnixMs: 1_735_551_400_000,
         stateLabel: 'running',
+        cpuSampleReady: true,
+        startTimeMarker: 'm-4100',
+        metricsUnavailable: false,
       },
     });
     expect(summary).toContain('OpenFDs: 20 · Threads: —');
+
+    // Bamboo (in_process) 摘要不含虚假 PID 0 / 0.0% / 0 B；Windows 摘要输出 OpenHandles 且省略 PGID
+    const bambooSummary = buildReadOnlySummaryText({
+      header: 'Verdor Summary',
+      deviceLabel: 'Win PC',
+      snapshot: makeTaskManagerCombinedSnapshot({
+        daemon: makeTaskManagerDaemonSnapshot({
+          host: { ...makeTaskManagerDaemonSnapshot().host, os: 'windows' },
+        }),
+      }),
+      harness: makeTaskManagerDaemonSnapshot().harnesses[2],
+    });
+    expect(bambooSummary).not.toContain('PID/PGID:');
+    expect(bambooSummary).not.toContain('0.0%');
+
+    const winProcSummary = buildReadOnlySummaryText({
+      header: 'Verdor Summary',
+      deviceLabel: 'Win PC',
+      snapshot: makeTaskManagerCombinedSnapshot({
+        daemon: makeTaskManagerDaemonSnapshot({
+          host: { ...makeTaskManagerDaemonSnapshot().host, os: 'windows' },
+        }),
+      }),
+      daemonProcess: makeTaskManagerDaemonSnapshot().processes[0],
+    });
+    expect(winProcSummary).toContain('OpenHandles:');
+    expect(winProcSummary).not.toContain('PGID');
 
     await changeRendererLanguage('zh-CN', undefined, { syncDocumentTitle: false });
   });

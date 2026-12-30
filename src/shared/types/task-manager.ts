@@ -78,6 +78,14 @@ export type DesktopClientProcessRole =
   | 'helper-computer'
   | 'other';
 
+/** 进程内存统计口径标识（与宿主机任务管理器 / 活动监视器对齐）。 */
+export type MemoryMetricKind =
+  | 'private_working_set'
+  | 'phys_footprint'
+  | 'rss'
+  | 'estimated'
+  | '';
+
 // ==============================
 // 导出守护服务只读运行时观测 DTO
 // ==============================
@@ -92,6 +100,12 @@ export interface HostResourceSummaryDto {
   readonly verdorTotalRssBytes: number;
   /** 首帧尚未形成相邻两次 CPU 差值基线时为 `false`，UI 应显示 `—` 而非伪造 `0%`。 */
   readonly cpuSampleReady: boolean;
+  /** 容器或 cgroup 内存硬上限字节数（无限制或非容器环境时为 `0`）。 */
+  readonly memoryLimitBytes: number;
+  /** 宿主当前采用的内存口径（Windows 专用工作集 / macOS 物理内存占用 / Linux RSS）。 */
+  readonly memoryMetricKind: MemoryMetricKind;
+  /** 为 `true` 时表示本帧部分进程树遍历、权限读取或探针预算触发了降级截断。 */
+  readonly samplePartial: boolean;
 }
 
 /** 单个运行域的协程计数条目。 */
@@ -168,6 +182,10 @@ export interface HarnessRuntimeInstanceDto {
   readonly sessions: readonly HarnessSessionBindingDto[];
   /** 为 `true` 时标识 `design/0092` `Purpose="ephemeral"` 平台高阶能力专桶。 */
   readonly isEphemeralPlatformPool: boolean;
+  /** 本实例是否已完成相邻两次 CPU 采样差值基线（新拉起或刚复用 PID 首帧为 `false`）。 */
+  readonly cpuSampleReady: boolean;
+  /** 操作系统内存或进程指标不可读时为 `true`，UI 应显示 `—` 而非假 `0 B`。 */
+  readonly metricsUnavailable: boolean;
 }
 
 /** 守护内核及其受管/非 Supervisor 子进程树中的单行进程指标。 */
@@ -187,6 +205,12 @@ export interface ManagedProcessMetricsDto {
   readonly descendantProcessCount: number;
   readonly startedUnixMs: number;
   readonly stateLabel: string;
+  /** 本进程是否已完成相邻两次 CPU 采样差值基线。 */
+  readonly cpuSampleReady: boolean;
+  /** 平台级进程启动代际标识，用于前端历史折线与抽屉防 PID 复用串台。 */
+  readonly startTimeMarker: string;
+  /** 操作系统内存或进程指标不可读时为 `true`，UI 应显示 `—` 而非假 `0 B`。 */
+  readonly metricsUnavailable: boolean;
 }
 
 /** 归一化后的守护服务只读运行时观测快照（跨 `grpc-js` 与 Connect `protojson` 同构）。 */
@@ -199,6 +223,30 @@ export interface RuntimeMonitorSnapshotDto {
   readonly processes: readonly ManagedProcessMetricsDto[];
   readonly pooledSavedProcessCount: number;
   readonly truncated: boolean;
+  /** 智能体实例列表是否发生超上限截断。 */
+  readonly harnessesTruncated: boolean;
+  /** 受管进程列表是否发生超上限截断。 */
+  readonly processesTruncated: boolean;
+  /** 截断前真实存活的外部智能体进程总数（不含 `in_process` 内置引擎）。 */
+  readonly totalExternalHarnessCount: number;
+}
+
+/** 本机 Daemon 侧 `SampleLocalClientProcesses` 返回的单进程原生指标样本。 */
+export interface LocalClientProcessSampleDto {
+  readonly pid: number;
+  readonly cpuPercent: number;
+  readonly cpuSampleReady: boolean;
+  readonly memoryBytes: number;
+  readonly memoryAvailable: boolean;
+  readonly memoryMetricKind: MemoryMetricKind;
+  readonly startTimeMarker: string;
+}
+
+/** 本机 Daemon 侧 `SampleLocalClientProcesses` 归一化响应。 */
+export interface SampleLocalClientProcessesResultDto {
+  readonly sampledUnixMs: number;
+  readonly logicalCpuCores: number;
+  readonly samples: readonly LocalClientProcessSampleDto[];
 }
 
 // ==============================
@@ -211,9 +259,19 @@ export interface DesktopClientProcessMetricsDto {
   readonly role: DesktopClientProcessRole;
   readonly label: string;
   readonly cpuPercent: number;
-  /** 字节数（由 `workingSetSize * 1024` 或 `ps rss * 1024` 精准换算）。 */
+  /** 字节数（优先使用本机 Daemon 原生精准口径：Windows PrivateWS / macOS phys_footprint / Linux RSS；回退 Electron 换算）。 */
   readonly rssBytes: number;
   readonly sandboxed: boolean;
+  /** 本进程 CPU 差值是否已就绪（缺省视为 `true`，显式 `false` 时 UI 显示 `—`）。 */
+  readonly cpuSampleReady?: boolean;
+  /** 本进程内存指标是否成功读取（缺省视为 `true`，显式 `false` 时 UI 显示 `—`）。 */
+  readonly memoryAvailable?: boolean;
+  /** 本进程实际命中的内存统计口径。 */
+  readonly memoryMetricKind?: MemoryMetricKind;
+  /** Electron `ProcessMetric.creationTime`（毫秒时间戳），用于防 PID 复用与展示启动时长。 */
+  readonly creationTime?: number;
+  /** 本机 Daemon 原生采样返回的进程启动代际标记。 */
+  readonly startTimeMarker?: string;
 }
 
 /** 合并后的完整观测帧：观测本机时含 Electron 进程组，切远端或纯 Web 时桌面端列表为空。 */
@@ -227,6 +285,14 @@ export interface CombinedRuntimeSnapshotDto {
   readonly desktopTotalRssBytes: number;
   readonly combinedCpuPercent: number;
   readonly combinedRssBytes: number;
+  /** 合并后总 CPU 百分比是否已具备完整有效基线（避免首帧暖机伪造 0%）。 */
+  readonly combinedCpuReady?: boolean;
+  /** 本机桌面端进程组 CPU 采样是否已就绪。 */
+  readonly desktopCpuReady?: boolean;
+  /** 本机桌面端实际命中的内存统计口径。 */
+  readonly desktopMemoryMetricKind?: MemoryMetricKind;
+  /** 为 `true` 时表示守护服务或本机采集存在部分不可读/截断降级。 */
+  readonly samplePartial?: boolean;
   /** 为 `true` 时表示目标守护服务为旧版，尚未实现 `WatchRuntimeMonitor`。 */
   readonly daemonUnimplemented?: boolean;
   /** 守护服务侧采集降级时的脱敏摘要消息。 */
@@ -320,6 +386,9 @@ export function normalizeRuntimeMonitorSnapshot(raw: unknown): RuntimeMonitorSna
   const intervalMs = toNonNegInt(pick(root, 'intervalMs', 'interval_ms')) || DEFAULT_TASK_MANAGER_INTERVAL_MS;
 
   const hostRec = asRecord(pick(root, 'host'));
+  const hostMemoryMetricKind = normalizeMemoryMetricKind(
+    pick(hostRec, 'memoryMetricKind', 'memory_metric_kind'),
+  );
   const host: HostResourceSummaryDto = {
     os: toStr(pick(hostRec, 'os')),
     arch: toStr(pick(hostRec, 'arch')),
@@ -330,6 +399,9 @@ export function normalizeRuntimeMonitorSnapshot(raw: unknown): RuntimeMonitorSna
     ),
     verdorTotalRssBytes: toNonNegInt(pick(hostRec, 'verdorTotalRssBytes', 'verdor_total_rss_bytes')),
     cpuSampleReady: Boolean(pick(hostRec, 'cpuSampleReady', 'cpu_sample_ready')),
+    memoryLimitBytes: toNonNegInt(pick(hostRec, 'memoryLimitBytes', 'memory_limit_bytes')),
+    memoryMetricKind: hostMemoryMetricKind,
+    samplePartial: Boolean(pick(hostRec, 'samplePartial', 'sample_partial')),
   };
 
   const daemonRec = asRecord(pick(root, 'daemon'));
@@ -381,14 +453,57 @@ export function normalizeRuntimeMonitorSnapshot(raw: unknown): RuntimeMonitorSna
   };
 
   const rawHarnesses = pick(root, 'harnesses');
+  const rawProcesses = pick(root, 'processes');
+
+  // 区分新版守护服务（支持逐实体 cpuSampleReady，即使 protojson EmitUnpopulated:false 省略了 false）
+  // 与旧版守护服务（字段整体缺席，需回退 host.cpuSampleReady）。
+  const hasPerEntityCpuReadySupport =
+    hostMemoryMetricKind !== '' ||
+    (Array.isArray(rawHarnesses) &&
+      rawHarnesses.some((item) => {
+        const rec = asRecord(item);
+        return (
+          pick(rec, 'cpuSampleReady', 'cpu_sample_ready') !== undefined ||
+          pick(rec, 'metricsUnavailable', 'metrics_unavailable') !== undefined
+        );
+      })) ||
+    (Array.isArray(rawProcesses) &&
+      rawProcesses.some((item) => {
+        const rec = asRecord(item);
+        return (
+          pick(rec, 'cpuSampleReady', 'cpu_sample_ready') !== undefined ||
+          toStr(pick(rec, 'startTimeMarker', 'start_time_marker')) !== ''
+        );
+      }));
+
   const harnesses: HarnessRuntimeInstanceDto[] = Array.isArray(rawHarnesses)
-    ? rawHarnesses.map(normalizeHarnessRuntimeInstance)
+    ? rawHarnesses.map((item) =>
+        normalizeHarnessRuntimeInstance(item, host.cpuSampleReady, hasPerEntityCpuReadySupport),
+      )
     : [];
 
-  const rawProcesses = pick(root, 'processes');
   const processes: ManagedProcessMetricsDto[] = Array.isArray(rawProcesses)
-    ? rawProcesses.map(normalizeManagedProcessMetrics)
+    ? rawProcesses.map((item) =>
+        normalizeManagedProcessMetrics(item, host.cpuSampleReady, hasPerEntityCpuReadySupport),
+      )
     : [];
+
+  const rawTruncated = Boolean(pick(root, 'truncated'));
+  const rawHarnessesTruncated = pick(root, 'harnessesTruncated', 'harnesses_truncated');
+  const rawProcessesTruncated = pick(root, 'processesTruncated', 'processes_truncated');
+  const harnessesTruncated =
+    rawHarnessesTruncated !== undefined
+      ? Boolean(rawHarnessesTruncated)
+      : rawTruncated && !Boolean(rawProcessesTruncated);
+  const processesTruncated =
+    rawProcessesTruncated !== undefined ? Boolean(rawProcessesTruncated) : false;
+
+  const computedExternalCount = harnesses.filter(
+    (h) => h.topology !== 'in_process' && h.pid > 0,
+  ).length;
+  const rawTotalExternalCount = toNonNegInt(
+    pick(root, 'totalExternalHarnessCount', 'total_external_harness_count'),
+  );
 
   return {
     sampledUnixMs,
@@ -400,7 +515,47 @@ export function normalizeRuntimeMonitorSnapshot(raw: unknown): RuntimeMonitorSna
     pooledSavedProcessCount: toNonNegInt(
       pick(root, 'pooledSavedProcessCount', 'pooled_saved_process_count'),
     ),
-    truncated: Boolean(pick(root, 'truncated')),
+    truncated: rawTruncated || harnessesTruncated || processesTruncated,
+    harnessesTruncated,
+    processesTruncated,
+    totalExternalHarnessCount:
+      rawTotalExternalCount > 0 ? rawTotalExternalCount : computedExternalCount,
+  };
+}
+
+/**
+ * 归一化 `NodeService.SampleLocalClientProcesses` 响应（本机 UDS/Named Pipe 专属）。
+ */
+export function normalizeSampleLocalClientProcessesResponse(
+  raw: unknown,
+): SampleLocalClientProcessesResultDto {
+  const root = asRecord(raw);
+  const rawSamples = pick(root, 'samples');
+  const samples: LocalClientProcessSampleDto[] = Array.isArray(rawSamples)
+    ? rawSamples
+        .map((item): LocalClientProcessSampleDto | null => {
+          const rec = asRecord(item);
+          const pid = toSignedInt(pick(rec, 'pid'), 0);
+          if (pid <= 0) return null;
+          return {
+            pid,
+            cpuPercent: toNonNegFloat(pick(rec, 'cpuPercent', 'cpu_percent')),
+            cpuSampleReady: Boolean(pick(rec, 'cpuSampleReady', 'cpu_sample_ready')),
+            memoryBytes: toNonNegInt(pick(rec, 'memoryBytes', 'memory_bytes')),
+            memoryAvailable: Boolean(pick(rec, 'memoryAvailable', 'memory_available')),
+            memoryMetricKind: normalizeMemoryMetricKind(
+              pick(rec, 'memoryMetricKind', 'memory_metric_kind'),
+            ),
+            startTimeMarker: toStr(pick(rec, 'startTimeMarker', 'start_time_marker')),
+          };
+        })
+        .filter((s): s is LocalClientProcessSampleDto => s !== null)
+    : [];
+
+  return {
+    sampledUnixMs: toNonNegInt(pick(root, 'sampledUnixMs', 'sampled_unix_ms')),
+    logicalCpuCores: toNonNegInt(pick(root, 'logicalCpuCores', 'logical_cpu_cores')),
+    samples,
   };
 }
 
@@ -565,17 +720,44 @@ function normalizeHarnessSessionBinding(raw: unknown): HarnessSessionBindingDto 
   };
 }
 
-function normalizeHarnessRuntimeInstance(raw: unknown): HarnessRuntimeInstanceDto {
+function normalizeMemoryMetricKind(value: unknown): MemoryMetricKind {
+  const s = toStr(value).trim().toLowerCase();
+  if (
+    s === 'private_working_set' ||
+    s === 'phys_footprint' ||
+    s === 'rss' ||
+    s === 'estimated'
+  ) {
+    return s;
+  }
+  return '';
+}
+
+function normalizeHarnessRuntimeInstance(
+  raw: unknown,
+  fallbackCpuReady: boolean,
+  hasPerEntityCpuReadySupport: boolean,
+): HarnessRuntimeInstanceDto {
   const rec = asRecord(raw);
   const rawSessions = pick(rec, 'sessions');
   const rawOpenFds = pick(rec, 'openFds', 'open_fds');
+  const topology = normalizeHarnessTopology(pick(rec, 'topology'));
+  const rawCpuReady = pick(rec, 'cpuSampleReady', 'cpu_sample_ready');
+  const cpuSampleReady =
+    topology === 'in_process'
+      ? true
+      : rawCpuReady !== undefined
+        ? Boolean(rawCpuReady)
+        : hasPerEntityCpuReadySupport
+          ? false
+          : fallbackCpuReady;
   return {
     instanceId: toStr(pick(rec, 'instanceId', 'instance_id')),
     harnessKind: toStr(pick(rec, 'harnessKind', 'harness_kind')),
     providerId: toStr(pick(rec, 'providerId', 'provider_id')),
     displayName: toStr(pick(rec, 'displayName', 'display_name')),
     accountLabel: toStr(pick(rec, 'accountLabel', 'account_label')),
-    topology: normalizeHarnessTopology(pick(rec, 'topology')),
+    topology,
     lifecycle: normalizeHarnessLifecycle(pick(rec, 'lifecycle')),
     pid: toSignedInt(pick(rec, 'pid'), 0),
     pgid: toSignedInt(pick(rec, 'pgid'), 0),
@@ -594,16 +776,29 @@ function normalizeHarnessRuntimeInstance(raw: unknown): HarnessRuntimeInstanceDt
     isEphemeralPlatformPool: Boolean(
       pick(rec, 'isEphemeralPlatformPool', 'is_ephemeral_platform_pool'),
     ),
+    cpuSampleReady,
+    metricsUnavailable: Boolean(pick(rec, 'metricsUnavailable', 'metrics_unavailable')),
   };
 }
 
-function normalizeManagedProcessMetrics(raw: unknown): ManagedProcessMetricsDto {
+function normalizeManagedProcessMetrics(
+  raw: unknown,
+  fallbackCpuReady: boolean,
+  hasPerEntityCpuReadySupport: boolean,
+): ManagedProcessMetricsDto {
   const rec = asRecord(raw);
   const rawSessionIds = pick(rec, 'sessionIds', 'session_ids');
   const rawOpenFds = pick(rec, 'openFds', 'open_fds');
   const rawThreads = pick(rec, 'threadCount', 'thread_count');
   const parsedThreads =
     rawThreads === undefined || rawThreads === null ? -1 : toSignedInt(rawThreads, -1);
+  const rawCpuReady = pick(rec, 'cpuSampleReady', 'cpu_sample_ready');
+  const cpuSampleReady =
+    rawCpuReady !== undefined
+      ? Boolean(rawCpuReady)
+      : hasPerEntityCpuReadySupport
+        ? false
+        : fallbackCpuReady;
   return {
     pid: toSignedInt(pick(rec, 'pid'), 0),
     pgid: toSignedInt(pick(rec, 'pgid'), 0),
@@ -623,5 +818,8 @@ function normalizeManagedProcessMetrics(raw: unknown): ManagedProcessMetricsDto 
     ),
     startedUnixMs: toNonNegInt(pick(rec, 'startedUnixMs', 'started_unix_ms')),
     stateLabel: toStr(pick(rec, 'stateLabel', 'state_label')),
+    cpuSampleReady,
+    startTimeMarker: toStr(pick(rec, 'startTimeMarker', 'start_time_marker')),
+    metricsUnavailable: Boolean(pick(rec, 'metricsUnavailable', 'metrics_unavailable')),
   };
 }

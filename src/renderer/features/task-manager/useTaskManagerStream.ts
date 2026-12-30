@@ -18,6 +18,9 @@ import {
   type TaskManagerStreamStatusDto,
 } from '@shared/types/task-manager';
 import {
+  getDaemonProcessHistoryKey,
+  getDesktopProcessHistoryKey,
+  isCombinedCpuReady,
   pushRingValue,
   TASK_MANAGER_HISTORY_CAPACITY,
   type EntityHistorySeries,
@@ -172,9 +175,7 @@ export function useTaskManagerStream({
         setStreamStatus({ state: 'streaming', nodeId: frame.nodeId });
       }
 
-      const daemonCpuReady = Boolean(frame.daemon?.host.cpuSampleReady);
-      const hasReadyHeroCpu =
-        daemonCpuReady || (!frame.daemon && frame.desktopProcesses.length > 0);
+      const hasReadyHeroCpu = isCombinedCpuReady(frame);
 
       setHeroHistory((prev) => {
         const base = epochChanged ? EMPTY_SERIES : prev;
@@ -208,32 +209,44 @@ export function useTaskManagerStream({
             liveKeys.add(key);
             const cur = next.get(key) ?? EMPTY_SERIES;
             next.set(key, {
-              cpu: daemonCpuReady
-                ? pushRingValue(cur.cpu, h.cpuPercent, TASK_MANAGER_HISTORY_CAPACITY)
-                : cur.cpu,
-              memBytes: pushRingValue(cur.memBytes, h.rssBytes, TASK_MANAGER_HISTORY_CAPACITY),
+              cpu:
+                h.topology !== 'in_process' && h.cpuSampleReady
+                  ? pushRingValue(cur.cpu, h.cpuPercent, TASK_MANAGER_HISTORY_CAPACITY)
+                  : cur.cpu,
+              memBytes:
+                h.topology !== 'in_process' && !h.metricsUnavailable
+                  ? pushRingValue(cur.memBytes, h.rssBytes, TASK_MANAGER_HISTORY_CAPACITY)
+                  : cur.memBytes,
             });
           }
           for (const p of frame.daemon.processes) {
-            const key = `proc:${p.pid}`;
+            const key = getDaemonProcessHistoryKey(p);
             liveKeys.add(key);
             const cur = next.get(key) ?? EMPTY_SERIES;
             next.set(key, {
-              cpu: daemonCpuReady
+              cpu: p.cpuSampleReady
                 ? pushRingValue(cur.cpu, p.cpuPercent, TASK_MANAGER_HISTORY_CAPACITY)
                 : cur.cpu,
-              memBytes: pushRingValue(cur.memBytes, p.rssBytes, TASK_MANAGER_HISTORY_CAPACITY),
+              memBytes: !p.metricsUnavailable
+                ? pushRingValue(cur.memBytes, p.rssBytes, TASK_MANAGER_HISTORY_CAPACITY)
+                : cur.memBytes,
             });
           }
         }
 
         for (const dp of frame.desktopProcesses) {
-          const key = `desktop:${dp.pid}`;
+          const key = getDesktopProcessHistoryKey(dp);
           liveKeys.add(key);
           const cur = next.get(key) ?? EMPTY_SERIES;
           next.set(key, {
-            cpu: pushRingValue(cur.cpu, dp.cpuPercent, TASK_MANAGER_HISTORY_CAPACITY),
-            memBytes: pushRingValue(cur.memBytes, dp.rssBytes, TASK_MANAGER_HISTORY_CAPACITY),
+            cpu:
+              dp.cpuSampleReady !== false
+                ? pushRingValue(cur.cpu, dp.cpuPercent, TASK_MANAGER_HISTORY_CAPACITY)
+                : cur.cpu,
+            memBytes:
+              dp.memoryAvailable !== false
+                ? pushRingValue(cur.memBytes, dp.rssBytes, TASK_MANAGER_HISTORY_CAPACITY)
+                : cur.memBytes,
           });
         }
 

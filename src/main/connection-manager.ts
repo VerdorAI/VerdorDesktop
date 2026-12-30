@@ -2359,6 +2359,20 @@ export class ConnectionManager extends EventEmitter {
       : this.rpc.watchRuntimeMonitor(opts, onSnapshot, onError);
   }
 
+  /**
+   * 仅向本机 UDS / Named Pipe 节点请求原生 OS 精准口径的桌面端进程样本（`NodeService.SampleLocalClientProcesses`）。
+   * 若本机节点未连接则直接返回 `null` 由调用方静默回退至 Electron 指标。
+   */
+  public async sampleLocalClientProcesses(
+    pids: readonly number[],
+  ): Promise<import('../shared/types').SampleLocalClientProcessesResultDto | null> {
+    const localNodeId = this.getLocalNodeId();
+    if (!localNodeId) return null;
+    const target = this.resolvePoolNodeIdForMonitor(localNodeId);
+    if (!target) return null;
+    return this.rpc.forNode(target).sampleLocalClientProcesses(pids);
+  }
+
   private resolvePoolNodeIdForMonitor(nodeId?: string): string | undefined {
     const trimmed = nodeId?.trim();
     if (!trimmed) return undefined;

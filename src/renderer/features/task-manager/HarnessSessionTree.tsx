@@ -81,7 +81,6 @@ export const HarnessSessionTree: React.FC<HarnessSessionTreeProps> = ({
 }) => {
   const { t } = useAppTranslation('diagnostics');
   const unavailable = t('taskManager.states.unavailable');
-  const cpuReady = daemonSnapshot.host.cpuSampleReady;
 
   // 默认展开全部复用进程池与内置引擎，允许用户按行折叠
   const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(() => new Set());
@@ -318,12 +317,19 @@ export const HarnessSessionTree: React.FC<HarnessSessionTreeProps> = ({
                         <span className="w-14 text-right text-foreground">
                           {instance.topology === 'in_process'
                             ? unavailable
-                            : formatCpuPercent(instance.cpuPercent, cpuReady, unavailable)}
+                            : formatCpuPercent(
+                                instance.cpuPercent,
+                                instance.cpuSampleReady,
+                                unavailable,
+                              )}
                         </span>
                         <span className="w-18 text-right text-foreground">
                           {instance.topology === 'in_process'
                             ? unavailable
-                            : formatBytes(instance.rssBytes, unavailable)}
+                            : formatBytes(
+                                instance.metricsUnavailable ? -1 : instance.rssBytes,
+                                unavailable,
+                              )}
                         </span>
                       </div>
                     </div>
@@ -416,7 +422,7 @@ export const HarnessSessionTree: React.FC<HarnessSessionTreeProps> = ({
         ) : (
           <span />
         )}
-        {daemonSnapshot.truncated ? (
+        {daemonSnapshot.harnessesTruncated ? (
           <span data-slot="task-manager-truncated-notice">
             {t('taskManager.harnesses.truncatedNotice', { count: daemonSnapshot.harnesses.length })}
           </span>

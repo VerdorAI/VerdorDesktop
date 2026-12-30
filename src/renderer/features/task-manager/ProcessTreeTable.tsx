@@ -36,8 +36,8 @@ export interface ProcessTreeTableProps {
   readonly snapshot: CombinedRuntimeSnapshotDto;
   readonly runtime: 'electron-window' | 'web-floating';
   readonly selectedEntity: InspectedEntityTarget | null;
-  readonly onSelectDaemonProcess: (pid: number) => void;
-  readonly onSelectDesktopProcess: (pid: number) => void;
+  readonly onSelectDaemonProcess: (pid: number, startTimeMarker?: string) => void;
+  readonly onSelectDesktopProcess: (pid: number, generationKey?: string) => void;
 }
 
 const DAEMON_CAT_I18N_KEY: Readonly<Record<ManagedProcessCategoryKey, string>> = {
@@ -75,7 +75,7 @@ export const ProcessTreeTable: React.FC<ProcessTreeTableProps> = ({
     });
   }, []);
 
-  const daemonCpuReady = Boolean(snapshot.daemon?.host.cpuSampleReady);
+  const isWindowsTarget = snapshot.daemon?.host.os === 'windows';
 
   const sortedDaemonProcesses = React.useMemo(() => {
     const list = [...(snapshot.daemon?.processes ?? [])];
@@ -105,9 +105,9 @@ export const ProcessTreeTable: React.FC<ProcessTreeTableProps> = ({
         case 'ram':
           return (a.rssBytes - b.rssBytes) * dir || (b.cpuPercent - a.cpuPercent);
         case 'pid':
-          return (a.pid - b.pid) * dir;
         case 'fds':
-          return (a.rssBytes - b.rssBytes) * dir;
+          // 桌面端不暴露 FD/句柄计数，按 FD 列排序时稳定退化为按 PID 排序而非隐式改按内存排
+          return (a.pid - b.pid) * dir;
       }
     });
     return list;
@@ -123,180 +123,209 @@ export const ProcessTreeTable: React.FC<ProcessTreeTableProps> = ({
   };
 
   return (
-    <div data-slot="task-manager-process-table" className="space-y-5 px-5 py-4">
-      {/* 统一排序表头 */}
-      <div className="grid grid-cols-[minmax(0,1fr)_88px_68px_68px_84px_76px] items-center gap-2 border-b border-border/80 px-2 pb-1.5 text-[11px] font-medium text-muted-foreground">
-        <span>{t('taskManager.processes.colName')}</span>
-        <span>{t('taskManager.processes.colCategory')}</span>
-        <button
-          type="button"
-          onClick={() => toggleSort('pid')}
-          className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
-        >
-          <span>{t('taskManager.processes.colPid')}</span>
-          {renderSortIcon('pid')}
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleSort('cpu')}
-          className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
-        >
-          <span>{t('taskManager.processes.colCpu')}</span>
-          {renderSortIcon('cpu')}
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleSort('ram')}
-          className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
-        >
-          <span>{t('taskManager.processes.colRam')}</span>
-          {renderSortIcon('ram')}
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleSort('fds')}
-          className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
-        >
-          <span>{t('taskManager.processes.colFds')}</span>
-          {renderSortIcon('fds')}
-        </button>
-      </div>
-
-      {/* 分组 1：守护内核与受管进程 */}
-      {sortedDaemonProcesses.length > 0 ? (
-        <section data-slot="process-group-daemon" className="space-y-1">
-          <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+    <div data-slot="task-manager-process-table" className="overflow-x-auto px-5 py-4">
+      <div className="min-w-[540px] space-y-5">
+        {/* 统一排序表头 */}
+        <div className="grid grid-cols-[minmax(140px,1fr)_88px_68px_68px_84px_76px] items-center gap-2 border-b border-border/80 px-2 pb-1.5 text-[11px] font-medium text-muted-foreground">
+          <span>{t('taskManager.processes.colName')}</span>
+          <span>{t('taskManager.processes.colCategory')}</span>
+          <button
+            type="button"
+            onClick={() => toggleSort('pid')}
+            className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
+          >
+            <span>{t('taskManager.processes.colPid')}</span>
+            {renderSortIcon('pid')}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleSort('cpu')}
+            className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
+          >
+            <span>{t('taskManager.processes.colCpu')}</span>
+            {renderSortIcon('cpu')}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleSort('ram')}
+            className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
+          >
+            <span>{t('taskManager.processes.colRam')}</span>
+            {renderSortIcon('ram')}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleSort('fds')}
+            className="inline-flex items-center justify-end gap-0.5 cursor-pointer hover:text-foreground"
+          >
             <span>
-              {t('taskManager.processes.groupDaemon')} ({sortedDaemonProcesses.length})
+              {isWindowsTarget
+                ? t('taskManager.processes.colHandles')
+                : t('taskManager.processes.colFds')}
             </span>
-          </div>
-          <div className="divide-y divide-border/50 border-t border-b border-border/75">
-            {sortedDaemonProcesses.map((proc) => {
-              const isSelected =
-                selectedEntity?.kind === 'daemon-process' && selectedEntity.pid === proc.pid;
-              return (
-                <div
-                  key={`daemon-${proc.pid}`}
-                  role="button"
-                  tabIndex={0}
-                  data-slot="daemon-process-row"
-                  aria-selected={isSelected}
-                  onClick={() => onSelectDaemonProcess(proc.pid)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectDaemonProcess(proc.pid);
-                    }
-                  }}
-                  className={cn(
-                    'grid grid-cols-[minmax(0,1fr)_88px_68px_68px_84px_76px] items-center gap-2 px-2 py-2 text-[12px] tx-fast cursor-pointer',
-                    isSelected
-                      ? 'bg-emphasis/10'
-                      : 'hover:bg-[var(--monitor-row-hover)]',
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-medium text-foreground">
-                      {proc.label || proc.providerId || `PID ${proc.pid}`}
-                    </span>
-                    {proc.descendantProcessCount > 0 ? (
-                      <span className="shrink-0 rounded-xs bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {t('taskManager.processes.descendantsBadge', {
-                          count: proc.descendantProcessCount,
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {t(`taskManager.processes.categories.${DAEMON_CAT_I18N_KEY[proc.category]}`)}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-muted-foreground tabular-nums">
-                    {proc.pid}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
-                    {formatCpuPercent(proc.cpuPercent, daemonCpuReady, unavailable)}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
-                    {formatBytes(proc.rssBytes, unavailable)}
-                  </span>
-                  <span className="text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {proc.openFds >= 0 ? proc.openFds : unavailable}
-                    {' / '}
-                    {proc.threadCount > 0 ? proc.threadCount : unavailable}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
-
-      {/* 分组 2：本机桌面端应用进程（切远端或纯 Web 时自动隐去） */}
-      {snapshot.isLocalNode && sortedDesktopProcesses.length > 0 ? (
-        <section data-slot="process-group-desktop" className="space-y-1">
-          <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
-            <span>
-              {t('taskManager.processes.groupDesktop')} ({sortedDesktopProcesses.length})
-            </span>
-          </div>
-          <div className="divide-y divide-border/50 border-t border-b border-border/75">
-            {sortedDesktopProcesses.map((proc) => {
-              const isSelected =
-                selectedEntity?.kind === 'desktop-process' && selectedEntity.pid === proc.pid;
-              return (
-                <div
-                  key={`desktop-${proc.pid}`}
-                  role="button"
-                  tabIndex={0}
-                  data-slot="desktop-process-row"
-                  aria-selected={isSelected}
-                  onClick={() => onSelectDesktopProcess(proc.pid)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectDesktopProcess(proc.pid);
-                    }
-                  }}
-                  className={cn(
-                    'grid grid-cols-[minmax(0,1fr)_88px_68px_68px_84px_76px] items-center gap-2 px-2 py-2 text-[12px] tx-fast cursor-pointer',
-                    isSelected
-                      ? 'bg-emphasis/10'
-                      : 'hover:bg-[var(--monitor-row-hover)]',
-                  )}
-                >
-                  <span className="truncate font-medium text-foreground">
-                    {formatLocalizedDesktopProcessLabel(proc, t)}
-                  </span>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {formatDesktopProcessRole(proc.role, t)}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-muted-foreground tabular-nums">
-                    {proc.pid}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
-                    {formatCpuPercent(proc.cpuPercent, true, unavailable)}
-                  </span>
-                  <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
-                    {formatBytes(proc.rssBytes, unavailable)}
-                  </span>
-                  <span className="text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {unavailable}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : !snapshot.isLocalNode ? (
-        <div
-          data-slot="process-group-desktop-hidden-note"
-          className="px-2 text-[11.5px] text-muted-foreground"
-        >
-          {runtime === 'web-floating'
-            ? t('taskManager.processes.webDesktopHidden')
-            : t('taskManager.processes.remoteDesktopHidden')}
+            {renderSortIcon('fds')}
+          </button>
         </div>
-      ) : null}
+
+        {/* 分组 1：守护内核与受管进程 */}
+        {sortedDaemonProcesses.length > 0 ? (
+          <section data-slot="process-group-daemon" className="space-y-1">
+            <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+              <span>
+                {t('taskManager.processes.groupDaemon')} ({sortedDaemonProcesses.length})
+              </span>
+            </div>
+            <div className="divide-y divide-border/50 border-t border-b border-border/75">
+              {sortedDaemonProcesses.map((proc) => {
+                const isSelected =
+                  selectedEntity?.kind === 'daemon-process' &&
+                  selectedEntity.pid === proc.pid &&
+                  (!selectedEntity.startTimeMarker ||
+                    !proc.startTimeMarker ||
+                    selectedEntity.startTimeMarker === proc.startTimeMarker);
+                return (
+                  <div
+                    key={`daemon-${proc.pid}-${proc.startTimeMarker || '0'}`}
+                    role="button"
+                    tabIndex={0}
+                    data-slot="daemon-process-row"
+                    aria-selected={isSelected}
+                    onClick={() => onSelectDaemonProcess(proc.pid, proc.startTimeMarker || undefined)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectDaemonProcess(proc.pid, proc.startTimeMarker || undefined);
+                      }
+                    }}
+                    className={cn(
+                      'grid grid-cols-[minmax(140px,1fr)_88px_68px_68px_84px_76px] items-center gap-2 px-2 py-2 text-[12px] tx-fast cursor-pointer',
+                      isSelected
+                        ? 'bg-emphasis/10'
+                        : 'hover:bg-[var(--monitor-row-hover)]',
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium text-foreground">
+                        {proc.label || proc.providerId || `PID ${proc.pid}`}
+                      </span>
+                      {proc.descendantProcessCount > 0 ? (
+                        <span className="shrink-0 rounded-xs bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {t('taskManager.processes.descendantsBadge', {
+                            count: proc.descendantProcessCount,
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {t(`taskManager.processes.categories.${DAEMON_CAT_I18N_KEY[proc.category]}`)}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-muted-foreground tabular-nums">
+                      {proc.pid}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
+                      {formatCpuPercent(proc.cpuPercent, proc.cpuSampleReady, unavailable)}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
+                      {formatBytes(proc.metricsUnavailable ? -1 : proc.rssBytes, unavailable)}
+                    </span>
+                    <span className="text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {proc.openFds >= 0 ? proc.openFds : unavailable}
+                      {' / '}
+                      {proc.threadCount > 0 ? proc.threadCount : unavailable}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            {snapshot.daemon?.processesTruncated ? (
+              <div
+                data-slot="task-manager-processes-truncated-notice"
+                className="px-2 pt-1 text-[11px] text-muted-foreground tabular-nums"
+              >
+                {t('taskManager.processes.truncatedNotice', {
+                  count: sortedDaemonProcesses.length,
+                })}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {/* 分组 2：本机桌面端应用进程（切远端或纯 Web 时自动隐去） */}
+        {snapshot.isLocalNode && sortedDesktopProcesses.length > 0 ? (
+          <section data-slot="process-group-desktop" className="space-y-1">
+            <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+              <span>
+                {t('taskManager.processes.groupDesktop')} ({sortedDesktopProcesses.length})
+              </span>
+            </div>
+            <div className="divide-y divide-border/50 border-t border-b border-border/75">
+              {sortedDesktopProcesses.map((proc) => {
+                const generationKey =
+                  proc.startTimeMarker ||
+                  (typeof proc.creationTime === 'number' && proc.creationTime > 0
+                    ? String(Math.floor(proc.creationTime))
+                    : undefined);
+                const isSelected =
+                  selectedEntity?.kind === 'desktop-process' &&
+                  selectedEntity.pid === proc.pid &&
+                  (!selectedEntity.generationKey ||
+                    !generationKey ||
+                    selectedEntity.generationKey === generationKey);
+                return (
+                  <div
+                    key={`desktop-${proc.pid}-${generationKey || '0'}`}
+                    role="button"
+                    tabIndex={0}
+                    data-slot="desktop-process-row"
+                    aria-selected={isSelected}
+                    onClick={() => onSelectDesktopProcess(proc.pid, generationKey)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectDesktopProcess(proc.pid, generationKey);
+                      }
+                    }}
+                    className={cn(
+                      'grid grid-cols-[minmax(140px,1fr)_88px_68px_68px_84px_76px] items-center gap-2 px-2 py-2 text-[12px] tx-fast cursor-pointer',
+                      isSelected
+                        ? 'bg-emphasis/10'
+                        : 'hover:bg-[var(--monitor-row-hover)]',
+                    )}
+                  >
+                    <span className="truncate font-medium text-foreground">
+                      {formatLocalizedDesktopProcessLabel(proc, t)}
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {formatDesktopProcessRole(proc.role, t)}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-muted-foreground tabular-nums">
+                      {proc.pid}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
+                      {formatCpuPercent(proc.cpuPercent, proc.cpuSampleReady !== false, unavailable)}
+                    </span>
+                    <span className="text-right font-mono text-[11.5px] text-foreground tabular-nums">
+                      {formatBytes(proc.memoryAvailable === false ? -1 : proc.rssBytes, unavailable)}
+                    </span>
+                    <span className="text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {unavailable}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : !snapshot.isLocalNode ? (
+          <div
+            data-slot="process-group-desktop-hidden-note"
+            className="px-2 text-[11.5px] text-muted-foreground"
+          >
+            {runtime === 'web-floating'
+              ? t('taskManager.processes.webDesktopHidden')
+              : t('taskManager.processes.remoteDesktopHidden')}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 };

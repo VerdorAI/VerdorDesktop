@@ -60,6 +60,7 @@ export interface ProtoGrpcType {
         ListDirectCredentialsResponse: MessageTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
+        LocalClientProcessSample: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
         ManagedProcessCategory: EnumTypeDefinition
@@ -70,6 +71,8 @@ export interface ProtoGrpcType {
         RevokeDirectCredentialRequest: MessageTypeDefinition
         RevokeDirectCredentialResponse: MessageTypeDefinition
         RuntimeMonitorSnapshot: MessageTypeDefinition
+        SampleLocalClientProcessesRequest: MessageTypeDefinition
+        SampleLocalClientProcessesResponse: MessageTypeDefinition
         SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition

@@ -17,6 +17,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   formatBytes,
   formatCpuPercent,
+  isCombinedCpuReady,
   type EntityHistorySeries,
 } from './formatters';
 import { SparklineSvg } from './SparklineSvg';
@@ -52,12 +53,15 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
     const isLocalWithDesktop = Boolean(
       snapshot?.isLocalNode && (snapshot.desktopProcesses.length ?? 0) > 0,
     );
-    const cpuReady = Boolean(
-      daemonSnap?.host.cpuSampleReady || (!daemonSnap && isLocalWithDesktop),
-    );
+    const cpuReady = isCombinedCpuReady(snapshot);
+    const desktopCpuReady =
+      typeof snapshot?.desktopCpuReady === 'boolean'
+        ? snapshot.desktopCpuReady
+        : isLocalWithDesktop;
 
     const totalCores = daemonSnap?.host.logicalCpuCores ?? 0;
     const totalMemBytes = daemonSnap?.host.totalMemoryBytes ?? 0;
+    const memLimitBytes = daemonSnap?.host.memoryLimitBytes ?? 0;
     const daemonCpu = daemonSnap?.host.verdorTotalCpuPercent ?? 0;
     const desktopCpu = snapshot?.desktopTotalCpuPercent ?? 0;
     const daemonRss = daemonSnap?.host.verdorTotalRssBytes ?? 0;
@@ -73,9 +77,12 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
       return m;
     }, [daemonSnap]);
 
-    // 存活外部智能体进程数（不含 pid === 0 的内核内置 Bamboo）
+    // 存活外部智能体进程数（优先取截断前真实总数，不含 pid === 0 的内核内置 Bamboo）
     const externalHarnessProcs = React.useMemo(() => {
       if (!daemonSnap) return 0;
+      if (daemonSnap.totalExternalHarnessCount > 0) {
+        return daemonSnap.totalExternalHarnessCount;
+      }
       return daemonSnap.harnesses.filter((h) => h.topology !== 'in_process' && h.pid > 0).length;
     }, [daemonSnap]);
 
@@ -92,7 +99,10 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
       >
         {/* 1. CPU 占用 */}
         <div data-slot="hero-metric-cpu" className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <div
+            className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground"
+            title={t('taskManager.hero.cpuNormalizedHint')}
+          >
             <span className="truncate font-medium">{t('taskManager.hero.cpuTitle')}</span>
             {totalCores > 0 ? (
               <span className="shrink-0 font-mono tabular-nums">
@@ -109,14 +119,16 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
               : isLocalWithDesktop && daemonSnap
                 ? t('taskManager.hero.cpuBreakdown', {
                     daemon: formatCpuPercent(daemonCpu, daemonSnap.host.cpuSampleReady, unavailable),
-                    desktop: formatCpuPercent(desktopCpu, true, unavailable),
+                    desktop: formatCpuPercent(desktopCpu, desktopCpuReady, unavailable),
                   })
-                : t('taskManager.hero.cpuDaemonOnly')}
+                : !daemonSnap && isLocalWithDesktop
+                  ? t('taskManager.hero.cpuDesktopOnly')
+                  : t('taskManager.hero.cpuDaemonOnly')}
           </div>
           <SparklineSvg
             values={heroHistory.cpu}
             colorVar="var(--monitor-series-0)"
-            minCeiling={20}
+            minCeiling={10}
             className="mt-0.5"
           />
         </div>
@@ -125,7 +137,11 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
         <div data-slot="hero-metric-ram" className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
             <span className="truncate font-medium">{t('taskManager.hero.memTitle')}</span>
-            {totalMemBytes > 0 ? (
+            {memLimitBytes > 0 ? (
+              <span className="shrink-0 truncate font-mono tabular-nums">
+                {t('taskManager.hero.memOfLimit', { limit: formatBytes(memLimitBytes, unavailable) })}
+              </span>
+            ) : totalMemBytes > 0 ? (
               <span className="shrink-0 truncate font-mono tabular-nums">
                 {t('taskManager.hero.memOfTotal', { total: formatBytes(totalMemBytes, unavailable) })}
               </span>
@@ -140,7 +156,9 @@ export const HeroResourceLedger: React.FC<HeroResourceLedgerProps> = React.memo(
                   daemon: formatBytes(daemonRss, unavailable),
                   desktop: formatBytes(desktopRss, unavailable),
                 })
-              : t('taskManager.hero.memDaemonOnly')}
+              : !daemonSnap && isLocalWithDesktop
+                ? t('taskManager.hero.memDesktopOnly')
+                : t('taskManager.hero.memDaemonOnly')}
           </div>
           {/* 3px 双段构成微轨（守护内核 vs 本机桌面端） */}
           <div

@@ -25,6 +25,8 @@ import type { LogoutHarnessResponse as _verdor_core_v1_LogoutHarnessResponse, Lo
 import type { RevokeDirectCredentialRequest as _verdor_core_v1_RevokeDirectCredentialRequest, RevokeDirectCredentialRequest__Output as _verdor_core_v1_RevokeDirectCredentialRequest__Output } from '../../../verdor/core/v1/RevokeDirectCredentialRequest';
 import type { RevokeDirectCredentialResponse as _verdor_core_v1_RevokeDirectCredentialResponse, RevokeDirectCredentialResponse__Output as _verdor_core_v1_RevokeDirectCredentialResponse__Output } from '../../../verdor/core/v1/RevokeDirectCredentialResponse';
 import type { RuntimeMonitorSnapshot as _verdor_core_v1_RuntimeMonitorSnapshot, RuntimeMonitorSnapshot__Output as _verdor_core_v1_RuntimeMonitorSnapshot__Output } from '../../../verdor/core/v1/RuntimeMonitorSnapshot';
+import type { SampleLocalClientProcessesRequest as _verdor_core_v1_SampleLocalClientProcessesRequest, SampleLocalClientProcessesRequest__Output as _verdor_core_v1_SampleLocalClientProcessesRequest__Output } from '../../../verdor/core/v1/SampleLocalClientProcessesRequest';
+import type { SampleLocalClientProcessesResponse as _verdor_core_v1_SampleLocalClientProcessesResponse, SampleLocalClientProcessesResponse__Output as _verdor_core_v1_SampleLocalClientProcessesResponse__Output } from '../../../verdor/core/v1/SampleLocalClientProcessesResponse';
 import type { StartHarnessAuthRequest as _verdor_core_v1_StartHarnessAuthRequest, StartHarnessAuthRequest__Output as _verdor_core_v1_StartHarnessAuthRequest__Output } from '../../../verdor/core/v1/StartHarnessAuthRequest';
 import type { StartHarnessAuthResponse as _verdor_core_v1_StartHarnessAuthResponse, StartHarnessAuthResponse__Output as _verdor_core_v1_StartHarnessAuthResponse__Output } from '../../../verdor/core/v1/StartHarnessAuthResponse';
 import type { UninstallHarnessRequest as _verdor_core_v1_UninstallHarnessRequest, UninstallHarnessRequest__Output as _verdor_core_v1_UninstallHarnessRequest__Output } from '../../../verdor/core/v1/UninstallHarnessRequest';
@@ -131,6 +133,15 @@ export interface NodeServiceClient extends grpc.Client {
   revokeDirectCredential(argument: _verdor_core_v1_RevokeDirectCredentialRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RevokeDirectCredentialResponse__Output>): grpc.ClientUnaryCall;
   revokeDirectCredential(argument: _verdor_core_v1_RevokeDirectCredentialRequest, callback: grpc.requestCallback<_verdor_core_v1_RevokeDirectCredentialResponse__Output>): grpc.ClientUnaryCall;
   
+  SampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  SampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  SampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  SampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  sampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  sampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  sampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  sampleLocalClientProcesses(argument: _verdor_core_v1_SampleLocalClientProcessesRequest, callback: grpc.requestCallback<_verdor_core_v1_SampleLocalClientProcessesResponse__Output>): grpc.ClientUnaryCall;
+  
   StartHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
   StartHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
   startHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
@@ -189,6 +200,8 @@ export interface NodeServiceHandlers extends grpc.UntypedServiceImplementation {
   
   RevokeDirectCredential: grpc.handleUnaryCall<_verdor_core_v1_RevokeDirectCredentialRequest__Output, _verdor_core_v1_RevokeDirectCredentialResponse>;
   
+  SampleLocalClientProcesses: grpc.handleUnaryCall<_verdor_core_v1_SampleLocalClientProcessesRequest__Output, _verdor_core_v1_SampleLocalClientProcessesResponse>;
+  
   StartHarnessAuth: grpc.handleServerStreamingCall<_verdor_core_v1_StartHarnessAuthRequest__Output, _verdor_core_v1_StartHarnessAuthResponse>;
   
   UninstallHarness: grpc.handleUnaryCall<_verdor_core_v1_UninstallHarnessRequest__Output, _verdor_core_v1_UninstallHarnessResponse>;
@@ -213,6 +226,7 @@ export interface NodeServiceDefinition extends grpc.ServiceDefinition {
   ListHarnesses: MethodDefinition<_verdor_core_v1_ListHarnessesRequest, _verdor_core_v1_ListHarnessesResponse, _verdor_core_v1_ListHarnessesRequest__Output, _verdor_core_v1_ListHarnessesResponse__Output>
   LogoutHarness: MethodDefinition<_verdor_core_v1_LogoutHarnessRequest, _verdor_core_v1_LogoutHarnessResponse, _verdor_core_v1_LogoutHarnessRequest__Output, _verdor_core_v1_LogoutHarnessResponse__Output>
   RevokeDirectCredential: MethodDefinition<_verdor_core_v1_RevokeDirectCredentialRequest, _verdor_core_v1_RevokeDirectCredentialResponse, _verdor_core_v1_RevokeDirectCredentialRequest__Output, _verdor_core_v1_RevokeDirectCredentialResponse__Output>
+  SampleLocalClientProcesses: MethodDefinition<_verdor_core_v1_SampleLocalClientProcessesRequest, _verdor_core_v1_SampleLocalClientProcessesResponse, _verdor_core_v1_SampleLocalClientProcessesRequest__Output, _verdor_core_v1_SampleLocalClientProcessesResponse__Output>
   StartHarnessAuth: MethodDefinition<_verdor_core_v1_StartHarnessAuthRequest, _verdor_core_v1_StartHarnessAuthResponse, _verdor_core_v1_StartHarnessAuthRequest__Output, _verdor_core_v1_StartHarnessAuthResponse__Output>
   UninstallHarness: MethodDefinition<_verdor_core_v1_UninstallHarnessRequest, _verdor_core_v1_UninstallHarnessResponse, _verdor_core_v1_UninstallHarnessRequest__Output, _verdor_core_v1_UninstallHarnessResponse__Output>
   UpdateDaemon: MethodDefinition<_verdor_core_v1_UpdateDaemonRequest, _verdor_core_v1_UpdateDaemonResponse, _verdor_core_v1_UpdateDaemonRequest__Output, _verdor_core_v1_UpdateDaemonResponse__Output>

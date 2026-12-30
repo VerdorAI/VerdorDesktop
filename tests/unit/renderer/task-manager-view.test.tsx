@@ -80,9 +80,13 @@ describe('任务管理器子视图与同源 PanelWindowShell 原生模式（零�
           verdorTotalCpuPercent: 0,
           verdorTotalRssBytes: 312 * 1024 ** 2,
           cpuSampleReady: false,
+          memoryLimitBytes: 0,
+          memoryMetricKind: 'phys_footprint',
+          samplePartial: false,
         },
       }),
       combinedCpuPercent: 0,
+      combinedCpuReady: false,
     });
     const html = renderMarkup(
       <HeroResourceLedger snapshot={firstFrame} heroHistory={{ cpu: [], memBytes: [], goroutines: [] }} />,
@@ -90,6 +94,38 @@ describe('任务管理器子视图与同源 PanelWindowShell 原生模式（零�
     expect(html).toContain('—');
     expect(html).not.toContain('0.0%');
     expect(html).toContain('142');
+
+    // 旧版 Daemon 降级仅剩本机桌面端时，Hero 诚实显示桌面端专属口径而非守护服务文案
+    const desktopOnlyHtml = renderMarkup(
+      <HeroResourceLedger
+        snapshot={makeTaskManagerCombinedSnapshot({
+          daemon: null,
+          combinedCpuPercent: 2.5,
+          combinedCpuReady: true,
+          desktopCpuReady: true,
+        })}
+        heroHistory={{ cpu: [2.5], memBytes: [128 * 1024 ** 2] }}
+      />,
+    );
+    expect(desktopOnlyHtml).toContain('仅统计本机桌面端进程');
+    expect(desktopOnlyHtml).toContain('本机桌面端常驻内存');
+
+    // Linux 容器限额优先展示容器内存限额
+    const containerHtml = renderMarkup(
+      <HeroResourceLedger
+        snapshot={makeTaskManagerCombinedSnapshot({
+          daemon: makeTaskManagerDaemonSnapshot({
+            host: {
+              ...makeTaskManagerDaemonSnapshot().host,
+              os: 'linux',
+              memoryLimitBytes: 4 * 1024 ** 3,
+            },
+          }),
+        })}
+        heroHistory={{ cpu: [20.9], memBytes: [440 * 1024 ** 2] }}
+      />,
+    );
+    expect(containerHtml).toContain('容器限额 4.00 GiB');
   });
 
   it('子视图与只读检视抽屉满足零终止红线、桌面进程角色本地化及远端自动隐去约束', () => {
@@ -154,6 +190,51 @@ describe('任务管理器子视图与同源 PanelWindowShell 原生模式（零�
     expect(desktopDrawerHtml).not.toContain('renderer-workbench');
     const drawerButtons = desktopDrawerHtml.match(/<button[\s\S]*?<\/button>/g) ?? [];
     expect(drawerButtons.some((btn) => /结束|终止|杀死|kill|terminate/i.test(btn))).toBe(false);
+
+    // Windows 宿主机语义：进程表显示「句柄 / 线程」、内核面板显示「打开系统句柄数」、抽屉隐藏 Unix PGID 与 FD 水位条
+    const winDaemon = makeTaskManagerDaemonSnapshot({
+      host: { ...makeTaskManagerDaemonSnapshot().host, os: 'windows', memoryMetricKind: 'private_working_set' },
+    });
+    const winSnap = makeTaskManagerCombinedSnapshot({ daemon: winDaemon });
+    const winProcHtml = renderMarkup(
+      <ProcessTreeTable
+        snapshot={winSnap}
+        runtime="electron-window"
+        selectedEntity={null}
+        onSelectDaemonProcess={vi.fn()}
+        onSelectDesktopProcess={vi.fn()}
+      />,
+    );
+    expect(winProcHtml).toContain('句柄 / 线程');
+    const winGoroutineHtml = renderMarkup(<GoroutineRuntimePanel daemonSnapshot={winDaemon} />);
+    expect(winGoroutineHtml).toContain('打开系统句柄数');
+    const winDrawerHtml = renderMarkup(
+      <ReadOnlyInspectorDrawer
+        target={{ kind: 'harness', instanceId: 'acp-pool:agy:1' }}
+        snapshot={winSnap}
+        deviceLabel="本机 · Win"
+        history={undefined}
+        onClose={vi.fn()}
+        onFocusSession={vi.fn()}
+      />,
+    );
+    expect(winDrawerHtml).not.toContain('PGID');
+    expect(winDrawerHtml).not.toContain('文件描述符水位');
+
+    // 已退出实体抽屉呈现退出提示与 —，不伪造 0.0% / 0 B
+    const exitedDrawerHtml = renderMarkup(
+      <ReadOnlyInspectorDrawer
+        target={{ kind: 'daemon-process', pid: 99999, startTimeMarker: 'gone' }}
+        snapshot={snap}
+        deviceLabel="本机 · MacBook Pro"
+        history={undefined}
+        onClose={vi.fn()}
+        onFocusSession={vi.fn()}
+      />,
+    );
+    expect(exitedDrawerHtml).toContain('data-slot="task-manager-inspector-exited"');
+    expect(exitedDrawerHtml).not.toContain('0.0%');
+    expect(exitedDrawerHtml).not.toContain('0 B');
   });
 
   it('PanelWindowShell 原生模式渲染 native-panel-window-shell，零 iframe、零收拢右侧栏、零 getPluginView 调用', () => {

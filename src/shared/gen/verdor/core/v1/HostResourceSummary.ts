@@ -10,6 +10,9 @@ export interface HostResourceSummary {
   'verdorTotalCpuPercent'?: (number | string);
   'verdorTotalRssBytes'?: (number | string | Long);
   'cpuSampleReady'?: (boolean);
+  'memoryLimitBytes'?: (number | string | Long);
+  'memoryMetricKind'?: (string);
+  'samplePartial'?: (boolean);
 }
 
 export interface HostResourceSummary__Output {
@@ -20,4 +23,7 @@ export interface HostResourceSummary__Output {
   'verdorTotalCpuPercent': (number);
   'verdorTotalRssBytes': (string);
   'cpuSampleReady': (boolean);
+  'memoryLimitBytes': (string);
+  'memoryMetricKind': (string);
+  'samplePartial': (boolean);
 }

@@ -150,11 +150,34 @@ export interface EntityHistorySeries {
   readonly goroutines?: readonly number[];
 }
 
-/** 当前在右侧只读检视抽屉中选中的实体描述符。 */
+/** 当前在右侧只读检视抽屉中选中的实体描述符（含进程代际标记防 PID 复用串台）。 */
 export type InspectedEntityTarget =
   | { readonly kind: 'harness'; readonly instanceId: string }
-  | { readonly kind: 'daemon-process'; readonly pid: number }
-  | { readonly kind: 'desktop-process'; readonly pid: number };
+  | { readonly kind: 'daemon-process'; readonly pid: number; readonly startTimeMarker?: string }
+  | { readonly kind: 'desktop-process'; readonly pid: number; readonly generationKey?: string };
+
+/** 计算守护侧进程在 60 帧历史缓冲中的代际隔离键（防 PID 复用串台）。 */
+export function getDaemonProcessHistoryKey(proc: {
+  readonly pid: number;
+  readonly startTimeMarker?: string;
+}): string {
+  const marker = proc.startTimeMarker?.trim();
+  return marker ? `proc:${proc.pid}:${marker}` : `proc:${proc.pid}`;
+}
+
+/** 计算桌面端进程在 60 帧历史缓冲中的代际隔离键（防 PID 复用串台）。 */
+export function getDesktopProcessHistoryKey(proc: {
+  readonly pid: number;
+  readonly startTimeMarker?: string;
+  readonly creationTime?: number;
+}): string {
+  const gen =
+    proc.startTimeMarker?.trim() ||
+    (typeof proc.creationTime === 'number' && proc.creationTime > 0
+      ? String(Math.floor(proc.creationTime))
+      : '');
+  return gen ? `desktop:${proc.pid}:${gen}` : `desktop:${proc.pid}`;
+}
 
 /** 计算当前检视实体在历史缓冲 Map 中的唯一稳定键。 */
 export function getInspectedEntityHistoryKey(target: InspectedEntityTarget): string {
@@ -162,10 +185,30 @@ export function getInspectedEntityHistoryKey(target: InspectedEntityTarget): str
     case 'harness':
       return `harness:${target.instanceId}`;
     case 'daemon-process':
-      return `proc:${target.pid}`;
+      return getDaemonProcessHistoryKey(target);
     case 'desktop-process':
-      return `desktop:${target.pid}`;
+      return target.generationKey
+        ? `desktop:${target.pid}:${target.generationKey}`
+        : `desktop:${target.pid}`;
   }
+}
+
+/** 统一判断合并快照的总 CPU 百分比是否已具备有效基线（供英雄总览、历史曲线与只读摘要共用）。 */
+export function isCombinedCpuReady(snapshot: CombinedRuntimeSnapshotDto | null): boolean {
+  if (!snapshot) return false;
+  if (typeof snapshot.combinedCpuReady === 'boolean') {
+    return snapshot.combinedCpuReady;
+  }
+  if (snapshot.daemon) {
+    return Boolean(snapshot.daemon.host.cpuSampleReady);
+  }
+  if (!snapshot.isLocalNode || snapshot.desktopProcesses.length === 0) {
+    return false;
+  }
+  if (typeof snapshot.desktopCpuReady === 'boolean') {
+    return snapshot.desktopCpuReady;
+  }
+  return snapshot.desktopProcesses.some((p) => p.cpuSampleReady !== false);
 }
 
 /** 向定长数组尾插新采样值并按容量截断（返回新数组，零原地突变）。 */
@@ -268,13 +311,20 @@ export function buildReadOnlySummaryText(params: {
     `SampledAt: ${snapshot?.sampledUnixMs ? new Date(snapshot.sampledUnixMs).toISOString() : '—'}`,
   ];
 
+  const isWindowsHost = snapshot?.daemon?.host.os === 'windows';
+  const fdFieldName = isWindowsHost ? 'OpenHandles' : 'OpenFDs';
+
   if (snapshot?.daemon) {
-    const ready = snapshot.daemon.host.cpuSampleReady;
     lines.push(
-      `CombinedCPU: ${formatCpuPercent(snapshot.combinedCpuPercent, ready || snapshot.desktopProcesses.length > 0)}`,
+      `CombinedCPU: ${formatCpuPercent(snapshot.combinedCpuPercent, isCombinedCpuReady(snapshot))}`,
       `CombinedRAM: ${formatBytes(snapshot.combinedRssBytes)}`,
       `Goroutines: ${snapshot.daemon.daemon.goroutinesTotal}`,
       `ActiveSessionActors: ${snapshot.daemon.daemon.activeSessionActors} (DormantTopLevel: ${snapshot.daemon.daemon.dormantSessionCount})`,
+    );
+  } else if (snapshot && snapshot.desktopProcesses.length > 0) {
+    lines.push(
+      `CombinedCPU: ${formatCpuPercent(snapshot.combinedCpuPercent, isCombinedCpuReady(snapshot))}`,
+      `CombinedRAM: ${formatBytes(snapshot.combinedRssBytes)}`,
     );
   }
 
@@ -284,12 +334,16 @@ export function buildReadOnlySummaryText(params: {
       `Target: Harness ${harness.displayName || harness.providerId}`,
       `InstanceID: ${harness.instanceId}`,
       `Topology: ${harness.topology} (${harness.lifecycle})`,
-      `PID/PGID: ${harness.pid || 0} / ${harness.pgid || 0}`,
-      `CPU: ${formatCpuPercent(harness.cpuPercent, snapshot?.daemon?.host.cpuSampleReady ?? true)}`,
-      `RAM: ${formatBytes(harness.rssBytes)}`,
-      `OpenFDs: ${harness.openFds >= 0 ? harness.openFds : '—'}${harness.softMaxFds > 0 ? ` / ${harness.softMaxFds}` : ''}`,
-      `AttachedSessions: ${harness.sessions.length}`,
     );
+    if (harness.topology !== 'in_process') {
+      lines.push(
+        isWindowsHost ? `PID: ${harness.pid || 0}` : `PID/PGID: ${harness.pid || 0} / ${harness.pgid || 0}`,
+        `CPU: ${formatCpuPercent(harness.cpuPercent, harness.cpuSampleReady)}`,
+        `RAM: ${formatBytes(harness.metricsUnavailable ? -1 : harness.rssBytes)}`,
+        `${fdFieldName}: ${harness.openFds >= 0 ? harness.openFds : '—'}${!isWindowsHost && harness.softMaxFds > 0 ? ` / ${harness.softMaxFds}` : ''}`,
+      );
+    }
+    lines.push(`AttachedSessions: ${harness.sessions.length}`);
     if (harness.bucketScopeLabel) {
       lines.push(`Scope: ${harness.bucketScopeLabel}`);
     }
@@ -298,10 +352,12 @@ export function buildReadOnlySummaryText(params: {
       '---',
       `Target: Process ${daemonProcess.label}`,
       `Category: ${daemonProcess.category}`,
-      `PID/PGID/PPID: ${daemonProcess.pid} / ${daemonProcess.pgid} / ${daemonProcess.ppid}`,
-      `CPU: ${formatCpuPercent(daemonProcess.cpuPercent, snapshot?.daemon?.host.cpuSampleReady ?? true)}`,
-      `RAM: ${formatBytes(daemonProcess.rssBytes)}`,
-      `OpenFDs: ${daemonProcess.openFds >= 0 ? daemonProcess.openFds : '—'} · Threads: ${daemonProcess.threadCount > 0 ? daemonProcess.threadCount : '—'}`,
+      isWindowsHost
+        ? `PID/PPID: ${daemonProcess.pid} / ${daemonProcess.ppid}`
+        : `PID/PGID/PPID: ${daemonProcess.pid} / ${daemonProcess.pgid} / ${daemonProcess.ppid}`,
+      `CPU: ${formatCpuPercent(daemonProcess.cpuPercent, daemonProcess.cpuSampleReady)}`,
+      `RAM: ${formatBytes(daemonProcess.metricsUnavailable ? -1 : daemonProcess.rssBytes)}`,
+      `${fdFieldName}: ${daemonProcess.openFds >= 0 ? daemonProcess.openFds : '—'} · Threads: ${daemonProcess.threadCount > 0 ? daemonProcess.threadCount : '—'}`,
     );
   } else if (desktopProcess) {
     lines.push(
@@ -309,8 +365,8 @@ export function buildReadOnlySummaryText(params: {
       `Target: Desktop Process ${desktopProcess.label}`,
       `Role: ${desktopProcess.role}`,
       `PID: ${desktopProcess.pid}`,
-      `CPU: ${formatCpuPercent(desktopProcess.cpuPercent, true)}`,
-      `RAM: ${formatBytes(desktopProcess.rssBytes)}`,
+      `CPU: ${formatCpuPercent(desktopProcess.cpuPercent, desktopProcess.cpuSampleReady !== false)}`,
+      `RAM: ${formatBytes(desktopProcess.memoryAvailable === false ? -1 : desktopProcess.rssBytes)}`,
     );
   }
 

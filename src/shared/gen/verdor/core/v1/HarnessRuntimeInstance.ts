@@ -27,6 +27,8 @@ export interface HarnessRuntimeInstance {
   'cumulativeSessions'?: (number);
   'sessions'?: (_verdor_core_v1_HarnessSessionBinding)[];
   'isEphemeralPlatformPool'?: (boolean);
+  'cpuSampleReady'?: (boolean);
+  'metricsUnavailable'?: (boolean);
 }
 
 export interface HarnessRuntimeInstance__Output {
@@ -50,4 +52,6 @@ export interface HarnessRuntimeInstance__Output {
   'cumulativeSessions': (number);
   'sessions': (_verdor_core_v1_HarnessSessionBinding__Output)[];
   'isEphemeralPlatformPool': (boolean);
+  'cpuSampleReady': (boolean);
+  'metricsUnavailable': (boolean);
 }

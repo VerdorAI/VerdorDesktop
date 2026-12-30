@@ -50,8 +50,10 @@ import type { ConnectionManager } from '../../../src/main/connection-manager';
 import { registerTaskManagerIpc } from '../../../src/main/ipc/task-manager.ipc';
 import {
   LocalClientMetricsCollector,
+  resolveDesktopProcessRssBytes,
   type WindowProcessMapping,
 } from '../../../src/main/monitor/client-metrics';
+import { normalizeRuntimeMonitorSnapshot } from '../../../src/shared/types/task-manager';
 
 function createNativeWindowMock(id: number) {
   const wcEmitter = new EventEmitter();
@@ -210,5 +212,131 @@ describe('任务管理器主进程边缘回归（P1-3 / P1-4 / P2-3）', () => {
     expect(tmItem?.accelerator).toBe('CmdOrCtrl+Alt+K');
     tmItem?.click?.();
     expect(onOpenTaskManager).toHaveBeenCalledTimes(1);
+  });
+
+  it('三平台专项：workingSetSize===0 防误回退 privateBytes、本机原生采样叠加与 Linux /proc 差值 CPU', async () => {
+    // 1. Windows workingSetSize 显式为 0 时不得回退返回正值 privateBytes
+    expect(resolveDesktopProcessRssBytes({ workingSetSize: 0, privateBytes: 120_000 }, 'win32')).toBe(0);
+
+    // 2. 本机 Daemon 原生采样成功时覆盖 Electron 内存并跳过辅助进程 ps 派生
+    const execPs = vi.fn(async () => '701 5.0 1000\n');
+    const collectorNative = new LocalClientMetricsCollector({
+      platform: 'win32',
+      logicalCpuCores: 24,
+      now: () => 20_000,
+      getAppMetrics: () => [
+        { pid: 100, type: 'Browser', creationTime: 1000, cpu: { percentCPUUsage: 0 }, memory: { workingSetSize: 200_000, privateBytes: 150_000 } },
+      ],
+      getExternalHelpers: () => [{ pid: 701, role: 'helper-computer', label: 'verdor-computer-helper' }],
+      execPs,
+      sampleNativeProcesses: async () => ({
+        sampledUnixMs: 20_000,
+        logicalCpuCores: 24,
+        samples: [
+          { pid: 100, cpuPercent: 0.4, cpuSampleReady: true, memoryBytes: 88_000_000, memoryAvailable: true, memoryMetricKind: 'private_working_set', startTimeMarker: 'ft-100' },
+          { pid: 701, cpuPercent: 0.2, cpuSampleReady: true, memoryBytes: 2_000_000, memoryAvailable: true, memoryMetricKind: 'private_working_set', startTimeMarker: 'ft-701' },
+        ],
+      }),
+    });
+    const nativeRes = await collectorNative.collect();
+    expect(execPs).not.toHaveBeenCalled();
+    expect(nativeRes.memoryMetricKind).toBe('private_working_set');
+    expect(nativeRes.totalRssBytes).toBe(90_000_000);
+    expect(nativeRes.processes.find((p) => p.pid === 701)).toMatchObject({
+      cpuPercent: 0.2,
+      rssBytes: 2_000_000,
+      cpuSampleReady: true,
+      memoryAvailable: true,
+      startTimeMarker: 'ft-701',
+    });
+
+    // 3. Windows 原生采样不可用时，外部辅助进程诚实标记不可用（UI 显示 — 而非假 0%）
+    const collectorWinFallback = new LocalClientMetricsCollector({
+      platform: 'win32',
+      now: () => 25_000,
+      getAppMetrics: () => [],
+      getExternalHelpers: () => [{ pid: 702, role: 'helper-computer', label: 'verdor-computer-helper' }],
+      sampleNativeProcesses: async () => null,
+    });
+    const winFallbackRes = await collectorWinFallback.collect();
+    expect(winFallbackRes.processes[0]).toMatchObject({
+      pid: 702,
+      cpuSampleReady: false,
+      memoryAvailable: false,
+    });
+
+    // 4. Linux /proc/<pid>/stat 相邻帧差值 CPU（不派生 ps）
+    let linuxNow = 10_000;
+    let ticks = 100;
+    const collectorLinux = new LocalClientMetricsCollector({
+      platform: 'linux',
+      logicalCpuCores: 4,
+      now: () => linuxNow,
+      getAppMetrics: () => [],
+      getExternalHelpers: () => [{ pid: 801, role: 'helper-computer', label: 'verdor-computer-helper' }],
+      readLinuxProcStat: async () =>
+        `801 (helper) S 100 801 801 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 2 0 55555 0 1024`,
+    });
+    const l1 = await collectorLinux.collect();
+    expect(l1.processes[0]).toMatchObject({ pid: 801, cpuSampleReady: false, rssBytes: 1024 * 4096 });
+    linuxNow += 2_000;
+    ticks = 180; // +80 ticks @ 100Hz = 0.8s / (2s * 4 cores) = 10.0%
+    const l2 = await collectorLinux.collect();
+    expect(l2.processes[0]).toMatchObject({ pid: 801, cpuSampleReady: true, cpuPercent: 10 });
+  });
+
+  it('IPC 有界最新帧背压与 streamGeneration 守卫：断连后在途慢帧绝不覆写 disconnected 状态', async () => {
+    const nativeWin = createNativeWindowMock(99);
+    const capture: {
+      onSnap: ((s: ReturnType<typeof normalizeRuntimeMonitorSnapshot>) => void) | null;
+      onErr: ((e: Error) => void) | null;
+    } = { onSnap: null, onErr: null };
+    let resolveSlowMetrics!: () => void;
+
+    const slowCollector = new LocalClientMetricsCollector({
+      getAppMetrics: () => [{ pid: 100, type: 'Browser', cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 1024 } }],
+      sampleNativeProcesses: () =>
+        new Promise((resolve) => {
+          resolveSlowMetrics = () => resolve(null);
+        }),
+    });
+
+    const fakeConn = Object.assign(new EventEmitter(), {
+      listDevices: () => [
+        { deviceId: 'local-1', daemonId: 'local-1', alias: '本机', isLocal: true, status: 'connected' },
+      ],
+      getLocalNodeId: () => 'local-1',
+      getFocusedNodeId: () => 'local-1',
+      watchRuntimeMonitor: vi.fn((_opts, onSnap, onErr) => {
+        capture.onSnap = onSnap;
+        capture.onErr = onErr;
+        return () => {};
+      }),
+    }) as unknown as ConnectionManager;
+
+    const reg = registerTaskManagerIpc({
+      manager: fakeConn,
+      windows: { getMainWindow: () => null, focusOrCreateMainWindow: vi.fn() } as unknown as WindowManager,
+      clientMetrics: slowCollector,
+    });
+    disposeIpc = reg.dispose;
+
+    const subscribe = electronMocks.invokeHandlers.get(IPC_TASK_MANAGER.subscribe)!;
+    subscribe({ sender: nativeWin.wc }, { subId: 'sub-gen', nodeId: 'local-1', intervalMs: 1000 });
+    capture.onSnap?.(normalizeRuntimeMonitorSnapshot({ sampledUnixMs: 1000, host: { cpuSampleReady: true } }));
+    // 等待微任务让首帧进入在途慢采样（sampleNativeProcesses 挂起）
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(typeof resolveSlowMetrics).toBe('function');
+    // 在首帧仍在等待慢采集期间触发断连
+    capture.onErr?.(new Error('channel closed / disconnected'));
+    resolveSlowMetrics();
+    await new Promise((r) => setTimeout(r, 10));
+
+    const statusCalls = (nativeWin.wc.send as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([ch]) => ch === IPC_TASK_MANAGER.status)
+      .map(([, payload]) => (payload as { status: { state: string } }).status.state);
+    expect(statusCalls.at(-1)).toBe('disconnected');
+    expect((nativeWin.wc.send as ReturnType<typeof vi.fn>).mock.calls.some(([ch]) => ch === IPC_TASK_MANAGER.frame)).toBe(false);
   });
 });

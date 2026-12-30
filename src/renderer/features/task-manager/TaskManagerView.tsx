@@ -510,11 +510,11 @@ export const TaskManagerView: React.FC<TaskManagerViewProps> = ({
                       snapshot={stream.snapshot}
                       runtime={dataSource.runtime}
                       selectedEntity={selectedEntity}
-                      onSelectDaemonProcess={(pid) =>
-                        setSelectedEntity({ kind: 'daemon-process', pid })
+                      onSelectDaemonProcess={(pid, startTimeMarker) =>
+                        setSelectedEntity({ kind: 'daemon-process', pid, startTimeMarker })
                       }
-                      onSelectDesktopProcess={(pid) =>
-                        setSelectedEntity({ kind: 'desktop-process', pid })
+                      onSelectDesktopProcess={(pid, generationKey) =>
+                        setSelectedEntity({ kind: 'desktop-process', pid, generationKey })
                       }
                     />
                   )

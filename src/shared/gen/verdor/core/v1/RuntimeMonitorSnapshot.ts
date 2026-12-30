@@ -15,6 +15,9 @@ export interface RuntimeMonitorSnapshot {
   'processes'?: (_verdor_core_v1_ManagedProcessMetrics)[];
   'pooledSavedProcessCount'?: (number);
   'truncated'?: (boolean);
+  'harnessesTruncated'?: (boolean);
+  'processesTruncated'?: (boolean);
+  'totalExternalHarnessCount'?: (number);
 }
 
 export interface RuntimeMonitorSnapshot__Output {
@@ -26,4 +29,7 @@ export interface RuntimeMonitorSnapshot__Output {
   'processes': (_verdor_core_v1_ManagedProcessMetrics__Output)[];
   'pooledSavedProcessCount': (number);
   'truncated': (boolean);
+  'harnessesTruncated': (boolean);
+  'processesTruncated': (boolean);
+  'totalExternalHarnessCount': (number);
 }

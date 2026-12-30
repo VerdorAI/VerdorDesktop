@@ -325,6 +325,7 @@ export interface ProtoGrpcType {
         ListTurnCheckpointsResponse: MessageTypeDefinition
         ListWorkspacePresetsRequest: MessageTypeDefinition
         ListWorkspacePresetsResponse: MessageTypeDefinition
+        LocalClientProcessSample: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
         ManageDeliveryCommand: MessageTypeDefinition
@@ -459,6 +460,8 @@ export interface ProtoGrpcType {
         RollbackSessionResponse: MessageTypeDefinition
         RuntimeMonitorSnapshot: MessageTypeDefinition
         RuntimeStateChangedEvent: MessageTypeDefinition
+        SampleLocalClientProcessesRequest: MessageTypeDefinition
+        SampleLocalClientProcessesResponse: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition

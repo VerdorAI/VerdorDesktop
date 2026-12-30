@@ -84,6 +84,8 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
     return () => window.removeEventListener('keydown', handleKeyDown, false);
   }, [onClose, suspendEscape]);
 
+  const isWindowsTarget = snapshot.daemon?.host.os === 'windows';
+
   const harness: HarnessRuntimeInstanceDto | null =
     target.kind === 'harness'
       ? (snapshot.daemon?.harnesses.find((h) => h.instanceId === target.instanceId) ?? null)
@@ -91,30 +93,61 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
 
   const daemonProcess: ManagedProcessMetricsDto | null =
     target.kind === 'daemon-process'
-      ? (snapshot.daemon?.processes.find((p) => p.pid === target.pid) ?? null)
+      ? (snapshot.daemon?.processes.find(
+          (p) =>
+            p.pid === target.pid &&
+            (!target.startTimeMarker ||
+              !p.startTimeMarker ||
+              p.startTimeMarker === target.startTimeMarker),
+        ) ?? null)
       : null;
 
   const desktopProcess: DesktopClientProcessMetricsDto | null =
     target.kind === 'desktop-process'
-      ? (snapshot.desktopProcesses.find((p) => p.pid === target.pid) ?? null)
+      ? (snapshot.desktopProcesses.find((p) => {
+          if (p.pid !== target.pid) return false;
+          if (!target.generationKey) return true;
+          const curGen =
+            p.startTimeMarker ||
+            (typeof p.creationTime === 'number' && p.creationTime > 0
+              ? String(Math.floor(p.creationTime))
+              : '');
+          return !curGen || curGen === target.generationKey;
+        }) ?? null)
       : null;
+
+  const entityExists = Boolean(harness || daemonProcess || desktopProcess);
 
   const title =
     harness?.displayName ||
     harness?.providerId ||
     daemonProcess?.label ||
     (desktopProcess ? formatLocalizedDesktopProcessLabel(desktopProcess, t) : '') ||
-    unavailable;
+    (target.kind === 'harness' ? target.instanceId : `PID ${target.pid}`);
 
-  const cpuReady =
-    target.kind === 'desktop-process'
-      ? true
-      : Boolean(snapshot.daemon?.host.cpuSampleReady);
+  const cpuReady = !entityExists
+    ? false
+    : harness
+      ? harness.cpuSampleReady
+      : daemonProcess
+        ? daemonProcess.cpuSampleReady
+        : desktopProcess!.cpuSampleReady !== false;
 
   const currentCpu =
     harness?.cpuPercent ?? daemonProcess?.cpuPercent ?? desktopProcess?.cpuPercent ?? 0;
-  const currentRss =
-    harness?.rssBytes ?? daemonProcess?.rssBytes ?? desktopProcess?.rssBytes ?? 0;
+  const currentRss = !entityExists
+    ? -1
+    : harness
+      ? harness.metricsUnavailable
+        ? -1
+        : harness.rssBytes
+      : daemonProcess
+        ? daemonProcess.metricsUnavailable
+          ? -1
+          : daemonProcess.rssBytes
+        : desktopProcess!.memoryAvailable === false
+          ? -1
+          : desktopProcess!.rssBytes;
 
   const handleCopy = React.useCallback(async () => {
     const text = buildReadOnlySummaryText({
@@ -135,7 +168,7 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
   }, [daemonProcess, desktopProcess, deviceLabel, harness, snapshot, t]);
 
   const fdRatio =
-    harness && harness.softMaxFds > 0 && harness.openFds >= 0
+    !isWindowsTarget && harness && harness.softMaxFds > 0 && harness.openFds >= 0
       ? Math.min(100, (harness.openFds / harness.softMaxFds) * 100)
       : null;
 
@@ -155,9 +188,13 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
             {harness
               ? harness.topology === 'in_process'
                 ? t('taskManager.harnesses.topologyInProcess')
-                : `PID ${harness.pid} · PGID ${harness.pgid}`
+                : isWindowsTarget
+                  ? `PID ${harness.pid}`
+                  : `PID ${harness.pid} · PGID ${harness.pgid}`
               : daemonProcess
-                ? `PID ${daemonProcess.pid} · PGID ${daemonProcess.pgid}`
+                ? isWindowsTarget
+                  ? `PID ${daemonProcess.pid}`
+                  : `PID ${daemonProcess.pid} · PGID ${daemonProcess.pgid}`
                 : desktopProcess
                   ? `PID ${desktopProcess.pid}`
                   : unavailable}
@@ -176,6 +213,15 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
 
       {/* 主体滚动区 */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5 text-[12px]">
+        {!entityExists ? (
+          <div
+            data-slot="task-manager-inspector-exited"
+            className="rounded-md border border-border/75 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
+          >
+            {t('taskManager.inspector.entityExited')}
+          </div>
+        ) : null}
+
         {/* 1. 实体专属 60 帧资源曲线 */}
         {harness?.topology !== 'in_process' ? (
           <div className="space-y-2.5">
@@ -192,7 +238,7 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
               <SparklineSvg
                 values={history?.cpu ?? []}
                 colorVar="var(--monitor-series-0)"
-                minCeiling={15}
+                minCeiling={10}
                 height={24}
               />
               <div className="flex items-center justify-between pt-1 text-[11px]">
@@ -254,7 +300,13 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
             ) : daemonProcess ? (
               <>
                 <InfoRow label={t('taskManager.inspector.pid')} value={String(daemonProcess.pid)} mono />
-                <InfoRow label={t('taskManager.inspector.pgid')} value={String(daemonProcess.pgid)} mono />
+                {!isWindowsTarget ? (
+                  <InfoRow
+                    label={t('taskManager.inspector.pgid')}
+                    value={String(daemonProcess.pgid)}
+                    mono
+                  />
+                ) : null}
                 <InfoRow
                   label={t('taskManager.inspector.uptime')}
                   value={formatUptimeFromStart(
@@ -271,6 +323,16 @@ export const ReadOnlyInspectorDrawer: React.FC<ReadOnlyInspectorDrawerProps> = (
                   label={t('taskManager.processes.colCategory')}
                   value={formatDesktopProcessRole(desktopProcess.role, t)}
                 />
+                {desktopProcess.creationTime ? (
+                  <InfoRow
+                    label={t('taskManager.inspector.uptime')}
+                    value={formatUptimeFromStart(
+                      desktopProcess.creationTime,
+                      snapshot.sampledUnixMs,
+                      unavailable,
+                    )}
+                  />
+                ) : null}
               </>
             ) : null}
           </div>

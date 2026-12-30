@@ -48,6 +48,7 @@ import {
   convertAppMetricsToDesktopProcesses,
   LocalClientMetricsCollector,
   parsePsOutput,
+  resolveDesktopProcessRssBytes,
 } from '../../../src/main/monitor/client-metrics';
 import { registerTaskManagerIpc } from '../../../src/main/ipc/task-manager.ipc';
 import type { PluginWindowManager } from '../../../src/main/plugin-window';
@@ -112,13 +113,14 @@ describe('LocalClientMetricsCollector（workingSetSize*1024、800ms 节流、Tab
       // sidecarDaemonPid 故意混入 appMetrics，验证绝不被重复计入桌面端
       { pid: 999, type: 'Utility', cpu: { percentCPUUsage: 15.0 }, memory: { workingSetSize: 200000 }, sandboxed: false },
     ]);
-    const execPs = vi.fn(async () => '  701  0.6  12288\n  702  1.4  24576\n');
+    const execPs = vi.fn(async () => '  701  2.4  12288\n  702  5.6  24576\n');
 
     let nowMs = 10_000;
     const collector = new LocalClientMetricsCollector({
       minIntervalMs: 800,
       now: () => nowMs,
       platform: 'darwin',
+      logicalCpuCores: 4,
       getAppMetrics,
       getWindowMappings: () => [
         { pid: 201, auxiliaryKind: null },
@@ -174,6 +176,18 @@ describe('LocalClientMetricsCollector（workingSetSize*1024、800ms 节流、Tab
       metrics: [{ pid: 88, type: 'Browser', cpu: { percentCPUUsage: -2 }, memory: { workingSetSize: -10 } }],
     });
     expect(procs[0]).toMatchObject({ pid: 88, cpuPercent: 0, rssBytes: 0 });
+
+    // Windows 内存校准：min(workingSetSize, privateBytes) 消除多进程共享 DLL 虚高并防换出页虚报
+    expect(resolveDesktopProcessRssBytes({ workingSetSize: 220_000, privateBytes: 120_000 }, 'win32')).toBe(
+      120_000 * 1024,
+    );
+    expect(resolveDesktopProcessRssBytes({ workingSetSize: 30_000, privateBytes: 120_000 }, 'win32')).toBe(
+      30_000 * 1024,
+    );
+    expect(resolveDesktopProcessRssBytes({ workingSetSize: 80_000 }, 'win32')).toBe(80_000 * 1024);
+    expect(resolveDesktopProcessRssBytes({ workingSetSize: 220_000, privateBytes: 120_000 }, 'darwin')).toBe(
+      220_000 * 1024,
+    );
   });
 });
 

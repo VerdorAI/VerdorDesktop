@@ -19,6 +19,9 @@ export interface ManagedProcessMetrics {
   'descendantProcessCount'?: (number);
   'startedUnixMs'?: (number | string | Long);
   'stateLabel'?: (string);
+  'cpuSampleReady'?: (boolean);
+  'startTimeMarker'?: (string);
+  'metricsUnavailable'?: (boolean);
 }
 
 export interface ManagedProcessMetrics__Output {
@@ -37,4 +40,7 @@ export interface ManagedProcessMetrics__Output {
   'descendantProcessCount': (number);
   'startedUnixMs': (string);
   'stateLabel': (string);
+  'cpuSampleReady': (boolean);
+  'startTimeMarker': (string);
+  'metricsUnavailable': (boolean);
 }

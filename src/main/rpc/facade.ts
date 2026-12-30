@@ -949,6 +949,14 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.nodeService.getRuntimeMonitorSnapshot(opts, nodeId);
   }
 
+  /** 委托本机 Daemon 以原生口径采集桌面端及其原生辅助进程，详见 {@link NodeRpcService.sampleLocalClientProcesses}。 */
+  public sampleLocalClientProcesses(
+    pids: readonly number[],
+    nodeId?: string,
+  ): Promise<import('../../shared/types').SampleLocalClientProcessesResultDto> {
+    return this.nodeService.sampleLocalClientProcesses(pids, nodeId);
+  }
+
   /** 订阅目标节点的只读运行时观测实时流，详见 {@link NodeRpcService.watchRuntimeMonitor}。 */
   public watchRuntimeMonitor(
     opts: { readonly intervalMs?: number; readonly includeChildProcesses?: boolean },

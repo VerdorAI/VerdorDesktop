@@ -108,7 +108,10 @@ export function registerTaskManagerIpc(
     fallbackTimer: ReturnType<typeof setInterval> | null;
     disposed: boolean;
     lastState: TaskManagerStreamStatusDto['state'] | null;
-    emitChain: Promise<void>;
+    /** 有界单槽（1 in-flight + 1 latest pending drop-oldest）与流代际号，防慢帧堆积及覆盖断连状态。 */
+    streamGeneration: number;
+    inFlightEmit: boolean;
+    pendingEmit: { readonly gen: number; readonly task: () => Promise<void> } | null;
     readonly cleanup: () => void;
   }
 
@@ -196,6 +199,8 @@ export function registerTaskManagerIpc(
       if (sub.disposed) continue;
       if (!activeIds.has(sub.targetNodeId)) {
         if (sub.lastState !== 'disconnected') {
+          sub.streamGeneration += 1;
+          sub.pendingEmit = null;
           sub.lastState = 'disconnected';
           sendStatusSafe(sub.sender, sub.subId, {
             state: 'disconnected',
@@ -319,10 +324,14 @@ export function registerTaskManagerIpc(
         fallbackTimer: null,
         disposed: false,
         lastState: 'connecting',
-        emitChain: Promise.resolve(),
+        streamGeneration: 1,
+        inFlightEmit: false,
+        pendingEmit: null,
         cleanup: () => {
           if (sub.disposed) return;
           sub.disposed = true;
+          sub.streamGeneration += 1;
+          sub.pendingEmit = null;
           activeSubscriptions.delete(key);
           if (sub.fallbackTimer !== null) {
             clearInterval(sub.fallbackTimer);
@@ -364,18 +373,42 @@ export function registerTaskManagerIpc(
       sender.on?.('did-start-navigation', onDidStartNavigation);
       win.once?.('closed', onCleanup);
 
-      const enqueueEmit = (task: () => Promise<void>) => {
-        sub.emitChain = sub.emitChain
+      const drainEmit = () => {
+        if (sub.inFlightEmit || sub.disposed || sender.isDestroyed()) return;
+        const next = sub.pendingEmit;
+        if (!next) return;
+        sub.pendingEmit = null;
+        if (next.gen !== sub.streamGeneration) {
+          return;
+        }
+        sub.inFlightEmit = true;
+        void Promise.resolve()
           .then(async () => {
-            if (sub.disposed || sender.isDestroyed()) return;
-            await task();
+            if (sub.disposed || sender.isDestroyed() || next.gen !== sub.streamGeneration) return;
+            await next.task();
           })
           .catch(() => {
             // 单帧合并异常不影响后续帧
+          })
+          .finally(() => {
+            sub.inFlightEmit = false;
+            if (sub.pendingEmit && !sub.disposed && !sender.isDestroyed()) {
+              drainEmit();
+            }
           });
       };
 
+      // 有界 1-in-flight + 1-latest-pending（drop-oldest）背压合并，杜绝慢采样堆积及过期帧覆写断连态。
+      const enqueueEmit = (gen: number, task: () => Promise<void>) => {
+        if (sub.disposed || sender.isDestroyed() || gen !== sub.streamGeneration) return;
+        sub.pendingEmit = { gen, task };
+        drainEmit();
+      };
+
       const startDesktopOnlyUnimplementedFallback = () => {
+        sub.streamGeneration += 1;
+        sub.pendingEmit = null;
+        const fallbackGen = sub.streamGeneration;
         sub.lastState = 'unimplemented';
         sendStatusSafe(sender, subId, {
           state: 'unimplemented',
@@ -385,7 +418,7 @@ export function registerTaskManagerIpc(
           return;
         }
         const emitDesktopOnly = () => {
-          enqueueEmit(async () => {
+          enqueueEmit(fallbackGen, async () => {
             const combined = await buildCombinedSnapshot(
               targetNodeId,
               true,
@@ -393,7 +426,7 @@ export function registerTaskManagerIpc(
               clientMetrics,
               { daemonUnimplemented: true },
             );
-            if (sub.disposed || sender.isDestroyed()) return;
+            if (sub.disposed || sender.isDestroyed() || fallbackGen !== sub.streamGeneration) return;
             sendFrameSafe(sender, subId, combined);
           });
         };
@@ -409,6 +442,8 @@ export function registerTaskManagerIpc(
           startDesktopOnlyUnimplementedFallback();
           return;
         }
+        sub.streamGeneration += 1;
+        sub.pendingEmit = null;
         const message = err instanceof Error ? err.message : String(err);
         const state: TaskManagerStreamStatusDto['state'] = isDisconnectedLikeError(err, message)
           ? 'disconnected'
@@ -426,6 +461,7 @@ export function registerTaskManagerIpc(
         nodeId: targetNodeId,
       });
 
+      const activeStreamGen = sub.streamGeneration;
       try {
         sub.cancelStream = startDaemonMonitorWatch(
           manager,
@@ -433,14 +469,16 @@ export function registerTaskManagerIpc(
           { intervalMs, includeChildProcesses },
           (daemonSnapshot) => {
             if (sub.disposed || sender.isDestroyed()) return;
-            enqueueEmit(async () => {
+            enqueueEmit(activeStreamGen, async () => {
               const combined = await buildCombinedSnapshot(
                 targetNodeId,
                 isLocalNode,
                 daemonSnapshot,
                 clientMetrics,
               );
-              if (sub.disposed || sender.isDestroyed()) return;
+              if (sub.disposed || sender.isDestroyed() || activeStreamGen !== sub.streamGeneration) {
+                return;
+              }
               if (sub.lastState !== 'streaming') {
                 sub.lastState = 'streaming';
                 sendStatusSafe(sender, subId, {
@@ -734,7 +772,8 @@ async function buildCombinedSnapshot(
   clientMetrics: LocalClientMetricsCollector,
   extra?: { readonly daemonUnimplemented?: boolean; readonly daemonErrorMessage?: string },
 ): Promise<CombinedRuntimeSnapshotDto> {
-  const daemonCpu = daemon?.host.cpuSampleReady ? daemon.host.verdorTotalCpuPercent : 0;
+  const daemonCpuReady = Boolean(daemon?.host.cpuSampleReady);
+  const daemonCpu = daemonCpuReady ? daemon!.host.verdorTotalCpuPercent : 0;
   const daemonRss = daemon?.host.verdorTotalRssBytes ?? 0;
 
   if (!isLocalNode) {
@@ -746,24 +785,38 @@ async function buildCombinedSnapshot(
       desktopProcesses: [],
       desktopTotalCpuPercent: 0,
       desktopTotalRssBytes: 0,
-      combinedCpuPercent: roundTenths(daemonCpu),
+      combinedCpuPercent: daemonCpuReady ? roundTenths(Math.min(100, daemonCpu)) : 0,
       combinedRssBytes: daemonRss,
+      combinedCpuReady: daemonCpuReady,
+      desktopCpuReady: false,
+      samplePartial: Boolean(daemon?.host.samplePartial),
       ...(extra?.daemonUnimplemented ? { daemonUnimplemented: true } : {}),
       ...(extra?.daemonErrorMessage ? { daemonErrorMessage: extra.daemonErrorMessage } : {}),
     };
   }
 
   const local = await clientMetrics.collect();
+  const hasDesktop = local.processes.length > 0;
+  const desktopCpuReady = hasDesktop && local.cpuSampleReady;
+  const desktopCpu = desktopCpuReady ? local.totalCpuPercent : 0;
+  const combinedCpuReady = daemon
+    ? daemonCpuReady && (!hasDesktop || desktopCpuReady)
+    : desktopCpuReady;
+
   return {
     nodeId,
     isLocalNode: true,
     sampledUnixMs: daemon?.sampledUnixMs || local.sampledUnixMs,
     daemon,
     desktopProcesses: local.processes,
-    desktopTotalCpuPercent: local.totalCpuPercent,
+    desktopTotalCpuPercent: desktopCpu,
     desktopTotalRssBytes: local.totalRssBytes,
-    combinedCpuPercent: roundTenths(daemonCpu + local.totalCpuPercent),
+    combinedCpuPercent: combinedCpuReady ? roundTenths(Math.min(100, daemonCpu + desktopCpu)) : 0,
     combinedRssBytes: daemonRss + local.totalRssBytes,
+    combinedCpuReady,
+    desktopCpuReady,
+    ...(local.memoryMetricKind ? { desktopMemoryMetricKind: local.memoryMetricKind } : {}),
+    samplePartial: Boolean(daemon?.host.samplePartial || local.samplePartial),
     ...(extra?.daemonUnimplemented ? { daemonUnimplemented: true } : {}),
     ...(extra?.daemonErrorMessage ? { daemonErrorMessage: extra.daemonErrorMessage } : {}),
   };

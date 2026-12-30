@@ -42,6 +42,7 @@ export const GoroutineRuntimePanel: React.FC<GoroutineRuntimePanelProps> = React
     const unavailable = t('taskManager.states.unavailable');
     const d = daemonSnapshot.daemon;
     const total = Math.max(0, d.goroutinesTotal);
+    const isWindowsHost = daemonSnapshot.host.os === 'windows';
 
     const countByCat = React.useMemo(() => {
       const map = new Map<GoroutineCategoryKey, number>();
@@ -90,7 +91,9 @@ export const GoroutineRuntimePanel: React.FC<GoroutineRuntimePanelProps> = React
         },
         {
           key: 'openFds',
-          label: t('taskManager.goroutines.metrics.openFds'),
+          label: isWindowsHost
+            ? t('taskManager.goroutines.metrics.openHandles')
+            : t('taskManager.goroutines.metrics.openFds'),
           value: d.openFds >= 0 ? String(d.openFds) : unavailable,
         },
         {
@@ -114,7 +117,7 @@ export const GoroutineRuntimePanel: React.FC<GoroutineRuntimePanelProps> = React
           value: String(d.runningBackgroundTasks),
         },
       ],
-      [d, t, unavailable],
+      [d, isWindowsHost, t, unavailable],
     );
 
     return (

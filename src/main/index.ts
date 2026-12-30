@@ -541,6 +541,7 @@ if (hasSingleInstanceLock) {
         return helpers;
       },
       getSidecarDaemonPid: () => connectionManager.getEphemeralSidecarPid(),
+      sampleNativeProcesses: (pids) => connectionManager.sampleLocalClientProcesses(pids),
     });
 
     let lastTaskManagerShortcut = initialPrefs.taskManagerShortcut ?? '';

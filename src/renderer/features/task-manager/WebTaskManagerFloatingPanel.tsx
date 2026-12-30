@@ -173,8 +173,10 @@ export const WebTaskManagerFloatingPanel: React.FC<{ readonly forceEnable?: bool
             desktopProcesses: [],
             desktopTotalCpuPercent: 0,
             desktopTotalRssBytes: 0,
-            combinedCpuPercent: snap.host.verdorTotalCpuPercent,
+            combinedCpuPercent: snap.host.cpuSampleReady ? snap.host.verdorTotalCpuPercent : 0,
             combinedRssBytes: snap.host.verdorTotalRssBytes,
+            combinedCpuReady: snap.host.cpuSampleReady,
+            samplePartial: snap.host.samplePartial,
           };
         } catch (err) {
           return {
@@ -216,8 +218,10 @@ export const WebTaskManagerFloatingPanel: React.FC<{ readonly forceEnable?: bool
               desktopProcesses: [],
               desktopTotalCpuPercent: 0,
               desktopTotalRssBytes: 0,
-              combinedCpuPercent: snap.host.verdorTotalCpuPercent,
+              combinedCpuPercent: snap.host.cpuSampleReady ? snap.host.verdorTotalCpuPercent : 0,
               combinedRssBytes: snap.host.verdorTotalRssBytes,
+              combinedCpuReady: snap.host.cpuSampleReady,
+              samplePartial: snap.host.samplePartial,
             });
           },
           (err) => {

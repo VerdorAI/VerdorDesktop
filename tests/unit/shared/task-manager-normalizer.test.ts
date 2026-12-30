@@ -4,6 +4,7 @@ import {
   GOROUTINE_CATEGORY_ORDER,
   NATIVE_TASK_MANAGER_PLACEMENT_KEY,
   normalizeRuntimeMonitorSnapshot,
+  normalizeSampleLocalClientProcessesResponse,
 } from '../../../src/shared/types/task-manager';
 import { sanitizePluginWindowPreferences } from '../../../src/shared/types/plugin/window';
 
@@ -26,6 +27,9 @@ describe('normalizeRuntimeMonitorSnapshot 与 native::* 窗口几何持久化优
       verdorTotalCpuPercent: 0,
       verdorTotalRssBytes: 0,
       cpuSampleReady: false,
+      memoryLimitBytes: 0,
+      memoryMetricKind: '',
+      samplePartial: false,
     });
 
     expect(snap.daemon.pid).toBe(0);
@@ -236,6 +240,73 @@ describe('normalizeRuntimeMonitorSnapshot 与 native::* 窗口几何持久化优
     expect(snap.daemon.dormantSessionCount).toBe(0);
     expect(snap.daemon.openFds).toBe(-1);
     expect(snap.processes[0]?.threadCount).toBe(-1);
+  });
+
+  it('精确归一化逐实体 cpuSampleReady、独立截断标志、容器限额与 SampleLocalClientProcesses 响应', () => {
+    const snap = normalizeRuntimeMonitorSnapshot({
+      host: {
+        os: 'linux',
+        cpu_sample_ready: true,
+        memory_limit_bytes: '4294967296',
+        memory_metric_kind: 'rss',
+        sample_partial: true,
+      },
+      harnesses_truncated: false,
+      processes_truncated: true,
+      total_external_harness_count: 140,
+      harnesses: [
+        { instance_id: 'h-new', pid: 200, topology: 1 }, // 新 Daemon EmitUnpopulated:false 下缺省 cpu_sample_ready => false
+        { instance_id: 'h-ready', pid: 201, topology: 1, cpu_sample_ready: true, metrics_unavailable: true },
+        { instance_id: 'in-process:bamboo', pid: 0, topology: 3 },
+      ],
+      processes: [
+        { pid: 200, start_time_marker: 't-200' },
+        { pid: 201, start_time_marker: 't-201', cpu_sample_ready: true, metrics_unavailable: true },
+      ],
+    });
+    expect(snap.host).toMatchObject({
+      memoryLimitBytes: 4294967296,
+      memoryMetricKind: 'rss',
+      samplePartial: true,
+    });
+    expect(snap.harnessesTruncated).toBe(false);
+    expect(snap.processesTruncated).toBe(true);
+    expect(snap.truncated).toBe(true);
+    expect(snap.totalExternalHarnessCount).toBe(140);
+    expect(snap.harnesses[0]?.cpuSampleReady).toBe(false);
+    expect(snap.harnesses[1]).toMatchObject({ cpuSampleReady: true, metricsUnavailable: true });
+    expect(snap.harnesses[2]?.cpuSampleReady).toBe(true);
+    expect(snap.processes[0]).toMatchObject({ cpuSampleReady: false, startTimeMarker: 't-200' });
+    expect(snap.processes[1]).toMatchObject({ cpuSampleReady: true, metricsUnavailable: true });
+
+    const clientResp = normalizeSampleLocalClientProcessesResponse({
+      sampled_unix_ms: '1767085000999',
+      logical_cpu_cores: 24,
+      samples: [
+        {
+          pid: 900,
+          cpu_percent: 1.5,
+          cpu_sample_ready: true,
+          memory_bytes: '125829120',
+          memory_available: true,
+          memory_metric_kind: 'private_working_set',
+          start_time_marker: 'win-900',
+        },
+        { pid: 0 },
+      ],
+    });
+    expect(clientResp.logicalCpuCores).toBe(24);
+    expect(clientResp.samples).toEqual([
+      {
+        pid: 900,
+        cpuPercent: 1.5,
+        cpuSampleReady: true,
+        memoryBytes: 125829120,
+        memoryAvailable: true,
+        memoryMetricKind: 'private_working_set',
+        startTimeMarker: 'win-900',
+      },
+    ]);
   });
 
   it('sanitizePluginWindowPreferences 在 200 条上限裁剪时优先保留 native::* 原生窗口坐标', () => {

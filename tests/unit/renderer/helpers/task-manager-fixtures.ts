@@ -32,6 +32,7 @@ export const MOCK_TASK_MANAGER_DEVICES: readonly ObservableDeviceSummaryDto[] = 
 export function makeTaskManagerDaemonSnapshot(
   overrides?: Partial<RuntimeMonitorSnapshotDto>,
 ): RuntimeMonitorSnapshotDto {
+  const defaultEntityCpuReady = overrides?.host ? overrides.host.cpuSampleReady : true;
   return {
     sampledUnixMs: 1_735_555_000_000,
     intervalMs: 2000,
@@ -43,6 +44,9 @@ export function makeTaskManagerDaemonSnapshot(
       verdorTotalCpuPercent: 18.4,
       verdorTotalRssBytes: 312 * 1024 ** 2,
       cpuSampleReady: true,
+      memoryLimitBytes: 0,
+      memoryMetricKind: 'phys_footprint',
+      samplePartial: false,
     },
     daemon: {
       pid: 4100,
@@ -96,6 +100,8 @@ export function makeTaskManagerDaemonSnapshot(
         idleSinceUnixMs: 0,
         cumulativeSessions: 6,
         isEphemeralPlatformPool: false,
+        cpuSampleReady: defaultEntityCpuReady,
+        metricsUnavailable: false,
         sessions: [
           {
             sessionId: 'sess-1',
@@ -141,6 +147,8 @@ export function makeTaskManagerDaemonSnapshot(
         idleSinceUnixMs: 0,
         cumulativeSessions: 1,
         isEphemeralPlatformPool: false,
+        cpuSampleReady: defaultEntityCpuReady,
+        metricsUnavailable: false,
         sessions: [
           {
             sessionId: 'sess-2',
@@ -175,6 +183,8 @@ export function makeTaskManagerDaemonSnapshot(
         idleSinceUnixMs: 0,
         cumulativeSessions: 1,
         isEphemeralPlatformPool: false,
+        cpuSampleReady: true,
+        metricsUnavailable: false,
         sessions: [],
       },
     ],
@@ -195,10 +205,16 @@ export function makeTaskManagerDaemonSnapshot(
         descendantProcessCount: 0,
         startedUnixMs: 1_735_551_400_000,
         stateLabel: 'running',
+        cpuSampleReady: defaultEntityCpuReady,
+        startTimeMarker: 'm-4100',
+        metricsUnavailable: false,
       },
     ],
     pooledSavedProcessCount: 1,
     truncated: false,
+    harnessesTruncated: false,
+    processesTruncated: false,
+    totalExternalHarnessCount: 2,
     ...overrides,
   };
 }

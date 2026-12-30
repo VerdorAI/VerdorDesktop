@@ -11,6 +11,7 @@ import {
   normalizeInstallHarnessResponse,
   normalizeLogoutHarnessResponse,
   normalizeRuntimeMonitorSnapshot,
+  normalizeSampleLocalClientProcessesResponse,
   normalizeStartHarnessAuthResponse,
   normalizeUninstallHarnessResponse,
   normalizeWarmupHarnessResponse,
@@ -29,6 +30,7 @@ import {
   type LogoutHarnessInput,
   type LogoutHarnessResponse__Output,
   type RuntimeMonitorSnapshotDto,
+  type SampleLocalClientProcessesResultDto,
   type StartHarnessAuthInput,
   type StartHarnessAuthStreamEnvelope,
   type UninstallHarnessInput,
@@ -692,5 +694,40 @@ export class NodeRpcService {
         // 忽略流取消竞态异常
       }
     };
+  }
+
+  /**
+   * 通过本机 UDS / Named Pipe 委托本机 `VerdorDaemon` 以原生 OS 精准口径采集桌面端及其原生辅助子进程
+   * （`NodeService.SampleLocalClientProcesses`，服务端严格校验对端归属与进程树权限）。
+   */
+  public sampleLocalClientProcesses(
+    pids: readonly number[],
+    nodeId?: string,
+  ): Promise<SampleLocalClientProcessesResultDto> {
+    const conn = this.pool.require('NodeService', nodeId);
+    const sanitized = pids
+      .filter((pid) => Number.isInteger(pid) && pid > 0)
+      .slice(0, 64);
+    if (sanitized.length === 0) {
+      return Promise.resolve({
+        sampledUnixMs: Date.now(),
+        logicalCpuCores: 0,
+        samples: [],
+      });
+    }
+    return new Promise((resolve, reject) => {
+      conn.node.sampleLocalClientProcesses(
+        { pids: sanitized },
+        conn.buildMetadata(),
+        conn.buildCallOptions(1_500),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeSampleLocalClientProcessesResponse(res));
+        },
+      );
+    });
   }
 }
