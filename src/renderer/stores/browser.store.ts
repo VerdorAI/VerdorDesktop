@@ -30,6 +30,7 @@ import {
   type PersistedBrowserPaneState,
   type PersistedBrowserTabEntry,
 } from '@shared/types/right-side';
+import { releaseConversationEntranceImmediately } from '@/app/layout/conversationEntranceGate';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
 import type { EnqueueComposerQuoteInput } from './workspace.store';
@@ -1759,6 +1760,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   openUrlInRightBrowser: (rawUrl, targetPane, options) => {
     const normalized = normalizeAllowedBrowserUrl(rawUrl);
     if (!normalized) return;
+    releaseConversationEntranceImmediately();
     const ui = useUiStore.getState();
     let paneKey: BrowserPaneKey = targetPane ?? 'pane-0';
     if (!targetPane && ui.rightSplit) {

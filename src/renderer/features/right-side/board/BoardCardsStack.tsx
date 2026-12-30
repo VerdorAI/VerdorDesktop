@@ -9,10 +9,7 @@
  */
 
 import * as React from 'react';
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
 import { hasArtifactsV1Capability, type ArtifactSummaryDto } from '@shared/types/artifact';
 import type { BoardCardId } from '@shared/board-preferences';
 import {
@@ -38,8 +35,11 @@ import {
 } from '@/lib/asyncRender';
 import {
   CHOREO_STAGGER_BOARD_CARD_SEC,
+  EASE_MICRO,
+  EASE_OUT_EXPO,
   SPRING_VELVET_CARD,
   SPRING_VELVET_DISMISS,
+  TRANSITION_INSTANT,
   computeStaggerDelaySec,
   resolveEffectiveMotionMode,
   resolveVelvetTransition,
@@ -214,6 +214,13 @@ function resolveSessionProviderLabel(
 export interface BoardCardsStackProps {
   /** 外部看板的可见目标；退场期间保留卡片和滚动容器。 */
   visible?: boolean;
+  /**
+   * 是否处于 `session-switch` 对话优先入场门禁期：暂停全部看板 RPC 请求并在原列位原地轻隐防串台，
+   * 待对话入场动画完毕后再原地显形并加载数据（`spec/0020` · P1-1）。
+   *
+   * @defaultValue false
+   */
+  deferred?: boolean;
   /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx?: 0 | 1;
   /** 是否处于右侧栏内嵌模式（`false` 表示对话区右侧外部悬浮态）。 */
@@ -243,6 +250,7 @@ export interface BoardCardsStackProps {
 /** 在内嵌独立分卡与外部悬浮独立光学分卡之间复用同一组语义卡片。 */
 export const BoardCardsStack = React.memo(function BoardCardsStack({
   visible = true,
+  deferred = false,
   paneIdx = 0,
   embedded = false,
   overlay = false,
@@ -360,6 +368,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
 
   const attemptedArtifactLoadRef = useRef<string>('');
   useEffect(() => {
+    if (deferred) return;
     const artifactLoadKey = `${connection.handshake?.daemonEpoch ?? ''}:${activeSessionId ?? ''}`;
     if (
       connection.status !== 'connected' ||
@@ -395,6 +404,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     activeSessionId,
     connection.handshake?.daemonEpoch,
     connection.status,
+    deferred,
     hasArtifactsCapability,
     sessionArtifactIds,
   ]);
@@ -433,7 +443,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   }, [activeSessionId, artifactsById, erasedArtifactIds, sessionArtifactIds]);
 
   useEffect(() => {
-    if (connection.status !== 'connected') return;
+    if (deferred || connection.status !== 'connected') return;
     const statusInput = activeSessionId
       ? { workspaceRoot, sessionId: activeSessionId }
       : workspaceRoot;
@@ -444,7 +454,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     return scheduleAfterPaintTransition(() => {
       void usePluginStore.getState().refreshBoardStatus(statusInput);
     }, 1);
-  }, [activeSessionId, connection.status, connection.handshake?.daemonEpoch, workspaceRoot]);
+  }, [activeSessionId, connection.status, connection.handshake?.daemonEpoch, deferred, workspaceRoot]);
 
   const hasLoadedSubSessions = useSessionStore((state) =>
     Boolean(activeSessionId && activeSessionId in state.subSessionsByParentId),
@@ -453,6 +463,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
 
   useEffect(() => {
     if (
+      deferred ||
       connection.status !== 'connected' ||
       !isTopLevelSession ||
       !activeSessionId ||
@@ -486,10 +497,10 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       return;
     }
     return scheduleAfterPaintTransition(runLoad, 1);
-  }, [activeSessionId, connection.status, isTopLevelSession, hasLoadedSubSessions]);
+  }, [activeSessionId, connection.status, deferred, isTopLevelSession, hasLoadedSubSessions]);
 
   useEffect(() => {
-    if (connection.status !== 'connected' || !focusWorkspaceRoot) return;
+    if (deferred || connection.status !== 'connected' || !focusWorkspaceRoot) return;
     const ws = useWorkspaceStore.getState();
     ws.ensureWorkspaceWatch(focusWorkspaceRoot);
     if (!cachedGitStatus) {
@@ -501,7 +512,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         void useWorkspaceStore.getState().loadWorkspaceGit(focusWorkspaceRoot, { silent: true });
       }, 1);
     }
-  }, [connection.status, connection.handshake?.daemonEpoch, focusWorkspaceRoot, cachedGitStatus]);
+  }, [connection.status, connection.handshake?.daemonEpoch, deferred, focusWorkspaceRoot, cachedGitStatus]);
 
   const handleFocusSubSession = useCallback(
     (targetSessionId: string) => {
@@ -607,7 +618,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     ],
   );
 
-  const projectScope = useBoardRepositories();
+  const projectScope = useBoardRepositories(deferred);
   const handleCollapseToPill = useCallback(() => {
     onOverlayCompactChange?.(true);
   }, [onOverlayCompactChange]);
@@ -690,69 +701,22 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const ids = order.filter((id) => cards[id] !== null);
   const { displayIds, draggingId, preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  const totalFloatingCards = displayIds.length + 1;
-  const trailingAnimatedIndex = visible ? totalFloatingCards - 1 : 0;
 
-  // 外部悬浮看板（column / overlay）在显隐切换或首次滑入时向工作台布局门禁登记动画生命周期，
-  // 待最后一张错峰卡片落稳（或超时兜底）后释放，避免与会话切换时间线渲染争抢低配机主线程。
-  // 注意：绝不将 totalFloatingCards 放入本 Effect 依赖，防止水合期间子会话/Git/终端卡片异步到达时
-  // 触发上一轮 cleanup 提前释放尚未播完的悬浮看板动画门禁。
-  const totalFloatingCardsRef = useRef(totalFloatingCards);
-  totalFloatingCardsRef.current = totalFloatingCards;
-  const prevFloatingVisibleRef = useRef<boolean | null>(null);
-  const floatingGateRef = useRef<{ epoch: number; release: (() => void) | null }>({
-    epoch: 0,
-    release: null,
-  });
-
-  useIsomorphicLayoutEffect(() => {
-    return () => {
-      floatingGateRef.current.release?.();
-      floatingGateRef.current.release = null;
-    };
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    const prevVisible = prevFloatingVisibleRef.current;
-    prevFloatingVisibleRef.current = visible;
-
-    const releaseCurrent = () => {
-      floatingGateRef.current.release?.();
-      floatingGateRef.current.release = null;
-    };
-
-    if (embedded || draggingWidth || effectiveMotionMode === 'off') {
-      releaseCurrent();
-      return;
+  // 区分「session-switch 原地轻隐恢复」与「正常侧滑展开」，并在门禁释放后 300ms 收敛窗内
+  // 对异步新到达分卡沿用原地轻显（x: 0），杜绝顶部原位柔显而下方新卡从窗外 +388px 甩入的割裂抽搐（P1-1 / P1-2）。
+  const wasDeferredRef = useRef(deferred);
+  const deferredRecoverUntilRef = useRef(0);
+  const justRecoveredFromDeferred = !deferred && wasDeferredRef.current;
+  const withinDeferredRecoverWindow =
+    !deferred && (justRecoveredFromDeferred || Date.now() <= deferredRecoverUntilRef.current);
+  useEffect(() => {
+    if (!deferred && wasDeferredRef.current) {
+      deferredRecoverUntilRef.current = Date.now() + 300;
+    } else if (deferred) {
+      deferredRecoverUntilRef.current = 0;
     }
-
-    const shouldTrackAnimation = prevVisible === null ? visible : prevVisible !== visible;
-    if (!shouldTrackAnimation) {
-      return;
-    }
-
-    releaseCurrent();
-    const epoch = floatingGateRef.current.epoch + 1;
-    floatingGateRef.current.epoch = epoch;
-    const maxStaggerSec = computeStaggerDelaySec(
-      Math.max(0, totalFloatingCardsRef.current - 1),
-      CHOREO_STAGGER_BOARD_CARD_SEC,
-    );
-    const maxDurationMs =
-      effectiveMotionMode === 'reduced'
-        ? Math.ceil(maxStaggerSec * 1000 + 160)
-        : Math.ceil(maxStaggerSec * 1000 + (visible ? 440 : 320));
-    const release = beginLayoutTransition('floating-board', { maxDurationMs });
-    floatingGateRef.current.release = release;
-  }, [draggingWidth, effectiveMotionMode, embedded, visible]);
-
-  const handleTrailingCardAnimationComplete = useCallback(() => {
-    const gate = floatingGateRef.current;
-    if (!gate.release) return;
-    const release = gate.release;
-    gate.release = null;
-    release();
-  }, []);
+    wasDeferredRef.current = deferred;
+  }, [deferred]);
 
   const wrapCard = (id: BoardCardId | 'project', index: number) => {
     const node = id === 'project' ? projectNode : cards[id];
@@ -777,24 +741,45 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     );
     const offscreenX = (floatingWidthPx ?? 356) + 32;
     const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? offscreenX : 0 };
-    const transition = resolveVelvetTransition(
-      resolvedMotionMode,
-      visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
-      {
-        delaySec: delay,
-        isWindowVisible,
-        dragging: draggingWidth,
-      },
-    );
-    const isTrailingCard = index === trailingAnimatedIndex;
+    const inPlaceHidden = { opacity: 0, x: 0 };
+    const isDeferredHide = visible && deferred;
+    const animateTarget = isDeferredHide
+      ? inPlaceHidden
+      : visible
+        ? { opacity: 1, x: 0 }
+        : hidden;
+    const transition = isDeferredHide
+      ? effectiveMotionMode === 'off'
+        ? TRANSITION_INSTANT
+        : { duration: 0.1, ease: EASE_MICRO }
+      : visible && withinDeferredRecoverWindow
+        ? effectiveMotionMode === 'off'
+          ? TRANSITION_INSTANT
+          : effectiveMotionMode === 'reduced'
+            ? { duration: 0.11, ease: 'easeOut' as const }
+            : { duration: 0.18, ease: EASE_OUT_EXPO, delay }
+        : resolveVelvetTransition(
+            resolvedMotionMode,
+            visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+            {
+              delaySec: delay,
+              isWindowVisible,
+              dragging: draggingWidth,
+            },
+          );
     return (
       <m.div
         key={id}
         data-board-key={key}
-        initial={visible && effectiveMotionMode !== 'off' ? hidden : false}
-        animate={visible ? { opacity: 1, x: 0 } : hidden}
+        initial={
+          visible && !deferred && effectiveMotionMode !== 'off'
+            ? withinDeferredRecoverWindow
+              ? inPlaceHidden
+              : hidden
+            : false
+        }
+        animate={animateTarget}
         transition={transition}
-        onAnimationComplete={isTrailingCard ? handleTrailingCardAnimationComplete : undefined}
         className={`min-w-0 rounded-xl ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
       >
         {node}
@@ -819,11 +804,17 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       scale: effectiveMotionMode === 'full' ? 0.92 : 1,
       x: effectiveMotionMode === 'full' ? 24 : 0,
     };
-    const pillTransition = resolveVelvetTransition(
-      resolvedMotionMode,
-      visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
-      { isWindowVisible },
-    );
+    const pillDeferredHidden = { opacity: 0, scale: 1, x: 0 };
+    const pillTransition =
+      visible && deferred
+        ? effectiveMotionMode === 'off'
+          ? TRANSITION_INSTANT
+          : { duration: 0.1, ease: EASE_MICRO }
+        : resolveVelvetTransition(
+            resolvedMotionMode,
+            visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+            { isWindowVisible },
+          );
     return (
       <m.button
         type="button"
@@ -831,11 +822,11 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         aria-label={t('board.expandFromPillAria')}
         title={t('board.expandFromPillTitle')}
         onClick={() => onOverlayCompactChange?.(false)}
-        initial={visible && effectiveMotionMode !== 'off' ? pillHidden : false}
-        animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
+        initial={visible && !deferred && effectiveMotionMode !== 'off' ? pillHidden : false}
+        animate={visible ? (deferred ? pillDeferredHidden : { opacity: 1, scale: 1, x: 0 }) : pillHidden}
         transition={pillTransition}
         className={`board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary ${
-          visible ? 'pointer-events-auto' : 'pointer-events-none'
+          visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
         <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
@@ -883,7 +874,10 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         {...sortEvents}
         data-slot="board-cards-stack"
         data-board-embedded="true"
-        className="flex min-w-0 flex-col gap-2"
+        data-board-deferred={deferred ? 'true' : undefined}
+        className={`flex min-w-0 flex-col gap-2 transition-opacity duration-100 ${
+          deferred ? 'pointer-events-none opacity-0' : 'opacity-100'
+        }`}
       >
         {wrapCard('project', 0)}
         {displayIds.length > 0 ? (
@@ -908,8 +902,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       {...sortEvents}
       data-slot="board-cards-stack"
       data-board-embedded="false"
+      data-board-deferred={deferred ? 'true' : undefined}
       className={`flex min-w-0 flex-col gap-2.5 ${
-        visible ? 'pointer-events-auto' : 'pointer-events-none'
+        visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
     >
       {wrapCard('project', 0)}

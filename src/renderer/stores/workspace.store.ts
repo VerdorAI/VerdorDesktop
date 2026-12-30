@@ -51,6 +51,7 @@ import {
   type GraphCursorState,
 } from '@/features/right-side/git/commitGraphLayout';
 import { buildWorkspaceFileTargetId } from '@/features/right-side/artifacts/viewer-types';
+import { releaseConversationEntranceImmediately } from '@/app/layout/conversationEntranceGate';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore, type RightSideFsViewMode } from './ui.store';
@@ -3152,6 +3153,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     openRightSideForDiff: (filePath, paneIdx = 0, options) => {
+      releaseConversationEntranceImmediately();
       const ui = useUiStore.getState();
       if (!filePath || !filePath.trim()) {
         ui.openModuleInPane(paneIdx, 'git');
@@ -3241,6 +3243,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     openRightSideForCheckpoint: (turnId, paneIdx = 0) => {
+      releaseConversationEntranceImmediately();
       const ui = useUiStore.getState();
       ui.collapsePaneSheet(paneIdx);
       ui.openModuleInPane(paneIdx, 'git');
@@ -3256,6 +3259,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     openRightSideForFile: (rawFilePath, paneIdx = 0, options) => {
+      releaseConversationEntranceImmediately();
       const ui = useUiStore.getState();
       if (!rawFilePath || !rawFilePath.trim()) {
         ui.openModuleInPane(paneIdx, 'files');
@@ -3388,6 +3392,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     openRightSideForReviewAnchor: (target, paneIdx = 0) => {
       const rawPath = (target.filePath || '').trim();
       if (!rawPath) return;
+      releaseConversationEntranceImmediately();
       const desiredMode: RightSideFsViewMode = target.anchorKind === 'paragraph' ? 'render' : 'source';
       const { resolution } = resolveRightSideTarget(rawPath, undefined, true);
       get().openRightSideForFile(rawPath, paneIdx, { mode: desiredMode });
@@ -3422,6 +3427,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     openRightSideForFolder: (folderPath, paneIdx = 0, options) => {
+      releaseConversationEntranceImmediately();
       const ui = useUiStore.getState();
       if (!folderPath || !folderPath.trim()) {
         ui.openModuleInPane(paneIdx, 'files');

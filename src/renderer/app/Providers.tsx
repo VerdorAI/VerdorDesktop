@@ -34,7 +34,11 @@ import {
   buildPluginViewCacheKey,
   sharedPluginDataSliceCache,
 } from '@/features/plugins/sdui/viewCache';
-import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import {
+  resolveSessionFocusWorkspaceRoot,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useAutomationStore } from '@/stores/automation.store';
 import {
@@ -59,6 +63,7 @@ import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
 import { invalidateModelRegistryOverview } from '@/features/settings/hooks/useModelRegistryOverview';
+import { registerDeferredRightSideAction } from '@/app/layout/conversationEntranceGate';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
 import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
@@ -1570,27 +1575,44 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
               conn.status === 'connected'
             : conn.status === 'connected';
         if (nextSessionId && targetNodeConnected) {
-          void useTerminalStore
-            .getState()
-            .refreshSessionTasks(nextSessionId, nextSessionNodeId);
-          if (consumeBoardSessionDirty(activeNodeKey, nextSessionId)) {
-            void usePluginStore.getState().loadBoardStatus(
-              {
-                workspaceRoot: useWorkspaceStore.getState().workspaceRoot || '',
-                sessionId: nextSessionId,
-              },
-              activeNodeKey,
-              { force: true },
-            );
-          }
-          if (hasArtifactsV1Capability(conn.handshake?.capabilities)) {
-            void useWorkspaceStore
+          const runSessionFocusSync = () => {
+            if (useSessionStore.getState().activeSessionId !== nextSessionId) return;
+            void useTerminalStore
               .getState()
-              .syncUnsentWorkspaceCommentsFromDaemon(nextSessionId);
-            void useArtifactStore
-              .getState()
-              .loadUnsentCommentsForSession(nextSessionId);
-          }
+              .refreshSessionTasks(nextSessionId, nextSessionNodeId);
+            if (consumeBoardSessionDirty(activeNodeKey, nextSessionId)) {
+              const projState = useProjectStore.getState();
+              const focusRoot =
+                resolveSessionFocusWorkspaceRoot(
+                  useSessionStore.getState().view.session,
+                  projState.projectsById,
+                  projState.activeMountIdBySession,
+                ) ||
+                useWorkspaceStore.getState().workspaceRoot ||
+                '';
+              void usePluginStore.getState().loadBoardStatus(
+                {
+                  workspaceRoot: focusRoot,
+                  sessionId: nextSessionId,
+                },
+                activeNodeKey,
+                { force: true },
+              );
+            }
+            if (hasArtifactsV1Capability(conn.handshake?.capabilities)) {
+              void useWorkspaceStore
+                .getState()
+                .syncUnsentWorkspaceCommentsFromDaemon(nextSessionId);
+              void useArtifactStore
+                .getState()
+                .loadUnsentCommentsForSession(nextSessionId);
+            }
+          };
+          registerDeferredRightSideAction(
+            nextSessionId,
+            'providers-session-focus-sync',
+            runSessionFocusSync,
+          );
         }
       }
     });

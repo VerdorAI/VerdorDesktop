@@ -12,14 +12,28 @@ import { useUiStore } from '@/stores/ui.store';
 import { UserMessageContent, userBubbleClassName } from './MessageTurnParts';
 
 /** 等待真实回合时渲染用户首条消息（保持 `@文件` 等行内 Label 与 Markdown 样式一致，不创建可回滚、分叉的虚拟回合）。 */
-export function FirstMessage({ text, failed }: { text: string; failed?: boolean }) {
+export function FirstMessage({
+  text,
+  failed,
+  clientCmdId,
+}: {
+  text: string;
+  failed?: boolean;
+  clientCmdId?: string;
+}) {
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotion = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
-  const genieControlled = useMagicSendGenieTarget(bubbleRef, activeSessionId, text, !failed);
+  const genieControlled = useMagicSendGenieTarget(
+    bubbleRef,
+    activeSessionId,
+    text,
+    !failed,
+    clientCmdId,
+  );
 
   const bubble = (
     <div

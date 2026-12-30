@@ -20,6 +20,10 @@ import {
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { isOptimisticTurnId } from '@/entities/timeline/index';
 import {
+  beginConversationEntrance,
+  registerDeferredRightSideAction,
+} from '@/app/layout/conversationEntranceGate';
+import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
@@ -824,6 +828,32 @@ export function useComposerSubmit({
               ? projectState.byNode[effectiveTargetNodeId]
               : undefined;
           const draftRepoIdsForTarget = targetBucket?.draftRepoIds ?? projectState.draftRepoIds;
+          const firstTurnClientCmdId = generateClientCmdId();
+          const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
+          const backupQuotesForCreated = [...sessionScopedQuotes];
+          let preparedEntranceBeforeSelect = false;
+          const prepareNewSessionEntrance = (targetSessionId: string) => {
+            if (preparedEntranceBeforeSelect) return;
+            preparedEntranceBeforeSelect = true;
+            if (router) {
+              beginConversationEntrance(targetSessionId, { mode: 'new-session' });
+              registerDeferredRightSideAction(targetSessionId, 'session-start-board', () => {
+                if (useSessionStore.getState().activeSessionId === targetSessionId) {
+                  useUiStore.getState().applySessionStartBoard();
+                }
+              });
+            }
+            markPendingGenieMessage(targetSessionId, finalPrompt, {
+              messageId: firstTurnClientCmdId,
+            });
+            useSessionStore.getState().recordOptimisticUserTurn({
+              sessionId: targetSessionId,
+              clientCmdId: firstTurnClientCmdId,
+              prompt: finalPrompt,
+              mentions,
+              attachments: preparedAttachments,
+            });
+          };
           const created = await createSession(
             {
               workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
@@ -841,20 +871,15 @@ export function useComposerSubmit({
             },
             finalPrompt || preparedAttachments.map((file) => file.name).join('\n'),
             effectiveTargetNodeId,
+            {
+              entranceMode: router ? 'new-session' : 'none',
+              firstMessageClientCmdId: firstTurnClientCmdId,
+              beforeSelectCreated: (createdSession) =>
+                prepareNewSessionEntrance(createdSession.sessionId),
+            },
           );
-          const firstTurnClientCmdId = generateClientCmdId();
-          const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
-          const backupQuotesForCreated = [...sessionScopedQuotes];
-          markPendingGenieMessage(created.sessionId, finalPrompt, {
-            messageId: firstTurnClientCmdId,
-          });
-          useSessionStore.getState().recordOptimisticUserTurn({
-            sessionId: created.sessionId,
-            clientCmdId: firstTurnClientCmdId,
-            prompt: finalPrompt,
-            mentions,
-            attachments: preparedAttachments,
-          });
+          // 兼容测试直接 mock createSession 跳过 finalizeCreatedSession 的场景。
+          prepareNewSessionEntrance(created.sessionId);
           if (onOptimisticConsumeDraft) {
             onOptimisticConsumeDraft();
           } else {

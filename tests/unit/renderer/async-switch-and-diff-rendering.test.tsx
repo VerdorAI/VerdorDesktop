@@ -54,6 +54,10 @@ import {
   useProgressiveCount,
   useProgressiveTailStart,
 } from '@/lib/asyncRender';
+import {
+  completeConversationEntrance,
+  resetConversationEntranceGateForTests,
+} from '@/app/layout/conversationEntranceGate';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { resetCoordinatorForTest } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
@@ -335,7 +339,7 @@ describe('异步让帧、渐进挂载与会话切换防卡顿契约', () => {
     viewport.unmount();
   });
 
-  it('selectSession 切换会话时立即释放旧历史，同步水合 RSide 壳层几何并在连切时隔离陈旧会话', async () => {
+  it('selectSession 切换会话时立即释放旧历史，优先提交对话内容，待对话入场完毕再原子投影 RSide 并在连切时隔离陈旧会话', async () => {
     activeRaf = installFakeBrowserRaf();
     const summaryA = makeSessionSummary({ sessionId: 'sess-a', title: '旧会话 A', workspaceRoot: '/repo/a' });
     const summaryB = makeSessionSummary({ sessionId: 'sess-b', title: '多 Diff 会话 B', workspaceRoot: '/repo/b' });
@@ -371,20 +375,26 @@ describe('异步让帧、渐进挂载与会话切换防卡顿契约', () => {
     expect(useSessionStore.getState().view.session?.sessionId).toBe('sess-b');
 
     await selectB;
-    // 浏览器端先同步水合 RSide 几何（驱动壳层先行动效），再提交时间线状态
+    // 对话优先策略（spec/0020）：快照返回先提交对话内容，RSide 投影延后至对话入场动画落稳后执行
     expect(useSessionStore.getState().loadingSnapshot).toBe(false);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+
+    completeConversationEntrance('sess-b');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/heavy.ts');
 
-    // 重新切离后快速连切 B -> C：C 接管后状态彻底复位，不被 B 污染
+    // 重新切离后快速连切 B -> C（B 尚未完成对话入场就被 C 打断）：B 的挂起投影自动作废，C 接管后状态不被污染
     await useSessionStore.getState().selectSession('sess-c');
+    completeConversationEntrance('sess-c');
     activeRaf.flushAllFrames();
     const pendingB = useSessionStore.getState().selectSession('sess-b');
     await pendingB;
     await useSessionStore.getState().selectSession('sess-c');
+    completeConversationEntrance('sess-c');
     activeRaf.flushAllFrames();
     expect(useSessionStore.getState().activeSessionId).toBe('sess-c');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
+    resetConversationEntranceGateForTests();
   });
 });

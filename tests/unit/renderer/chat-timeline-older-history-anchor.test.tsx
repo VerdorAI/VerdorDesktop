@@ -69,10 +69,6 @@ vi.mock('react', async () => {
   return { ...wrapped, default: wrapped };
 });
 
-vi.mock('@/app/layout/layoutTransitionGate', () => ({
-  useLayoutTransitionActive: () => false,
-}));
-
 vi.mock('zustand/react/shallow', () => ({
   useShallow: <T, U>(selector: (state: T) => U) => selector,
 }));

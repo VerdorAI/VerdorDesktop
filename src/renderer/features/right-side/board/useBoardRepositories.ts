@@ -70,7 +70,7 @@ export function resolveBoardSessionProjectTitle(options: {
  *
  * @returns 挂载仓库列表、当前聚焦根路径、解析后的项目标题及是否属于无挂载项目的标记
  */
-export function useBoardRepositories() {
+export function useBoardRepositories(deferred = false) {
   const session = useSessionStore((state) => state.view.session);
   const projects = useProjectStore((state) => state.projectsById);
   const active = useProjectStore((state) => state.activeMountIdBySession);
@@ -93,7 +93,7 @@ export function useBoardRepositories() {
   const connected = useConnectionStore((s) => s.connection.status === 'connected');
   const epoch = useConnectionStore((s) => s.connection.handshake?.daemonEpoch);
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || deferred) return;
     const syncBackgroundRepos = () => {
       const ws = useWorkspaceStore.getState();
       for (const { root } of repos) {
@@ -107,7 +107,7 @@ export function useBoardRepositories() {
       return;
     }
     return scheduleAfterPaintTransition(syncBackgroundRepos, 1);
-  }, [connected, epoch, repos, focusRoot]);
+  }, [connected, deferred, epoch, repos, focusRoot]);
   const projectDisplayName = session?.projectId ? projects[session.projectId]?.displayName : undefined;
   return {
     repos,

@@ -75,6 +75,10 @@ import { AcpAuthDialog } from '@/features/settings/index';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
+import {
+  registerDeferredRightSideAction,
+  useConversationEntranceGate,
+} from '@/app/layout/conversationEntranceGate';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import {
   ensureLiveAttachmentPreviewUrls,
@@ -529,6 +533,10 @@ export function SessionChatPage({
   const effectiveSessionId = sessionId ?? activeSessionId;
   const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
+  const entranceGate = useConversationEntranceGate();
+  const isRightSideDeferred = Boolean(
+    sessionKey && entranceGate.active && entranceGate.sessionId === sessionKey,
+  );
   const {
     owningNodeId,
     nodeConnectionStatus,
@@ -546,11 +554,18 @@ export function SessionChatPage({
   const pendingDraftPrompt = useSessionStore((s) =>
     sessionKey ? s.pendingForkDraftBySession[sessionKey] : undefined,
   );
+  const isTopLevelForSubagentGuard =
+    Boolean(sessionKey) &&
+    !(sessionSummary?.parentSessionId || '').trim() &&
+    (sessionSummary?.subsessionDepth ?? 0) === 0;
+  const subSessionsHydratedForCurrent = subSessionsForCurrent !== undefined;
 
   // 当当前会话在运行期间新创建了 SubAgent（外部子代理 / 子会话 / 委派工具）且看板处于关闭或其他 Tab 时，
   // 被动打开实况看板并唤醒智能体卡片展开，让新 SubAgent 带插入动画落入看板供用户交互。
+  // P0-5：门禁延后期及顶层会话首次 subSessions 水合完成前一律静默吸收历史基线，杜绝历史子会话回包强弹看板。
   const subagentBaselineSessionRef = React.useRef<string>('');
   const wasLoadingSnapshotRef = React.useRef<boolean>(loadingSnapshot);
+  const wasSubSessionsHydratedRef = React.useRef<boolean>(subSessionsHydratedForCurrent);
   const knownSubagentIdsRef = React.useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
@@ -573,15 +588,26 @@ export function SessionChatPage({
       }
     }
 
-    // 切换会话或刚完成历史快照水合时仅刷新基线，不对历史旧记录误弹看板。
+    const sessionChanged = subagentBaselineSessionRef.current !== sessionKey;
+    const justHydratedSubSessions =
+      isTopLevelForSubagentGuard &&
+      subSessionsHydratedForCurrent &&
+      !wasSubSessionsHydratedRef.current;
+
+    // 切换会话、刚完成历史快照水合、处于对话优先入场门禁期、或顶层会话刚完成首次历史子会话水合时仅刷新基线，
+    // 绝不对历史旧记录误弹看板。
     if (
       !sessionKey ||
-      subagentBaselineSessionRef.current !== sessionKey ||
+      sessionChanged ||
       loadingSnapshot ||
-      wasLoadingSnapshotRef.current
+      wasLoadingSnapshotRef.current ||
+      isRightSideDeferred ||
+      (isTopLevelForSubagentGuard && !subSessionsHydratedForCurrent) ||
+      justHydratedSubSessions
     ) {
       subagentBaselineSessionRef.current = sessionKey;
       wasLoadingSnapshotRef.current = loadingSnapshot;
+      wasSubSessionsHydratedRef.current = !sessionChanged && subSessionsHydratedForCurrent;
       knownSubagentIdsRef.current = currentIds;
       return;
     }
@@ -596,7 +622,16 @@ export function SessionChatPage({
     if (hasNewSubagent) {
       useUiStore.getState().revealBoardForSubagent();
     }
-  }, [externalSubagentIdsKey, loadingSnapshot, sessionItems, sessionKey, subSessionsForCurrent]);
+  }, [
+    externalSubagentIdsKey,
+    isRightSideDeferred,
+    isTopLevelForSubagentGuard,
+    loadingSnapshot,
+    sessionItems,
+    sessionKey,
+    subSessionsForCurrent,
+    subSessionsHydratedForCurrent,
+  ]);
   const sessionFocusRoot = React.useMemo(
     () => resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, sessionSummary],
@@ -690,13 +725,27 @@ export function SessionChatPage({
   // 直接通过 URL 导航至指定会话时，保持路由参数与 SessionStore 同步。
   React.useEffect(() => {
     if (!sessionId || sessionId === activeSessionId) return;
-    void selectSession(sessionId);
-  }, [sessionId, activeSessionId, selectSession]);
+    void selectSession(
+      sessionId,
+      undefined,
+      embeddedInWorkspace ? { entranceMode: 'none' } : undefined,
+    );
+  }, [sessionId, activeSessionId, embeddedInWorkspace, selectSession]);
 
   // 将当前有效工作区路径同步到 WorkspaceStore（0 挂载纯对话同步清空为 ''，杜绝残留旧仓或泄露 p/<hash>）。
+  // P0-5：对话优先入场门禁活跃期间延后触发 setWorkspaceRoot（防止第 0ms 抢跑 WatchWorkspace 与 refreshWorkspaceTasks），
+  // 待对话入场动画完毕后由门禁原子冲刷，不影响输入舱直接读取的本地 effectiveWorkspaceRoot。
   React.useEffect(() => {
+    if (isRightSideDeferred && sessionKey) {
+      registerDeferredRightSideAction(sessionKey, 'workspace-root-sync', () => {
+        if (useSessionStore.getState().activeSessionId === sessionKey) {
+          setWorkspaceRoot(effectiveWorkspaceRoot);
+        }
+      });
+      return;
+    }
     setWorkspaceRoot(effectiveWorkspaceRoot);
-  }, [effectiveWorkspaceRoot, setWorkspaceRoot]);
+  }, [effectiveWorkspaceRoot, isRightSideDeferred, sessionKey, setWorkspaceRoot]);
 
   // 权威计划源切换判据（design/0075）：新版 Daemon 协商 session_plans.v1 或已观测到服务端计划通道时，
   // 严格消费服务端主会话 checklist 计划（空态绝不回退鞭尸旧工具块）；仅旧版节点平滑回退前端只读兜底。

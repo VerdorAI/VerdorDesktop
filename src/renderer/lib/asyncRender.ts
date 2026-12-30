@@ -691,7 +691,9 @@ export function useDelayedTransitionStage(
     ),
   );
 
-  const effectiveMachine = React.useMemo(
+  const settledEnterEpochRef = React.useRef<number>(0);
+
+  const rawEffectiveMachine = React.useMemo(
     () =>
       browserRuntime
         ? deriveNextDelayedTransitionState(machine, {
@@ -704,6 +706,14 @@ export function useDelayedTransitionStage(
         : createInitialDelayedTransitionState(targetKey, options.ready, 'off', true),
     [browserRuntime, enableEnter, enableExit, machine, options.motionMode, options.ready, targetKey],
   );
+  // 若该 enterEpoch 已在 useLayoutEffect 中同步调用 markEnterSettled()（例如 0 动画单元空会话），
+  // 立即收敛至 idle 且阻止下方持久化 useEffect 将 stage 回写回 entering（P1-5）。
+  const effectiveMachine =
+    rawEffectiveMachine.stage === 'entering' &&
+    rawEffectiveMachine.enterEpoch > 0 &&
+    settledEnterEpochRef.current === rawEffectiveMachine.enterEpoch
+      ? { ...rawEffectiveMachine, stage: 'idle' as const }
+      : rawEffectiveMachine;
 
   const latestRef = React.useRef({
     targetKey,
@@ -723,8 +733,21 @@ export function useDelayedTransitionStage(
   // 将同步推导出的阶段持久化到 state，避免渲染期重复重算。
   React.useEffect(() => {
     if (!browserRuntime) return;
-    if (effectiveMachine !== machine) {
-      setMachine(effectiveMachine);
+    const synced =
+      effectiveMachine.stage === 'entering' &&
+      effectiveMachine.enterEpoch > 0 &&
+      settledEnterEpochRef.current === effectiveMachine.enterEpoch
+        ? { ...effectiveMachine, stage: 'idle' as const }
+        : effectiveMachine;
+    if (
+      synced.stage !== machine.stage ||
+      synced.targetKey !== machine.targetKey ||
+      synced.renderedKey !== machine.renderedKey ||
+      synced.exitEpoch !== machine.exitEpoch ||
+      synced.waitEpoch !== machine.waitEpoch ||
+      synced.enterEpoch !== machine.enterEpoch
+    ) {
+      setMachine(synced);
     }
   }, [browserRuntime, effectiveMachine, machine]);
 
@@ -783,7 +806,14 @@ export function useDelayedTransitionStage(
   }, [browserRuntime, effectiveMachine.enterEpoch, effectiveMachine.stage, enterDurationMs]);
 
   const markEnterSettled = React.useCallback(() => {
-    setMachine((prev) => (prev.stage === 'entering' ? { ...prev, stage: 'idle' } : prev));
+    const latest = latestRef.current.effectiveMachine;
+    if (latest.stage === 'entering' && latest.enterEpoch > 0) {
+      settledEnterEpochRef.current = latest.enterEpoch;
+    }
+    setMachine((prev) => {
+      const base = prev.stage === 'entering' ? prev : latestRef.current.effectiveMachine;
+      return base.stage === 'entering' ? { ...base, stage: 'idle' } : prev;
+    });
   }, []);
 
   const stage = effectiveMachine.stage;

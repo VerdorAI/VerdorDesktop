@@ -98,6 +98,11 @@ import {
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { CorridorColumn } from './CorridorMotion';
+import {
+  beginConversationEntrance,
+  cancelConversationEntrance,
+  registerDeferredRightSideAction,
+} from './conversationEntranceGate';
 import { ChatStageResizeHandles, useChatStageWidth } from './chatStageWidth';
 import {
   ManualWorkspacePathDialog,
@@ -835,6 +840,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const cleanupUnstartedSession = React.useCallback(
     async (sessionId: string, fallbackWorkspaceRoot: string, targetNodeId?: string) => {
+      cancelConversationEntrance(sessionId);
       const baseClient = getVerdorClient();
       const client =
         targetNodeId && typeof baseClient.forNode === 'function'
@@ -960,6 +966,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   frozen.workspaceRoot,
                   frozen.firstMessage,
                   bootstrapTargetNodeId || undefined,
+                  { entranceMode: 'new-session', firstMessageClientCmdId: clientCmdId },
                 );
                 sessionFinalized = true;
                 if (activeTokenRef.current !== token) {
@@ -1019,6 +1026,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 };
 
                 // 后台异步应用技能并派发首条消息，不阻塞进入对话页与乐观首轮展示。
+                let initialTurnSubmitFailed = false;
                 void (async () => {
                   try {
                     await applyDraftSkillSelection(
@@ -1074,6 +1082,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     releaseDraftFilesPreviewUrls(capturedDraftKey, capturedFrozenDraft.files);
                     releaseDraftFilesPreviewUrls(createdSessionDraftKey, capturedFrozenDraft.files);
                   } catch (sendErr) {
+                    initialTurnSubmitFailed = true;
                     consumePendingGenieMessage(created.sessionId, frozen.firstMessage, clientCmdId);
                     useSessionStore
                       .getState()
@@ -1096,16 +1105,30 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
                 const enterChat = () => {
                   if (activeTokenRef.current !== token) return;
+                  // 保证新建会话处于 'new-session' 对话优先门禁（保留已由 finalizeCreatedSession 开启的门禁），
+                  // 将 RightSide 初始化投影与 applySessionStartBoard 延后至首条消息与 MagicSendGenie 落稳后执行（spec/0020 · P0-1）。
+                  beginConversationEntrance(created.sessionId, { mode: 'new-session' });
                   const initialSanitizeCtx = buildSessionRightSideSanitizeContext(created);
                   hydrateSessionFromServer(created.sessionId, null, initialSanitizeCtx, {
                     nodeId: targetNodeId,
                     isCurrentActive: true,
                     persistIfDefaultCreated: true,
                   });
-                  markPendingGenieMessage(created.sessionId, frozen.firstMessage, {
-                    messageId: clientCmdId,
-                  });
-                  useUiStore.getState().applySessionStartBoard();
+                  // 若 390ms FLIP 期间首轮发送已失败回滚，绝不再推入无气泡的幽灵 Genie 记录导致空等 900ms（P0-3）。
+                  if (!initialTurnSubmitFailed) {
+                    markPendingGenieMessage(created.sessionId, frozen.firstMessage, {
+                      messageId: clientCmdId,
+                    });
+                  }
+                  registerDeferredRightSideAction(
+                    created.sessionId,
+                    'session-start-board',
+                    () => {
+                      if (useSessionStore.getState().activeSessionId === created.sessionId) {
+                        useUiStore.getState().applySessionStartBoard();
+                      }
+                    },
+                  );
                   void navigate({
                     to: '/nodes/$nodeId/sessions/$sessionId',
                     params: { nodeId: targetNodeId, sessionId: created.sessionId },

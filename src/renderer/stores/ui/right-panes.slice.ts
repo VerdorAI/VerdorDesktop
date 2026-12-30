@@ -4,6 +4,10 @@
 
 import type { StateCreator } from 'zustand';
 import type { PluginRegisteredViewDto } from '@shared/types/index';
+import {
+  deferRightSideActionIfBlocked,
+  releaseConversationEntranceImmediately,
+} from '@/app/layout/conversationEntranceGate';
 import { activeBoardPane } from './boardVisibility';
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
@@ -596,6 +600,7 @@ export const createRightPanesSlice: StateCreator<
   RightPanesActions
 > = (set, get) => ({
   setRightOpen: (rightOpen) => {
+    releaseConversationEntranceImmediately();
     set((prev) => ({
       rightOpen,
       inspectorOpen: rightOpen,
@@ -611,6 +616,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   toggleRight: () => {
+    releaseConversationEntranceImmediately();
     get().setRightOpen(!get().rightOpen);
   },
 
@@ -650,6 +656,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setRightSplit: (rightSplit) => {
+    releaseConversationEntranceImmediately();
     set((prev) => ({
       rightSplit,
       filePreviewMaximizedPane: null,
@@ -662,10 +669,12 @@ export const createRightPanesSlice: StateCreator<
   },
 
   toggleRightSplit: () => {
+    releaseConversationEntranceImmediately();
     get().setRightSplit(!get().rightSplit);
   },
 
   moveTabToPane: (fromPaneIdx, toPaneIdx, tabId, options) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const source = prev.panes[fromPaneIdx];
     if (!hasTabInPane(source, tabId)) {
@@ -790,6 +799,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   reorderTabInPane: (paneIdx, tabId, targetIndex) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     let nextPane: RightPaneState | null = null;
@@ -877,6 +887,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   toggleBoardVisibility: (floating) => {
+    releaseConversationEntranceImmediately();
     const ui = get();
     if (floating) {
       set({ floatingBoardVisible: !ui.floatingBoardVisible });
@@ -914,28 +925,32 @@ export const createRightPanesSlice: StateCreator<
   },
 
   revealBoardForSubagent: () => {
-    const prev = get();
-    set((state) => ({ subagentRevealSeq: state.subagentRevealSeq + 1 }));
+    // 非用户显式点击的被动自动弹板：严禁击穿对话优先入场门禁，若门禁活跃则顺延至对话动画落稳后执行（P0-6）。
+    deferRightSideActionIfBlocked('reveal-subagent-board', () => {
+      const prev = get();
+      set((state) => ({ subagentRevealSeq: state.subagentRevealSeq + 1 }));
 
-    const isMobile =
-      typeof window !== 'undefined' &&
-      window.innerWidth > 0 &&
-      window.innerWidth < MOBILE_BREAKPOINT_PX;
-    if (isMobile) {
-      return;
-    }
+      const isMobile =
+        typeof window !== 'undefined' &&
+        window.innerWidth > 0 &&
+        window.innerWidth < MOBILE_BREAKPOINT_PX;
+      if (isMobile) {
+        return;
+      }
 
-    // 悬浮模式下桌面宽屏由 FloatingBoardOverlay 实时呈现，靠 subagentRevealSeq 展开「智能体」卡即可。
-    if (prev.boardPlacement === 'floating') {
-      set({ floatingBoardVisible: true, floatingOverlayCompact: false });
-      return;
-    }
+      // 悬浮模式下桌面宽屏由 FloatingBoardOverlay 实时呈现，靠 subagentRevealSeq 展开「智能体」卡即可。
+      if (prev.boardPlacement === 'floating') {
+        set({ floatingBoardVisible: true, floatingOverlayCompact: false });
+        return;
+      }
 
-    const pane = activeBoardPane(prev);
-    if (!prev.rightOpen || pane === null) prev.openModuleInPane(pane ?? 0, 'board');
+      const pane = activeBoardPane(prev);
+      if (!prev.rightOpen || pane === null) prev.openModuleInPane(pane ?? 0, 'board');
+    });
   },
 
   openModuleInPane: (paneIdx, moduleId) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     const openTabs = target.openTabs.includes(moduleId)
@@ -975,6 +990,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   closeTabInPane: (paneIdx, moduleId) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     const idx = target.openTabs.indexOf(moduleId);
@@ -1069,6 +1085,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   openPluginInPane: (paneIdx, pluginIdOrTabId, options) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const tabId = isPluginTabId(pluginIdOrTabId)
       ? pluginIdOrTabId
@@ -1169,6 +1186,7 @@ export const createRightPanesSlice: StateCreator<
     if (!target || (target.module !== 'files' && target.module !== 'git')) {
       return false;
     }
+    releaseConversationEntranceImmediately();
     const cleanMountId = (target.mountId ?? '').trim();
     const cleanRelPath = (target.relativePath ?? '').trim();
     if (cleanRelPath !== '' && !isValidWorkspaceRelativePath(cleanRelPath)) {
@@ -1285,6 +1303,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   closePluginTabInPane: (paneIdx, pluginIdOrTabId) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const tabId = isPluginTabId(pluginIdOrTabId)
       ? pluginIdOrTabId
@@ -1342,6 +1361,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   requestPluginSheetOpen: (paneIdx, pluginIdOrTabId, itemPath = null) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const tabId = isPluginTabId(pluginIdOrTabId)
       ? pluginIdOrTabId
@@ -1382,6 +1402,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   selectItemForSheet: (paneIdx, itemPath) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     const effectiveTab = getEffectiveActiveTab(target);
@@ -1411,6 +1432,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   selectFolderInFilesPane: (paneIdx, folderPath) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     const openTabs = target.openTabs.includes('files')
@@ -1442,6 +1464,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   openFileTabInPane: (paneIdx, root, path, options) => {
+    releaseConversationEntranceImmediately();
     const isExternal = Boolean(options?.isExternal) || root.trim() === EXTERNAL_WORKSPACE_ROOT;
     const cleanRoot = isExternal ? EXTERNAL_WORKSPACE_ROOT : root.trim();
     const cleanPath = path.trim();
@@ -1535,6 +1558,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   pinFileTabInPane: (paneIdx, root, path) => {
+    releaseConversationEntranceImmediately();
     const cleanRoot = root.trim();
     const cleanPath = path.trim();
     if (!cleanPath) return;
@@ -1557,6 +1581,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   activateFileTabInPane: (paneIdx, root, path) => {
+    releaseConversationEntranceImmediately();
     const cleanRoot = root.trim();
     const cleanPath = path.trim();
     if (!cleanPath) return;
@@ -1598,6 +1623,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   closeFileTabInPane: (paneIdx, root, path, options) => {
+    releaseConversationEntranceImmediately();
     const cleanRoot = root.trim();
     const cleanPath = path.trim();
     if (!cleanPath) return;
@@ -1904,6 +1930,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   collapsePaneSheet: (paneIdx) => {
+    releaseConversationEntranceImmediately();
     clearOptimisticSheetForPane(get().panes[paneIdx]);
     set((prev) => {
       const target = prev.panes[paneIdx];
@@ -1928,6 +1955,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   collapseAllSheets: () => {
+    releaseConversationEntranceImmediately();
     const currentPanes = get().panes;
     clearOptimisticSheetForPane(currentPanes[0]);
     clearOptimisticSheetForPane(currentPanes[1]);
@@ -1981,6 +2009,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setPaneFsViewMode: (paneIdx, mode) => {
+    releaseConversationEntranceImmediately();
     const prev = get();
     const target = prev.panes[paneIdx];
     const normalizedMode = normalizeFsViewMode(mode);
@@ -2003,6 +2032,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setPaneFsFilter: (paneIdx, filter) => {
+    releaseConversationEntranceImmediately();
     set((prev) => {
       const target = prev.panes[paneIdx];
       const nextPane: RightPaneState = { ...target, fsFilter: filter };

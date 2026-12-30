@@ -365,7 +365,7 @@ export const RightSideBrowserTab: React.FC<{
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
     isSheetExpanding: isOverlaySheet && isExpanding,
     inlineDetail,
-    forceOccluded: isLabelDraggingAcrossViewport,
+    forceOccluded: !visible || isLabelDraggingAcrossViewport,
   });
 
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});

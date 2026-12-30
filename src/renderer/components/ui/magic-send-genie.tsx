@@ -351,7 +351,11 @@ function takePendingGenieMessage(
   const idx = pendingGenieQueue.findIndex((entry) => {
     if (entry.sessionId !== cleanSessionId) return false;
     if (entry.messageId) {
-      return candidateIds.includes(entry.messageId);
+      if (candidateIds.length > 0) {
+        return candidateIds.includes(entry.messageId);
+      }
+      // 兼容不携带 clientCmdId 的首条占位气泡（如旧路径 FirstMessage）按文本认领，飞行仍保留 messageId 供真实气泡无缝接力（P0-3）。
+      return Boolean(normalizedText) && textsMatchForGenie(entry.normalizedText, normalizedText);
     }
     return Boolean(normalizedText) && textsMatchForGenie(entry.normalizedText, normalizedText);
   });

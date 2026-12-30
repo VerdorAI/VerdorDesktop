@@ -11,6 +11,7 @@ import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { AlertTriangle, KeyRound, RefreshCw } from 'lucide-react';
 import { ERROR_REASONS, type PluginUiNavigateTargetDto } from '@shared/types/index';
+import { useConversationEntranceGate } from '@/app/layout/conversationEntranceGate';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
@@ -168,6 +169,9 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const daemonKey = useActivePluginDaemonKey();
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
+  const entranceGate = useConversationEntranceGate();
+  const effectiveSlotVisible =
+    isSlotVisible && !(activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId);
 
   const [missingRailViewId, setMissingRailViewId] = React.useState<string | null>(null);
   const isFallingBackToMain = Boolean(
@@ -233,7 +237,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const [inlineEditCount, setInlineEditCount] = React.useState(0);
   const [error, setError] = React.useState<PluginStructuredErrorState | null>(null);
   const [actionError, setActionError] = React.useState<PluginStructuredErrorState | null>(null);
-  const prevSlotVisibleRef = React.useRef<boolean>(isSlotVisible);
+  const prevSlotVisibleRef = React.useRef<boolean>(effectiveSlotVisible);
   const lastValidatedAtRef = React.useRef<number>(cachedView?.updatedAt ?? 0);
 
   const reportInlineEditing = React.useCallback((editing: boolean) => {
@@ -351,40 +355,52 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       return;
     }
 
-    // 若槽位当前处于不可见态（如保活隐藏或右侧栏收起）且已有缓存，延后至切回可见时再刷新，避免后台无效请求。
-    if (!isSlotVisible && cachedView && shouldForce) {
-      pendingHiddenRefreshNonceRef.current = refreshNonce;
+    // 若槽位当前处于不可见态（如保活隐藏或右侧栏收起）或正处于对话优先入场门禁期，
+    // 即使尚无缓存也严禁抢发 GetPluginView RPC，待槽位可见且门禁释放后再统一拉取（P0-5）。
+    if (!effectiveSlotVisible) {
+      if (shouldForce) {
+        pendingHiddenRefreshNonceRef.current = refreshNonce;
+      }
       prevRefreshNonceRef.current = refreshNonce;
       return;
     }
 
+    // 若之前在不可见/门禁期暂存了强刷 nonce 且当前无缓存，由本主加载 Effect 一次性消费并拉取（避免与下方 SWR Effect 双发 RPC，P1-3）。
+    const pendingNonce = !cachedView ? pendingHiddenRefreshNonceRef.current : null;
+    if (pendingNonce !== null) {
+      pendingHiddenRefreshNonceRef.current = null;
+    }
+    const effectiveForce = shouldForce || pendingNonce !== null;
+    const effectiveNonce = pendingNonce ?? refreshNonce;
+
     if (!isBrowserAsyncRenderRuntime() || !cachedView) {
-      void doLoad(shouldForce, refreshNonce);
+      void doLoad(effectiveForce, effectiveNonce);
       return () => {
         loadGenRef.current += 1;
       };
     }
     const cancelScheduled = scheduleAfterPaintTransition(() => {
-      void doLoad(shouldForce, refreshNonce);
+      void doLoad(effectiveForce, effectiveNonce);
     }, 1);
     return () => {
       cancelScheduled();
       loadGenRef.current += 1;
     };
-  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, scopedCacheKey, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeSessionId, daemonKey, doLoad, effectiveSlotVisible, effectiveViewId, refreshNonce, scopedCacheKey, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep-Alive 切回可见（false -> true）：若期间被标记脏态或有延后刷新则即时重验；否则仅超期（staleAfterMs，缺省 30s）静默 SWR。
+  // Keep-Alive 切回可见或对话入场门禁释放（false -> true）：无缓存首次拉取已由主加载 Effect 独占处理，
+  // 本 Effect 仅负责已有缓存的脏态/超期 SWR 静默重验，杜绝同 commit 双发 GetPluginView（P1-3）。
   React.useEffect(() => {
     const wasVisible = prevSlotVisibleRef.current;
-    prevSlotVisibleRef.current = isSlotVisible;
-    if (wasVisible || !isSlotVisible) return;
-    if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode) return;
+    prevSlotVisibleRef.current = effectiveSlotVisible;
+    if (wasVisible || !effectiveSlotVisible) return;
+    if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode || !cachedView) return;
 
     const pendingNonce = pendingHiddenRefreshNonceRef.current;
     pendingHiddenRefreshNonceRef.current = null;
     const lastCheck = Math.max(
       lastValidatedAtRef.current,
-      cachedView?.updatedAt ?? 0,
+      cachedView.updatedAt ?? 0,
       getPluginViewLastValidatedAt(scopedCacheKey),
     );
     const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceRoot, pluginId);
@@ -394,12 +410,12 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     }
 
     const staleMs =
-      cachedView?.document.staleAfterMs && cachedView.document.staleAfterMs > 0
+      cachedView.document.staleAfterMs && cachedView.document.staleAfterMs > 0
         ? cachedView.document.staleAfterMs
         : 30_000;
     if (lastCheck > 0 && Date.now() - lastCheck < staleMs) return;
     void doLoad(false);
-  }, [cachedView, daemonKey, doLoad, isSduiMode, isSlotVisible, plugin, pluginId, scopedCacheKey, workspaceRoot]);
+  }, [cachedView, daemonKey, doLoad, effectiveSlotVisible, isSduiMode, plugin, pluginId, scopedCacheKey, workspaceRoot]);
 
   const handleStateChange = React.useCallback(
     (stateKey: string, value: unknown) => {

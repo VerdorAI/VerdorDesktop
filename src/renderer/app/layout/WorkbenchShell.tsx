@@ -53,8 +53,18 @@ import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { WorkbenchAmbientCanvas, useHasRootAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { CorridorMotion } from './CorridorMotion';
-import { armPendingLayoutTransition } from './layoutTransitionGate';
+import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
+import {
+  beginConversationEntrance,
+  cancelConversationEntrance,
+  isRightSideDeferredForSession,
+  setRightSideStageMounted,
+  useConversationEntranceGate,
+} from './conversationEntranceGate';
 import { WorkbenchCorridorContext } from './corridorContext';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 // 面板与安全走廊弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
 const STARTUP_INTRO_SETTLE_MS = 1350;
@@ -412,9 +422,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     isMarketRoute || isUsageRoute || isProjectsRoute || isArtifactsRoute || isAutomationsRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
-  // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
-  // RightSideStack（RSide）与 FloatingBoardOverlay，待两者完全展开落稳（460ms）后再解锁输入舱并发射首条消息。
+  // 对话优先入场编排（spec/0020）：非对话页进入与新建对话先保持右侧待命，待对话内容与入场动画 / Genie
+  // 落稳后再展开并加载 RightSideStack 与 FloatingBoardOverlay；会话 A→B 切换保持已有壳体占列不动防抖动。
   const rightSideRouteVisible = isRightSideRouteVisible(location.pathname, viewingHistory);
+
+  // 订阅对话优先门禁快照（仅在激活/模式/会话跃迁时重渲染，内部含 Render->useEffect 撕裂兜底，P0-1）。
+  const entranceGate = useConversationEntranceGate();
 
   const prevRightSideVisibleRef = React.useRef(rightSideRouteVisible);
   const prevSessionIdForRightSideRef = React.useRef<string | null>(null);
@@ -441,20 +454,60 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     prevRightSideVisibleRef.current = rightSideRouteVisible;
   }, [rightSideRouteVisible, activeSessionId]);
 
-  // 从非对话路由（用量/市场/项目页等）返回已有活跃会话且即将展开 RightSide 或悬浮看板时，
-  // 同步举起首帧布局探测旗帜，确保时间线等待壳层动画落稳后再挂载滑入。
-  const prevRouteRightVisibleForGateRef = React.useRef(rightSideRouteVisible);
-  if (
-    !prevRouteRightVisibleForGateRef.current &&
-    rightSideRouteVisible &&
-    effectiveMotionMode !== 'off' &&
-    (rightOpen || (desktopBoardLayout && boardPlacement === 'floating' && floatingVisible))
-  ) {
-    armPendingLayoutTransition();
-  }
-  prevRouteRightVisibleForGateRef.current = rightSideRouteVisible;
+  // 仅在 useLayoutEffect 中同步全局舞台探针与跨路由门禁开关（严禁在 Render 期调用 notifyListeners 或写 ref），
+  // 成对 setup/cleanup 彻底免疫 React 19 <StrictMode> 模拟卸载导致舞台探针误清零与 Keep-Alive 销毁（P0-1）。
+  const prevCommittedRouteRightVisibleRef = React.useRef(rightSideRouteVisible);
+  const enteringRightSideRouteOnThisCommit =
+    !prevCommittedRouteRightVisibleRef.current && rightSideRouteVisible;
 
-  const showRightSide = rightOpen && rightSideRouteVisible;
+  useIsomorphicLayoutEffect(() => {
+    setRightSideStageMounted(rightSideRouteVisible);
+    return () => {
+      setRightSideStageMounted(false);
+    };
+  }, [rightSideRouteVisible]);
+
+  useIsomorphicLayoutEffect(() => {
+    const wasVisible = prevCommittedRouteRightVisibleRef.current;
+    prevCommittedRouteRightVisibleRef.current = rightSideRouteVisible;
+    if (!wasVisible && rightSideRouteVisible) {
+      if (
+        activeSessionId &&
+        effectiveMotionMode !== 'off' &&
+        !isRightSideDeferredForSession(activeSessionId)
+      ) {
+        beginConversationEntrance(activeSessionId, { mode: 'route-enter' });
+      }
+    } else if (wasVisible && !rightSideRouteVisible) {
+      cancelConversationEntrance();
+    }
+  }, [activeSessionId, effectiveMotionMode, rightSideRouteVisible]);
+
+  const isEntranceGateActiveForSession = Boolean(
+    rightSideRouteVisible &&
+      activeSessionId &&
+      entranceGate.active &&
+      entranceGate.sessionId === activeSessionId,
+  );
+  // 若从非对话页直接返回同一个已有活跃会话（未走 selectSession），首帧纯派生先行隐匿右侧，
+  // 紧接着同帧绘制前 useLayoutEffect 正式开闸接棒，做到零 Render 副作用且零首帧闪出。
+  const holdForPendingRouteEnterCommit = Boolean(
+    enteringRightSideRouteOnThisCommit &&
+      activeSessionId &&
+      effectiveMotionMode !== 'off' &&
+      isBrowserAsyncRenderRuntime(),
+  );
+  const holdRightSideUntilConversationSettled =
+    holdForPendingRouteEnterCommit ||
+    (isEntranceGateActiveForSession &&
+      (entranceGate.mode === 'route-enter' || entranceGate.mode === 'new-session'));
+  const deferRightSideContentForSwitch =
+    !holdForPendingRouteEnterCommit &&
+    isEntranceGateActiveForSession &&
+    entranceGate.mode === 'session-switch';
+  const rightSideMountedForStage = rightSideRouteVisible && !holdRightSideUntilConversationSettled;
+
+  const showRightSide = rightOpen && rightSideMountedForStage;
   // 走廊只认本次布局，绝不依赖浮层退场回调释放占位（BUG 0153 / 0154）。
   const holdSidebarForWelcomeIntro = playStartupIntro && !startupSidebarRevealed && !isSessionRoute;
   const animateStartupNavigationReveal =
@@ -462,7 +515,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const effectiveSidebarOpen = sidebarOpen && !holdSidebarForWelcomeIntro;
   const animateNavigation = effectiveMotionMode === 'full' && !isNarrowViewport && !sidebarDragging;
   const floating = desktopBoardLayout && boardPlacement === 'floating';
-  const boardExpanded = floating ? floatingVisible : showRightSide && boardPane !== null;
+  const boardExpanded = floating
+    ? rightSideMountedForStage && floatingVisible
+    : showRightSide && boardPane !== null;
   const target = computeCorridorInsets({
     sidebarOpen: effectiveSidebarOpen,
     sidebarWidth,
@@ -492,22 +547,27 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         desktop: desktopBoardLayout,
         widthPx: floatingBoardWidthPx,
         draftWidthPx: floatingBoardDraftWidthPx,
-        rightSideRouteVisible,
+        rightSideRouteVisible: rightSideMountedForStage,
       }),
     [
       boardPlacement,
       chatAvailWidth,
       desktopBoardLayout,
-      rightSideRouteVisible,
+      rightSideMountedForStage,
       floatingBoardDraftWidthPx,
       floatingBoardWidthPx,
     ],
   );
-  // 跨 960px 断点时同步计入占列宽度，侧栏与看板合成一次归中。
-  const floatingBoardColumnReservePx = floatingVisible ? floatingBoardMetrics.columnReservePx : 0;
+  // 跨 960px 断点时同步计入占列宽度，侧栏与看板合成一次归中；route-enter / new-session 门禁期归零不提前占列。
+  const floatingBoardColumnReservePx =
+    rightSideMountedForStage && floatingVisible ? floatingBoardMetrics.columnReservePx : 0;
   const corridorContextValue = React.useMemo(
-    () => ({ chatAvailWidth, rightSideRouteVisible, floatingBoardColumnReservePx }),
-    [chatAvailWidth, rightSideRouteVisible, floatingBoardColumnReservePx],
+    () => ({
+      chatAvailWidth,
+      rightSideRouteVisible: rightSideMountedForStage,
+      floatingBoardColumnReservePx,
+    }),
+    [chatAvailWidth, rightSideMountedForStage, floatingBoardColumnReservePx],
   );
 
   const handleOpenSidebar = React.useCallback(() => {
@@ -628,11 +688,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                 </div>
               </div>
             </CorridorMotion>
-            {rightSideRouteVisible ? (
+            {rightSideMountedForStage ? (
               <FloatingBoardOverlay
                 rightInset={rightInset}
                 rightX={rightEdgeX}
                 chatAvailWidth={chatAvailWidth}
+                deferred={deferRightSideContentForSwitch}
                 onDraftWidthChange={setFloatingBoardDraftWidthPx}
               />
             ) : null}
@@ -873,10 +934,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </Drawer>
       ) : null}
 
-      {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器 */}
+      {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器（保持常驻挂载以维系 panelX/prevMotionStateRef 连续性，P0-4） */}
       <RightSideStack
         openingX={!isNarrowViewport ? rightEdgeX : undefined}
-        visible={rightSideRouteVisible}
+        visible={rightSideMountedForStage}
+        deferred={deferRightSideContentForSwitch}
         viewportWidth={viewportWidth}
         isNarrowViewport={isNarrowViewport}
         isMobileViewport={isMobileViewport}

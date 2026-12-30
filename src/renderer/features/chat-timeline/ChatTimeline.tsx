@@ -13,8 +13,16 @@ import { useShallow } from 'zustand/react/shallow';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import { ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
-import { useLayoutTransitionActive } from '@/app/layout/layoutTransitionGate';
+import {
+  completeConversationEntrance,
+  DEFAULT_CONVERSATION_SETTLE_CAP_MS,
+  GENIE_CONVERSATION_SETTLE_CAP_MS,
+  notifyConversationDataReady,
+  REDUCED_CONVERSATION_SETTLE_CAP_MS,
+  useConversationEntranceGate,
+} from '@/app/layout/conversationEntranceGate';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
+import { useHasBlockingMagicSendGenie } from '@/components/ui/magic-send-genie';
 import { VerdorBrandIcon } from '@/components/icons/index';
 import { Button } from '@/components/ui/button';
 import {
@@ -178,7 +186,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const corridorWidthAnim = useCorridorWidthAnimation();
-  const layoutTransitionActive = useLayoutTransitionActive();
+  const entranceGate = useConversationEntranceGate();
+  const isMagicSendAnimating = useHasBlockingMagicSendGenie(activeSessionId);
   const firstMessage = useSessionStore((s) =>
     s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
   );
@@ -187,21 +196,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const deferredCommittedTurns = useSafeDeferredValue(committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
 
-  // 会话级布局动画门禁：切换会话时先等待 RightSide 与悬浮看板动画全部落稳，再检查是否已拿到实际消息并替换为真实内容；
-  // 一旦当前会话已放行展示（所有条件含 timelineMountReady 均就绪后锁存），同会话内用户手动开关右侧栏或悬浮看板绝不重新关门清空时间线。
-  const prevGateSessionIdRef = React.useRef<string | null>(activeSessionId);
-  const unlockedSessionIdRef = React.useRef<string | null>(null);
-  if (prevGateSessionIdRef.current !== activeSessionId) {
-    prevGateSessionIdRef.current = activeSessionId;
-    unlockedSessionIdRef.current = null;
-  }
-  const isSessionLayoutGateSatisfied =
-    Boolean(firstMessage) ||
-    !activeSessionId ||
-    unlockedSessionIdRef.current === activeSessionId ||
-    !layoutTransitionActive;
+  // 对话优先入场门禁查询：对话内容与入场动画不再等待右侧面板/悬浮看板，
+  // 而是在对话加载且入场动画（或首条消息 MagicSendGenie 飞行）落稳后再释放右侧与悬浮看板加载（spec/0020）。
+  const isEntranceGatedForSession = Boolean(
+    activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId,
+  );
+  const isNewSessionEntrance = isEntranceGatedForSession && entranceGate.mode === 'new-session';
 
-  // 切会话首次放行、向上前置加载更早历史（首轮 turnId 变更）或同会话增量追加（1~2 轮）时同步直通 committedTurns：
+  // 切会话首帧、入场门禁期、向上前置加载更早历史（首轮 turnId 变更）或同会话增量追加（1~2 轮）时同步直通 committedTurns：
   // 1) 切会话首帧确保历史时间线块与底部活跃轮次/回顾区在同一提交帧原子齐步滑入；
   // 2) 向上加载历史（一次拉取 20 条通常 >2 轮）绝不能落入 useDeferredValue 滞后帧，否则恢复锚点会在旧 DOM 上误判 delta=0 提前清空，
   //    导致下一帧新历史插入顶部后视口直接停在最顶端而非保持当前阅读位置。
@@ -217,20 +219,16 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const effectiveCommittedTurns =
     !loadingSnapshot &&
     (!isSameCommittedSession ||
-      unlockedSessionIdRef.current !== activeSessionId ||
+      isEntranceGatedForSession ||
       isOlderHistoryPrepended ||
       (committedTurns.length >= deferredCommittedTurns.length &&
         committedTurns.length - deferredCommittedTurns.length <= 2))
       ? committedTurns
       : deferredCommittedTurns;
   const timelineCache = useTimelineDisplayCache(activeSessionId, effectiveCommittedTurns);
-  // 从非对话路由直跳已有长历史会话（无快照加载也无壳层动画）时让出首帧绘制壳层；切会话等待门禁期间不重复多让帧。
+  // 从非对话路由直跳已有长历史会话（无快照加载）时让出首帧绘制壳层。
   const timelineMountReady = useDeferredMount(activeSessionId, {
-    immediate:
-      loadingSnapshot ||
-      Boolean(firstMessage) ||
-      committedTurns.length <= 4 ||
-      !isSessionLayoutGateSatisfied,
+    immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length <= 4,
   });
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
   const olderMessagesError = useSessionStore((s) => s.olderMessagesError);
@@ -281,27 +279,80 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  // 切会话直接切走旧时间线（零退场滞留）：先等待 RightSide 与悬浮看板动画全部落稳，
-  // 再检查目标会话消息是否已就绪；已就绪则替换为真实内容并按从上到下顺序依次滑入，
-  // 未就绪则维持空白缓冲并满阈值显现结构化无转圈骨架屏。
+  // 对话优先加载与入场编排（spec/0020）：切会话直接切走旧时间线（零退场滞留），
+  // 立即加载目标会话内容并按从上到下顺序依次滑入（新建对话由 MagicSendGenie 独占首条消息动画，严禁双动画叠加）；
+  // 未就绪则维持空白缓冲并满阈值显现结构化无转圈骨架屏；待对话动画完毕再释放 RightSide 与悬浮看板。
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const viewSwitchPreset = React.useMemo(
     () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
     [isWindowVisible, resolvedMotionMode],
   );
-  const timelineDataReady = !loadingSnapshot && isSessionLayoutGateSatisfied && timelineMountReady;
-  if (timelineDataReady && activeSessionId) {
-    unlockedSessionIdRef.current = activeSessionId;
-  }
+  const timelineDataReady = !loadingSnapshot && timelineMountReady;
+  // 新建会话或正在执行 MagicSendGenie 时禁用时间线首次顺序滑入（防双动画抢位，P0-2）；
+  // 从非对话页切入已有会话（含热缓存会话）时启用首次顺序滑入，确保完整呈现先对话动画后展右侧的节奏。
+  const effectiveSkipInitialEnter =
+    isNewSessionEntrance || isMagicSendAnimating
+      ? true
+      : isEntranceGatedForSession && entranceGate.mode === 'route-enter'
+        ? false
+        : skipInitialEnter;
   const timelineTransition = useDelayedTransitionStage(activeSessionId ?? 'none', {
     ready: timelineDataReady,
     motionMode: effectiveMotionMode,
     enableExit: false,
-    skipInitialEnter,
+    skipInitialEnter: effectiveSkipInitialEnter,
     enterDurationMs:
       effectiveMotionMode === 'full' ? TIMELINE_SEQUENTIAL_ENTER_CAP_MS : undefined,
   });
   const isTimelineLiveVisible = timelineTransition.showContent;
+
+  // 向对话优先门禁上报内容就绪并在入场动画（或新建会话 MagicSendGenie 飞行）落稳后释放右侧面板与悬浮看板（spec/0020 · P0-2）。
+  const hasNewSessionRenderedContent =
+    Boolean(firstMessage) || !loadingSnapshot || committedTurns.length > 0 || hasActiveTurn;
+  React.useEffect(() => {
+    if (!isEntranceGatedForSession || !activeSessionId) return;
+
+    if (isNewSessionEntrance) {
+      if (!hasNewSessionRenderedContent) return;
+      notifyConversationDataReady(activeSessionId, {
+        maxSettleMs:
+          effectiveMotionMode === 'off' ? 16 : GENIE_CONVERSATION_SETTLE_CAP_MS,
+      });
+      if (effectiveMotionMode === 'off' || !isMagicSendAnimating) {
+        completeConversationEntrance(activeSessionId);
+      }
+      return;
+    }
+
+    if (!timelineDataReady) return;
+    notifyConversationDataReady(activeSessionId, {
+      maxSettleMs:
+        effectiveMotionMode === 'off'
+          ? 16
+          : isMagicSendAnimating
+            ? GENIE_CONVERSATION_SETTLE_CAP_MS
+            : effectiveMotionMode === 'reduced'
+              ? REDUCED_CONVERSATION_SETTLE_CAP_MS
+              : DEFAULT_CONVERSATION_SETTLE_CAP_MS,
+    });
+    if (
+      timelineTransition.renderedKey === activeSessionId &&
+      timelineTransition.stage === 'idle' &&
+      !isMagicSendAnimating
+    ) {
+      completeConversationEntrance(activeSessionId);
+    }
+  }, [
+    activeSessionId,
+    effectiveMotionMode,
+    hasNewSessionRenderedContent,
+    isEntranceGatedForSession,
+    isMagicSendAnimating,
+    isNewSessionEntrance,
+    timelineDataReady,
+    timelineTransition.renderedKey,
+    timelineTransition.stage,
+  ]);
   const [displayRevision, bumpDisplayRevision] = React.useReducer((v: number) => v + 1, 0);
   const checkpointRevision = useWorkspaceStore((s) => s.checkpointRevision);
 

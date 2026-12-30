@@ -52,7 +52,12 @@ import {
   type TimelineItem,
   type TimelineTurn,
 } from '@/entities/timeline/index';
-import { armPendingLayoutTransition } from '@/app/layout/layoutTransitionGate';
+import {
+  beginConversationEntrance,
+  cancelConversationEntrance,
+  isRightSideStageMounted,
+  registerDeferredRightSideAction,
+} from '@/app/layout/conversationEntranceGate';
 import {
   captureDeliveryGenieOrigin,
   markPendingGenieMessage,
@@ -3487,7 +3492,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
   },
 
-  selectSession: async (sessionId, nodeId) => {
+  selectSession: async (sessionId, nodeId, options) => {
     const prevState = get();
     const prevId = prevState.activeSessionId;
     const prevNodeId =
@@ -3526,6 +3531,23 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const cachedTargetView = switchingSession
       ? getValidatedCachedSessionView(targetNodeId, sessionId, knownSummaryForTarget)
       : null;
+
+    // 必须在 set(...) 之前开启对话优先入场门禁，确保 Zustand 同步订阅者（如 Providers.unsubSessionFocus）
+    // 在切会话第 0ms 即观测到门禁活跃态，不提前抢跑右侧与看板 RPC（spec/0020 · P0-3 / P0-5）。
+    const isTargetArchived = Number(knownSummaryForTarget?.archivedUnixMs ?? 0) > 0;
+    if (switchingSession) {
+      if (isTargetArchived) {
+        cancelConversationEntrance();
+      } else if (options?.entranceMode !== 'none') {
+        const entranceMode =
+          options?.entranceMode === 'new-session'
+            ? 'new-session'
+            : isRightSideStageMounted()
+              ? 'session-switch'
+              : 'route-enter';
+        beginConversationEntrance(sessionId, { mode: entranceMode });
+      }
+    }
 
     set((prev) => {
       // 切离上一会话前，将已落定空闲态视图写入有界 LRU 缓存（严格要求无活跃轮、非运行态、零待决审批）。
@@ -3615,19 +3637,21 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       };
     });
     if (switchingSession) {
-      if (isBrowserAsyncRenderRuntime()) {
-        armPendingLayoutTransition();
-      }
       enterSessionOptimistic(sessionId, undefined, targetNodeId);
     }
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()), targetNodeId);
 
-    // 已知顶层会话（兼容多设备 sessionsByNode 查找）与快照请求并行预热子会话，缩短切换瀑布流（BUG 0199）。
+    // 已知顶层会话的子会话列表收口至门禁释放后加载（非浏览器环境或无门禁时立即执行），
+    // 防止对话入场动画期间抢占主线程与 RPC 信道，并配合 SessionChatPage 基线守卫杜绝误弹看板。
     const preloadedSubSessions = Boolean(
       knownSummaryForTarget && !isSubSessionSummary(knownSummaryForTarget),
     );
     if (preloadedSubSessions) {
-      void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+      registerDeferredRightSideAction(sessionId, 'load-subsessions', () => {
+        if (get().activeSessionId === sessionId) {
+          void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+        }
+      });
     }
 
     try {
@@ -3806,28 +3830,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         });
       };
 
-      if (isBrowserAsyncRenderRuntime()) {
-        const beforeUi = useUiStore.getState();
-        const prevRightOpen = beforeUi.rightOpen;
-        const prevRightWidth = beforeUi.rightBaseWidth;
-        const prevBoardVisible = beforeUi.floatingBoardVisible;
-        const prevBoardPlacement = beforeUi.boardPlacement;
+      if (Number(hydrated.session?.archivedUnixMs ?? 0) > 0) {
+        cancelConversationEntrance(sessionId);
+      }
 
+      if (isBrowserAsyncRenderRuntime()) {
+        // 对话内容优先提交上屏；服务端 RightSide 快照写入热缓存，若当前会话仍处于对话入场门禁期，
+        // 则自动排入 'right-side-projection' 延迟队列，待对话动画落稳后再原子投影（spec/0020）。
+        startTransition(commitHydratedState);
         hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
           nodeId: targetNodeId,
           isCurrentActive: true,
         });
-
-        const afterUi = useUiStore.getState();
-        if (
-          afterUi.rightOpen !== prevRightOpen ||
-          afterUi.rightBaseWidth !== prevRightWidth ||
-          afterUi.floatingBoardVisible !== prevBoardVisible ||
-          afterUi.boardPlacement !== prevBoardPlacement
-        ) {
-          armPendingLayoutTransition();
-        }
-        startTransition(commitHydratedState);
       } else {
         hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
           nodeId: targetNodeId,
@@ -3849,7 +3863,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         if (isSubSessionSummary(hydrated.session)) {
           get().upsertSubSession(hydrated.session);
         } else if (!preloadedSubSessions) {
-          void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+          registerDeferredRightSideAction(sessionId, 'load-subsessions', () => {
+            if (get().activeSessionId === sessionId) {
+              void get().loadSubSessions(sessionId, { nodeId: targetNodeId });
+            }
+          });
         }
       }
 
@@ -3859,6 +3877,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       cancelRecapSelection(sessionId);
       const existingSummary = findSessionSummaryInStore(sessionId, get());
       if (isSessionNotFoundError(err)) {
+        cancelConversationEntrance(sessionId);
         markSessionRecentlyDeleted(sessionId);
         handleSessionDeleted(sessionId, targetNodeId);
         useUiStore.getState().removeSessionReadSeq(sessionId, targetNodeId);
@@ -3994,6 +4013,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         void prevClient.unwatchSession(prevId).catch(() => {});
       }
     }
+    cancelConversationEntrance();
     const empty = createEmptySessionViewState();
     set((prev) => ({
       activeSessionId: null,
@@ -4055,7 +4075,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({ welcomeDraftMarkup: markup });
   },
 
-  finalizeCreatedSession: async (rawCreated, workspaceRootHint, firstMessage, targetNodeId) => {
+  finalizeCreatedSession: async (rawCreated, workspaceRootHint, firstMessage, targetNodeId, options) => {
     const resolvedNodeId = (targetNodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
     const client = getScopedSessionClient(resolvedNodeId);
     const created = normalizeSessionSummary(rawCreated);
@@ -4063,6 +4083,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (resolvedRoot) {
       void client.updatePreferences({ lastWorkspaceRoot: resolvedRoot }).catch(() => {});
     }
+    if (options?.entranceMode === 'new-session') {
+      beginConversationEntrance(created.sessionId, { mode: 'new-session' });
+    }
+    options?.beforeSelectCreated?.(created);
     set((prev) => {
       const nextSessionsByNode = isSubSessionSummary(created)
         ? prev.sessionsByNode
@@ -4072,7 +4096,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : [created, ...prev.sessions.filter((item) => item.sessionId !== created.sessionId)];
       return {
         firstMessageBySession: firstMessage
-          ? { ...prev.firstMessageBySession, [created.sessionId]: { text: firstMessage, failed: false } }
+          ? {
+              ...prev.firstMessageBySession,
+              [created.sessionId]: {
+                text: firstMessage,
+                failed: false,
+                ...(options?.firstMessageClientCmdId
+                  ? { clientCmdId: options.firstMessageClientCmdId }
+                  : {}),
+              },
+            }
           : prev.firstMessageBySession,
         draftWorkspaceRoot: resolvedRoot,
         sessions: nextSessions,
@@ -4092,7 +4125,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     } else {
       void get().refreshSessions('', '', resolvedNodeId);
     }
-    await get().selectSession(created.sessionId, resolvedNodeId);
+    await get().selectSession(created.sessionId, resolvedNodeId, options);
     const cachedAfterCreate = getCachedSessionRightSide(created.sessionId, resolvedNodeId);
     if (!cachedAfterCreate || cachedAfterCreate.revision === 0) {
       const sanitizeCtx = buildSessionRightSideSanitizeContext(created);
@@ -4105,11 +4138,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return created;
   },
 
-  createSession: async (input, firstMessage, targetNodeId) => {
+  createSession: async (input, firstMessage, targetNodeId, options) => {
     const resolvedNodeId = (targetNodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
     const client = getScopedSessionClient(resolvedNodeId);
     const created = await client.createSession(input);
-    return get().finalizeCreatedSession(created, input.workspaceRoot, firstMessage, resolvedNodeId);
+    return get().finalizeCreatedSession(created, input.workspaceRoot, firstMessage, resolvedNodeId, options);
   },
 
   deleteSession: async (req) => {
@@ -4141,6 +4174,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       throw err;
     }
 
+    if (wasActive) {
+      cancelConversationEntrance(req.sessionId);
+    }
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId, targetNodeId);
     usePluginToolProgressStore.getState().clearSession(req.sessionId, targetNodeId);
@@ -7819,6 +7855,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     clearActiveSessionNoticeReconcileTimers();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
+    cancelConversationEntrance();
     const empty = createEmptySessionViewState();
     set({
       sessions: [],

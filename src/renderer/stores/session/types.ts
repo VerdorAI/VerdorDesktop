@@ -163,6 +163,23 @@ export interface OptimisticApprovalDismissSnapshot {
 }
 
 /** `[Renderer]` 会话管理、流式合流、待审批裁决与统一标签 Zustand Store 完整状态与动作契约（`design/0019`、`design/0082`、`design/0085`）。 */
+/**
+ * 会话切换/创建时的对话优先入场编排控制选项（`spec/0020`）。
+ */
+export interface SessionEntranceOptions {
+  /**
+   * 显式指定入场编排模式：
+   * - `'auto'`（默认）：依据当前是否已挂载右侧舞台自动区分 `'session-switch'` 与 `'route-enter'`；
+   * - `'new-session'`：由欢迎页或输入舱发起的新会话，等待首条消息与 `MagicSendGenie` 落稳后再展右侧；
+   * - `'none'`：豁免门禁（如 `/projects` 页内嵌直聊 `WorkspaceInlineChatPane`）。
+   */
+  readonly entranceMode?: 'auto' | 'new-session' | 'none';
+  /** 首条乐观消息关联的 `clientCmdId`，供 `<FirstMessage />` 精确认领 `MagicSendGenie` 飞行（P0-3）。 */
+  readonly firstMessageClientCmdId?: string;
+  /** 新建会话在切换 `activeSessionId` 与 `selectSession` 之前同步执行的前置登记回调（P0-3）。 */
+  readonly beforeSelectCreated?: (created: SessionSummary__Output) => void;
+}
+
 export interface SessionStoreState {
   /** 当前按 `viewScope` 投影的顶层会话摘要列表（兼容单节点消费者）。 */
   sessions: SessionSummary__Output[];
@@ -223,7 +240,7 @@ export interface SessionStoreState {
   /** 按会话 ID 隔离的在途指令计数表（BUG 0110：消除跨会话互锁与同会话并发提前解锁）。 */
   inFlightCommandsBySession: Record<string, number>;
   /** 仅保存首条正文，不把本地消息写入服务端回合或快照。 */
-  firstMessageBySession: Record<string, { text: string; failed: boolean }>;
+  firstMessageBySession: Record<string, { text: string; failed: boolean; clientCmdId?: string }>;
   /** 当前激活会话每发起一次用户发言指令（`submitTurn` / `deliverTurn` / `steer` / `followUp`）即单调递增，供时间轴无条件恢复吸底并强制置底（BUG 0118）。 */
   userSendScrollNonce: number;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
@@ -392,13 +409,18 @@ export interface SessionStoreState {
     sessionId: string,
     options?: { interruptIfRunning?: boolean; handbackNote?: string },
   ) => Promise<SendSessionCommandResponse__Output | null>;
+
   /**
    * 切换激活会话：先冲刷旧会话缓冲帧并取消旧会话监听，再拉取快照、恢复状态并挂载新会话流监听。
    *
    * @remarks
    * 若快照加载失败，构造包含 `lastError` 的降级空视图返回，保证界面平稳呈现错误状态。
    */
-  selectSession: (sessionId: string, nodeId?: string) => Promise<SessionViewState>;
+  selectSession: (
+    sessionId: string,
+    nodeId?: string,
+    options?: SessionEntranceOptions,
+  ) => Promise<SessionViewState>;
   /**
    * 基于当前 `view.oldestMessageSeq` 游标向前懒加载一页更早期的历史消息并无损合并至时间线顶部。
    */
@@ -414,6 +436,7 @@ export interface SessionStoreState {
     input: CreateSessionInput,
     firstMessage?: string,
     targetNodeId?: string,
+    options?: SessionEntranceOptions,
   ) => Promise<SessionSummary__Output>;
   /**
    * 写入已就绪会话的冷启动引导记录，供路由接管后零闪烁渲染折叠摘要。
@@ -443,6 +466,7 @@ export interface SessionStoreState {
     workspaceRootHint?: string,
     firstMessage?: string,
     targetNodeId?: string,
+    options?: SessionEntranceOptions,
   ) => Promise<SessionSummary__Output>;
   /**
    * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，子会话回退至父会话，顶层会话清理并回到默认新建对话空态。

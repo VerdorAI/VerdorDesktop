@@ -32,6 +32,7 @@ export function FloatingBoardOverlay({
   rightX,
   desktop: desktopOverride,
   placement: placementOverride,
+  deferred = false,
   onDraftWidthChange,
 }: {
   chatAvailWidth: number;
@@ -41,6 +42,8 @@ export function FloatingBoardOverlay({
   rightX?: MotionValue<number>;
   desktop?: boolean;
   placement?: 'embedded' | 'floating';
+  /** 是否处于 `session-switch` 对话优先入场门禁期（保持占列不动、原地轻隐卡片并暂停数据加载，P1-1）。 */
+  deferred?: boolean;
   onDraftWidthChange?: (widthPx: number | null) => void;
 }) {
   const { t } = useAppTranslation('rightSide');
@@ -128,10 +131,11 @@ export function FloatingBoardOverlay({
   return (
     <m.aside
       id="floating-board"
-      inert={!visible}
-      aria-hidden={!visible}
+      inert={!visible || deferred}
+      aria-hidden={!visible || deferred}
       data-slot="floating-board-overlay"
       data-board-layout={layout}
+      data-board-deferred={deferred ? 'true' : undefined}
       data-overlay-compact={compactActive ? 'true' : undefined}
       aria-label={t('shell.floatingBoardAria')}
       className={`pointer-events-none z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
@@ -166,6 +170,7 @@ export function FloatingBoardOverlay({
             右缘经 -mr-6 贴齐窗口右界/RSide 左缘，保证弹入滑出贴最边缘穿行而不被滚动条槽裁切。 */}
         <BoardCardsStack
           visible={visible}
+          deferred={deferred}
           embedded={false}
           overlay={covered}
           overlayCompact={compactActive}

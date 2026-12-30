@@ -9,7 +9,6 @@
 import * as React from 'react';
 import { animate, m, motionValue, useMotionValue, type MotionValue, type Transition } from 'motion/react';
 import { SPRING_VELVET_DISMISS, SPRING_VELVET_PANEL } from '@/lib/motion';
-import { beginLayoutTransition } from './layoutTransitionGate';
 
 interface CorridorColumnMotionContext {
   readonly columnX: MotionValue<number>;
@@ -17,7 +16,6 @@ interface CorridorColumnMotionContext {
   readonly viewportWidth: number;
   readonly requestExtraBleed: (extraPx: number) => () => void;
   readonly getActiveTransition: () => Transition;
-  readonly isRightGeometryTransition: () => boolean;
   readonly beginWidthAnimation: () => () => void;
   readonly isWidthAnimating: () => boolean;
   readonly subscribeWidthAnimation: (listener: (animating: boolean) => void) => () => void;
@@ -203,13 +201,9 @@ export function CorridorMotion({
   const widthAnimCountRef = React.useRef(0);
   const widthAnimListenersRef = React.useRef<Set<(animating: boolean) => void>>(new Set());
 
-  // 在 render 阶段基于上次已提交布局推导本次开合方向及是否由右侧几何触发，确保子级 CorridorColumn 的
-  // useLayoutEffect（先于父级执行）能够立即读取到同源弹簧参数且仅在右侧变化时登记全局布局门禁。
+  // 在 render 阶段基于上次已提交布局推导本次开合方向，确保子级 CorridorColumn 的
+  // useLayoutEffect（先于父级执行）能够立即读取到同源弹簧参数。
   const openingForCommit = resolveOpeningDirection(previous.current, { left, right, rightInset });
-  const rightGeometryForCommit =
-    right !== previous.current.right || rightInset !== previous.current.rightInset;
-  const rightGeometryTransitionRef = React.useRef<boolean>(rightGeometryForCommit);
-  rightGeometryTransitionRef.current = rightGeometryForCommit;
   const activeTransitionRef = React.useRef<Transition>({
     ...(openingForCommit ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS),
     restDelta: 0.5,
@@ -225,7 +219,6 @@ export function CorridorMotion({
     syncBleed: () => void;
     requestExtraBleed: (extraPx: number) => () => void;
     getActiveTransition: () => Transition;
-    isRightGeometryTransition: () => boolean;
     beginWidthAnimation: () => () => void;
     isWidthAnimating: () => boolean;
     subscribeWidthAnimation: (listener: (animating: boolean) => void) => () => void;
@@ -283,12 +276,10 @@ export function CorridorMotion({
       };
     };
     const getActiveTransition = () => activeTransitionRef.current;
-    const isRightGeometryTransition = () => rightGeometryTransitionRef.current;
     controllerRef.current = {
       syncBleed,
       requestExtraBleed,
       getActiveTransition,
-      isRightGeometryTransition,
       beginWidthAnimation,
       isWidthAnimating,
       subscribeWidthAnimation,
@@ -298,7 +289,6 @@ export function CorridorMotion({
     syncBleed,
     requestExtraBleed,
     getActiveTransition,
-    isRightGeometryTransition,
     beginWidthAnimation,
     isWidthAnimating,
     subscribeWidthAnimation,
@@ -333,45 +323,23 @@ export function CorridorMotion({
     baseBleedRef.current = column < 0 ? -column : 0;
     syncBleed();
     const opening = resolveOpeningDirection(from, { left, right, rightInset });
-    const rightGeometryChanged = right !== from.right || rightInset !== from.rightInset;
     const transition: Transition = {
       ...(opening ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS),
       restDelta: 0.5,
       restSpeed: 10,
     };
 
-    // 右侧协作面板或悬浮看板占列触发走廊平滑让位时登记布局门禁，待弹簧完整落稳后再放行会话时间线挂载与入场。
-    const releaseCorridorGate = rightGeometryChanged
-      ? beginLayoutTransition('corridor-right', { maxDurationMs: opening ? 650 : 520 })
-      : null;
-    let remainingAnimations = (edge ? 1 : 0) + (column ? 1 : 0);
-    const markAnimationDone = () => {
-      remainingAnimations -= 1;
-      if (remainingAnimations <= 0) {
-        releaseCorridorGate?.();
-      }
-    };
-
-    const edgeAnimation = edge
-      ? animate(edgeX, 0, {
-          ...transition,
-          onComplete: markAnimationDone,
-        })
-      : null;
+    const edgeAnimation = edge ? animate(edgeX, 0, transition) : null;
     const columnAnimation = column
       ? animate(columnX, 0, {
           ...transition,
-          onComplete: () => {
-            resetBleed();
-            markAnimationDone();
-          },
+          onComplete: resetBleed,
         })
       : null;
     return () => {
       edgeAnimation?.stop();
       columnAnimation?.stop();
       resetBleed();
-      releaseCorridorGate?.();
     };
   }, [enabled, viewportWidth, left, right, rightInset, columnX, edgeX, syncBleed]);
 
@@ -388,7 +356,6 @@ export function CorridorMotion({
       viewportWidth,
       requestExtraBleed,
       getActiveTransition,
-      isRightGeometryTransition,
       beginWidthAnimation,
       isWidthAnimating,
       subscribeWidthAnimation,
@@ -499,10 +466,6 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
       ? motionCtx.requestExtraBleed(overflowStart / 2)
       : () => {};
     const endWidthAnimation = motionCtx.beginWidthAnimation();
-    // 仅由 RightSide 或悬浮看板占列触发的列宽过渡才登记会话切换布局门禁，纯左侧 Sidebar 开关或手调列宽不阻塞时间线。
-    const releaseWidthGate = motionCtx.isRightGeometryTransition()
-      ? beginLayoutTransition('corridor-column', { maxDurationMs: 650 })
-      : null;
 
     const mv = widthMotionRef.current ?? motionValue(startWidth);
     widthMotionRef.current = mv;
@@ -543,7 +506,6 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
       resetInlineWidth(targetMaxWidth);
       releaseBleed();
       endWidthAnimation();
-      releaseWidthGate?.();
     };
 
     const applyWidth = (latest: number) => {
@@ -580,7 +542,6 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
       controls?.stop();
       releaseBleed();
       endWidthAnimation();
-      releaseWidthGate?.();
     };
   }, [maxWidthMotion, motionCtx, targetMaxWidth]);
 

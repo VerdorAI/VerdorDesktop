@@ -26,6 +26,12 @@ import type {
   SessionRightSideState__Output,
   SessionSummary__Output,
 } from '@shared/types/session';
+import {
+  isRightSideDeferredForSession,
+  registerDeferredRightSideAction,
+  releaseConversationEntranceImmediately,
+  runWithEntranceEscapeSuppressed,
+} from '@/app/layout/conversationEntranceGate';
 import { getVerdorClient } from '@/platform/runtime';
 import {
   isBrowserUiSyncSuppressed,
@@ -327,6 +333,8 @@ export function recordActiveDragGeometry(
 ): void {
   const sid = sessionId.trim();
   if (!sid) return;
+  // 拖拽提交属于用户显式右侧交互，须先冲刷挂起投影避免把上一会话残留 UI 采入目标会话记录（P0-2）。
+  releaseConversationEntranceImmediately();
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
   const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
 
@@ -606,29 +614,51 @@ export function beforeLeaveSession(prevSessionId: string | null, nodeId?: string
 
 /**
  * 切入目标会话时的乐观瞬切动作：
- * 1. 先通知主进程 `browser.setActiveSession(nextSessionId)`，再切换 `useBrowserStore` 活跃会话分桶，
- *    保证 `connectBrowserSurface` 紧随发出的 `revealSurface` 不会先于主进程活跃会话更新而被拒（P0-1）；
- * 2. 若命中有效热缓存则 0ms 瞬时投影至各 Store；
- * 3. 若首次进入未命中缓存，立即收起瞬态 Sheet 并清空残留文件路径，防止上一会话内容泄漏。
+ * 1. 当目标会话正处于「对话优先入场门禁」阻塞态（或显式指定 `deferUiProjection: true`）时：
+ *    立即退出最大化预览并调用 {@link collapseTransientSheetsForSwitch} 收起覆盖式 Sheet 与顶栏临时文件标签
+ *    （保持已展开的右侧外壳占列不动、零走廊抖动、零顶栏文件名串台），同时将浏览器活跃会话切换与热缓存
+ *    Store 投影排入 `'right-side-projection'` 延迟动作，待对话入场动画完毕后再一次性原子投影；
+ * 2. 非阻塞态下，先通知主进程 `browser.setActiveSession(nextSessionId)` 再切换 `useBrowserStore` 活跃会话分桶，
+ *    命中有效热缓存则 0ms 瞬时投影至各 Store，未命中则立即收起瞬态 Sheet 等待快照水合。
  */
 export function enterSessionOptimistic(
   nextSessionId: string | null,
   _ctx?: DefaultSessionRightSideContext,
   nodeId?: string,
+  options?: { readonly deferUiProjection?: boolean },
 ): CachedSessionRightSide | null {
   const sid = nextSessionId?.trim() || null;
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
 
-  useUiStore.getState().exitFilePreviewMaximize();
-  void getScopedClient(lockedNodeId).browser?.setActiveSession?.(sid)?.catch(() => {});
-  useBrowserStore.getState().setActiveSession(sid);
+  runWithEntranceEscapeSuppressed(() => {
+    useUiStore.getState().exitFilePreviewMaximize();
+  });
 
   if (!sid) {
+    void getScopedClient(lockedNodeId).browser?.setActiveSession?.(null)?.catch(() => {});
+    useBrowserStore.getState().setActiveSession(null);
     collapseTransientSheetsForSwitch();
     return null;
   }
 
   const cached = cacheBySession.get(makeRightSideCacheKey(lockedNodeId, sid));
+  const deferProjection = options?.deferUiProjection ?? isRightSideDeferredForSession(sid);
+
+  if (deferProjection) {
+    // 保持已展开的 RightSide 壳体占位不动，但立即清空旧覆盖式 Sheet 与顶栏临时文件标签防串台（P1-2）。
+    collapseTransientSheetsForSwitch();
+    const cachedPayload = cached && !cached.stale ? cached.payload : null;
+    registerDeferredRightSideAction(sid, 'right-side-projection', () => {
+      applyBrowserActiveSessionSwitch(sid, lockedNodeId);
+      if (cachedPayload) {
+        projectPayloadToStores(sid, cachedPayload);
+      }
+    });
+    return cached && !cached.stale ? cached : null;
+  }
+
+  applyBrowserActiveSessionSwitch(sid, lockedNodeId);
+
   if (cached && !cached.stale) {
     projectPayloadToStores(sid, cached.payload);
     return cached;
@@ -680,7 +710,7 @@ export function hydrateSessionFromServer(
     touchRightSideCacheEntry(cacheKey, updated);
     useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitizedLocal.payload.browser);
     if (isCurrentActive) {
-      projectPayloadToStores(sid, sanitizedLocal.payload);
+      projectOrDeferSessionRightSide(sid, lockedNodeId, sanitizedLocal.payload);
     }
     return updated;
   }
@@ -718,9 +748,10 @@ export function hydrateSessionFromServer(
   // 合并服务端手动标签（默认 hydratedLazy: true）同时无损保留本机存活的 AI 受控标签
   useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitized.payload.browser);
 
-  // 双向守卫：迟到的非活跃会话快照仅写入其热缓存，绝不污染当前前台 UI
+  // 双向守卫：迟到的非活跃会话快照仅写入其热缓存，绝不污染当前前台 UI；
+  // 活跃会话若仍处于对话优先入场门禁期，则排入同键 'right-side-projection' 延迟动作，待对话动画完毕原子投影。
   if (isCurrentActive) {
-    projectPayloadToStores(sid, sanitized.payload);
+    projectOrDeferSessionRightSide(sid, lockedNodeId, sanitized.payload);
   }
 
   if (!normalized && opts?.persistIfDefaultCreated) {
@@ -822,9 +853,16 @@ export function resanitizeActiveSession(
   if (!sid) return null;
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
   const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
-  const currentPayload = collectCurrentSessionPayload(sid, lockedNodeId);
-  const result = sanitizeSessionRightSide(currentPayload, sanitizeCtx);
   const existing = cacheBySession.get(cacheKey);
+  const deferred = isRightSideDeferredForSession(sid);
+  // 门禁延后期严禁误采尚未切换的上一会话前台 UI 状态写入当前会话缓存（P1-3）。
+  if (deferred && !existing) {
+    return null;
+  }
+  const currentPayload = deferred && existing
+    ? existing.payload
+    : collectCurrentSessionPayload(sid, lockedNodeId);
+  const result = sanitizeSessionRightSide(currentPayload, sanitizeCtx);
 
   touchRightSideCacheEntry(cacheKey, {
     nodeId: lockedNodeId,
@@ -846,7 +884,7 @@ export function resanitizeActiveSession(
   });
 
   if (result.changed) {
-    projectPayloadToStores(sid, result.payload);
+    projectOrDeferSessionRightSide(sid, lockedNodeId, result.payload);
   }
   return result;
 }
@@ -1026,6 +1064,8 @@ export function startRightSideStoreAutoSync(
     if (useUiStore.getState().rightDragging) return;
     const sid = getActiveSessionId()?.trim();
     if (!sid) return;
+    // 对话优先入场门禁期间前台 Store 仍停留在上一会话残留占位，严禁标脏采入新会话缓存或写盘（P0-2）。
+    if (isRightSideDeferredForSession(sid)) return;
     const nodeId = resolveCurrentNodeId();
     const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
     // 仅在已完成首次水合或已有缓存时响应交互变更，防止冷启动切会话前误将上一会话初始态写给新会话
@@ -1076,7 +1116,7 @@ export function startRightSideStoreAutoSync(
   const unsubBrowser = useBrowserStore.subscribe((state) => {
     if (isBrowserUiSyncSuppressed()) return;
     const sid = getActiveSessionId()?.trim();
-    if (!sid || state.activeSessionId !== sid) return;
+    if (!sid || state.activeSessionId !== sid || isRightSideDeferredForSession(sid)) return;
     const nodeId = resolveCurrentNodeId();
     const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
     if (!cached) return;
@@ -1196,27 +1236,49 @@ function toRuntimePane(persisted: PersistedSessionRightPaneState): RightPaneStat
   };
 }
 
+function applyBrowserActiveSessionSwitch(sessionId: string, nodeId: string): void {
+  void getScopedClient(nodeId).browser?.setActiveSession?.(sessionId)?.catch(() => {});
+  useBrowserStore.getState().setActiveSession(sessionId);
+}
+
+function projectOrDeferSessionRightSide(
+  sessionId: string,
+  nodeId: string,
+  payload: SessionRightSideStatePayload,
+): void {
+  if (isRightSideDeferredForSession(sessionId)) {
+    registerDeferredRightSideAction(sessionId, 'right-side-projection', () => {
+      applyBrowserActiveSessionSwitch(sessionId, nodeId);
+      projectPayloadToStores(sessionId, payload);
+    });
+    return;
+  }
+  projectPayloadToStores(sessionId, payload);
+}
+
 function collapseTransientSheetsForSwitch(): void {
-  runWithBrowserUiSyncSuppressed(() => {
-    useUiStore.setState((prev) => ({
-      filePreviewMaximizedPane: null,
-      panes: [
-        {
-          ...prev.panes[0],
-          sheetOpen: false,
-          selectedItemPath: null,
-          selectedItemRoot: null,
-          openFileTabs: [],
-        },
-        {
-          ...prev.panes[1],
-          sheetOpen: false,
-          selectedItemPath: null,
-          selectedItemRoot: null,
-          openFileTabs: [],
-        },
-      ],
-    }));
+  runWithEntranceEscapeSuppressed(() => {
+    runWithBrowserUiSyncSuppressed(() => {
+      useUiStore.setState((prev) => ({
+        filePreviewMaximizedPane: null,
+        panes: [
+          {
+            ...prev.panes[0],
+            sheetOpen: false,
+            selectedItemPath: null,
+            selectedItemRoot: null,
+            openFileTabs: [],
+          },
+          {
+            ...prev.panes[1],
+            sheetOpen: false,
+            selectedItemPath: null,
+            selectedItemRoot: null,
+            openFileTabs: [],
+          },
+        ],
+      }));
+    });
   });
 }
 
@@ -1262,6 +1324,7 @@ function projectPayloadToStores(
   sessionId: string,
   payload: SessionRightSideStatePayload,
 ): void {
+  runWithEntranceEscapeSuppressed(() => {
   runWithBrowserUiSyncSuppressed(() => {
     // BUG 0175：若前台 ui.store / workspace.store 已与待投影载荷完全一致，则跳过冗余 setState，
     // 避免慢回包或本地净化投影创建新 panes 对象引用唤醒下游文件/Diff/浏览器订阅链路。
@@ -1312,6 +1375,7 @@ function projectPayloadToStores(
     if (activeMountId !== currentMountId) {
       useProjectStore.getState().setActiveMountForSession(sessionId, activeMountId);
     }
+  });
   });
 }
 

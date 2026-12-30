@@ -145,7 +145,7 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(computeStaggerDelaySec(20, 0.07)).toBe(CHOREO_STAGGER_MAX_SPAN_SEC);
   });
 
-  it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏刚体右移、折叠+看板完全展开后再发消息的时序顺序', () => {
+  it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏刚体右移、Act III 对话优先与落稳窗口基线', () => {
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeGreaterThanOrEqual(140);
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeLessThanOrEqual(180);
     expect(CHOREO_SPLASH_EXIT_FADE_MS).toBeGreaterThanOrEqual(120);
@@ -154,7 +154,7 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(CHOREO_DELAY_WELCOME_HERO_SEC).toBeLessThan(CHOREO_DELAY_COMPOSER_SEC);
     expect(CHOREO_DELAY_COMPOSER_SEC).toBeLessThan(CHOREO_DELAY_SIDEBAR_SEC);
     expect(CHOREO_DELAY_SIDEBAR_REDUCED_MS).toBeGreaterThan(0);
-    // Act III 看板随初始化折叠同步展开（0s 延迟），首条消息须等待折叠与面板完全展开落稳（>= 420ms）后再发射
+    // Act III 看板展开零附加死延迟（由 conversationEntranceGate 在对话首条消息与 Genie 落稳后动态触发）
     expect(CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC).toBe(0);
     expect(CHOREO_BOARD_FULL_EXPAND_WAIT_MS).toBeGreaterThanOrEqual(420);
     expect(CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS).toBeLessThanOrEqual(120);
@@ -288,18 +288,8 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     const extractingHtml = renderToStaticMarkup(
       <MotionFeatureBoundary>
         <LaunchSplash
-          launchMode="persistent"
-          isElectron
-          onSwitchOtherDevice={onSwitch}
-          bundledSync={{
-            version: '0.2.4',
-            installedVersion: '0.2.2',
-            minRequiredDaemonVersion: '0.2.4',
-            minCoreProtocol: 1,
-            mandatorySync: true,
-            syncStatus: 'syncing',
-            syncStage: 'extracting',
-          }}
+          launchMode="persistent" isElectron onSwitchOtherDevice={onSwitch}
+          bundledSync={{ version: '0.2.4', installedVersion: '0.2.2', minRequiredDaemonVersion: '0.2.4', minCoreProtocol: 1, mandatorySync: true, syncStatus: 'syncing', syncStage: 'extracting' }}
         />
       </MotionFeatureBoundary>,
     );
@@ -315,17 +305,8 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     const restartingHtml = renderToStaticMarkup(
       <MotionFeatureBoundary>
         <LaunchSplash
-          launchMode="persistent"
-          isElectron
-          onSwitchOtherDevice={onSwitch}
-          bundledSync={{
-            version: '0.2.4',
-            minRequiredDaemonVersion: '0.2.4',
-            minCoreProtocol: 1,
-            mandatorySync: true,
-            syncStatus: 'syncing',
-            syncStage: 'restarting',
-          }}
+          launchMode="persistent" isElectron onSwitchOtherDevice={onSwitch}
+          bundledSync={{ version: '0.2.4', minRequiredDaemonVersion: '0.2.4', minCoreProtocol: 1, mandatorySync: true, syncStatus: 'syncing', syncStage: 'restarting' }}
         />
       </MotionFeatureBoundary>,
     );
@@ -335,20 +316,9 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     const busyHtml = renderToStaticMarkup(
       <MotionFeatureBoundary>
         <LaunchSplash
-          launchMode="persistent"
-          isElectron
-          onSwitchOtherDevice={onSwitch}
-          onForceBundledSync={() => {}}
-          onSkipBusyBundledSync={() => {}}
-          bundledSync={{
-            version: '0.2.4',
-            minRequiredDaemonVersion: '0.2.4',
-            minCoreProtocol: 1,
-            mandatorySync: true,
-            syncStatus: 'blocked_busy',
-            activeTurnCount: 2,
-            runningTaskCount: 1,
-          }}
+          launchMode="persistent" isElectron onSwitchOtherDevice={onSwitch}
+          onForceBundledSync={() => {}} onSkipBusyBundledSync={() => {}}
+          bundledSync={{ version: '0.2.4', minRequiredDaemonVersion: '0.2.4', minCoreProtocol: 1, mandatorySync: true, syncStatus: 'blocked_busy', activeTurnCount: 2, runningTaskCount: 1 }}
         />
       </MotionFeatureBoundary>,
     );
@@ -365,62 +335,28 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     const ui = useUiStore.getState();
     expect(ui.startupIntroPending).toBe(false);
     expect(ui.sessionBoardRevealSeq).toBe(0);
-
     ui.markStartupIntroPending();
     expect(useUiStore.getState().startupIntroPending).toBe(true);
     ui.clearStartupIntroPending();
     expect(useUiStore.getState().startupIntroPending).toBe(false);
-
     ui.applySessionStartBoard();
     expect(useUiStore.getState().sessionBoardRevealSeq).toBe(1);
     expect(useUiStore.getState().rightOpen).toBe(true);
   });
 
   it('BootstrapTimeline 接入 VelvetCollapse 丝绒折叠并支持 autoCollapseOnMount 首帧展开态过渡', () => {
-    const steps = [
-      {
-        id: 'bs-ready',
-        phase: 'ready',
-        status: 'completed' as const,
-        target: 'Bamboo',
-        detail: '',
-        durationMs: 120,
-        startedAtMs: 0,
-      },
-    ];
-
+    const steps = [{ id: 'bs-ready', phase: 'ready', status: 'completed' as const, target: 'Bamboo', detail: '', durationMs: 120, startedAtMs: 0 }];
     useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
-    const collapsedHtml = renderToStaticMarkup(
-      <BootstrapTimeline steps={steps} providerName="Bamboo" collapsible defaultCollapsed isHydrated />,
-    );
+    const collapsedHtml = renderToStaticMarkup(<BootstrapTimeline steps={steps} providerName="Bamboo" collapsible defaultCollapsed isHydrated />);
     expect(collapsedHtml).toContain('data-slot="bootstrap-steps-collapse"');
     expect(collapsedHtml).toContain('data-open="false"');
 
-    const autoCollapseHtml = renderToStaticMarkup(
-      <BootstrapTimeline
-        steps={steps}
-        providerName="Bamboo"
-        collapsible
-        defaultCollapsed
-        autoCollapseOnMount
-        isHydrated
-      />,
-    );
+    const autoCollapseHtml = renderToStaticMarkup(<BootstrapTimeline steps={steps} providerName="Bamboo" collapsible defaultCollapsed autoCollapseOnMount isHydrated />);
     expect(autoCollapseHtml).toContain('data-slot="bootstrap-steps-collapse"');
     expect(autoCollapseHtml).toContain('data-open="true"');
 
-    // off 动效档下不播放自动折叠，直接落位为折叠态
     useUiStore.setState({ resolvedMotionMode: 'off', isWindowVisible: true });
-    const offAutoCollapseHtml = renderToStaticMarkup(
-      <BootstrapTimeline
-        steps={steps}
-        providerName="Bamboo"
-        collapsible
-        defaultCollapsed
-        autoCollapseOnMount
-        isHydrated
-      />,
-    );
+    const offAutoCollapseHtml = renderToStaticMarkup(<BootstrapTimeline steps={steps} providerName="Bamboo" collapsible defaultCollapsed autoCollapseOnMount isHydrated />);
     expect(offAutoCollapseHtml).toContain('data-open="false"');
   });
 

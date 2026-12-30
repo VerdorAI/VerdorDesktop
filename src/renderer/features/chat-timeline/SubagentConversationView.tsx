@@ -15,6 +15,13 @@ import * as React from 'react';
 import { m } from 'motion/react';
 import { ArrowLeft, Bot, Cpu, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
+import {
+  completeConversationEntrance,
+  DEFAULT_CONVERSATION_SETTLE_CAP_MS,
+  notifyConversationDataReady,
+  REDUCED_CONVERSATION_SETTLE_CAP_MS,
+  useConversationEntranceGate,
+} from '@/app/layout/conversationEntranceGate';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
@@ -328,6 +335,8 @@ export function SubagentConversationView({
   const isLive = isRunning || isApproval;
 
   // 接入与 ChatTimeline 同源的视图切换状态机与顺序滑入编排（spec/0008 · spec/0020 · BUG 0188）。
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const entranceGate = useConversationEntranceGate();
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const viewSwitchPreset = React.useMemo(
     () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
@@ -341,6 +350,30 @@ export function SubagentConversationView({
     enterDurationMs:
       effectiveMotionMode === 'full' ? TIMELINE_SEQUENTIAL_ENTER_CAP_MS : undefined,
   });
+
+  // 若从非对话页返回时直接落入外部子代理视图（未挂载 ChatTimeline），同步上报就绪并在入场落稳后释放右侧门禁（P0-3）。
+  const isEntranceGatedForSession = Boolean(
+    activeSessionId && entranceGate.active && entranceGate.sessionId === activeSessionId,
+  );
+  React.useEffect(() => {
+    if (!isEntranceGatedForSession || !activeSessionId) return;
+    notifyConversationDataReady(activeSessionId, {
+      maxSettleMs:
+        effectiveMotionMode === 'off'
+          ? 16
+          : effectiveMotionMode === 'reduced'
+            ? REDUCED_CONVERSATION_SETTLE_CAP_MS
+            : DEFAULT_CONVERSATION_SETTLE_CAP_MS,
+    });
+    if (subagentTransition.stage === 'idle') {
+      completeConversationEntrance(activeSessionId);
+    }
+  }, [
+    activeSessionId,
+    effectiveMotionMode,
+    isEntranceGatedForSession,
+    subagentTransition.stage,
+  ]);
 
   const lastSequentialEnterEpochRef = React.useRef(0);
   const sequentialEntranceCleanupRef = React.useRef<(() => void) | null>(null);

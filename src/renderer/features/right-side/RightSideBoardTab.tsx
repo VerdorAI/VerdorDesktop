@@ -17,7 +17,13 @@ import { useDesktopBoardLayout } from './board/boardPlacement';
  * 右侧实况看板标签页（`design/0011 v2`）：
  * 内嵌态在极轻退隐纸墨托底上承载按模块独立切开的素笺分卡，支持单列与宽屏 Bento 均衡栅格及整卡拖拽重排。
  */
-export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
+export function RightSideBoardTab({
+  paneIdx = 0,
+  deferred = false,
+}: {
+  paneIdx?: 0 | 1;
+  deferred?: boolean;
+} = {}) {
   const { t } = useAppTranslation('rightSide');
   const placement = useUiStore((state) => state.boardPlacement);
   const setPlacement = useUiStore((state) => state.setBoardPlacement);
@@ -61,7 +67,7 @@ export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
       className="@container board-embedded-canvas flex h-full min-h-0 select-none flex-col"
     >
       <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-2.5">
-        <BoardCardsStack paneIdx={paneIdx} embedded />
+        <BoardCardsStack paneIdx={paneIdx} embedded deferred={deferred} />
       </div>
     </section>
   );

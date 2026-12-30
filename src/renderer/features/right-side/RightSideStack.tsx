@@ -16,7 +16,6 @@ import {
   type Transition,
 } from 'motion/react';
 import { Rows2 } from 'lucide-react';
-import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
 import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
@@ -121,6 +120,13 @@ export interface RightSideStackProps {
   /** 当前路由上下文是否允许展示右侧面板栈（在独立全页设置、连接与工作区视图中为 `false`）。 */
   visible: boolean;
 
+  /**
+   * 是否处于 `session-switch` 对话优先入场门禁期（保持壳体占位不动，延后内部正文渲染与数据加载，`spec/0020`）。
+   *
+   * @defaultValue false
+   */
+  deferred?: boolean;
+
   /** 当前视口总宽度（像素），透传给子级 {@link RightSideCard} 计算自适应 Sheet 宽度。 */
   viewportWidth: number;
 
@@ -174,6 +180,7 @@ export interface RightSideStackProps {
  */
 export const RightSideStack: React.FC<RightSideStackProps> = ({
   visible,
+  deferred = false,
   viewportWidth,
   isNarrowViewport = false,
   isMobileViewport = false,
@@ -510,18 +517,26 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     };
   }, [activeTabDrag, rightSidePluginSlots, t]);
 
-  // 记录从不可见路由（欢迎空态页）首次进入活跃会话时触发的自动弹出序号，实现 Act III 右侧看板丝绒自动弹入（spec/0020 条款 6）。
+  // 记录从不可见路由/门禁态（visible: false -> true）或新建会话自动展开（sessionBoardRevealSeq > 0）的弹出状态，
+  // 确保桌面端复用 CorridorMotion 共享 rightEdgeX、窄屏端自主播放 SPRING_VELVET_PANEL 丝绒滑入（spec/0020 · P0-4）。
   const prevVisibleRef = React.useRef(visible);
+  const revealedFromHiddenRef = React.useRef(false);
   const mountRevealSeqRef = React.useRef<number>(
     visible && rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0,
   );
   if (visible && !prevVisibleRef.current) {
+    revealedFromHiddenRef.current = rightOpen;
     mountRevealSeqRef.current =
       rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0;
+  } else if (!visible || !rightOpen) {
+    revealedFromHiddenRef.current = false;
   }
   prevVisibleRef.current = visible;
   const shouldPlayAutoReveal =
-    visible && rightOpen && mountRevealSeqRef.current > 0 && mountRevealSeqRef.current === sessionBoardRevealSeq;
+    visible &&
+    rightOpen &&
+    (revealedFromHiddenRef.current ||
+      (mountRevealSeqRef.current > 0 && mountRevealSeqRef.current === sessionBoardRevealSeq));
 
   const effectiveViewportWidth =
     viewportWidth > 0
@@ -585,24 +600,21 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       }
 
       // 窄屏 / 移动端（无走廊共享右界位移）或独立挂载：由 panelX 自行完成丝绒入场。
-      const justRevealed = (!prev || !prev.visible) && shouldPlayAutoReveal;
+      const justRevealed = Boolean(
+        (!prev && shouldPlayAutoReveal) || (prev && !prev.visible),
+      );
       const justOpened = Boolean(prev?.visible && !prev.rightOpen);
       if (justRevealed) {
         panelX.jump(closedOffsetRef.current);
       }
       if ((justRevealed || justOpened || panelX.get() !== 0) && !rightDragging) {
-        const releasePanelGate = beginLayoutTransition('right-side-panel', {
-          maxDurationMs: 650,
-        });
         const controls = animate(panelX, 0, {
           ...SPRING_VELVET_PANEL,
           restDelta: 0.5,
           restSpeed: 10,
-          onComplete: releasePanelGate,
         });
         return () => {
           controls.stop();
-          releasePanelGate();
         };
       }
       panelX.jump(0);
@@ -626,18 +638,13 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         return sharedEdgeX.on('change', syncClosingPanelX);
       }
 
-      const releasePanelGate = beginLayoutTransition('right-side-panel', {
-        maxDurationMs: 520,
-      });
       const controls = animate(panelX, closedOffsetX, {
         ...SPRING_VELVET_DISMISS,
         restDelta: 0.5,
         restSpeed: 10,
-        onComplete: releasePanelGate,
       });
       return () => {
         controls.stop();
-        releasePanelGate();
       };
     }
 
@@ -865,6 +872,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             viewportWidth={viewportWidth}
             isNarrowViewport={isNarrowViewport}
             isMobileViewport={isMobileViewport}
+            deferred={deferred}
           />
 
           {effectiveRightSplit && !anySheetOpen && !hasMaximizedFilePreview ? (
@@ -886,6 +894,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               viewportWidth={viewportWidth}
               isNarrowViewport={isNarrowViewport}
               isMobileViewport={isMobileViewport}
+              deferred={deferred}
             />
           ) : null}
 

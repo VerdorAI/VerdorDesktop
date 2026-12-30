@@ -172,12 +172,12 @@ export const CHOREO_DELAY_SIDEBAR_SEC = 0.56;
 /** `'reduced'` 减弱动效档下左侧导航推入延迟（`ms`）。 */
 export const CHOREO_DELAY_SIDEBAR_REDUCED_MS = 90;
 /**
- * Act III 看板随初始化折叠同步滑入后的完全展开等待窗口（单位：`ms`，`full` 档）。
- * 覆盖 `VelvetCollapse`（`300ms`）与 `SPRING_VELVET_PANEL`（`~400ms`）落稳，
- * 随后才解锁输入舱并发射首条 macOS Genie 消息（对齐 `0061` 定稿原型 v7）。
+ * Act III 新建会话 `MagicSendGenie` 落稳与单段面板展开参考窗口（单位：`ms`，`full` 档，对齐 `spec/0020` 条款 6）。
+ * 现行编排由 `conversationEntranceGate` 在首条消息与 Genie 飞行落稳后动态触发右侧栏与实况看板展开，
+ * 本常量继续作为 Act III 节拍参考与向后兼容窗口导出。
  */
 export const CHOREO_BOARD_FULL_EXPAND_WAIT_MS = 460;
-/** `'reduced'` 减弱动效档下等待折叠与看板就位后再解锁发消息的窗口（单位：`ms`）。 */
+/** `'reduced'` 减弱动效档下 Act III 入场落稳参考窗口（单位：`ms`）。 */
 export const CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS = 120;
 /** 向后兼容保留：看板与初始化折叠同步展开后不再额外叠延迟（`0s`）。 */
 export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0;

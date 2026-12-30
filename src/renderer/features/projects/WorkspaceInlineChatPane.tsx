@@ -175,11 +175,15 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
 
   const primaryWorkspaceRoot = scopedRepos[0]?.originRootPath ?? repos[0]?.originRootPath ?? '';
 
-  // 会话态确保同步选中目标会话（绑定所属设备节点）
+  // 会话态确保同步选中目标会话（绑定所属设备节点；项目页内嵌直聊无 RightSide，显式豁免入场门禁）
   React.useEffect(() => {
     if (!sessionId) return;
     if (activeSessionId !== sessionId) {
-      void selectSession(sessionId, targetNodeId !== 'default' ? targetNodeId : undefined);
+      void selectSession(
+        sessionId,
+        targetNodeId !== 'default' ? targetNodeId : undefined,
+        { entranceMode: 'none' },
+      );
     }
   }, [activeSessionId, selectSession, sessionId, targetNodeId]);
 
@@ -363,6 +367,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                   frozen.workspaceRoot,
                   frozen.firstMessage,
                   targetNodeId !== 'default' ? targetNodeId : undefined,
+                  { entranceMode: 'none' },
                 );
                 if (activeTokenRef.current !== token) {
                   useSessionStore
