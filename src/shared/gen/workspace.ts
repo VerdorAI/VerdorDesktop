@@ -66,6 +66,7 @@ export interface ProtoGrpcType {
         LocalSkillCandidate: MessageTypeDefinition
         MarketplaceLiveMetrics: MessageTypeDefinition
         MentionCandidate: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition
         ReadSkillContentRequest: MessageTypeDefinition

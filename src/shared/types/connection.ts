@@ -712,6 +712,9 @@ export function normalizeWarmupHarnessResponse(
     accountId: normalizeAccountId(
       String(rec.accountId ?? rec.account_id ?? fallback?.accountId ?? ''),
     ),
+    capabilities: normalizeHarnessCapabilities(
+      (rec.capabilities ?? null) as Partial<HarnessCapabilities__Output> | null,
+    ),
   };
 }
 

@@ -78,6 +78,8 @@ export interface ExternalAttachmentItem {
   readonly file?: File;
 }
 
+import type { ComposerImageSupportStatus } from './providerCatalog';
+
 /**
  * {@link ComposerAttachments} 组件的输入属性。
  */
@@ -88,6 +90,8 @@ export interface ComposerAttachmentsProps {
   onRemoveExternalFile?: (attachmentId: string) => void;
   /** 当前 Provider 是否支持多模态图像输入（不支持时诚实提示仅作非图像附件）。 */
   supportsMultimodalImage?: boolean;
+  /** 可选：Provider 硬门禁 × Model 软提示双层裁决结果（缺省时由 `supportsMultimodalImage` 推导）。 */
+  imageSupportStatus?: ComposerImageSupportStatus;
   /** 从右侧工作区视图回注的审阅意见批次、GitHub/扩展实体引用、代码摘录与网页标注。 */
   quotes?: readonly ComposerQuote[];
   /** 更新待发送审阅意见等结构化引用载荷时触发（BUG 0176 / 0177）。 */
@@ -189,6 +193,7 @@ export function ComposerAttachments({
   externalFiles = [],
   onRemoveExternalFile,
   supportsMultimodalImage = true,
+  imageSupportStatus,
   quotes = [],
   onUpdateQuote,
   onRemoveQuote,
@@ -198,6 +203,8 @@ export function ComposerAttachments({
   onRestoreQuote,
 }: ComposerAttachmentsProps) {
   const { t } = useAppTranslation('composer');
+  const effectiveImageStatus: ComposerImageSupportStatus =
+    imageSupportStatus ?? (supportsMultimodalImage ? 'supported' : 'provider_unsupported');
   const motionMode = useUiStore((s) => s.resolvedMotionMode);
   const [expanded, setExpanded] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -215,16 +222,18 @@ export function ComposerAttachments({
     const out: ComposerStackEntry[] = [];
 
     externalFiles.forEach((att, idx) => {
-      const imageUnsupported = att.kind === 'image' && !supportsMultimodalImage;
+      const imageUnsupported = att.kind === 'image' && effectiveImageStatus !== 'supported';
       const fileType = att.isWorkspaceFile
         ? t('attachments.typeWorkspaceRef')
         : att.kind === 'file' && att.localPath
           ? t('attachments.typeLocalPath')
           : att.metaLabel;
       const unsupportedNotice = imageUnsupported
-        ? att.localPath
-          ? t('attachments.imageUnsupportedWithPath')
-          : t('attachments.imageUnsupported')
+        ? effectiveImageStatus === 'model_unsupported'
+          ? t('attachments.modelImageUnsupported')
+          : att.localPath
+            ? t('attachments.imageUnsupportedWithPath')
+            : t('attachments.imageUnsupported')
         : undefined;
       const subtitle = unsupportedNotice || [fileType, att.sizeLabel].filter(Boolean).join(' · ');
 
@@ -425,7 +434,7 @@ export function ComposerAttachments({
     onRestoreQuote,
     onUpdateQuote,
     originContainerId,
-    supportsMultimodalImage,
+    effectiveImageStatus,
     t,
     visibleQuotes,
   ]);
@@ -519,8 +528,13 @@ export function ComposerAttachments({
     return null;
   }
 
-  const hasUnsupported =
-    !supportsMultimodalImage && externalFiles.some((file) => file.kind === 'image');
+  const hasImageAttachment = externalFiles.some((file) => file.kind === 'image');
+  const unsupportedAriaSuffix =
+    hasImageAttachment && effectiveImageStatus === 'provider_unsupported'
+      ? t('attachments.viewStackUnsupportedSuffix')
+      : hasImageAttachment && effectiveImageStatus === 'model_unsupported'
+        ? t('attachments.viewStackModelUnsupportedSuffix')
+        : '';
   const isGridMode = stackEntries.length > COMPOSER_STACK_GRID_THRESHOLD;
   const visiblePile = stackEntries.slice(-3);
   const allLightboxItems = stackEntries.map((entry) => entry.lightboxItem);
@@ -567,9 +581,7 @@ export function ComposerAttachments({
             ? t('mediaStack.collapseStackAria')
             : t('attachments.viewStackAriaLabel', {
                 count: stackEntries.length,
-                unsupportedSuffix: hasUnsupported
-                  ? t('attachments.viewStackUnsupportedSuffix')
-                  : '',
+                unsupportedSuffix: unsupportedAriaSuffix,
               })
         }
         onPointerDown={

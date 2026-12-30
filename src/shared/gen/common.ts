@@ -29,6 +29,7 @@ export interface ProtoGrpcType {
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         MarketplaceLiveMetrics: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition

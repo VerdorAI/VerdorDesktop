@@ -103,7 +103,7 @@ describe('BUG 0014 · 外部附件分流与用户消息气泡渲染', () => {
       supportsMultimodalImage: false,
       isLocalDaemon: true,
     });
-    expect(memImgRes.error).toContain('不支持多模态图片');
+    expect(memImgRes.error).toContain('暂不支持图片输入');
 
     const localImgRes = await prepareExternalAttachmentsForSubmit({
       externalFiles: [

@@ -46,6 +46,7 @@ export interface ProtoGrpcType {
         ListBackgroundTasksRequest: MessageTypeDefinition
         ListBackgroundTasksResponse: MessageTypeDefinition
         MarketplaceLiveMetrics: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition

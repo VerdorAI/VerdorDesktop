@@ -1249,10 +1249,39 @@ function getValidatedCachedSessionView(
     cached.session?.harnessCapabilities && !mergedSession.harnessCapabilities
       ? { ...mergedSession, harnessCapabilities: cached.session.harnessCapabilities }
       : mergedSession;
+  const freshSummaryCaps = knownSummary.harnessCapabilities ?? null;
+  const cachedViewCaps = cached.capabilities ?? cached.session?.harnessCapabilities ?? null;
+  const mergedViewCaps =
+    freshSummaryCaps &&
+    cachedViewCaps?.promptImageCapability &&
+    cachedViewCaps.promptImageCapability !== 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED' &&
+    freshSummaryCaps.promptImageCapability === 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED'
+      ? { ...freshSummaryCaps, promptImageCapability: cachedViewCaps.promptImageCapability }
+      : freshSummaryCaps;
+  const cachedCapsChanged = Boolean(
+    mergedViewCaps &&
+      (!cachedViewCaps ||
+        mergedViewCaps.supportsSteer !== cachedViewCaps.supportsSteer ||
+        mergedViewCaps.steerCapability !== cachedViewCaps.steerCapability ||
+        mergedViewCaps.daemonFollowUp !== cachedViewCaps.daemonFollowUp ||
+        mergedViewCaps.supportsFollowUp !== cachedViewCaps.supportsFollowUp ||
+        mergedViewCaps.supportsQueueControl !== cachedViewCaps.supportsQueueControl ||
+        mergedViewCaps.promptImageCapability !== cachedViewCaps.promptImageCapability ||
+        mergedViewCaps.supportsConversationRollback !==
+          cachedViewCaps.supportsConversationRollback ||
+        mergedViewCaps.supportsSessionFork !== cachedViewCaps.supportsSessionFork),
+  );
   const refreshedView =
-    refreshedSession === cached.session
+    refreshedSession === cached.session && !cachedCapsChanged
       ? cached
-      : { ...cached, session: refreshedSession };
+      : {
+          ...cached,
+          session:
+            cachedCapsChanged && mergedViewCaps
+              ? { ...refreshedSession, harnessCapabilities: mergedViewCaps }
+              : refreshedSession,
+          ...(cachedCapsChanged && mergedViewCaps ? { capabilities: mergedViewCaps } : {}),
+        };
   sessionViewLruCache.delete(cacheKey);
   sessionViewLruCache.set(cacheKey, {
     ...entry,
@@ -2450,8 +2479,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               : mergedNodeSessions.find((item) => item.sessionId === curViewSession.sessionId);
             if (matchedFresh) {
               const mergedViewSession = mergeSessionSummaryMonotonic(curViewSession, matchedFresh);
-              const freshCaps = matchedFresh.harnessCapabilities ?? null;
+              const rawFreshCaps = matchedFresh.harnessCapabilities ?? null;
               const prevCaps = prev.view.capabilities ?? curViewSession.harnessCapabilities ?? null;
+              const freshCaps =
+                rawFreshCaps &&
+                prevCaps?.promptImageCapability &&
+                prevCaps.promptImageCapability !== 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED' &&
+                rawFreshCaps.promptImageCapability === 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED'
+                  ? { ...rawFreshCaps, promptImageCapability: prevCaps.promptImageCapability }
+                  : rawFreshCaps;
               const capsChanged = Boolean(
                 freshCaps &&
                   (!prevCaps ||
@@ -2459,7 +2495,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                     freshCaps.steerCapability !== prevCaps.steerCapability ||
                     freshCaps.daemonFollowUp !== prevCaps.daemonFollowUp ||
                     freshCaps.supportsFollowUp !== prevCaps.supportsFollowUp ||
-                    freshCaps.supportsQueueControl !== prevCaps.supportsQueueControl),
+                    freshCaps.supportsQueueControl !== prevCaps.supportsQueueControl ||
+                    freshCaps.promptImageCapability !== prevCaps.promptImageCapability ||
+                    freshCaps.supportsConversationRollback !==
+                      prevCaps.supportsConversationRollback ||
+                    freshCaps.supportsSessionFork !== prevCaps.supportsSessionFork),
               );
               const metaChanged =
                 capsChanged ||

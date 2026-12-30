@@ -104,6 +104,7 @@ export interface ProtoGrpcType {
         PluginToolProgressCallback: MessageTypeDefinition
         PluginToolProgressStep: MessageTypeDefinition
         PluginToolStepStatus: EnumTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition
         ReadSkillContentRequest: MessageTypeDefinition

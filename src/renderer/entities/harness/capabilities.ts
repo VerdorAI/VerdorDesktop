@@ -130,6 +130,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsCrossProviderContinuation: true,
       supportsNativeModelSwitch: true,
       steerCapability: 'STEER_CAPABILITY_COOPERATIVE_BOUNDARY',
+      promptImageCapability: 'PROMPT_IMAGE_CAPABILITY_SUPPORTED',
     };
   }
   return {
@@ -151,6 +152,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsCrossProviderContinuation: false,
     supportsNativeModelSwitch: false,
     steerCapability: 'STEER_CAPABILITY_FOLLOW_UP_ONLY',
+    promptImageCapability: 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED',
   };
 }
 
@@ -347,13 +349,19 @@ export function evaluateHarnessFeature(
     }
 
     case 'multimodal': {
+      const promptImgCap = caps.promptImageCapability;
       const supported =
-        kind === 'HARNESS_KIND_BAMBOO' ||
-        kind === 'HARNESS_KIND_CLAUDE_CODE' ||
-        kind === 'HARNESS_KIND_CODEX' ||
-        kind === 'HARNESS_KIND_ANTIGRAVITY' ||
-        kind === 'HARNESS_KIND_PI' ||
-        caps.usesCoreModelCatalog;
+        promptImgCap === 'PROMPT_IMAGE_CAPABILITY_SUPPORTED'
+          ? true
+          : promptImgCap === 'PROMPT_IMAGE_CAPABILITY_UNSUPPORTED'
+            ? false
+            : kind === 'HARNESS_KIND_BAMBOO' ||
+              kind === 'HARNESS_KIND_CLAUDE_CODE' ||
+              kind === 'HARNESS_KIND_CODEX' ||
+              kind === 'HARNESS_KIND_ANTIGRAVITY' ||
+              kind === 'HARNESS_KIND_PI' ||
+              kind === 'HARNESS_KIND_ACP' ||
+              caps.usesCoreModelCatalog;
       return supported
         ? { feature, label: meta.label, supported: true, badge: 'supported', reason: null }
         : {

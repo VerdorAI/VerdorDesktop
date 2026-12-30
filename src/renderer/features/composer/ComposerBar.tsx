@@ -8,6 +8,7 @@
 import * as React from 'react';
 import type {
   DeviceRecord,
+  HarnessCapabilities__Output,
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
@@ -118,6 +119,7 @@ import {
   buildProviderCatalog,
   collectModelMetadataQueries,
   enrichConfigOptionsWithResolvedMetadata,
+  evaluateComposerImageSupport,
   extractDraftCreateOptions,
   formatEffortTriggerLabel,
   loadCachedProviderConfigOptions,
@@ -911,7 +913,11 @@ const DraftComposer = React.memo(function DraftComposer({
   const [warmupAuthRequiredByProvider, setWarmupAuthRequiredByProvider] = React.useState<
     Record<string, boolean>
   >({});
+  const [warmedCapabilitiesBySlot, setWarmedCapabilitiesBySlot] = React.useState<
+    Record<string, HarnessCapabilities__Output>
+  >({});
   const warmupGenRef = React.useRef(0);
+  const warmupSessionEpochRef = React.useRef(0);
   const warmedProviderKeysRef = React.useRef<Set<string>>(new Set());
   const inflightWarmupKeysRef = React.useRef<Set<string>>(new Set());
   const mountedRef = React.useRef(true);
@@ -1120,12 +1126,66 @@ const DraftComposer = React.memo(function DraftComposer({
     pluginContextWorkspaceRoot,
   ]);
 
+  const [selectedAccountByProvider, setSelectedAccountByProvider] = React.useState<
+    Record<string, string>
+  >({});
+
+  const warmupNodeKey = effectiveTargetNodeId || connectionEndpointAddress || 'default';
+
+  // 断连或切入未连接态时失效预热能力与已预热键，防止重连或升级远端 Daemon 后旧预热值反压新探测（BUG 0206）。
+  React.useEffect(() => {
+    if (connectionStatus === 'connected') return;
+    warmupSessionEpochRef.current += 1;
+    warmedProviderKeysRef.current.clear();
+    setWarmedCapabilitiesBySlot((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+  }, [connectionStatus]);
+
+  const buildWarmupRuntimeFingerprint = React.useCallback((h?: HarnessInfo__Output | null) => {
+    return `${(h?.protocol || '').trim().toLowerCase()}::${(h?.resolvedBinary || '').trim()}::${(h?.version || '').trim()}`;
+  }, []);
+
+  const warmedCapabilitiesByProvider = React.useMemo<
+    Readonly<Record<string, HarnessCapabilities__Output>>
+  >(() => {
+    const out: Record<string, HarnessCapabilities__Output> = {};
+    for (const h of harnesses) {
+      const pidLower = (h.id || '').trim().toLowerCase();
+      if (!pidLower) continue;
+      const acctId = (
+        resolvedMode === 'chat' &&
+        (sessionSummary?.providerId || '').trim().toLowerCase() === pidLower &&
+        sessionSummary?.accountId
+          ? sessionSummary.accountId
+          : selectedAccountByProvider[pidLower] || h.defaultAccountId || 'default'
+      )
+        .trim()
+        .toLowerCase() || 'default';
+      const fp = buildWarmupRuntimeFingerprint(h);
+      const slotKey = `${warmupNodeKey}::${pidLower}::${acctId}::${fp}`;
+      const cap = warmedCapabilitiesBySlot[slotKey];
+      if (cap) {
+        out[pidLower] = cap;
+      }
+    }
+    return out;
+  }, [
+    buildWarmupRuntimeFingerprint,
+    harnesses,
+    resolvedMode,
+    selectedAccountByProvider,
+    sessionSummary?.accountId,
+    sessionSummary?.providerId,
+    warmedCapabilitiesBySlot,
+    warmupNodeKey,
+  ]);
+
   // 构建彻底过滤裸 ACP 后的具名 Provider 目录。
   const providerCatalog = React.useMemo(
     () =>
       buildProviderCatalog(harnesses, {
         configSummary,
         hydratedOptionsByProvider: configOverridesByProvider,
+        warmedCapabilitiesByProvider,
         sessionCapabilities: sessionCaps,
         activeHarnessKind: sessionSummary?.harnessKind as HarnessKind | undefined,
         activeProviderId: sessionSummary?.providerId || undefined,
@@ -1137,6 +1197,7 @@ const DraftComposer = React.memo(function DraftComposer({
       sessionCaps,
       sessionSummary?.harnessKind,
       sessionSummary?.providerId,
+      warmedCapabilitiesByProvider,
       locale,
     ],
   );
@@ -1189,10 +1250,6 @@ const DraftComposer = React.memo(function DraftComposer({
     return baseActiveProvider;
   }, [baseActiveProvider, warmupAuthRequiredByProvider]);
 
-  const [selectedAccountByProvider, setSelectedAccountByProvider] = React.useState<
-    Record<string, string>
-  >({});
-
   const activeProviderHarness = React.useMemo(() => {
     const pid = activeProvider.providerId.trim().toLowerCase();
     return harnesses.find((h) => h.id.trim().toLowerCase() === pid) ?? null;
@@ -1214,8 +1271,6 @@ const DraftComposer = React.memo(function DraftComposer({
     selectedAccountByProvider,
     sessionSummary?.accountId,
   ]);
-
-  const warmupNodeKey = effectiveTargetNodeId || connectionEndpointAddress || 'default';
 
   const triggerProviderWarmup = React.useCallback(
     (target: NamedProviderEntry, forceRefresh = false, overrideAccountId?: string) => {
@@ -1256,10 +1311,20 @@ const DraftComposer = React.memo(function DraftComposer({
       if (typeof client.warmupHarness !== 'function') return;
 
       const targetPidLower = target.providerId.trim().toLowerCase();
+      const targetHarness =
+        harnesses.find((h) => (h.id || '').trim().toLowerCase() === targetPidLower) ?? null;
       const targetAccountId =
-        (overrideAccountId ?? selectedAccountByProvider[targetPidLower] ?? '').trim().toLowerCase() ||
-        'default';
-      const cacheKey = `${warmupNodeKey}::${target.providerId}::${targetAccountId}::${target.harnessKind}`;
+        (
+          overrideAccountId ??
+          selectedAccountByProvider[targetPidLower] ??
+          targetHarness?.defaultAccountId ??
+          ''
+        )
+          .trim()
+          .toLowerCase() || 'default';
+      const targetFingerprint = buildWarmupRuntimeFingerprint(targetHarness);
+      const slotKey = `${warmupNodeKey}::${targetPidLower}::${targetAccountId}::${targetFingerprint}`;
+      const cacheKey = `${slotKey}::${target.harnessKind}`;
       if (!forceRefresh) {
         if (warmedProviderKeysRef.current.has(cacheKey)) {
           warmupGenRef.current += 1;
@@ -1273,6 +1338,7 @@ const DraftComposer = React.memo(function DraftComposer({
       }
 
       const gen = ++warmupGenRef.current;
+      const startEpoch = warmupSessionEpochRef.current;
       inflightWarmupKeysRef.current.add(cacheKey);
       setWarmingProviderId(target.providerId);
 
@@ -1286,7 +1352,14 @@ const DraftComposer = React.memo(function DraftComposer({
           forceRefresh: forceRefresh || target.usesCoreModelCatalog,
         })
         .then((res) => {
-          if (!mountedRef.current || warmupGenRef.current !== gen) return;
+          if (!mountedRef.current || warmupSessionEpochRef.current !== startEpoch) return;
+          if (res.capabilities) {
+            const observedCaps = res.capabilities;
+            setWarmedCapabilitiesBySlot((prev) => ({
+              ...prev,
+              [slotKey]: observedCaps,
+            }));
+          }
           if (res.authRequired) {
             setWarmupAuthRequiredByProvider((prev) => ({
               ...prev,
@@ -1336,8 +1409,11 @@ const DraftComposer = React.memo(function DraftComposer({
         });
     },
     [
+      buildWarmupRuntimeFingerprint,
       connectionStatus,
       currentConfigNodeKey,
+      effectiveTargetNodeId,
+      harnesses,
       refreshConfigSummary,
       resolvedMode,
       selectedAccountByProvider,
@@ -1726,9 +1802,21 @@ const DraftComposer = React.memo(function DraftComposer({
     sessionSummary?.modelProvider,
   ]);
 
+  const hasExplicitSessionModelOverride =
+    resolvedMode === 'chat' &&
+    Boolean(effectiveSessionId) &&
+    explicitModelBySession?.sessionId === effectiveSessionId &&
+    Boolean(explicitModelBySession?.modelId);
+  const effectiveSessionModelId = hasExplicitSessionModelOverride
+    ? explicitModelBySession?.modelId
+    : sessionSummary?.modelId;
+  const effectiveSessionModelProvider = hasExplicitSessionModelOverride
+    ? explicitModelBySession?.modelProvider
+    : sessionSummary?.modelProvider;
+
   const metadataAccountId = isBamboo ? '' : activeAccountId;
   const metadataScopeProviderId = isBamboo
-    ? sessionSummary?.modelProvider
+    ? effectiveSessionModelProvider
     : activeProvider.providerId;
   const modelMetadataQueries = React.useMemo(
     () =>
@@ -1737,7 +1825,7 @@ const DraftComposer = React.memo(function DraftComposer({
         activeProvider.providerId,
         {
           providerId: metadataScopeProviderId,
-          modelId: sessionSummary?.modelId,
+          modelId: effectiveSessionModelId,
           accountId: metadataAccountId,
         },
         metadataAccountId,
@@ -1745,9 +1833,9 @@ const DraftComposer = React.memo(function DraftComposer({
     [
       activeProvider.providerId,
       baseActiveConfigOptions,
+      effectiveSessionModelId,
       metadataAccountId,
       metadataScopeProviderId,
-      sessionSummary?.modelId,
     ],
   );
   const resolvedModelCatalog = useResolvedModelsMetadata(modelMetadataQueries, {
@@ -1770,7 +1858,7 @@ const DraftComposer = React.memo(function DraftComposer({
       resolveActiveModelMetadata({
         configOptions: activeConfigOptions,
         modelProvider: metadataScopeProviderId,
-        modelId: sessionSummary?.modelId,
+        modelId: effectiveSessionModelId,
         fallbackProviderId: activeProvider.providerId,
         accountId: metadataAccountId,
         resolvedByKey: resolvedModelCatalog,
@@ -1778,11 +1866,19 @@ const DraftComposer = React.memo(function DraftComposer({
     [
       activeConfigOptions,
       activeProvider.providerId,
+      effectiveSessionModelId,
       metadataAccountId,
       metadataScopeProviderId,
       resolvedModelCatalog,
-      sessionSummary?.modelId,
     ],
+  );
+  const composerImageSupport = React.useMemo(
+    () =>
+      evaluateComposerImageSupport({
+        providerSupportsImage: activeProvider.capabilities.supportsMultimodalImage,
+        activeModelMetadata,
+      }),
+    [activeModelMetadata, activeProvider.capabilities.supportsMultimodalImage],
   );
 
   const bambooModel = isBamboo
@@ -1795,12 +1891,6 @@ const DraftComposer = React.memo(function DraftComposer({
       (choice) => choice.value === bambooModel,
     );
   }, [bambooModel, configSummary]);
-
-  const hasExplicitSessionModelOverride =
-    resolvedMode === 'chat' &&
-    Boolean(effectiveSessionId) &&
-    explicitModelBySession?.sessionId === effectiveSessionId &&
-    Boolean(explicitModelBySession?.modelId);
 
   const selectedDraftMeta = React.useMemo(() => {
     const extracted = extractDraftCreateOptions(activeConfigOptions);
@@ -2549,6 +2639,11 @@ const DraftComposer = React.memo(function DraftComposer({
         if (typeof client.warmupHarness === 'function') {
           const targetProviderId = activeProvider.providerId;
           const targetScope = activeEffortCacheScope;
+          const startEpoch = warmupSessionEpochRef.current;
+          const targetPidLower = targetProviderId.trim().toLowerCase();
+          const targetAccountId = (activeAccountId || 'default').trim().toLowerCase() || 'default';
+          const targetFp = buildWarmupRuntimeFingerprint(activeProviderHarness);
+          const slotKey = `${warmupNodeKey}::${targetPidLower}::${targetAccountId}::${targetFp}`;
           void client
             .warmupHarness({
               harnessKind: activeProvider.harnessKind,
@@ -2560,7 +2655,15 @@ const DraftComposer = React.memo(function DraftComposer({
               harnessOptions: { model: nextModelForProbe },
             })
             .then((res) => {
-              if (!mountedRef.current || !res.configOptions?.length) return;
+              if (!mountedRef.current || warmupSessionEpochRef.current !== startEpoch) return;
+              if (res.capabilities) {
+                const observedCaps = res.capabilities;
+                setWarmedCapabilitiesBySlot((prev) => ({
+                  ...prev,
+                  [slotKey]: observedCaps,
+                }));
+              }
+              if (!res.configOptions?.length) return;
               const freshOptions = protoConfigOptionsToSessionConfigOptions(res.configOptions);
               if (freshOptions.length === 0) return;
               recordModelEffortCacheFromOptions(freshOptions, targetScope);
@@ -2589,9 +2692,13 @@ const DraftComposer = React.memo(function DraftComposer({
       activeProvider.configOptions,
       activeProvider.harnessKind,
       activeProvider.providerId,
+      activeProviderHarness,
+      buildWarmupRuntimeFingerprint,
       clearModelSwitchRimTimer,
       connectionStatus,
       currentConfigNodeKey,
+      effectiveTargetNodeId,
+      warmupNodeKey,
       isBamboo,
       isTurnRunning,
       activeProvider.usesCoreModelCatalog,
@@ -2635,15 +2742,14 @@ const DraftComposer = React.memo(function DraftComposer({
   const handleAddExternalFiles = React.useCallback(
     (files: readonly File[]) => {
       if (!mountedRef.current || files.length === 0) return;
-      const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
       const client = getVerdorClient();
       const nextItems: ExternalAttachmentItem[] = [];
-      let blockedImageCount = 0;
+      let warningImageCount = 0;
 
       for (const file of files) {
         const isImage = IMAGE_MIME_OR_EXT.test(file.type || file.name);
-        if (isImage && !supportsImage) {
-          blockedImageCount += 1;
+        if (isImage && composerImageSupport.status !== 'supported') {
+          warningImageCount += 1;
         }
         const previewUrl =
           isImage && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
@@ -2674,19 +2780,30 @@ const DraftComposer = React.memo(function DraftComposer({
       }
 
       updateDraft(draftKey, { files: [...readDraft(draftKey).files, ...nextItems] });
-      if (blockedImageCount > 0) {
-        pushToast(
-          t('submit.unsupportedImageToast', { provider: activeProvider.displayName }),
-          'warning',
-        );
+      if (warningImageCount > 0) {
+        if (composerImageSupport.status === 'provider_unsupported') {
+          pushToast(
+            t('submit.unsupportedImageToast', { provider: activeProvider.displayName }),
+            'warning',
+          );
+        } else if (composerImageSupport.status === 'model_unsupported') {
+          pushToast(
+            t('submit.unsupportedModelImageToast', {
+              model: composerImageSupport.modelLabel || t('input.currentModelFallback'),
+            }),
+            'warning',
+          );
+        }
       }
     },
     [
       draftKey,
-      activeProvider.capabilities.supportsMultimodalImage,
+      composerImageSupport.modelLabel,
+      composerImageSupport.status,
       activeProvider.displayName,
       effectiveWorkspaceRoot,
       pushToast,
+      t,
     ],
   );
 
@@ -3980,7 +4097,8 @@ const DraftComposer = React.memo(function DraftComposer({
               <ComposerAttachments
                 externalFiles={externalFiles}
                 onRemoveExternalFile={isStartupLocked ? undefined : handleRemoveExternalFile}
-                supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+                supportsMultimodalImage={composerImageSupport.providerSupportsImage}
+                imageSupportStatus={composerImageSupport.status}
                 quotes={visibleComposerQuotes}
                 onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
                 onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}

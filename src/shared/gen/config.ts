@@ -105,6 +105,7 @@ export interface ProtoGrpcType {
         NetworkProxySettingsSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
         PlatformAIActivityEntry: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         ProviderPreset: MessageTypeDefinition
         ProxyBypassList: MessageTypeDefinition
         ProxyEndpoint: MessageTypeDefinition

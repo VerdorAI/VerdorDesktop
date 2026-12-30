@@ -392,6 +392,7 @@ export interface ProtoGrpcType {
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         ProjectTopologyChangedNotice: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
         QueryPluginDataRequest: MessageTypeDefinition

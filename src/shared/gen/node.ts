@@ -54,6 +54,7 @@ export interface ProtoGrpcType {
         LogoutHarnessResponse: MessageTypeDefinition
         MarketplaceLiveMetrics: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
+        PromptImageCapability: EnumTypeDefinition
         RevokeDirectCredentialRequest: MessageTypeDefinition
         RevokeDirectCredentialResponse: MessageTypeDefinition
         SessionAsyncWaitSummary: MessageTypeDefinition

@@ -57,6 +57,7 @@ export interface ProtoGrpcType {
         MarketplaceLiveMetrics: MessageTypeDefinition
         PreviewAutomationScheduleRequest: MessageTypeDefinition
         PreviewAutomationScheduleResponse: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         RotateAutomationWebhookSecretRequest: MessageTypeDefinition
         RotateAutomationWebhookSecretResponse: MessageTypeDefinition
         RunAutomationRequest: MessageTypeDefinition

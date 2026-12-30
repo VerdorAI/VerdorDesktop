@@ -37,6 +37,7 @@ export interface ProtoGrpcType {
         MarketplaceLiveMetrics: MessageTypeDefinition
         ModelUsageRow: MessageTypeDefinition
         ProjectUsageRow: MessageTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         ProviderQuotaSnapshot: MessageTypeDefinition
         QuotaFetchStatus: EnumTypeDefinition
         QuotaPacingState: EnumTypeDefinition

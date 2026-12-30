@@ -633,6 +633,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
+      supportsMultimodalImage: true,
       supportsStreaming: true,
     },
   },
@@ -811,6 +812,9 @@ export function buildProviderCatalog(
   options: {
     readonly configSummary?: GetConfigSummaryResponse__Output | null;
     readonly hydratedOptionsByProvider?: Readonly<Record<string, readonly SessionConfigOption[]>>;
+    readonly warmedCapabilitiesByProvider?: Readonly<
+      Record<string, HarnessCapabilities__Output | null | undefined>
+    >;
     readonly sessionCapabilities?: HarnessCapabilities__Output | null;
     readonly activeHarnessKind?: HarnessKind;
     readonly activeProviderId?: string;
@@ -834,7 +838,7 @@ export function buildProviderCatalog(
         usesCoreModelCatalog: true,
         summary: tComposer(bambooPreset.summaryKey),
         iconKey: bambooPreset.providerId,
-        capabilities: normalizeCapabilities(null, bambooPreset.defaults, true),
+        capabilities: normalizeCapabilities(null, bambooPreset.defaults, true, bambooPreset.harnessKind),
         configOptions:
           options.configSummary != null
             ? mergeWarmedConfigOptions(bambooFromSummary, hydratedBamboo)
@@ -860,19 +864,26 @@ export function buildProviderCatalog(
       Boolean(raw.capabilities?.usesCoreModelCatalog) ||
       preset?.usesCoreModelCatalog ||
       raw.kind === 'HARNESS_KIND_BAMBOO';
+    const resolvedHarnessKind = normalizeHarnessKind(raw.kind, preset?.harnessKind);
 
     const isActiveMatch = options.activeProviderId
       ? options.activeProviderId.toLowerCase() === providerId.toLowerCase()
       : options.activeHarnessKind === raw.kind;
-    const effectiveCaps =
-      options.sessionCapabilities && isActiveMatch
-        ? options.sessionCapabilities
-        : raw.capabilities;
+    const warmedCaps =
+      options.warmedCapabilitiesByProvider?.[providerId] ??
+      options.warmedCapabilitiesByProvider?.[providerId.toLowerCase()] ??
+      null;
+    const effectiveCaps = mergeObservedHarnessCapabilities(
+      isActiveMatch ? options.sessionCapabilities : null,
+      warmedCaps,
+      raw.capabilities,
+    );
 
     const capabilities = normalizeCapabilities(
       effectiveCaps,
       preset?.defaults,
       usesCoreModelCatalog,
+      resolvedHarnessKind,
     );
 
     const transportLabel =
@@ -2516,17 +2527,58 @@ function normalizeHarnessKind(
   }
 }
 
+function mergeObservedHarnessCapabilities(
+  sessionCaps: HarnessCapabilities__Output | null | undefined,
+  warmedCaps: HarnessCapabilities__Output | null | undefined,
+  probeCaps: HarnessCapabilities__Output | null | undefined,
+): HarnessCapabilities__Output | null | undefined {
+  const base = sessionCaps ?? warmedCaps ?? probeCaps;
+  if (!base) return base;
+  const resolvedPromptImg =
+    (sessionCaps?.promptImageCapability &&
+    sessionCaps.promptImageCapability !== 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED'
+      ? sessionCaps.promptImageCapability
+      : undefined) ??
+    (warmedCaps?.promptImageCapability &&
+    warmedCaps.promptImageCapability !== 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED'
+      ? warmedCaps.promptImageCapability
+      : undefined) ??
+    (probeCaps?.promptImageCapability &&
+    probeCaps.promptImageCapability !== 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED'
+      ? probeCaps.promptImageCapability
+      : undefined) ??
+    base.promptImageCapability;
+  if (resolvedPromptImg === base.promptImageCapability) {
+    return base;
+  }
+  return {
+    ...base,
+    promptImageCapability: resolvedPromptImg,
+  };
+}
+
 function normalizeCapabilities(
   raw: HarnessCapabilities__Output | null | undefined,
   defaults: Partial<ProviderCapabilityFlags> | undefined,
   usesCoreModelCatalog: boolean,
+  harnessKind?: HarnessKind,
 ): ProviderCapabilityFlags {
+  const rawPromptImgCap = raw?.promptImageCapability;
+  const supportsMultimodalImage =
+    rawPromptImgCap === 'PROMPT_IMAGE_CAPABILITY_SUPPORTED'
+      ? true
+      : rawPromptImgCap === 'PROMPT_IMAGE_CAPABILITY_UNSUPPORTED'
+        ? false
+        : Boolean(
+            defaults?.supportsMultimodalImage ??
+              (usesCoreModelCatalog || harnessKind === 'HARNESS_KIND_ACP'),
+          );
   return {
     supportsModelCatalog: usesCoreModelCatalog || Boolean(defaults?.supportsModelCatalog),
     supportsDynamicConfig: Boolean(defaults?.supportsDynamicConfig ?? true),
     supportsPlan: Boolean(defaults?.supportsPlan ?? usesCoreModelCatalog),
     supportsElicitation: Boolean(defaults?.supportsElicitation ?? false),
-    supportsMultimodalImage: Boolean(defaults?.supportsMultimodalImage ?? usesCoreModelCatalog),
+    supportsMultimodalImage,
     supportsSlashCommands: Boolean(defaults?.supportsSlashCommands ?? usesCoreModelCatalog),
     supportsSteer: raw ? Boolean(raw.supportsSteer) : Boolean(defaults?.supportsSteer),
     supportsFollowUp: raw ? Boolean(raw.supportsFollowUp) : Boolean(defaults?.supportsFollowUp),
@@ -2552,6 +2604,62 @@ function normalizeCapabilities(
     supportsConversationRollback: raw
       ? Boolean(raw.supportsConversationRollback)
       : Boolean(defaults?.supportsConversationRollback),
+  };
+}
+
+/**
+ * 输入舱图片输入能力的双层裁决状态（BUG 0206）。
+ *
+ * - `'supported'`：允许粘贴并以多模态图片透传发送；
+ * - `'provider_unsupported'`：当前智能体/协议通道不支持图片透传（硬门禁：提交时本机路径降级路径链接、纯内存图阻断）；
+ * - `'model_unsupported'`：通道支持图片透传，但当前模型在目录中声明的 `inputModalities` 不含 `image`
+ *   （软提示：粘贴与附件托盘温和提示，不硬拦提交以防误杀自定义/覆写多模态模型）。
+ */
+export type ComposerImageSupportStatus =
+  | 'supported'
+  | 'provider_unsupported'
+  | 'model_unsupported';
+
+/**
+ * 输入舱图片输入能力的双层裁决结果。
+ */
+export interface ComposerImageSupportEvaluation {
+  readonly status: ComposerImageSupportStatus;
+  readonly providerSupportsImage: boolean;
+  readonly modelLabel?: string;
+}
+
+/**
+ * 综合 Provider 通道能力（硬门禁）与当前选中模型目录模态（软提示）裁决图片输入交互状态（BUG 0206）。
+ */
+export function evaluateComposerImageSupport(params: {
+  readonly providerSupportsImage: boolean;
+  readonly activeModelMetadata?: Pick<
+    ResolvedModelDisplayMeta,
+    'displayName' | 'modelId' | 'inputModalities'
+  > | null;
+}): ComposerImageSupportEvaluation {
+  if (!params.providerSupportsImage) {
+    return {
+      status: 'provider_unsupported',
+      providerSupportsImage: false,
+    };
+  }
+  const meta = params.activeModelMetadata;
+  const inputs = meta?.inputModalities ?? [];
+  if (
+    inputs.length > 0 &&
+    !inputs.some((modality) => modality.trim().toLowerCase() === 'image')
+  ) {
+    return {
+      status: 'model_unsupported',
+      providerSupportsImage: true,
+      modelLabel: (meta?.displayName || meta?.modelId || '').trim() || undefined,
+    };
+  }
+  return {
+    status: 'supported',
+    providerSupportsImage: true,
   };
 }
 

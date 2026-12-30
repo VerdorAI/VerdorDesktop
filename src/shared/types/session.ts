@@ -76,6 +76,7 @@ import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/G
 import type { GetTurnCheckpointDiffRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDiffRequest';
 import type { GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
+import type { PromptImageCapability, PromptImageCapability__Output } from '../gen/verdor/core/v1/PromptImageCapability';
 import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
 import type { HarnessRuntimeState, HarnessRuntimeState__Output } from '../gen/verdor/core/v1/HarnessRuntimeState';
 import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Output } from '../gen/verdor/core/v1/ListSessionForkPointsResponse';
@@ -302,6 +303,8 @@ export type {
   GetSessionSnapshotResponse__Output,
   HarnessCapabilities,
   HarnessCapabilities__Output,
+  PromptImageCapability,
+  PromptImageCapability__Output,
   ListSessionForkPointsResponse,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
@@ -895,6 +898,16 @@ export interface CancelContinuationInput {
  * 严格补齐 `originSessionId`、`syncProjectIds ?? []` 与 `expandsParentScope: Boolean(...)`，
  * 防止纯静态 Web 端消费空数组字段时出现 `undefined` 崩溃。
  */
+function normalizePromptImageCapability(raw: unknown): PromptImageCapability__Output {
+  if (raw === 1 || raw === '1' || raw === 'PROMPT_IMAGE_CAPABILITY_SUPPORTED') {
+    return 'PROMPT_IMAGE_CAPABILITY_SUPPORTED';
+  }
+  if (raw === 2 || raw === '2' || raw === 'PROMPT_IMAGE_CAPABILITY_UNSUPPORTED') {
+    return 'PROMPT_IMAGE_CAPABILITY_UNSUPPORTED';
+  }
+  return 'PROMPT_IMAGE_CAPABILITY_UNSPECIFIED';
+}
+
 export function normalizeHarnessCapabilities(
   raw: Partial<HarnessCapabilities> | Partial<HarnessCapabilities__Output> | null | undefined,
 ): HarnessCapabilities__Output | null {
@@ -927,6 +940,9 @@ export function normalizeHarnessCapabilities(
     steerCapability: (rec.steerCapability ??
       rec.steer_capability ??
       'STEER_CAPABILITY_UNSPECIFIED') as HarnessCapabilities__Output['steerCapability'],
+    promptImageCapability: normalizePromptImageCapability(
+      rec.promptImageCapability ?? rec.prompt_image_capability,
+    ),
   };
 }
 

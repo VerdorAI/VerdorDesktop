@@ -377,6 +377,6 @@ describe('Stage 4C · 对话时间线与输入舱双语抽离、键对称性与 
         supportsMultimodalImage: false,
       }),
     );
-    expect(attachmentsHtml).toContain('View 1 attachments, current model does not support images');
+    expect(attachmentsHtml).toContain('View 1 attachments, current assistant does not support images');
   });
 });

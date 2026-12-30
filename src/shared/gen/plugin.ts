@@ -121,6 +121,7 @@ export interface ProtoGrpcType {
         PreviewLinkRequest: MessageTypeDefinition
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
+        PromptImageCapability: EnumTypeDefinition
         QueryPluginDataRequest: MessageTypeDefinition
         QueryPluginDataResponse: MessageTypeDefinition
         ReadPluginAssetChunkRequest: MessageTypeDefinition
