@@ -291,9 +291,24 @@ function buildMacHelper(target, outBinPath, logger) {
       stdio: 'inherit',
     });
 
-    const builtBin = path.join(scratchDir, 'release', 'verdor-computer-helper');
-    if (!fs.existsSync(builtBin)) {
-      throw new Error(`Swift build succeeded but binary missing at ${builtBin}`);
+    const binDir = execFileSync(
+      'swift',
+      ['build', '-c', 'release', '--arch', swiftArch, '--scratch-path', scratchDir, '--show-bin-path'],
+      {
+        cwd: packageDir,
+        encoding: 'utf8',
+      },
+    ).trim();
+
+    const candidates = [
+      path.join(binDir, 'verdor-computer-helper'),
+      path.join(scratchDir, 'release', 'verdor-computer-helper'),
+    ];
+    const builtBin = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!builtBin) {
+      throw new Error(
+        `Swift build succeeded but binary missing; checked: ${candidates.join(', ')}`,
+      );
     }
     installBinaryAtomically(builtBin, outBinPath, true);
   } finally {

@@ -26,6 +26,14 @@ on:
         required: false
         default: false
         type: boolean
+      mac_runner:
+        description: "macOS build runner (self-hosted local Mac by default, or macos-latest fallback)"
+        required: false
+        default: self-hosted
+        type: choice
+        options:
+          - self-hosted
+          - macos-latest
 
 concurrency:
   group: release-verdor-desktop-${{ github.event_name }}-${{ github.ref_name }}-${{ inputs.version }}
@@ -43,6 +51,7 @@ jobs:
       is_nightly: ${{ steps.meta.outputs.is_nightly }}
       daemon_version: ${{ steps.meta.outputs.daemon_version }}
       mandatory_daemon_sync: ${{ steps.meta.outputs.mandatory_daemon_sync }}
+      mac_runner: ${{ steps.meta.outputs.mac_runner }}
     steps:
       - name: Checkout repository metadata
         uses: actions/checkout@v4
@@ -59,6 +68,7 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_DAEMON_VERSION: ${{ github.event.inputs.daemon_version }}
           INPUT_MANDATORY_DAEMON_SYNC: ${{ github.event.inputs.mandatory_daemon_sync }}
+          INPUT_MAC_RUNNER: ${{ github.event.inputs.mac_runner }}
           TAG_PREFIX_REGEX: "^(?:desktop-v|v)"
         run: |
           set -euo pipefail
@@ -74,6 +84,8 @@ jobs:
           input_version = os.environ.get("INPUT_VERSION", "").strip()
           input_daemon_version = os.environ.get("INPUT_DAEMON_VERSION", "").strip().lstrip("vV")
           mandatory_sync = "true" if os.environ.get("INPUT_MANDATORY_DAEMON_SYNC", "").strip().lower() == "true" else "false"
+          raw_mac_runner = os.environ.get("INPUT_MAC_RUNNER", "").strip()
+          mac_runner = "macos-latest" if raw_mac_runner == "macos-latest" else "self-hosted"
           prefix_re = os.environ["TAG_PREFIX_REGEX"]
           github_output = os.environ["GITHUB_OUTPUT"]
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -112,6 +124,7 @@ jobs:
                       "is_nightly": "true",
                       "daemon_version": frozen_daemon_version,
                       "mandatory_daemon_sync": mandatory_sync,
+                      "mac_runner": mac_runner,
                   })
                   sys.exit(0)
 
@@ -149,6 +162,7 @@ jobs:
                   "is_nightly": "true",
                   "daemon_version": frozen_daemon_version,
                   "mandatory_daemon_sync": mandatory_sync,
+                  "mac_runner": mac_runner,
               })
               sys.exit(0)
 
@@ -187,6 +201,7 @@ jobs:
               "is_nightly": is_nightly,
               "daemon_version": frozen_daemon_version,
               "mandatory_daemon_sync": mandatory_sync,
+              "mac_runner": mac_runner,
           })
           PY
 
@@ -197,10 +212,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          - runner: [self-hosted, macOS, ARM64, verdor-mac-builder]
             eb_platform: mac
             eb_arch: arm64
-          - runner: macos-latest
+          - runner: [self-hosted, macOS, ARM64, verdor-mac-builder]
             eb_platform: mac
             eb_arch: x64
           - runner: windows-latest
@@ -215,7 +230,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             eb_platform: linux
             eb_arch: arm64
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.eb_platform == 'mac' && needs.resolve-metadata.outputs.mac_runner == 'macos-latest' && 'macos-latest' || matrix.runner }}
     steps:
       - name: Checkout VerdorDesktop
         uses: actions/checkout@v4
@@ -244,7 +259,7 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
-          rm -rf release dist-release
+          rm -rf release dist-release resources/bin
           pnpm run check:ui-sop
           pnpm run typecheck
           pnpm run build
