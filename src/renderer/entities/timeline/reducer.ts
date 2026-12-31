@@ -41,6 +41,16 @@ export {
 // 公开单帧与微批会话帧归约入口
 // ==============================
 
+function parseRuntimeRevisionSafe(raw: string | number | null | undefined): bigint {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return 0n;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
 /**
  * 将单条实时 `SessionServerFrame` 纯函数式归约至 {@link SessionViewState}。
  *
@@ -144,8 +154,8 @@ export function applySessionFrame(
     const exec = frame.approvalExecutionChanged?.execution;
     if (exec?.approvalId) {
       const prevExec = prev.approvalExecutions?.[exec.approvalId];
-      const prevRev = BigInt(prevExec?.revision || '0');
-      const nextRev = BigInt(exec.revision || '0');
+      const prevRev = parseRuntimeRevisionSafe(prevExec?.revision);
+      const nextRev = parseRuntimeRevisionSafe(exec.revision);
       next = {
         ...prev,
         latestSeq: nextLatestSeq,
@@ -160,8 +170,8 @@ export function applySessionFrame(
   } else if (frame.event === 'runtimeStateChanged') {
     const incoming = frame.runtimeStateChanged?.runtimeState ?? null;
     if (incoming) {
-      const prevRev = BigInt(prev.runtimeState?.revision || '0');
-      const nextRev = BigInt(incoming.revision || '0');
+      const prevRev = parseRuntimeRevisionSafe(prev.runtimeState?.revision);
+      const nextRev = parseRuntimeRevisionSafe(incoming.revision);
       const shouldApply = !prev.runtimeState || nextRev >= prevRev;
       const isLocalOptimisticTurn = Boolean(
         prev.activeTurn &&

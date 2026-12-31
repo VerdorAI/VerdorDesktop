@@ -146,6 +146,8 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly activeSessionKey?: { readonly nodeId: string; readonly sessionId: string } | null;
   /** 当前活跃会话是否正在流式运行。 */
   readonly isActiveTurnRunning?: boolean;
+  /** 可选：当前活跃会话来自 WatchSession 的权威前景阶段（优先于摘要列表字段，避免跨通道竞态导致侧栏闪跳）。 */
+  readonly activeForegroundPhase?: SessionSummary__Output['foregroundPhase'] | null;
   /** 各会话待审批数量映射表。 */
   readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
   /** 各会话非审批通道待用户决策数量映射表（如时间线未作答 `AskUserQuestion` / `ask_question` 卡片）。 */
@@ -733,6 +735,7 @@ function deriveFilteredSidebarItems(
     activeSessionId,
     activeSessionKey = null,
     isActiveTurnRunning = false,
+    activeForegroundPhase = null,
     pendingApprovalBySession = {},
     pendingDecisionBySession = {},
     sessionReadSeq = {},
@@ -871,12 +874,23 @@ function deriveFilteredSidebarItems(
       snapshotSubApprovalCount,
     );
 
+    const effectiveForegroundPhase =
+      isActiveMatch &&
+      activeForegroundPhase &&
+      activeForegroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+        ? activeForegroundPhase
+        : session.foregroundPhase;
     const isWaitingAsync =
-      session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
-      String(session.foregroundPhase ?? '') === '4';
+      effectiveForegroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(effectiveForegroundPhase ?? '') === '4';
+    // 若 SubAgent 或派生子会话仍在后台运行（WAITING_ASYNC / activeSubSessionCount > 0），
+    // 即使主对话本段已停下，侧边栏仍必须维持「进行中」而非误判为绿色已完成待查看或空闲；
+    // Inline 尾部隐藏与随时直发由 ActiveTurnTail / ComposerBar 按 WAITING_ASYNC 独立控制。
     const isStreaming =
-      !isWaitingAsync &&
-      (session.turnStatus === 'TURN_STATUS_RUNNING' || (isActiveMatch && isActiveTurnRunning));
+      session.turnStatus === 'TURN_STATUS_RUNNING' ||
+      (isActiveMatch && isActiveTurnRunning) ||
+      isWaitingAsync ||
+      activeSubSessionCount > 0;
     const isFailed = session.turnStatus === 'TURN_STATUS_FAILED';
     const effectiveReadSeq = Math.max(
       getSessionReadSeq(sessionReadSeq, sessionNodeId, session.sessionId),

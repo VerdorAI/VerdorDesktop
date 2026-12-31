@@ -19,7 +19,7 @@ import { useArchiveStore } from '@/stores/archive.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
 import { Archive, CheckCheck, Loader2, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
-import type { SessionSummary__Output } from '@shared/types/index';
+import { isSubSessionActive, type SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import {
@@ -166,6 +166,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+  const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
 
   const [deleteTarget, setDeleteTarget] = React.useState<SessionSummary__Output | null>(null);
   const [cleanupWorktree, setCleanupWorktree] = React.useState(true);
@@ -272,10 +273,14 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     const isWaitingAsync =
       activeSession.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
       String(activeSession.foregroundPhase ?? '') === '4';
+    const hasActiveSubSession = (subSessionsByParentId[activeSession.sessionId] ?? []).some(
+      (child) => isSubSessionActive(child),
+    );
     const isStreaming =
-      !isWaitingAsync &&
-      (activeSession.turnStatus === 'TURN_STATUS_RUNNING' ||
-        (activeSession.sessionId === activeSessionId && activeTurnStatus === 'running'));
+      activeSession.turnStatus === 'TURN_STATUS_RUNNING' ||
+      (activeSession.sessionId === activeSessionId && activeTurnStatus === 'running') ||
+      isWaitingAsync ||
+      hasActiveSubSession;
     const isFailed = activeSession.turnStatus === 'TURN_STATUS_FAILED';
 
     const indicator = deriveSidebarSessionIndicator({
@@ -296,6 +301,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     pendingApprovalBySession,
     propIsUnread,
     sessionReadSeq,
+    subSessionsByParentId,
     targetSessionNodeId,
   ]);
 

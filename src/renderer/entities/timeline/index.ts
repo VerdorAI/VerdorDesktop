@@ -182,6 +182,7 @@ export {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,
   formatElapsedClock,
+  LIVE_ASYNC_WAIT_AFTER_ACTIVE_WORK_MS,
   LIVE_ASYNC_WAIT_AFTER_TEXT_MS,
   LIVE_ASYNC_WAIT_AFTER_TOOL_MS,
   LIVE_BACKGROUND_SETTLE_DELAY_MS,

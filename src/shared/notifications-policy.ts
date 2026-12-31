@@ -492,6 +492,13 @@ export function buildNotificationFromNotice(
       const isFailed = status === 'TURN_STATUS_FAILED' || status === '4';
       if (!isCompleted && !isFailed) return null;
 
+      // 若主回合虽已停下（TURN_STATUS_COMPLETED），但仍有 SubAgent / 派生子会话在后台运行（WAITING_ASYNC），
+      // 严禁判定为「已完成」弹窗或绿色成功提示；待全部后台子代理收敛至 IDLE 后由服务端补发完成通知。
+      const fgPhase = String((n as { foregroundPhase?: string }).foregroundPhase ?? '');
+      const isWaitingAsync =
+        fgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' || fgPhase === '4';
+      if (isCompleted && isWaitingAsync) return null;
+
       const waitingForDecision = Boolean(
         (n as { waitingForDecision?: boolean }).waitingForDecision,
       );

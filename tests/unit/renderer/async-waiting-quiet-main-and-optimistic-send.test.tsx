@@ -139,7 +139,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
     expect(rimHtml).toBe('');
   });
 
-  it('侧边栏分组将 WAITING_ASYNC 视作主对话已结束（不归入运行中分组）', () => {
+  it('侧边栏分组将 WAITING_ASYNC 维持在「进行中」（绝不判定为已完成显示绿色）', () => {
     const waitingSession = makeSessionSummary({
       sessionId: 'sess-sb-1',
       title: '后台跑子代理',
@@ -147,7 +147,7 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       turnStatus: 'TURN_STATUS_RUNNING',
       foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC',
       editDiff: null,
-      latestSeq: '10',
+      latestSeq: '20',
       lastReadSeq: '10',
     });
     const sections = buildSidebarStatusSections({
@@ -156,8 +156,8 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       subSessionsByParentId: {},
       pendingApprovalBySession: {},
       pendingDecisionBySession: {},
-      activeSessionId: 'sess-sb-1',
-      isActiveTurnRunning: true,
+      activeSessionId: 'sess-other',
+      isActiveTurnRunning: false,
       activeSessionPendingApprovals: [],
       pinnedSessionIds: [],
       sessionReadSeq: {},
@@ -168,7 +168,10 @@ describe('异步等待态主对话零提示与直接乐观发送闭环', () => {
       nowUnixMs: Date.now(),
     });
     const runningSection = sections.find((g) => g.id === 'running');
-    expect(runningSection?.items ?? []).toHaveLength(0);
+    const unreadSection = sections.find((g) => g.id === 'completed_unread');
+    expect(runningSection?.items.map((item) => item.session.sessionId)).toEqual(['sess-sb-1']);
+    expect(runningSection?.items[0]?.indicator).toBe('running');
+    expect(unreadSection?.items ?? []).toHaveLength(0);
   });
 
   it('WAITING_ASYNC 下 0ms 乐观直发：保留旧轮入 committedTurns、抵御迟到旧帧覆盖，并在拒单回滚时无损还原旧 WAITING_ASYNC 轮', () => {

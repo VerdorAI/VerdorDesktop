@@ -167,6 +167,102 @@ const refreshSessionsGenByNode = new Map<string, number>();
 const subSessionLoadGenByParent = new Map<string, number>();
 const inFlightSubSessionLoadByParent = new Map<string, Promise<SessionSummary__Output[]>>();
 const resolvedApprovalNoticeIds = new Set<string>();
+const lastAppliedPhaseNoticeIdByScope = new Map<string, bigint>();
+const lastPhaseWriteEpochByScope = new Map<string, number>();
+const lastNoticeEpochByNode = new Map<string, string>();
+let phaseWriteEpochCounter = 0;
+
+/**
+ * 标记当前活跃会话已真实附着并正在消费实时 `WatchSession` 流（绑定 `selectSessionGen` 世代）。
+ * 与缓存视图或已断线的静态 `runtimeState.revision > 0` 严格区分，避免 Q-04 吞掉合法恢复通知。
+ */
+let liveWatchAttachedScope: {
+  readonly nodeId: string;
+  readonly sessionId: string;
+  readonly gen: number;
+} | null = null;
+
+function parseRuntimeRevision(raw: string | number | undefined | null): bigint {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return 0n;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
+function parseNumericNoticeId(raw: string | number | undefined | null): bigint | null {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return null;
+  try {
+    const val = BigInt(trimmed);
+    return val > 0n ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function makePhaseNoticeScopeKey(nodeId: string | undefined, sessionId: string): string {
+  const cleanNode = (nodeId ?? '').trim() || 'default';
+  return `${cleanNode}::${sessionId.trim()}`;
+}
+
+function recordPhaseWriteEpoch(nodeId: string | undefined, sessionId: string): void {
+  const cleanSid = sessionId.trim();
+  if (!cleanSid) return;
+  phaseWriteEpochCounter += 1;
+  lastPhaseWriteEpochByScope.set(makePhaseNoticeScopeKey(nodeId, cleanSid), phaseWriteEpochCounter);
+}
+
+function clearPhaseTrackingForSession(sessionId: string, nodeId?: string): void {
+  const cleanSid = sessionId.trim();
+  if (!cleanSid) return;
+  if (nodeId && nodeId.trim() && nodeId.trim() !== 'default') {
+    const key = makePhaseNoticeScopeKey(nodeId, cleanSid);
+    lastAppliedPhaseNoticeIdByScope.delete(key);
+    lastPhaseWriteEpochByScope.delete(key);
+    return;
+  }
+  const suffix = `::${cleanSid}`;
+  for (const key of Array.from(lastAppliedPhaseNoticeIdByScope.keys())) {
+    if (key.endsWith(suffix)) lastAppliedPhaseNoticeIdByScope.delete(key);
+  }
+  for (const key of Array.from(lastPhaseWriteEpochByScope.keys())) {
+    if (key.endsWith(suffix)) lastPhaseWriteEpochByScope.delete(key);
+  }
+}
+
+function clearPhaseNoticeWatermarksForNode(nodeId: string): void {
+  const cleanNode = nodeId.trim() || 'default';
+  const prefix = `${cleanNode}::`;
+  for (const key of Array.from(lastAppliedPhaseNoticeIdByScope.keys())) {
+    if (key.startsWith(prefix)) lastAppliedPhaseNoticeIdByScope.delete(key);
+  }
+}
+
+function clearPhaseTrackingForNode(nodeId: string): void {
+  const cleanNode = nodeId.trim() || 'default';
+  const prefix = `${cleanNode}::`;
+  clearPhaseNoticeWatermarksForNode(cleanNode);
+  for (const key of Array.from(lastPhaseWriteEpochByScope.keys())) {
+    if (key.startsWith(prefix)) lastPhaseWriteEpochByScope.delete(key);
+  }
+  lastNoticeEpochByNode.delete(cleanNode);
+}
+
+function isLiveWatchAttachedForSession(
+  sessionId: string,
+  nodeId: string | undefined,
+): boolean {
+  if (!liveWatchAttachedScope) return false;
+  if (liveWatchAttachedScope.gen !== selectSessionGen) return false;
+  if (liveWatchAttachedScope.sessionId !== sessionId) return false;
+  const attachedNode = liveWatchAttachedScope.nodeId || 'default';
+  const targetNode = (nodeId ?? '').trim() || 'default';
+  if (attachedNode === targetNode) return true;
+  return attachedNode === 'default' || targetNode === 'default';
+}
 
 function resolveFocusedOrDefaultNodeId(): string {
   const conn = useConnectionStore.getState();
@@ -311,6 +407,40 @@ function patchSessionSummaryInTopAndBuckets(
   nextSessions: SessionSummary__Output[];
   nextSessionsByNode: Record<string, SessionSummary__Output[]>;
 } {
+  const hint = (nodeIdHint ?? '').trim();
+  const hasHintBucket = Boolean(hint && hint !== 'default' && prevByNode[hint]);
+  if (hasHintBucket) {
+    const bucket = prevByNode[hint]!;
+    const bucketIdx = bucket.findIndex((item) => item.sessionId === sessionId);
+    if (bucketIdx < 0) {
+      return { nextSessions: prevSessions, nextSessionsByNode: prevByNode };
+    }
+    const existing = bucket[bucketIdx]!;
+    const candidate = computeNext(existing);
+    if (!candidate || candidate === existing) {
+      return { nextSessions: prevSessions, nextSessionsByNode: prevByNode };
+    }
+    const nextBucket = bucket.slice();
+    nextBucket[bucketIdx] = candidate;
+    let nextSessions = prevSessions;
+    // 多节点同名 sessionId 严格隔离（Q-07）：仅当顶层列表对应槽位指向本节点对象（或全节点唯一）时才更新顶层投影。
+    const topIdx = prevSessions.findIndex((item) => item === existing);
+    const fallbackTopIdx =
+      topIdx >= 0
+        ? topIdx
+        : Object.keys(prevByNode).length <= 1
+          ? prevSessions.findIndex((item) => item.sessionId === sessionId)
+          : -1;
+    if (fallbackTopIdx >= 0) {
+      nextSessions = prevSessions.slice();
+      nextSessions[fallbackTopIdx] = candidate;
+    }
+    return {
+      nextSessions,
+      nextSessionsByNode: { ...prevByNode, [hint]: nextBucket },
+    };
+  }
+
   let nextSessions = prevSessions;
   const topIdx = prevSessions.findIndex((item) => item.sessionId === sessionId);
   let topOriginal: SessionSummary__Output | undefined;
@@ -323,38 +453,6 @@ function patchSessionSummaryInTopAndBuckets(
       nextSessions[topIdx] = candidate;
       topUpdated = candidate;
     }
-  }
-
-  const hint = (nodeIdHint ?? '').trim();
-  const hasHintBucket = Boolean(hint && hint !== 'default' && prevByNode[hint]);
-  if (hasHintBucket) {
-    const bucket = prevByNode[hint]!;
-    const bucketIdx = bucket.findIndex((item) => item.sessionId === sessionId);
-    if (bucketIdx < 0) {
-      return { nextSessions, nextSessionsByNode: prevByNode };
-    }
-    const existing = bucket[bucketIdx]!;
-    if (existing === topOriginal) {
-      if (!topUpdated) {
-        return { nextSessions, nextSessionsByNode: prevByNode };
-      }
-      const nextBucket = bucket.slice();
-      nextBucket[bucketIdx] = topUpdated;
-      return {
-        nextSessions,
-        nextSessionsByNode: { ...prevByNode, [hint]: nextBucket },
-      };
-    }
-    const candidate = computeNext(existing);
-    if (!candidate || candidate === existing) {
-      return { nextSessions, nextSessionsByNode: prevByNode };
-    }
-    const nextBucket = bucket.slice();
-    nextBucket[bucketIdx] = candidate;
-    return {
-      nextSessions,
-      nextSessionsByNode: { ...prevByNode, [hint]: nextBucket },
-    };
   }
 
   let nextByNode: Record<string, SessionSummary__Output[]> | null = null;
@@ -1874,6 +1972,7 @@ export function mergeSessionSummaryMonotonic(
       undoCount: existing.undoCount,
       redoCount: existing.redoCount,
       waitingForDecision: existing.waitingForDecision,
+      foregroundPhase: existing.foregroundPhase,
       latestSeq: bestLatestSeq,
       lastReadSeq: bestLastReadSeq,
       updatedUnixMs: bestUpdatedUnixMs,
@@ -2242,6 +2341,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const runRefresh = async (): Promise<SessionSummary__Output[]> => {
       const gen = (refreshSessionsGenByNode.get(targetNodeId) ?? 0) + 1;
       refreshSessionsGenByNode.set(targetNodeId, gen);
+      const refreshStartPhaseEpoch = phaseWriteEpochCounter;
       const loadGenSnapshot = new Map(subSessionLoadGenByParent);
       set({ loadingSessions: true });
       try {
@@ -2370,18 +2470,47 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           const seenIds = new Set<string>();
           const mergedHead = topLevel.map((item) => {
             seenIds.add(item.sessionId);
-            const merged = mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item);
+            const prevItem = prevById.get(item.sessionId);
+            const merged = mergeSessionSummaryMonotonic(prevItem, item);
             const pendingOpt = pendingOptimisticTurnsBySession.get(item.sessionId);
             if (
               pendingOpt &&
-              (merged.waitingForDecision || merged.turnStatus !== 'TURN_STATUS_RUNNING')
+              (merged.waitingForDecision ||
+                merged.turnStatus !== 'TURN_STATUS_RUNNING' ||
+                merged.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC')
             ) {
               return {
                 ...merged,
                 activeTurnId: merged.activeTurnId || pendingOpt.turnId,
                 turnStatus: 'TURN_STATUS_RUNNING' as const,
                 waitingForDecision: false,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
               };
+            }
+            // Q-06：若在本次 ListSessions 在途期间，任意活跃或后台会话已通过实时通道写入过更新的前景阶段，
+            // 且回包未证明新回合/新状态或更高 seq，则保留在途期间收到的最新前景相位，杜绝同 seq 旧快照倒退。
+            if (
+              prevItem?.foregroundPhase &&
+              prevItem.foregroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' &&
+              merged.foregroundPhase !== prevItem.foregroundPhase
+            ) {
+              const writeEpoch =
+                lastPhaseWriteEpochByScope.get(makePhaseNoticeScopeKey(targetNodeId, item.sessionId)) ??
+                0;
+              const incomingSeq = parseSeqNumber(item.latestSeq);
+              const existingSeq = parseSeqNumber(prevItem.latestSeq);
+              const sameTurnStatus = item.turnStatus === prevItem.turnStatus;
+              const prevTurnId = (prevItem.activeTurnId || '').trim();
+              const incomingTurnId = (item.activeTurnId || '').trim();
+              const sameTurn = !prevTurnId || !incomingTurnId || prevTurnId === incomingTurnId;
+              if (
+                writeEpoch > refreshStartPhaseEpoch &&
+                sameTurnStatus &&
+                sameTurn &&
+                incomingSeq <= existingSeq
+              ) {
+                return { ...merged, foregroundPhase: prevItem.foregroundPhase };
+              }
             }
             return merged;
           });
@@ -2422,7 +2551,61 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
           }
           const prevNodeBucket = prev.sessionsByNode[targetNodeId] ?? prev.sessions;
-          const mergedNodeSessions = mergeTopLevelWithPrev(prevNodeBucket);
+          const activeSyncedId =
+            prev.activeSessionId &&
+            !prev.loadingSnapshot &&
+            prev.view.session?.sessionId === prev.activeSessionId &&
+            (!prev.activeSessionKey?.nodeId || prev.activeSessionKey.nodeId === targetNodeId)
+              ? prev.activeSessionId
+              : null;
+          const activeViewSeq = activeSyncedId
+            ? Math.max(
+                parseSeqNumber(prev.view.latestSeq),
+                parseSeqNumber(prev.view.session?.latestSeq),
+              )
+            : 0;
+          const activeViewLiveFg =
+            activeSyncedId &&
+            prev.view.runtimeState &&
+            parseRuntimeRevision(prev.view.runtimeState.revision) > 0n
+              ? resolveEffectiveForegroundPhase(prev.view)
+              : undefined;
+          const activeWatchAttached = Boolean(
+            activeSyncedId && isLiveWatchAttachedForSession(activeSyncedId, targetNodeId),
+          );
+          const preserveActiveViewForegroundPhase = (
+            item: SessionSummary__Output,
+          ): SessionSummary__Output => {
+            if (
+              !activeSyncedId ||
+              item.sessionId !== activeSyncedId ||
+              !activeViewLiveFg ||
+              activeViewLiveFg === 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' ||
+              item.foregroundPhase === activeViewLiveFg
+            ) {
+              return item;
+            }
+            const itemSeq = parseSeqNumber(item.latestSeq);
+            const viewTurnId = (
+              prev.view.runtimeState?.activeTurnId ||
+              prev.view.activeTurnId ||
+              prev.view.session?.activeTurnId ||
+              ''
+            ).trim();
+            const itemTurnId = (item.activeTurnId || '').trim();
+            const sameTurn = !viewTurnId || !itemTurnId || viewTurnId === itemTurnId;
+            const bothRunningSameTurn =
+              sameTurn &&
+              item.turnStatus === 'TURN_STATUS_RUNNING' &&
+              prev.view.turnStatus === 'TURN_STATUS_RUNNING';
+            if ((activeViewSeq > 0 && itemSeq <= activeViewSeq && sameTurn) || (activeWatchAttached && bothRunningSameTurn)) {
+              return { ...item, foregroundPhase: activeViewLiveFg };
+            }
+            return item;
+          };
+          const mergedNodeSessions = mergeTopLevelWithPrev(prevNodeBucket).map(
+            preserveActiveViewForegroundPhase,
+          );
           const nextSessionsByNode: Record<string, SessionSummary__Output[]> = {
             ...prev.sessionsByNode,
             [targetNodeId]: mergedNodeSessions,
@@ -2434,13 +2617,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           );
 
           let nextDecisionMap = prev.pendingDecisionBySession;
-          const activeSyncedId =
-            prev.activeSessionId &&
-            !prev.loadingSnapshot &&
-            prev.view.session?.sessionId === prev.activeSessionId &&
-            (!prev.activeSessionKey?.nodeId || prev.activeSessionKey.nodeId === targetNodeId)
-              ? prev.activeSessionId
-              : null;
           const activeLocalWaiting = activeSyncedId ? isViewWaitingForDecision(prev.view) : false;
           for (const item of mergedNodeSessions) {
             const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(item.sessionId);
@@ -3558,6 +3734,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     const switchingSession =
       prevId !== sessionId || (prevState.activeSessionKey?.nodeId ?? '') !== targetNodeId;
+    if (switchingSession) {
+      // 切换会话（含命中缓存视图）时立刻清除旧 Watch 附着标记，直到新 WatchSession 真正收到 watchAttached/实时帧，
+      // 防止缓存里的历史 runtimeState.revision 阻断切换窗口期到达的合法 Notice（Q-04）。
+      liveWatchAttachedScope = null;
+    }
     if (prevId && switchingSession) {
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()), prevNodeId, {
         immediate: true,
@@ -3810,6 +3991,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               parseSeqNumber(finalHydrated.latestSeq) > parseSeqNumber(target.latestSeq)
                 ? finalHydrated.latestSeq
                 : target.latestSeq;
+            const authoritativeFgPhase =
+              resolveEffectiveForegroundPhase(finalHydrated) ?? target.foregroundPhase;
             const patched = patchSessionSummaryInTopAndBuckets(
               prev.sessions,
               prev.sessionsByNode,
@@ -3837,6 +4020,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   undoCount: target.undoCount,
                   redoCount: target.redoCount,
                   waitingForDecision: hydratedWaiting,
+                  ...(authoritativeFgPhase &&
+                  authoritativeFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+                    ? { foregroundPhase: authoritativeFgPhase }
+                    : {}),
                   editDiff: target.editDiff,
                 });
                 return cur.title !== mergedSummary.title ||
@@ -3856,6 +4043,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   cur.undoCount !== mergedSummary.undoCount ||
                   cur.redoCount !== mergedSummary.redoCount ||
                   cur.waitingForDecision !== mergedSummary.waitingForDecision ||
+                  cur.foregroundPhase !== mergedSummary.foregroundPhase ||
                   !areSessionEditDiffsEqual(cur.editDiff, mergedSummary.editDiff)
                   ? mergedSummary
                   : null;
@@ -3940,6 +4128,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const existingSummary = findSessionSummaryInStore(sessionId, get());
       if (isSessionNotFoundError(err)) {
         cancelConversationEntrance(sessionId);
+        clearPhaseTrackingForSession(sessionId, targetNodeId);
         markSessionRecentlyDeleted(sessionId);
         handleSessionDeleted(sessionId, targetNodeId);
         useUiStore.getState().removeSessionReadSeq(sessionId, targetNodeId);
@@ -4237,8 +4426,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
 
     if (wasActive) {
+      liveWatchAttachedScope = null;
       cancelConversationEntrance(req.sessionId);
     }
+    clearPhaseTrackingForSession(req.sessionId, targetNodeId);
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId, targetNodeId);
     usePluginToolProgressStore.getState().clearSession(req.sessionId, targetNodeId);
@@ -6093,6 +6284,23 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       );
       if (relevant.length === 0) return prev;
 
+      if (
+        relevant.some(
+          (frame) =>
+            frame.event === 'watchAttached' ||
+            frame.event === 'runtimeStateChanged' ||
+            frame.event === 'textDelta' ||
+            frame.event === 'thinkingDelta' ||
+            frame.event === 'toolCallStarted',
+        )
+      ) {
+        liveWatchAttachedScope = {
+          nodeId: prev.activeSessionKey?.nodeId || prev.nodeIdBySessionId[activeId] || 'default',
+          sessionId: activeId,
+          gen: selectSessionGen,
+        };
+      }
+
       const rawNextView = applySessionFrames(prev.view, relevant);
       if (rawNextView === prev.view) return prev;
 
@@ -6226,6 +6434,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         authoritativeTurnStatus === 'TURN_STATUS_RUNNING';
       const activeNodeHint = prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[activeId];
       const target = nextView.session;
+      const effectiveForegroundPhase = resolveEffectiveForegroundPhase(nextView);
+      const hasEffectiveFgPhase = Boolean(
+        effectiveForegroundPhase &&
+          effectiveForegroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+      );
       const hasCommittedUserFrame = target
         ? relevant.some(
             (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
@@ -6258,6 +6471,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               redoCount: target.redoCount,
               updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
               waitingForDecision: nextWaitingForDecision,
+              ...(hasEffectiveFgPhase ? { foregroundPhase: effectiveForegroundPhase } : {}),
             };
           }
           if (target) {
@@ -6274,13 +6488,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               : cur.updatedUnixMs;
             const shouldSyncLatestSeq = !isNowStreaming && cur.latestSeq !== effectiveLatestSeq;
             const waitingChanged = cur.waitingForDecision !== nextWaitingForDecision;
+            const fgPhaseChanged =
+              hasEffectiveFgPhase && cur.foregroundPhase !== effectiveForegroundPhase;
             if (
               shouldSyncLatestSeq ||
               cur.turnStatus !== effectiveTurnStatus ||
               cur.undoCount !== target.undoCount ||
               cur.redoCount !== target.redoCount ||
               cur.updatedUnixMs !== nextUpdatedUnixMs ||
-              waitingChanged
+              waitingChanged ||
+              fgPhaseChanged
             ) {
               return {
                 ...cur,
@@ -6290,17 +6507,30 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 redoCount: target.redoCount,
                 updatedUnixMs: nextUpdatedUnixMs,
                 waitingForDecision: nextWaitingForDecision,
+                ...(hasEffectiveFgPhase ? { foregroundPhase: effectiveForegroundPhase } : {}),
               };
             }
             return null;
           }
-          return cur.waitingForDecision !== nextWaitingForDecision
-            ? { ...cur, waitingForDecision: nextWaitingForDecision }
+          const fgPhaseChanged =
+            hasEffectiveFgPhase && cur.foregroundPhase !== effectiveForegroundPhase;
+          return cur.waitingForDecision !== nextWaitingForDecision || fgPhaseChanged
+            ? {
+                ...cur,
+                waitingForDecision: nextWaitingForDecision,
+                ...(hasEffectiveFgPhase ? { foregroundPhase: effectiveForegroundPhase } : {}),
+              }
             : null;
         },
       );
       const nextSessions = patched.nextSessions;
       const nextSessionsByNode = patched.nextSessionsByNode;
+      if (
+        hasEffectiveFgPhase &&
+        (nextSessions !== prev.sessions || nextSessionsByNode !== prev.sessionsByNode)
+      ) {
+        recordPhaseWriteEpoch(activeNodeHint, target ? target.sessionId : activeId);
+      }
 
       if (!isNowStreaming) {
         const nextSeq = Math.max(
@@ -6499,9 +6729,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (prev.activeSessionId !== payload.sessionId) return prev;
       // 若此前已向上翻页且新快照与现有窗口存在连续重叠锚点，安全保留较早历史前缀并绝不复活已回退轮次（BUG 0148）；
       // 若存在尚未落盘的在途异步乐观发送，一并保全避免快照刷新瞬间把刚发出的用户气泡抹掉。
+      const refreshNodeKey =
+        (payload.nodeId ?? '').trim() ||
+        prev.activeSessionKey?.nodeId ||
+        prev.nodeIdBySessionId[payload.sessionId] ||
+        'default';
+      const knownEpoch = lastNoticeEpochByNode.get(refreshNodeKey);
+      const hydratedWithEpoch = knownEpoch ? { ...hydrated, daemonEpoch: knownEpoch } : hydrated;
       const mergedWithOptimistic = mergePendingOptimisticTurnIntoView(
         payload.sessionId,
-        mergeRefreshedSessionSnapshot(prev.view, hydrated),
+        mergeRefreshedSessionSnapshot(prev.view, hydratedWithEpoch),
       );
       const prunedRefreshDismissed = pruneOptimisticallyDismissedApprovalsFromSnapshot(
         payload.sessionId,
@@ -6546,6 +6783,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           parseSeqNumber(mergedView.latestSeq) > parseSeqNumber(target.latestSeq)
             ? mergedView.latestSeq
             : target.latestSeq;
+        const authoritativeFgPhase =
+          resolveEffectiveForegroundPhase(mergedView) ?? target.foregroundPhase;
         const patched = patchSessionSummaryInTopAndBuckets(
           prev.sessions,
           prev.sessionsByNode,
@@ -6573,6 +6812,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               undoCount: target.undoCount,
               redoCount: target.redoCount,
               waitingForDecision: refreshedWaiting,
+              ...(authoritativeFgPhase &&
+              authoritativeFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+                ? { foregroundPhase: authoritativeFgPhase }
+                : {}),
               editDiff: target.editDiff,
             });
             return cur.title !== mergedSummary.title ||
@@ -6592,6 +6835,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               cur.undoCount !== mergedSummary.undoCount ||
               cur.redoCount !== mergedSummary.redoCount ||
               cur.waitingForDecision !== mergedSummary.waitingForDecision ||
+              cur.foregroundPhase !== mergedSummary.foregroundPhase ||
               !areSessionEditDiffsEqual(cur.editDiff, mergedSummary.editDiff)
               ? mergedSummary
               : null;
@@ -6666,6 +6910,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   handleNotice: (frame) => {
     const noticeNodeId = (frame.nodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
     const isNoticeActiveNode = isFrameForActiveNode(frame.nodeId, get().activeSessionKey);
+    if (frame.payload === 'heartbeat' && frame.heartbeat?.daemonEpoch) {
+      const epochNodeKey = noticeNodeId || 'default';
+      const nextEpoch = frame.heartbeat.daemonEpoch.trim();
+      if (nextEpoch) {
+        const prevEpoch = lastNoticeEpochByNode.get(epochNodeKey);
+        if (prevEpoch && prevEpoch !== nextEpoch) {
+          clearPhaseNoticeWatermarksForNode(epochNodeKey);
+        }
+        lastNoticeEpochByNode.set(epochNodeKey, nextEpoch);
+      }
+      return;
+    }
     if (frame.payload === 'daemonStatus' && frame.daemonStatus) {
       const ds = frame.daemonStatus;
       const text = formatDaemonStatusNoticeMessage({
@@ -6826,14 +7082,30 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (changed?.action === 'runtime_phase_changed' && changed.sessionId) {
         // 仅同步前景静默阶段（ACTIVE ⇄ WAITING_ASYNC / WAITING_DECISION / IDLE）的轻量通知，
         // 原位刷新侧栏摘要与当前视图会话前景态，绝不触发全量 refreshSessions() 回声风暴（BUG 0195）。
-        // 乱序守卫：拒绝落后于本地 latestSeq 的迟到通知，并禁止把已结算会话误翻回 ACTIVE / WAITING_ASYNC。
+        // 跨通道竞态守卫（Q-04 / Q-06 / Q-07 / Q-10 / Q-11 / Q-12）：
+        // 1. 拒绝 <= 已消费 numeric noticeId 水位线的重复/乱序通知（合法同值通知同样推进水位线）；
+        // 2. 仅当活跃会话确实处于已附着实时 WatchSession（isLiveWatchAttachedForSession）且持有有效 revision > 0 时，
+        //    才以 WatchSession 有序流为唯一真源（缓存切回或流断线期间不阻断合法 Notice 恢复）；
+        // 3. 严格按 (nodeId, sessionId) 隔离多节点同名会话，拒绝跨节点污染顶层列表与 view.session；
+        // 4. 拒绝落后于本地 latestSeq（含活跃视图 latestSeq）的迟到通知，并禁止把已结算会话误翻回 ACTIVE / WAITING_ASYNC。
         const targetSid = changed.sessionId.trim();
         const nextFgPhase = changed.foregroundPhase;
         const noticeSeq = changed.latestSeq ? String(changed.latestSeq) : '';
-        const isRunningOnlyPhase =
-          nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
-          nextFgPhase === 'SESSION_FOREGROUND_PHASE_ACTIVE';
-        const hasPendingOptimisticTurn = pendingOptimisticTurnsBySession.has(targetSid);
+        const parsedNoticeId = parseNumericNoticeId(frame.noticeId);
+        const phaseScopeKey = makePhaseNoticeScopeKey(noticeNodeId, targetSid);
+        if (parsedNoticeId !== null) {
+          const prevWatermark = lastAppliedPhaseNoticeIdByScope.get(phaseScopeKey);
+          if (prevWatermark !== undefined && parsedNoticeId <= prevWatermark) {
+            return;
+          }
+        }
+        const isActivePhaseOnly = nextFgPhase === 'SESSION_FOREGROUND_PHASE_ACTIVE';
+        const isWaitingAsyncPhase = nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC';
+        const noticeTurnStatus = changed.turnStatus;
+        const allowsCompletedWaitingAsync =
+          isWaitingAsyncPhase && noticeTurnStatus === 'TURN_STATUS_COMPLETED';
+        const hasPendingOptimisticTurn =
+          isNoticeActiveNode && pendingOptimisticTurnsBySession.has(targetSid);
         if (
           hasPendingOptimisticTurn &&
           nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC'
@@ -6841,63 +7113,187 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           // 刚在 WAITING_ASYNC 下 0ms 乐观直发新消息时，忽略旧回合迟到的 WAITING_ASYNC 广播，防止把新轮反手翻回等待态。
           return;
         }
-        const canApplyPhaseToSummary = (item: SessionSummary__Output): boolean => {
-          if (item.sessionId !== targetSid || item.foregroundPhase === nextFgPhase) {
-            return false;
-          }
-          if (noticeSeq && item.latestSeq && compareSeq(noticeSeq, item.latestSeq) < 0) {
-            return false;
-          }
-          if (isRunningOnlyPhase && item.turnStatus !== 'TURN_STATUS_RUNNING') {
-            return false;
-          }
-          return true;
-        };
         if (targetSid && nextFgPhase && nextFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED') {
+          let acceptedValidNotice = false;
+          let wrotePhase = false;
           set((prev) => {
-            let sessionsChanged = false;
-            const nextSessions = prev.sessions.map((item) => {
-              if (!canApplyPhaseToSummary(item)) {
+            const explicitNode =
+              noticeNodeId && noticeNodeId !== 'default' ? noticeNodeId : '';
+            const isMultiNodeStore = Object.keys(prev.sessionsByNode).length > 1;
+            const viewNodeMatches =
+              !explicitNode ||
+              !prev.activeSessionKey?.nodeId ||
+              prev.activeSessionKey.nodeId === 'default' ||
+              prev.activeSessionKey.nodeId === explicitNode;
+            const isActiveTarget =
+              prev.activeSessionId === targetSid &&
+              !prev.loadingSnapshot &&
+              prev.view.session?.sessionId === targetSid &&
+              viewNodeMatches;
+            if (isActiveTarget) {
+              const activeViewSeq = Math.max(
+                parseSeqNumber(prev.view.latestSeq),
+                parseSeqNumber(prev.view.session?.latestSeq),
+              );
+              if (
+                noticeSeq &&
+                activeViewSeq > 0 &&
+                compareSeq(noticeSeq, String(activeViewSeq)) < 0
+              ) {
+                return prev;
+              }
+              const liveRtPhase = prev.view.runtimeState?.foregroundPhase;
+              const hasLiveWatchRuntime = Boolean(
+                isLiveWatchAttachedForSession(targetSid, noticeNodeId) &&
+                  prev.view.runtimeState &&
+                  parseRuntimeRevision(prev.view.runtimeState.revision) > 0n &&
+                  liveRtPhase &&
+                  liveRtPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
+              );
+              if (hasLiveWatchRuntime) {
+                return prev;
+              }
+            }
+            const isEligibleSummary = (item: SessionSummary__Output): boolean => {
+              if (item.sessionId !== targetSid) {
+                return false;
+              }
+              if (noticeSeq && item.latestSeq && compareSeq(noticeSeq, item.latestSeq) < 0) {
+                return false;
+              }
+              if (isActivePhaseOnly && item.turnStatus !== 'TURN_STATUS_RUNNING') {
+                return false;
+              }
+              if (
+                isWaitingAsyncPhase &&
+                item.turnStatus !== 'TURN_STATUS_RUNNING' &&
+                !(allowsCompletedWaitingAsync && item.turnStatus === 'TURN_STATUS_COMPLETED')
+              ) {
+                return false;
+              }
+              return true;
+            };
+
+            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) => {
+              const nodeMatches = !explicitNode
+                ? !isMultiNodeStore || nid === 'default'
+                : nid === explicitNode;
+              if (!nodeMatches || !isEligibleSummary(item)) {
                 return item;
               }
-              sessionsChanged = true;
+              acceptedValidNotice = true;
+              if (item.foregroundPhase === nextFgPhase) {
+                return item;
+              }
+              wrotePhase = true;
               return { ...item, foregroundPhase: nextFgPhase };
             });
-            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
-              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId) &&
-              canApplyPhaseToSummary(item)
-                ? { ...item, foregroundPhase: nextFgPhase }
-                : item,
-            );
+
+            let nextSessions = prev.sessions;
+            if (isMultiNodeStore && explicitNode) {
+              if (nextSessionsByNode !== prev.sessionsByNode) {
+                const connState = useConnectionStore.getState();
+                nextSessions = projectTopLevelSessions(nextSessionsByNode, connState.viewScope, {
+                  pendingApprovalBySession: prev.pendingApprovalBySession,
+                  pendingDecisionBySession: prev.pendingDecisionBySession,
+                });
+              }
+            } else {
+              let sessionsChanged = false;
+              const mapped = prev.sessions.map((item) => {
+                if (!isEligibleSummary(item)) {
+                  return item;
+                }
+                if (explicitNode) {
+                  const ownerNode = prev.nodeIdBySessionId[item.sessionId];
+                  if (ownerNode && ownerNode !== 'default' && ownerNode !== explicitNode) {
+                    return item;
+                  }
+                }
+                acceptedValidNotice = true;
+                if (item.foregroundPhase === nextFgPhase) {
+                  return item;
+                }
+                sessionsChanged = true;
+                wrotePhase = true;
+                return { ...item, foregroundPhase: nextFgPhase };
+              });
+              if (sessionsChanged) {
+                nextSessions = mapped;
+              }
+            }
+
             const canApplyToView =
               prev.view.session != null &&
-              canApplyPhaseToSummary(prev.view.session) &&
+              viewNodeMatches &&
+              isEligibleSummary(prev.view.session) &&
               (!noticeSeq ||
                 !prev.view.latestSeq ||
                 compareSeq(noticeSeq, prev.view.latestSeq) >= 0) &&
-              (!isRunningOnlyPhase ||
+              (!isActivePhaseOnly ||
                 prev.view.turnStatus === 'TURN_STATUS_RUNNING' ||
-                prev.view.turnStatus === 'TURN_STATUS_UNSPECIFIED');
-            const nextViewSession = canApplyToView
-              ? { ...prev.view.session!, foregroundPhase: nextFgPhase }
-              : prev.view.session;
+                prev.view.turnStatus === 'TURN_STATUS_UNSPECIFIED') &&
+              (!isWaitingAsyncPhase ||
+                prev.view.turnStatus === 'TURN_STATUS_RUNNING' ||
+                prev.view.turnStatus === 'TURN_STATUS_UNSPECIFIED' ||
+                (allowsCompletedWaitingAsync && prev.view.turnStatus === 'TURN_STATUS_COMPLETED'));
+            if (canApplyToView) {
+              acceptedValidNotice = true;
+            }
+            const nextViewSession =
+              canApplyToView && prev.view.session!.foregroundPhase !== nextFgPhase
+                ? { ...prev.view.session!, foregroundPhase: nextFgPhase }
+                : prev.view.session;
+            if (nextViewSession !== prev.view.session) {
+              wrotePhase = true;
+            }
+            const nextViewRuntime =
+              canApplyToView &&
+              prev.view.runtimeState &&
+              !isLiveWatchAttachedForSession(targetSid, noticeNodeId) &&
+              prev.view.runtimeState.foregroundPhase !== nextFgPhase
+                ? {
+                    ...prev.view.runtimeState,
+                    foregroundPhase: nextFgPhase,
+                    ...(nextFgPhase !== 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC'
+                      ? { asyncWait: null }
+                      : {}),
+                  }
+                : prev.view.runtimeState;
             if (
-              !sessionsChanged &&
+              nextSessions === prev.sessions &&
               nextSessionsByNode === prev.sessionsByNode &&
-              nextViewSession === prev.view.session
+              nextViewSession === prev.view.session &&
+              nextViewRuntime === prev.view.runtimeState
             ) {
               return prev;
             }
             return {
-              ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
               ...(nextSessionsByNode !== prev.sessionsByNode
                 ? { sessionsByNode: nextSessionsByNode }
                 : {}),
-              ...(nextViewSession !== prev.view.session
-                ? { view: { ...prev.view, session: nextViewSession } }
+              ...(nextViewSession !== prev.view.session || nextViewRuntime !== prev.view.runtimeState
+                ? {
+                    view: {
+                      ...prev.view,
+                      ...(nextViewSession !== prev.view.session
+                        ? { session: nextViewSession }
+                        : {}),
+                      ...(nextViewRuntime !== prev.view.runtimeState
+                        ? { runtimeState: nextViewRuntime }
+                        : {}),
+                    },
+                  }
                 : {}),
             };
           });
+          if (acceptedValidNotice && parsedNoticeId !== null) {
+            lastAppliedPhaseNoticeIdByScope.set(phaseScopeKey, parsedNoticeId);
+          }
+          if (wrotePhase) {
+            recordPhaseWriteEpoch(noticeNodeId, targetSid);
+          }
         }
         return;
       }
@@ -6916,6 +7312,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (changed?.action === 'deleted' && changed.sessionId) {
         refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
+        clearPhaseTrackingForSession(deletedId, noticeNodeId);
+        if (liveWatchAttachedScope?.sessionId === deletedId) {
+          liveWatchAttachedScope = null;
+        }
         markSessionRecentlyDeleted(deletedId);
         handleSessionDeleted(deletedId, noticeNodeId);
         usePluginToolProgressStore.getState().clearSession(deletedId, noticeNodeId);
@@ -7255,9 +7655,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                       if (selectSessionGen !== snapshotGen || prev.activeSessionId !== targetSid) {
                         return prev;
                       }
+                      const knownEpoch = lastNoticeEpochByNode.get(noticeNodeId || 'default');
+                      const hydratedWithEpoch = knownEpoch
+                        ? { ...hydrated, daemonEpoch: knownEpoch }
+                        : hydrated;
                       const merged = mergePendingOptimisticTurnIntoView(
                         targetSid,
-                        mergeRefreshedSessionSnapshot(prev.view, hydrated),
+                        mergeRefreshedSessionSnapshot(prev.view, hydratedWithEpoch),
                       );
                       const filteredApprovals = filterOutOptimisticallyDismissedApprovals(
                         targetSid,
@@ -7303,6 +7707,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ).trim();
 
       if (action === 'deleted') {
+        clearPhaseTrackingForSession(sessionId, noticeNodeId);
+        if (liveWatchAttachedScope?.sessionId === sessionId) {
+          liveWatchAttachedScope = null;
+        }
         markSessionRecentlyDeleted(sessionId);
         handleSessionDeleted(sessionId, noticeNodeId);
         usePluginToolProgressStore.getState().clearSession(sessionId, noticeNodeId);
@@ -7412,8 +7820,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
     } else if (frame.payload === 'noticeGap') {
-      // BUG 0109: 守护进程全局通知历史截断或 epoch 变更时，主动触发对应节点会话列表与当前会话快照全量重同步。
+      // BUG 0109 / Q-11: 仅清理触发 Gap 的对应节点水位线，绝不跨节点清空其他健康设备的回放保护。
       const rawNoticeNodeId = (frame.nodeId ?? '').trim();
+      clearPhaseNoticeWatermarksForNode(rawNoticeNodeId || 'default');
       void get().refreshSessions('', '', noticeNodeId);
       const currentActive = get().activeSessionId;
       if (currentActive && isNoticeActiveNode) {
@@ -7730,6 +8139,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       info.key === get().activeSessionId &&
       isFrameForActiveNode(info.nodeId, get().activeSessionKey)
     ) {
+      // Q-04：当前会话 Watch 流发生错误/断连后立即解除实时 Watch 独占标记，允许 WatchNotices 兜底恢复最新前景态。
+      liveWatchAttachedScope = null;
       set((prev) => ({
         view: {
           ...prev.view,
@@ -7763,6 +8174,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const cleanNodeId = nodeId.trim();
     if (!cleanNodeId) return;
     usePluginToolProgressStore.getState().clearNode(cleanNodeId);
+    clearPhaseTrackingForNode(cleanNodeId);
+    if (liveWatchAttachedScope?.nodeId === cleanNodeId) {
+      liveWatchAttachedScope = null;
+    }
     evictCachedSessionViewsForNode(cleanNodeId);
     resetCoordinatorForNode(cleanNodeId);
     refreshSessionsGenByNode.delete(cleanNodeId);
@@ -7908,6 +8323,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     subSessionLoadGenByParent.clear();
     clearRefreshCoordinators();
     resolvedApprovalNoticeIds.clear();
+    lastAppliedPhaseNoticeIdByScope.clear();
+    lastPhaseWriteEpochByScope.clear();
+    lastNoticeEpochByNode.clear();
+    liveWatchAttachedScope = null;
     clearCachedSessionViews();
     deliveryLocalPayloadBySession.clear();
     pendingOptimisticTurnsBySession.clear();

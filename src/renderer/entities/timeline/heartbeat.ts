@@ -46,14 +46,20 @@ export const LIVE_STALL_THRESHOLD_MS = 30_000;
 export const LIVE_BACKGROUND_SETTLE_DELAY_MS = 3_000;
 
 /**
- * 本地兜底判定主会话正文/思考静默后转入 `waiting_async` 的防抖阈值（2.5 秒，BUG 0195）。
+ * 本地兜底判定主会话正文静默后转入 `waiting_async` 的防抖阈值（2.5 秒，BUG 0195）。
  */
 export const LIVE_ASYNC_WAIT_AFTER_TEXT_MS = 2_500;
 
 /**
- * 本地兜底判定主会话工具完成后转入 `waiting_async` 的防抖阈值（4.0 秒，覆盖常规模型首字延迟，BUG 0195）。
+ * 本地兜底判定主会话异步工具完成后转入 `waiting_async` 的防抖阈值（4.0 秒，覆盖常规模型首字延迟，BUG 0195）。
  */
 export const LIVE_ASYNC_WAIT_AFTER_TOOL_MS = 4_000;
+
+/**
+ * 本地兜底判定主会话思考或活跃工作间隙转入 `waiting_async` 的兜底静默阈值（15 秒），
+ * 防止主对话思考停顿期间在运行态与等待态之间反复闪跳。
+ */
+export const LIVE_ASYNC_WAIT_AFTER_ACTIVE_WORK_MS = 15_000;
 
 /**
  * 活跃回合的核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 与 `SemanticTailOrb` 动画形态）。
@@ -306,7 +312,7 @@ function buildWaitingAsyncPresentation(info: LiveAsyncWaitInfo): {
 
 function isAsyncWaitDispatchTool(item: ToolCallTimelineItem | undefined): boolean {
   if (!item) return false;
-  if (item.activity.verb === 'subagent' || item.activity.verb === 'subsession') return true;
+  if (item.activity?.verb === 'subagent' || item.activity?.verb === 'subsession') return true;
   if (isAsyncSubagentSpawnTool(item.toolName, item.inputJson)) return true;
   const norm = item.toolName.trim().toLowerCase();
   return norm === 'schedule' || norm.endsWith('__schedule') || norm === 'manage_schedule';
@@ -624,18 +630,24 @@ export function deriveLiveActivitySnapshot(
       latestItem?.kind === 'tool_call' && latestItem.status === 'completed'
         ? latestItem
         : undefined;
-    const afterTextOrThinking =
+    const afterText =
       lastMainActivityKind === 'text' ||
-      lastMainActivityKind === 'thinking' ||
       (!lastMainActivityKind && isActivelyWriting);
-    const afterTool =
-      lastMainActivityKind === 'tool_completed' ||
+    const completedOrdinarySyncTool =
+      latestCompletedTool !== undefined && !isAsyncWaitDispatchTool(latestCompletedTool);
+    const afterAsyncTool =
+      (lastMainActivityKind === 'tool_completed' && !completedOrdinarySyncTool) ||
       (!lastMainActivityKind && isAsyncWaitDispatchTool(latestCompletedTool));
-    const requiredQuiesceMs = afterTextOrThinking
+    const afterActiveWork =
+      lastMainActivityKind === 'thinking' ||
+      (lastMainActivityKind === 'tool_completed' && completedOrdinarySyncTool);
+    const requiredQuiesceMs = afterText
       ? LIVE_ASYNC_WAIT_AFTER_TEXT_MS
-      : afterTool
+      : afterAsyncTool
         ? LIVE_ASYNC_WAIT_AFTER_TOOL_MS
-        : Number.POSITIVE_INFINITY;
+        : afterActiveWork
+          ? LIVE_ASYNC_WAIT_AFTER_ACTIVE_WORK_MS
+          : Number.POSITIVE_INFINITY;
     if (mainSilenceMs >= requiredQuiesceMs) {
       const info: LiveAsyncWaitInfo = {
         subagentCount: runningSubagents.length,

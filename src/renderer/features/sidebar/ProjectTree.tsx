@@ -743,6 +743,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     }
     return s.activeTurn?.status === 'running';
   });
+  const syncedActiveForegroundPhase = useSessionStore((s) => {
+    if (!s.activeSessionId || s.loadingSnapshot || s.view.session?.sessionId !== s.activeSessionId) {
+      return null;
+    }
+    return s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null;
+  });
   const activePendingDecisionState = useSessionStore((s): boolean | null => {
     if (!s.activeSessionId || s.loadingSnapshot || s.view.session?.sessionId !== s.activeSessionId) {
       return null;
@@ -1265,6 +1271,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       activeSessionId,
       activeSessionKey,
       isActiveTurnRunning: syncedActiveTurnRunning,
+      activeForegroundPhase: syncedActiveForegroundPhase,
       pendingApprovalBySession,
       pendingDecisionBySession,
       sessionReadSeq,
@@ -1315,6 +1322,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     sidebarQuery,
     sidebarViewMode,
     subSessionsByParentId,
+    syncedActiveForegroundPhase,
     syncedActivePendingApprovals,
     syncedActiveTurnRunning,
     workspacePresets,
@@ -2474,6 +2482,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           bgBrowserControlBySession={bgBrowserControlBySession}
           runningBgTaskIndex={runningBgTaskIndex}
           allowDefaultBgTaskFallback={devices.length === 0}
+          syncedActiveForegroundPhase={syncedActiveForegroundPhase}
           activeSessionHasRunningExternalSubagent={activeSessionHasRunningExternalSubagent}
           cachedRunningExtSubagentKeys={cachedRunningExtSubagentKeys}
           showDeviceBadge={showDeviceBadge}
@@ -2583,6 +2592,7 @@ interface SidebarVirtualViewportProps {
   readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
   readonly runningBgTaskIndex: SidebarRunningBgTaskIndex;
   readonly allowDefaultBgTaskFallback: boolean;
+  readonly syncedActiveForegroundPhase: SessionSummary__Output['foregroundPhase'] | null;
   readonly activeSessionHasRunningExternalSubagent: boolean;
   readonly cachedRunningExtSubagentKeys: ReadonlySet<string>;
   readonly showDeviceBadge: boolean;
@@ -2666,6 +2676,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   bgBrowserControlBySession,
   runningBgTaskIndex,
   allowDefaultBgTaskFallback,
+  syncedActiveForegroundPhase,
   activeSessionHasRunningExternalSubagent,
   cachedRunningExtSubagentKeys,
   showDeviceBadge,
@@ -3360,9 +3371,15 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
           ? activeSessionHasRunningExternalSubagent
           : item.session.turnStatus === 'TURN_STATUS_RUNNING' &&
             cachedRunningExtSubagentKeys.has(scopedKey);
+        const effectiveRowFgPhase =
+          isActive &&
+          syncedActiveForegroundPhase &&
+          syncedActiveForegroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+            ? syncedActiveForegroundPhase
+            : item.session.foregroundPhase;
         const isSessionWaitingAsync =
-          item.session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
-          String(item.session.foregroundPhase ?? '') === '4';
+          effectiveRowFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+          String(effectiveRowFgPhase ?? '') === '4';
         const hasBackgroundTaskRunning =
           isSessionWaitingAsync ||
           item.activeSubSessionCount > 0 ||
@@ -3416,6 +3433,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               editingInitialTitle={isEditing && editingSession ? editingSession.initialTitle : ''}
               isSavingRename={savingRenameSessionId === sid}
               bgBrowserControlState={bgBrowserControlState}
+              effectiveForegroundPhase={effectiveRowFgPhase}
               hasBackgroundTaskRunning={hasBackgroundTaskRunning}
               nodeId={sessionNodeId}
               deviceAlias={meta?.deviceAlias}

@@ -1274,6 +1274,8 @@ export interface SessionViewState {
   readonly approvalExecutions?: Readonly<Record<string, ApprovalExecution__Output>>;
   /** Daemon 权威会话运行态投影（带单调 `revision`，BUG 0112）。 */
   readonly runtimeState?: SessionRuntimeState__Output | null;
+  /** 最近一次从 `WatchAttached` 或节点心跳确认的 Daemon 启动世代（用于重启后重置 `runtimeState.revision` 基线，Q-08）。 */
+  readonly daemonEpoch?: string;
   /**
    * 服务端每次离开 `HARNESS_RUNTIME_STATE_REOPENING` / `modeSwitchPending` 时单调递增的重启完成计数。
    * 用于在 16ms 流帧批处理合并多个 `runtimeStateChanged` 时仍能准确观测到真实后台重建收敛。
@@ -1322,6 +1324,7 @@ export function createEmptySessionViewState(): SessionViewState {
     externalSubagents: [],
     continuationMarkers: [],
     activeContinuation: null,
+    daemonEpoch: undefined,
     plans: [],
     hasServerPlans: false,
   };

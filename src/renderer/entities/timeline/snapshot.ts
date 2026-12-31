@@ -1419,6 +1419,73 @@ export function prependOlderSessionMessages(
  *    - 若因深回退越过锚点或离线新增超出一整页导致 `refreshedView` 与 `prevView` 无重叠锚点，
  *      直接采用干净的 `refreshedView`，禁止盲目拼接造成中间跳段或复活废弃轮次。
  */
+function parseSnapshotRuntimeRevision(raw: string | number | null | undefined): bigint {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return 0n;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
+/**
+ * 在同会话、同 daemon 世代、同回合语义下保护 `runtimeState.revision` 单调不回退（Q-08）：
+ * 仅当 `prevView` 与 `candidateView` 属于同一 daemon 世代（或未提供新 epoch）、同一活跃回合态且
+ * `prevView` 持有严格更高的 `runtimeState.revision` 与不低于快照的 `latestSeq` 时，保留实时 `runtimeState` 与前景相位；
+ * daemon 重启（`daemonEpoch` 变更）或回合已结算/换轮时一律信任新快照重建基线。
+ */
+function reconcileSnapshotRuntimeState(
+  prevView: SessionViewState,
+  candidateView: SessionViewState,
+): SessionViewState {
+  const prevRt = prevView.runtimeState;
+  const nextRt = candidateView.runtimeState;
+  if (!prevRt || !nextRt) return candidateView;
+
+  const prevEpoch = (prevView.daemonEpoch || '').trim();
+  const nextEpoch = (candidateView.daemonEpoch || '').trim();
+  if (prevEpoch && nextEpoch && prevEpoch !== nextEpoch) {
+    return candidateView;
+  }
+
+  const prevRev = parseSnapshotRuntimeRevision(prevRt.revision);
+  const nextRev = parseSnapshotRuntimeRevision(nextRt.revision);
+  if (prevRev <= 0n || prevRev <= nextRev) {
+    return candidateView;
+  }
+
+  if (compareSeq(prevView.latestSeq, candidateView.latestSeq) < 0) {
+    return candidateView;
+  }
+
+  const prevTurnId = (prevRt.activeTurnId || prevView.activeTurnId || '').trim();
+  const nextTurnId = (nextRt.activeTurnId || candidateView.activeTurnId || '').trim();
+  if (prevTurnId !== nextTurnId || prevRt.turnStatus !== nextRt.turnStatus) {
+    return candidateView;
+  }
+
+  const prevFg = prevRt.foregroundPhase;
+  const hasPrevFg = Boolean(prevFg && prevFg !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED');
+  const nextSession =
+    candidateView.session &&
+    (candidateView.session.waitingForDecision !== prevRt.waitingForDecision ||
+      (hasPrevFg && candidateView.session.foregroundPhase !== prevFg))
+      ? {
+          ...candidateView.session,
+          waitingForDecision: prevRt.waitingForDecision,
+          ...(hasPrevFg ? { foregroundPhase: prevFg } : {}),
+        }
+      : candidateView.session;
+
+  return {
+    ...candidateView,
+    runtimeState: prevRt,
+    ...(prevEpoch && !nextEpoch ? { daemonEpoch: prevEpoch } : {}),
+    ...(nextSession !== candidateView.session ? { session: nextSession } : {}),
+  };
+}
+
 export function mergeRefreshedSessionSnapshot(
   prevView: SessionViewState,
   refreshedView: SessionViewState,
@@ -1434,7 +1501,7 @@ export function mergeRefreshedSessionSnapshot(
     refreshedView.oldestMessageSeq === '0' ||
     compareSeq(prevView.oldestMessageSeq, refreshedView.oldestMessageSeq) >= 0
   ) {
-    return refreshedView;
+    return reconcileSnapshotRuntimeState(prevView, refreshedView);
   }
 
   const anchorIsCommitted = refreshedView.committedTurns.length > 0;
@@ -1442,7 +1509,7 @@ export function mergeRefreshedSessionSnapshot(
     ? refreshedView.committedTurns[0]
     : refreshedView.activeTurn;
   if (!anchorTurn) {
-    return refreshedView;
+    return reconcileSnapshotRuntimeState(prevView, refreshedView);
   }
 
   const prevCommittedAnchorIdx = prevView.committedTurns.findIndex(
@@ -1452,7 +1519,7 @@ export function mergeRefreshedSessionSnapshot(
     prevCommittedAnchorIdx === -1 && prevView.activeTurn?.turnId === anchorTurn.turnId;
 
   if (prevCommittedAnchorIdx === -1 && !matchedPrevActive) {
-    return refreshedView;
+    return reconcileSnapshotRuntimeState(prevView, refreshedView);
   }
 
   const preservedPrefix = matchedPrevActive
@@ -1483,7 +1550,7 @@ export function mergeRefreshedSessionSnapshot(
     refreshedView.continuationMarkers,
   );
 
-  return {
+  return reconcileSnapshotRuntimeState(prevView, {
     ...refreshedView,
     committedTurns: nextCommitted,
     activeTurn: nextActiveTurn,
@@ -1492,5 +1559,5 @@ export function mergeRefreshedSessionSnapshot(
     continuationMarkers: mergedMarkers,
     oldestMessageSeq: prevView.oldestMessageSeq,
     hasMoreMessages: prevView.hasMoreMessages,
-  };
+  });
 }

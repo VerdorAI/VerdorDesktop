@@ -369,6 +369,11 @@ export interface SidebarSessionRowProps {
   /** 后台浏览器接管状态徽标（活跃会话恒为 `null`）。 */
   readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
   /**
+   * 可选：由父级容器统一归一化后的权威前景阶段（活跃会话来自 `WatchSession` 实时 `runtimeState`，
+   * 省略时回退 `session.foregroundPhase`），确保侧栏分组、状态书脊与后台角标共享单一真源（Q-05）。
+   */
+  readonly effectiveForegroundPhase?: SessionSummary__Output['foregroundPhase'] | null;
+  /**
    * 当前会话是否存在后台运行中的任务（后台子智能体 / 派生子会话 / `WAITING_ASYNC` / 会话级后台终端与定时任务）。
    * 仅在普通态与选中态为 `true` 时在卡片右上角边框拐角处挂载 12×12px 微凸四格小 R 角顺时针运行指示器，
    * 待审批/失败/归档/编辑/拖拽/离线态自动暂隐；省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
@@ -478,6 +483,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   editingInitialTitle,
   isSavingRename,
   bgBrowserControlState,
+  effectiveForegroundPhase,
   hasBackgroundTaskRunning,
   nodeId,
   scopedKey,
@@ -512,9 +518,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   onOpenContextMenuFromButton,
   t = defaultNavTranslate,
 }: SidebarSessionRowProps) {
+  const resolvedForegroundPhase =
+    effectiveForegroundPhase &&
+    effectiveForegroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+      ? effectiveForegroundPhase
+      : session.foregroundPhase;
   const isWaitingAsync =
-    session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
-    String(session.foregroundPhase ?? '') === '4';
+    resolvedForegroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+    String(resolvedForegroundPhase ?? '') === '4';
   const effectiveHasBackgroundRunning =
     hasBackgroundTaskRunning ?? (isWaitingAsync || activeSubSessionCount > 0);
   const showBackgroundIndicator =
@@ -530,7 +541,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       ? 'amber'
       : indicator === 'failed'
         ? 'destructive'
-        : indicator === 'running' && !isWaitingAsync
+        : indicator === 'running'
           ? 'primary'
           : indicator === 'unread'
             ? 'done'
@@ -644,7 +655,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
 
   const cardContent = (
     <>
-      {/* 左侧 2.5px 绝对定位语义书脊色：idle 历史行短路为 null，仅活跃/离场淡出态挂载（BUG 0191）；WAITING_ASYNC 沉静态关闭高频脉冲（BUG 0195） */}
+      {/* 左侧 2.5px 绝对定位语义书脊色：idle 历史行短路为 null，仅活跃/离场淡出态挂载（BUG 0191）；SubAgent/WAITING_ASYNC 进行中同样维持进行态书脊 */}
       {spineTone !== 'none' || exitingSpineTone ? (
         <StatusSpine
           data-slot="session-status-spine"
@@ -652,7 +663,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           data-waiting-async={isWaitingAsync ? 'true' : undefined}
           tone={spineTone}
           exitingTone={exitingSpineTone}
-          pulse={indicator === 'running' && !isWaitingAsync}
+          pulse={indicator === 'running'}
         />
       ) : null}
 

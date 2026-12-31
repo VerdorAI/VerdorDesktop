@@ -290,11 +290,13 @@ export function dispatchSessionFrameEvent(
           ? (prev.reopenCompletedSeq ?? 0) + 1
           : prev.reopenCompletedSeq;
 
+      const incomingDaemonEpoch = (ev.daemonEpoch ?? '').trim();
       const patch: Partial<SessionViewState> = {
         session: syncedWatchSession,
         latestSeq: watchLatestSeq,
         activeTurnId: nextActiveTurnId,
         turnStatus: nextTurnStatus,
+        ...(incomingDaemonEpoch ? { daemonEpoch: incomingDaemonEpoch } : {}),
         ...(nextWatchReopenCompletedSeq !== prev.reopenCompletedSeq
           ? { reopenCompletedSeq: nextWatchReopenCompletedSeq }
           : {}),
@@ -903,10 +905,25 @@ export function dispatchSessionFrameEvent(
       }
       // 任何已完成结算的新回合必然位于当前新分支终态，绝不可能同时挂着旧分支未作废的 redoCount（BUG 0134）。
       const shouldClearRedo = Boolean(prev.activeTurn || prev.activeTurnId || frame.turnId);
+      const hasSurvivingCrossTurnSubagent =
+        ev.status === 'TURN_STATUS_COMPLETED' &&
+        prev.externalSubagents.some((sub) => {
+          const st = (sub.state || '').trim().toLowerCase();
+          if (st !== 'running' && st !== 'requires_action') return false;
+          const id = (sub.subagentId || '').trim();
+          return (
+            id.startsWith('claude-task:') ||
+            id.startsWith('codex-thread:') ||
+            id.startsWith('codex-collab:') ||
+            (sub.recognitionTier || '').trim().toLowerCase() === 'acp_native'
+          );
+        });
       const settledFgPhase =
         prev.runtimeState?.waitingForDecision || prev.session?.waitingForDecision
           ? ('SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const)
-          : ('SESSION_FOREGROUND_PHASE_IDLE' as const);
+          : hasSurvivingCrossTurnSubagent
+            ? ('SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const)
+            : ('SESSION_FOREGROUND_PHASE_IDLE' as const);
       const nextSession = prev.session
         ? {
             ...prev.session,
@@ -922,7 +939,7 @@ export function dispatchSessionFrameEvent(
             ...prev.runtimeState,
             turnStatus: ev.status,
             foregroundPhase: settledFgPhase,
-            asyncWait: null,
+            asyncWait: hasSurvivingCrossTurnSubagent ? prev.runtimeState.asyncWait : null,
           }
         : prev.runtimeState;
 

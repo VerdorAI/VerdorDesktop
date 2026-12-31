@@ -11,6 +11,7 @@
 
 import * as React from 'react';
 import type { AnyRouter } from '@tanstack/react-router';
+import { isSubSessionActive } from '@shared/types/index';
 import type {
   NotificationFocusContext,
   NotificationLiveActivityItem,
@@ -133,22 +134,42 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     }
   }
 
-  // 2. 采集全部已连接节点运行中的顶层对话，并记录处于 WAITING_ASYNC 的会话集合（Q-13）
+  // 2. 采集全部已连接节点运行中的顶层对话（包含主对话暂歇但 SubAgent / 派生子会话仍在后台运行的 WAITING_ASYNC 态），
+  //    确保通知上下文与灵动岛统一维持「进行中」而非提前收敛为空闲/已完成；同时记录 WAITING_ASYNC 会话集合以对内部任务去重。
   const waitingAsyncSessionKeys = new Set<string>();
   const waitingAsyncSessionIds = new Set<string>();
+  const activeViewFgPhase = sess.view.runtimeState?.foregroundPhase;
   for (const { nodeId, deviceAlias, session: s } of aggregatedSessions) {
     const dedupKey = `${nodeId ?? ''}::${s.sessionId}`;
     if (s.spawnedBySessionId) continue;
     const status = String(s.turnStatus ?? '');
-    if (status === 'TURN_STATUS_RUNNING' || status === '1') {
-      const isWaitingAsync =
-        String(s.foregroundPhase ?? '') === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
-        String(s.foregroundPhase ?? '') === '4';
-      // 前景异步等待态下主对话已结束，仅由实况看板展示子代理与后台任务，不在灵动岛重复提示。
-      if (isWaitingAsync) {
+    const isActiveSessMatch =
+      s.sessionId === activeSessionId &&
+      (!sess.activeSessionKey?.nodeId ||
+        sess.activeSessionKey.nodeId === 'default' ||
+        !nodeId ||
+        sess.activeSessionKey.nodeId === nodeId);
+    const effectiveFgPhase =
+      isActiveSessMatch &&
+      activeViewFgPhase &&
+      activeViewFgPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
+        ? activeViewFgPhase
+        : s.foregroundPhase;
+    const isWaitingAsync =
+      String(effectiveFgPhase ?? '') === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(effectiveFgPhase ?? '') === '4';
+    const hasActiveSubSession = (sess.subSessionsByParentId[s.sessionId] ?? []).some((child) =>
+      isSubSessionActive(child),
+    );
+    const isRunningOrAsyncActive =
+      status === 'TURN_STATUS_RUNNING' ||
+      status === '1' ||
+      isWaitingAsync ||
+      hasActiveSubSession;
+    if (isRunningOrAsyncActive) {
+      if (isWaitingAsync || hasActiveSubSession) {
         waitingAsyncSessionKeys.add(dedupKey);
         waitingAsyncSessionIds.add(s.sessionId);
-        continue;
       }
       if (includedSessionKeys.has(dedupKey)) continue;
       includedSessionKeys.add(dedupKey);
