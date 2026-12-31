@@ -545,34 +545,69 @@ export const SduiDiffFloatingReviewCard: React.FC<SduiDiffFloatingReviewCardProp
       if (!viewport || viewport.width <= 0 || viewport.height <= 0) return;
       const section = findSection();
       const effectiveStartSide = startSide ?? side;
-      const startRow = findMatchingDiffLineElement(
-        section,
-        startLine,
-        effectiveStartSide,
-      )?.getBoundingClientRect();
-      const endRow = findMatchingDiffLineElement(section, endLine, side)?.getBoundingClientRect();
+      const startEl = findMatchingDiffLineElement(section, startLine, effectiveStartSide);
+      const endEl = findMatchingDiffLineElement(section, endLine, side);
+      const startRow = startEl?.getBoundingClientRect();
+      const endRow = endEl?.getBoundingClientRect();
+      const anchorEl = endEl ?? startEl;
       const fallback = section?.getBoundingClientRect();
       // 无匹配行时锚定动态 section.getBoundingClientRect() 而非静态 pointer.y，确保滚动跟随（P2-2）。
       const sectionAnchorY = fallback ? fallback.top + 36 : undefined;
 
       const anchorTop =
-        (startRow?.top ?? endRow?.top ?? sectionAnchorY ?? pointer?.y ?? viewport.top + 48) -
+        (startRow && endRow
+          ? Math.min(startRow.top, endRow.top)
+          : (startRow?.top ?? endRow?.top ?? sectionAnchorY ?? pointer?.y ?? viewport.top + 48)) -
         viewport.top;
       const anchorBottom =
-        (endRow?.bottom ?? startRow?.bottom ?? sectionAnchorY ?? pointer?.y ?? viewport.top + 48) -
+        (startRow && endRow
+          ? Math.max(startRow.bottom, endRow.bottom)
+          : (endRow?.bottom ?? startRow?.bottom ?? sectionAnchorY ?? pointer?.y ?? viewport.top + 48)) -
         viewport.top;
 
-      const width = Math.min(344, Math.max(220, Math.round(viewport.width - 16)));
+      const paneEl = anchorEl?.closest<HTMLElement>(
+        '[data-slot="ribbon-diff-left-pane"], [data-slot="ribbon-diff-right-pane"], [data-slot="ribbon-diff-unified-pane"]',
+      );
+      const paneRect = paneEl?.getBoundingClientRect();
+      const width = paneRect
+        ? Math.min(344, Math.max(220, Math.round(Math.min(paneRect.width - 16, viewport.width - 16))))
+        : Math.min(344, Math.max(220, Math.round(viewport.width - 16)));
       const height = cardRef.current?.offsetHeight || 152;
+      const topMin = 44;
       const limit = viewport.height - reserveBottomPx - 8;
-      const fitsBelow = anchorBottom + 8 + height <= limit;
-      const rawTop = fitsBelow ? anchorBottom + 8 : anchorTop - height - 8;
-      const top = Math.max(44, Math.min(Math.max(44, limit - height), Math.round(rawTop)));
-      const anchorX =
-        pointer?.x ?? endRow?.left ?? startRow?.left ?? fallback?.left ?? viewport.left + 12;
+      const belowTop = anchorBottom + 8;
+      const aboveTop = anchorTop - height - 8;
+      let rawTop: number;
+      if (belowTop + height <= limit) {
+        rawTop = Math.max(topMin, belowTop);
+      } else if (aboveTop >= topMin) {
+        rawTop = aboveTop;
+      } else {
+        const spaceBelow = limit - anchorBottom;
+        const spaceAbove = anchorTop - topMin;
+        rawTop =
+          spaceBelow >= spaceAbove
+            ? Math.max(topMin, Math.min(limit - height, belowTop))
+            : Math.max(topMin, Math.min(limit - height, aboveTop));
+      }
+      const top = Math.max(topMin, Math.min(Math.max(topMin, limit - height), Math.round(rawTop)));
+
+      let anchorLeftViewport: number;
+      if (paneEl && paneRect) {
+        const leadingGutter = paneEl.querySelector<HTMLElement>('.cm-gutters-before');
+        const gutterRight =
+          leadingGutter && leadingGutter.getBoundingClientRect().width > 0
+            ? leadingGutter.getBoundingClientRect().right + 8
+            : paneRect.left + 10;
+        anchorLeftViewport = gutterRight - viewport.left;
+      } else {
+        anchorLeftViewport =
+          (pointer?.x ?? endRow?.left ?? startRow?.left ?? fallback?.left ?? viewport.left + 12) -
+          viewport.left;
+      }
       const left = Math.max(
         8,
-        Math.min(Math.max(8, viewport.width - width - 8), Math.round(anchorX - viewport.left)),
+        Math.min(Math.max(8, viewport.width - width - 8), Math.round(anchorLeftViewport)),
       );
 
       setPosition((prev) =>
@@ -582,16 +617,19 @@ export const SduiDiffFloatingReviewCard: React.FC<SduiDiffFloatingReviewCardProp
       );
     };
 
+    const sheetEl = sheetRef.current;
     const scroller = scrollRef.current;
     update();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    if (sheetRef.current) observer?.observe(sheetRef.current);
+    if (sheetEl) observer?.observe(sheetEl);
     if (cardRef.current) observer?.observe(cardRef.current);
     scroller?.addEventListener('scroll', update, { passive: true });
+    sheetEl?.addEventListener('scroll', update, true);
     window.addEventListener('resize', update);
     return () => {
       observer?.disconnect();
       scroller?.removeEventListener('scroll', update);
+      sheetEl?.removeEventListener('scroll', update, true);
       window.removeEventListener('resize', update);
     };
   }, [endLine, findSection, pointer, reserveBottomPx, scrollRef, sheetRef, side, startLine, startSide]);

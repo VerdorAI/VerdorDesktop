@@ -252,6 +252,34 @@ describe('SDUI 原语升级与 GitHub 右侧插件壳层体验回归', () => {
     );
     expect(loadingHtml).not.toContain('data-sdui-sidebar-review-btn="true"');
     expect(loadingHtml).not.toContain('data-sdui-diff-review-btn="true"');
+
+    // SDUI diff_viewer 1:1 对齐 GitDiffSheet：纯图标工具条、彩色状态徽标（removed->D / changed->M）、无冗余文字与 1px 分隔线
+    const parityHtml = renderDoc(
+      { entityKind: 'pr', state: 'open' },
+      {
+        state: 'open',
+        mountId: 'm-1',
+        allowInlineComment: true,
+        files: [
+          { path: 'src/mod.ts', status: 'changed', additions: 5, deletions: 2, unifiedDiff: '@@ -1,1 +1,1 @@\n-a\n+b' },
+          { path: 'src/old.ts', status: 'removed', additions: 0, deletions: 12 },
+        ],
+      },
+      true,
+    );
+    expect(parityHtml).toContain('data-slot="sdui-diff-utility-actions"');
+    expect(parityHtml).toContain('data-slot="sdui-diff-find-btn"');
+    expect(parityHtml).toContain('data-slot="sdui-diff-wrap-toggle"');
+    expect(parityHtml).toContain('data-slot="sdui-diff-collapse-all-btn"');
+    expect(parityHtml).toContain('data-slot="sdui-diff-mode-group"');
+    expect(parityHtml).toContain('data-slot="sdui-diff-section-divider"');
+    expect(parityHtml).toContain('data-git-status="M"');
+    expect(parityHtml).toContain('data-git-status="D"');
+    expect(parityHtml).toContain('data-sdui-add-comment="src/mod.ts"');
+    expect(parityHtml).not.toContain('>批注<');
+    expect(parityHtml).not.toContain('>全部折叠<');
+    expect(parityHtml).not.toContain('>引用文件<');
+    expect(parityHtml).not.toContain('>打开文件<');
   });
 
   it('审阅提交失败时不清空草稿且透传跨侧 startSide，仅在返回 true 后清空待发队列', async () => {

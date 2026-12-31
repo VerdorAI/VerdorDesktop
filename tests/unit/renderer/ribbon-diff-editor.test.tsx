@@ -10,6 +10,8 @@
  *   `RibbonDiffEditor` 三模式壳层与 `FileConflictDiffDialog` 契约。
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -36,6 +38,8 @@ import {
   type DiffReviewExtensionCallbacks,
 } from '@/components/code-editor/diff/cm6/reviewAnnotations';
 import { buildDiffComputedModel } from '@/components/code-editor/diff/engine/knotMap';
+import { getCachedLanguageBundle, loadLanguageBundle } from '@/components/code-editor/languages/loadLanguage';
+import { resolveLanguageProfile } from '@/components/code-editor/languages/registry';
 import { buildUnifiedTextDiff } from '@/features/right-side/files/FileConflictDiffDialog';
 
 function collectDecorationClasses(state: EditorState): Array<{ from: number; to: number; cls: string }> {
@@ -364,5 +368,27 @@ describe('RibbonDiffEditor CM6 decorations, geometry & SSR contract (Wave 2)', (
     const patch = buildUnifiedTextDiff('notes/a.md', 'old\n', 'new\n');
     expect(patch).toContain('-old');
     expect(patch).toContain('+new');
+  });
+
+  it('applies initial diff decorations on frame 0, caches language sync & disables CM6 gutter transitions', async () => {
+    const model = buildDiffComputedModel('const a = 1;\nconst b = 2;', 'const a = 1;\nconst b = 3;', {
+      layoutMode: 'ribbon',
+      collapseUnchanged: false,
+    });
+    const frame0 = EditorState.create({
+      doc: 'const a = 1;\nconst b = 3;',
+      extensions: [createDiffDecorationsExtension({ side: 1, model, layoutMode: 'ribbon' })],
+    });
+    expect(collectDecorationClasses(frame0).some((d) => d.cls === 'verdor-diff-line-mod')).toBe(true);
+
+    const profile = resolveLanguageProfile('src/demo.ts', 'export const x = 1;');
+    await loadLanguageBundle(profile);
+    expect(getCachedLanguageBundle(profile)?.languageId).toBe(profile.id);
+
+    const root = resolve(process.cwd(), 'src/renderer/components/code-editor');
+    const diffCss = readFileSync(resolve(root, 'diff/diff.css'), 'utf8');
+    const baseCss = readFileSync(resolve(root, 'renderers/base.css'), 'utf8');
+    expect(diffCss).toMatch(/\.verdor-diff-lineNumbers\s+\.cm-gutterElement\s*\{[^}]*transition:\s*none;/);
+    expect(baseCss).toMatch(/\.cm-lineNumbers\s+\.cm-gutterElement\s*\{[^}]*transition:\s*none;/);
   });
 });

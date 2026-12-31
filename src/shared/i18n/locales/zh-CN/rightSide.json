@@ -1647,7 +1647,7 @@
       "cancel": "取消",
       "addDraftBtn": "加入待发审阅",
       "triggerLabel": "审阅与审批",
-      "toolbarTriggerLabel": "审阅审批",
+      "toolbarTriggerLabel": "审阅",
       "popoverTitle": "提交审阅与审批",
       "attachedCommentsBadge": "附带 {{count}} 条行批注",
       "summaryPlaceholder": "可选：填写整体审阅意见或修改建议（{{shortcut}} 提交）…",

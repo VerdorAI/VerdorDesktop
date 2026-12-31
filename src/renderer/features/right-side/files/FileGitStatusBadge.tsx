@@ -76,6 +76,14 @@ export function normalizeFileGitStatus(rawStatus: string | null | undefined): Fi
   if (trimmed === '??' || trimmed === '?') return 'A';
   if (isGitConflict(trimmed)) return 'C';
 
+  // 兼容远端代码托管平台（如 GitHub PR API）的英文完整状态词，避免 `removed` 误判为 `R`、`changed` 误判为 `C`
+  const lower = trimmed.toLowerCase();
+  if (lower === 'removed' || lower === 'deleted') return 'D';
+  if (lower === 'added') return 'A';
+  if (lower === 'modified' || lower === 'changed') return 'M';
+  if (lower === 'renamed') return 'R';
+  if (lower === 'copied') return 'C';
+
   const firstChar = trimmed.replace(/^\.+/, '')[0]?.toUpperCase();
   if (
     firstChar === 'M' ||

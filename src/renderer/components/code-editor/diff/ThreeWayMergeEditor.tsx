@@ -27,7 +27,7 @@ import '../renderers/base.css';
 import './diff.css';
 import { verdorSyntaxHighlighting } from '../extensions/highlighter';
 import { createVerdorSearchExtension } from '../extensions/searchPanel';
-import { loadLanguageBundle } from '../languages/loadLanguage';
+import { getCachedLanguageBundle, loadLanguageBundle } from '../languages/loadLanguage';
 import { resolveLanguageProfile } from '../languages/registry';
 import {
   buildInitialTrackedSlots,
@@ -42,7 +42,10 @@ import {
   trackedSlotToLineRange,
   type TrackedConflictSlot,
 } from './cm6/conflictSlots';
-import { measureSourceRangePixels } from './cm6/diffDecorations';
+import {
+  measureSourceRangePixels,
+  resolveViewDocumentOffset,
+} from './cm6/diffDecorations';
 import { createDiffLineNumberGutter } from './cm6/mirrorGutter';
 import { pixelPath } from './engine/pixelPath';
 import { computeThreeWayMerge } from './engine/threeWayMerge';
@@ -58,6 +61,18 @@ import type { Merge3Model, MergeSlotResolution, ThreeWayMergeEditorProps } from 
 // ==============================
 
 const MERGE_RIBBON_WIDTH = 40;
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function flushMergeViewMeasureNow(view: EditorView | null): void {
+  if (!view) return;
+  try {
+    view.requestMeasure();
+    view.lineBlockAtHeight(0);
+  } catch {
+    // 视图处于内部事务期间保留 requestMeasure 合批
+  }
+}
 
 /**
  * `[Renderer]` JetBrains 风格三栏合并冲突解决器组件（`Ours | Result | Theirs`）。
@@ -109,6 +124,8 @@ export function ThreeWayMergeEditor({
   const masterPosRef = React.useRef(0);
   const activeConflictCursorRef = React.useRef(-1);
   const ribbonRafRef = React.useRef<number | null>(null);
+  const syncingMergeGeometryRef = React.useRef(false);
+  const appliedMergeLanguageIdRef = React.useRef<string | null>(null);
 
   const modelRef = React.useRef(model);
   modelRef.current = model;
@@ -223,6 +240,10 @@ export function ThreeWayMergeEditor({
     const tracked = rv.state.field(conflictSlotsField, false) ?? [];
     const lRect = lEl.getBoundingClientRect();
     const rRect = rEl.getBoundingClientRect();
+    const oursLeftOffset = resolveViewDocumentOffset(ov, lRect.top);
+    const resLeftOffset = resolveViewDocumentOffset(rv, lRect.top);
+    const resRightOffset = resolveViewDocumentOffset(rv, rRect.top);
+    const theirsRightOffset = resolveViewDocumentOffset(tv, rRect.top);
     const tFn = callbacksRef.current.t;
 
     const lHunks: RibbonHunkGeometry[] = [];
@@ -238,6 +259,7 @@ export function ThreeWayMergeEditor({
         slot.ours.end,
         lRect.top,
         curModel.oursLines.length === 0,
+        oursLeftOffset,
       );
       const resLeftSpan = measureSourceRangePixels(
         rv,
@@ -245,6 +267,7 @@ export function ThreeWayMergeEditor({
         resRange.end,
         lRect.top,
         rv.state.doc.length === 0,
+        resLeftOffset,
       );
       const resRightSpan = measureSourceRangePixels(
         rv,
@@ -252,6 +275,7 @@ export function ThreeWayMergeEditor({
         resRange.end,
         rRect.top,
         rv.state.doc.length === 0,
+        resRightOffset,
       );
       const theirsSpan = measureSourceRangePixels(
         tv,
@@ -259,6 +283,7 @@ export function ThreeWayMergeEditor({
         slot.theirs.end,
         rRect.top,
         curModel.theirsLines.length === 0,
+        theirsRightOffset,
       );
 
       if (slot.kind === 'auto-ours' || slot.kind === 'conflict') {
@@ -436,12 +461,31 @@ export function ThreeWayMergeEditor({
   );
 
   // 1. 挂载三栏 CodeMirror 6 实例
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const oursMount = oursMountRef.current;
     const resultMount = resultMountRef.current;
     const theirsMount = theirsMountRef.current;
     const comps = langCompsRef.current;
     if (!oursMount || !resultMount || !theirsMount || !comps) return;
+
+    const cachedLang = getCachedLanguageBundle(langProfile);
+    appliedMergeLanguageIdRef.current = cachedLang ? cachedLang.languageId : null;
+    const initialLangExt = cachedLang?.support ?? [];
+
+    const syncGeometryNow = (flushViews = false) => {
+      if (syncingMergeGeometryRef.current) return;
+      syncingMergeGeometryRef.current = true;
+      try {
+        if (flushViews) {
+          flushMergeViewMeasureNow(oursViewRef.current);
+          flushMergeViewMeasureNow(resultViewRef.current);
+          flushMergeViewMeasureNow(theirsViewRef.current);
+        }
+        syncRibbonsNow();
+      } finally {
+        syncingMergeGeometryRef.current = false;
+      }
+    };
 
     const oursView = new EditorView({
       state: EditorState.create({
@@ -454,10 +498,10 @@ export function ThreeWayMergeEditor({
           drawSelection(),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          comps.ours.of([]),
+          comps.ours.of(initialLangExt),
           comps.wrapOurs.of(wrapLines ? EditorView.lineWrapping : []),
           EditorView.updateListener.of((u) => {
-            if (u.geometryChanged) scheduleRibbonsRedraw();
+            if (u.geometryChanged) syncGeometryNow();
           }),
         ],
       }),
@@ -490,7 +534,7 @@ export function ThreeWayMergeEditor({
           ]),
         ),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        comps.result.of([]),
+        comps.result.of(initialLangExt),
         comps.wrapResult.of(wrapLines ? EditorView.lineWrapping : []),
         EditorView.updateListener.of((u) => {
           if (u.docChanged || u.transactions.some((tr) => tr.effects.some((e) => e.is(markConflictSlotResolvedEffect)))) {
@@ -502,7 +546,7 @@ export function ThreeWayMergeEditor({
             callbacksRef.current.onResultChange?.(restored, rem);
           }
           if (u.geometryChanged || u.docChanged) {
-            scheduleRibbonsRedraw();
+            syncGeometryNow();
           }
         }),
       ],
@@ -520,10 +564,10 @@ export function ThreeWayMergeEditor({
           drawSelection(),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          comps.theirs.of([]),
+          comps.theirs.of(initialLangExt),
           comps.wrapTheirs.of(wrapLines ? EditorView.lineWrapping : []),
           EditorView.updateListener.of((u) => {
-            if (u.geometryChanged) scheduleRibbonsRedraw();
+            if (u.geometryChanged) syncGeometryNow();
           }),
         ],
       }),
@@ -553,10 +597,31 @@ export function ThreeWayMergeEditor({
     resultView.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
     theirsView.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
 
+    let lastBodyW = -1;
+    let lastBodyH = -1;
     const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleRibbonsRedraw);
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            const b = bodyRef.current;
+            if (!b) return;
+            const w = b.clientWidth;
+            const h = b.clientHeight;
+            if (w === lastBodyW && h === lastBodyH) return;
+            const widthChanged = lastBodyW >= 0 && w !== lastBodyW;
+            lastBodyW = w;
+            lastBodyH = h;
+            syncGeometryNow(widthChanged);
+          });
     if (bodyRef.current) observer?.observe(bodyRef.current);
-    scheduleRibbonsRedraw();
+    const initialMeasured = measureRibbonsSnapshot();
+    syncOursScrollbarDom();
+    if (initialMeasured) {
+      setLeftRibbon(initialMeasured.left);
+      setRightRibbon(initialMeasured.right);
+    } else {
+      scheduleRibbonsRedraw();
+    }
 
     return () => {
       observer?.disconnect();
@@ -574,11 +639,13 @@ export function ThreeWayMergeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, initialResultDoc, oursDoc, theirsDoc]);
 
-  // 2. 异步加载 18 语法家族高亮包
+  // 2. 异步加载 18 语法家族高亮包（已同步预热命中时跳过重复 dispatch）
   React.useEffect(() => {
+    if (appliedMergeLanguageIdRef.current === langProfile.id) return;
     let cancelled = false;
     void loadLanguageBundle(langProfile).then((bundle) => {
       if (cancelled || !langCompsRef.current) return;
+      appliedMergeLanguageIdRef.current = bundle.languageId;
       oursViewRef.current?.dispatch({
         effects: langCompsRef.current.ours.reconfigure(bundle.support),
       });

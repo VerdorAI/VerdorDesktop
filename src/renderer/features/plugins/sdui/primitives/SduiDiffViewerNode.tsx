@@ -14,7 +14,19 @@
  */
 
 import * as React from 'react';
-import { CheckCircle2, ChevronDown } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
+  Rows2,
+  Search,
+  WrapText,
+} from 'lucide-react';
+import { FloatingFindBar, useSheetFindController } from '@/components/find-bar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   buildAnchorDiffWindow,
@@ -33,7 +45,9 @@ import {
   scheduleAfterPaintTransition,
   useDeferredMount,
 } from '@/lib/asyncRender';
+import { cn } from '@/lib/utils';
 import { buildPluginDraftViewKey, usePluginStore } from '@/stores/plugin.store';
+import { useUiStore } from '@/stores/ui.store';
 import {
   buildPluginDataSliceCacheKey,
   sharedPluginDataSliceCache,
@@ -80,6 +94,8 @@ export interface SduiDiffJumpEventDetail {
 // ==============================
 
 const EMPTY_DRAFTS: readonly SduiPendingReviewDraft[] = [];
+const TOOLBAR_ICON_BTN =
+  'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 cursor-pointer disabled:cursor-default';
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
@@ -194,8 +210,15 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   onStateChange,
   onAction,
 }) => {
-  const { t } = useAppTranslation('rightSide');
-  const { pluginId, workspaceRoot, sessionId, viewId, sharedStateViewId } = useSduiHostContext();
+  const { t } = useAppTranslation(['rightSide', 'common']);
+  const {
+    pluginId,
+    workspaceRoot,
+    sessionId,
+    viewId,
+    sharedStateViewId,
+    isSlotVisible = true,
+  } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const draftViewKey = React.useMemo(
     () =>
@@ -213,6 +236,10 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const addReviewDraft = usePluginStore((s) => s.addReviewDraft);
   const removeReviewDraft = usePluginStore((s) => s.removeReviewDraft);
   const clearReviewDrafts = usePluginStore((s) => s.clearReviewDrafts);
+  const wrapLines = useUiStore((s) => s.codeWrap);
+  const hasBlockingModalOpen = useUiStore(
+    (s) => s.settingsModalOpen || s.commandPaletteOpen || s.diagnosticsModalOpen,
+  );
 
   const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading: sliceLoading } = useSduiDataSlice<unknown>(
@@ -230,8 +257,18 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const mountReady = useDeferredMount(diffMountKey);
   const contentReady = expandContentReady && mountReady;
 
-  const initialMode = props.defaultMode === 'split' ? 'split' : 'unified';
-  const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
+  const initialRequestedMode: 'auto' | 'unified' | 'split' =
+    props.defaultMode === 'split'
+      ? 'split'
+      : props.defaultMode === 'unified'
+        ? 'unified'
+        : 'auto';
+  const [requestedMode, setRequestedMode] = React.useState<'auto' | 'unified' | 'split'>(
+    initialRequestedMode,
+  );
+  const [wide, setWide] = React.useState(false);
+  const mode: 'unified' | 'split' =
+    requestedMode === 'auto' ? (wide ? 'split' : 'unified') : requestedMode;
   const [collapsedByPath, setCollapsedByPath] = React.useState<Readonly<Record<string, boolean>>>(
     {},
   );
@@ -351,6 +388,34 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
     },
     [],
   );
+
+  // 对齐原生 GitDiffSheet：宽屏（>= 760px）自动双栏丝带、窄屏单栏；拖拽调宽期间暂缓切换防闪排。
+  React.useEffect(() => {
+    if (!contentReady || !sheetRef.current) return;
+    const el = sheetRef.current;
+    const syncWide = (width: number) => {
+      if (width > 0 && !useUiStore.getState().rightDragging) {
+        setWide(width >= 760);
+      }
+    };
+    syncWide(el.getBoundingClientRect?.().width ?? 0);
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(([entry]) => {
+            if (entry) syncWide(entry.contentRect.width);
+          });
+    observer?.observe(el);
+    const unsubDrag = useUiStore.subscribe((s, prev) => {
+      if (prev.rightDragging && !s.rightDragging && sheetRef.current) {
+        syncWide(sheetRef.current.getBoundingClientRect?.().width ?? 0);
+      }
+    });
+    return () => {
+      observer?.disconnect();
+      unsubDrag();
+    };
+  }, [contentReady]);
 
   // 监听右侧 file_tree 或讨论行批注触发的瞬移跳窗事件：若内容或目标文件尚未就绪，暂存至 pendingJumpPathRef 而非丢弃。
   React.useEffect(() => {
@@ -614,7 +679,11 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
         if (slot === 'sdui-diff-floating-review' || el.hasAttribute('data-sdui-add-comment')) {
           return true;
         }
-        return el.hasAttribute('data-column-number') || el.hasAttribute('data-line-number');
+        return (
+          el.hasAttribute('data-column-number') ||
+          el.hasAttribute('data-line-number') ||
+          el.classList.contains('verdor-diff-lineNumbers')
+        );
       });
       if (!keepOpen) {
         setComposingTarget(null);
@@ -635,15 +704,58 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
     return map;
   }, [pendingReviews]);
 
-  const totals = React.useMemo(() => {
-    let add = 0;
-    let del = 0;
-    for (const f of files) {
-      add += f.additions ?? 0;
-      del += f.deletions ?? 0;
-    }
-    return { add, del };
-  }, [files]);
+  const activeFile = files[anchorIndex];
+  const activePath = activeFile?.path ?? '';
+
+  const jumpToFileIndex = React.useCallback(
+    (targetIdx: number) => {
+      const target = files[targetIdx];
+      if (!target) return;
+      onStateChange(activeStateKey, target.path);
+      setRenderWindow(
+        buildAnchorDiffWindow(files.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1),
+      );
+      setCollapsedByPath((prev) => {
+        if (!prev[target.path]) return prev;
+        const next = { ...prev };
+        delete next[target.path];
+        return next;
+      });
+      const section = sectionsRef.current.get(target.path);
+      if (section && typeof section.scrollIntoView === 'function') {
+        pendingJumpPathRef.current = null;
+        ignoreScrollUntilRef.current = performance.now() + 450;
+        section.scrollIntoView({ block: 'start', behavior: 'instant' });
+      } else {
+        pendingJumpPathRef.current = target.path;
+      }
+    },
+    [activeStateKey, files, onStateChange],
+  );
+
+  // 对齐原生 GitDiffSheet：支持页内悬浮查找（限定当前活跃文件段，折叠态自动展开）。
+  const getActiveDiffSectionRoot = React.useCallback(
+    () => (activePath ? (sectionsRef.current.get(activePath) ?? null) : null),
+    [activePath],
+  );
+  const ensureActiveDiffExpanded = React.useCallback(() => {
+    if (!activePath) return;
+    setCollapsedByPath((prev) => {
+      if (!prev[activePath]) return prev;
+      const next = { ...prev };
+      delete next[activePath];
+      return next;
+    });
+  }, [activePath]);
+  const findController = useSheetFindController({
+    mode: activeFile ? 'diff' : 'none',
+    canReplace: false,
+    contentVersion: `${activePath}::${mode}::${activeFile?.unifiedDiff?.length ?? 0}::${collapsedByPath[activePath] ? '1' : '0'}`,
+    shortcutsEnabled: Boolean(isSlotVisible && contentReady && !hasBlockingModalOpen),
+    sheetRef,
+    getDomRoot: getActiveDiffSectionRoot,
+    onBeforeOpen: ensureActiveDiffExpanded,
+  });
 
   const allCollapsed = files.length > 0 && files.every((f) => Boolean(collapsedByPath[f.path]));
 
@@ -684,46 +796,112 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
       data-sdui-node={node.id}
       data-sdui-kind="diff_viewer"
       data-diff-mode={mode}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      {/* 顶部 40px 极简无框全局流工具条 */}
+      {/* 顶部 40px 极简工具条（1:1 对齐原生 GitDiffSheet：上下文件切换 | 查找/换行/折叠纯图标 | 行内/双栏 ButtonGroup | 审阅审批） */}
       <div
         data-slot="sdui-diff-toolbar"
-        className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 text-[12px] select-none"
+        className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border bg-background px-2 text-xs select-none"
       >
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-foreground">
-            {t('sdui.diff.changedFilesCount', { count: files.length })}
+        <div className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            className={TOOLBAR_ICON_BTN}
+            disabled={anchorIndex <= 0}
+            aria-label={t('git.diffSheet.prevFileAria')}
+            onClick={() => jumpToFileIndex(anchorIndex - 1)}
+          >
+            <ChevronLeft className="size-3.5" />
+          </button>
+          <span className="px-1 font-mono tabular">
+            {files.length ? anchorIndex + 1 : 0}/{files.length}
           </span>
-          {totals.add > 0 || totals.del > 0 ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] tabular-nums">
-              <span className="text-diff-add-fg">+{totals.add}</span>
-              <span className="text-[var(--diff-del-fg)]">-{totals.del}</span>
-            </span>
-          ) : null}
+          <button
+            type="button"
+            className={TOOLBAR_ICON_BTN}
+            disabled={anchorIndex >= files.length - 1}
+            aria-label={t('git.diffSheet.nextFileAria')}
+            onClick={() => jumpToFileIndex(anchorIndex + 1)}
+          >
+            <ChevronRight className="size-3.5" />
+          </button>
         </div>
-        <div className="flex items-center gap-2">
-          {files.length > 0 ? (
-            <button
-              type="button"
-              onClick={toggleAllCollapsed}
-              className="inline-flex h-6.5 items-center rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              {allCollapsed ? t('sdui.diff.expandAll') : t('sdui.diff.collapseAll')}
-            </button>
-          ) : null}
-          <SegmentedControl
-            tone="flat"
-            size="xs"
-            value={mode}
-            onChange={setMode}
-            ariaLabel={t('sdui.diff.switchModeAria')}
-            options={[
-              { value: 'unified', label: t('sdui.diff.modeUnified') },
-              { value: 'split', label: t('sdui.diff.modeSplit') },
-            ]}
-          />
-          {canShowReviewToolbarButton ? (
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        <div data-slot="sdui-diff-utility-actions" className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            data-slot="sdui-diff-find-btn"
+            aria-pressed={findController.open}
+            disabled={!activeFile}
+            title={t('git.diffSheet.findInDiffTitle')}
+            aria-label={t('git.diffSheet.findInDiffAria')}
+            className={cn(TOOLBAR_ICON_BTN, findController.open && 'bg-accent text-emphasis')}
+            onClick={findController.toggleFind}
+          >
+            <Search className="size-3.5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            data-slot="sdui-diff-wrap-toggle"
+            title={
+              wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')
+            }
+            aria-label={
+              wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')
+            }
+            aria-pressed={wrapLines}
+            className={cn(TOOLBAR_ICON_BTN, wrapLines && 'bg-accent text-emphasis')}
+            onClick={() => useUiStore.getState().toggleCodeWrap()}
+          >
+            <WrapText className="size-3.5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            data-slot="sdui-diff-collapse-all-btn"
+            aria-pressed={allCollapsed}
+            disabled={!files.length}
+            title={allCollapsed ? t('sdui.diff.expandAll') : t('sdui.diff.collapseAll')}
+            aria-label={allCollapsed ? t('sdui.diff.expandAll') : t('sdui.diff.collapseAll')}
+            className={cn(TOOLBAR_ICON_BTN, allCollapsed && 'bg-accent text-foreground')}
+            onClick={toggleAllCollapsed}
+          >
+            {allCollapsed ? (
+              <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
+            ) : (
+              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+        </div>
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        <SegmentedControl
+          role="group"
+          size="xs"
+          dataSlot="sdui-diff-mode-group"
+          ariaLabel={t('sdui.diff.switchModeAria')}
+          value={mode}
+          onChange={(option) => setRequestedMode(option)}
+          className="rounded-md bg-muted/75 p-0.5"
+          itemClassName="size-6 min-h-0 rounded-sm p-0"
+          options={[
+            {
+              value: 'unified',
+              dataSlot: 'sdui-diff-mode-unified',
+              ariaLabel: t('git.diffSheet.inlineDiff'),
+              title: t('git.diffSheet.inlineDiff'),
+              label: <Rows2 className="size-3.5" strokeWidth={1.75} />,
+            },
+            {
+              value: 'split',
+              dataSlot: 'sdui-diff-mode-split',
+              ariaLabel: t('git.diffSheet.splitDiff'),
+              title: t('git.diffSheet.splitDiff'),
+              label: <Columns2 className="size-3.5" strokeWidth={1.75} />,
+            },
+          ]}
+        />
+        {canShowReviewToolbarButton ? (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
             <SduiPrReviewPopover
               side="bottom"
               align="end"
@@ -739,7 +917,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
                 <button
                   type="button"
                   data-sdui-diff-review-btn="true"
-                  className="inline-flex h-6.5 items-center gap-1 rounded-md bg-primary px-2 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                 >
                   <CheckCircle2 className="size-3" strokeWidth={1.9} />
                   <span>{t('sdui.review.toolbarTriggerLabel')}</span>
@@ -752,68 +930,74 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
                 </button>
               }
             />
-          ) : null}
-        </div>
+          </>
+        ) : null}
       </div>
 
-      {/* 独立滚动视口 + 原生级活跃窗口虚拟化连续 Diff 流 */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        onWheel={() => {
-          ignoreScrollUntilRef.current = 0;
-        }}
-        onTouchMove={() => {
-          ignoreScrollUntilRef.current = 0;
-        }}
-        className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto"
-      >
-        {!contentReady && files.length > 0 ? (
-          <SheetContentLoading variant="diff" label={t('sdui.diff.preparingDiff')} />
-        ) : files.length === 0 ? (
-          sliceLoading ? (
-            <SheetContentLoading variant="diff" label={t('sdui.diff.loadingDiff')} />
+      {/* 独立滚动视口 + 页内查找浮条 + 原生级活跃窗口虚拟化连续 Diff 流 */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <FloatingFindBar {...findController.findBarProps} />
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          onWheel={() => {
+            ignoreScrollUntilRef.current = 0;
+          }}
+          onTouchMove={() => {
+            ignoreScrollUntilRef.current = 0;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto outline-none select-text"
+        >
+          {!contentReady && files.length > 0 ? (
+            <SheetContentLoading variant="diff" label={t('sdui.diff.preparingDiff')} />
+          ) : files.length === 0 ? (
+            sliceLoading ? (
+              <SheetContentLoading variant="diff" label={t('sdui.diff.loadingDiff')} />
+            ) : (
+              <div className="px-4 py-8 text-center text-[12px] text-muted-foreground select-none">
+                {t('sdui.diff.emptyDiff')}
+              </div>
+            )
           ) : (
-            <div className="px-4 py-8 text-center text-[12px] text-muted-foreground select-none">
-              {t('sdui.diff.emptyDiff')}
-            </div>
-          )
-        ) : (
-          files.map((file, fileIdx) => {
-            const isComposingThis = composingTarget?.path === file.path;
-            return (
-              <SduiDiffFileSection
-                key={file.path}
-                file={file}
-                mode={mode}
-                collapsed={Boolean(collapsedByPath[file.path])}
-                mountedInWindow={isIndexInDiffWindow(fileIdx, renderWindow) || isComposingThis}
-                cachedBodyHeight={
-                  measuredHeightsRef.current.get(file.path) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT
-                }
-                pluginId={pluginId}
-                daemonKey={daemonKey}
-                workspaceRoot={workspaceRoot}
-                sessionId={sessionId}
-                mountId={mountId}
-                headSha={headSha}
-                avatarResolveDataKey={avatarResolveDataKey}
-                inlineAvatarMap={inlineAvatarMap}
-                allowInlineComment={allowInlineComment}
-                fileDrafts={draftsByPath.get(file.path) ?? EMPTY_DRAFTS}
-                composing={isComposingThis ? composingTarget : null}
-                onAttachSection={handleAttachSection}
-                onMeasureBodyHeight={handleMeasureBodyHeight}
-                onToggleCollapse={handleToggleCollapse}
-                onStartCompose={handleStartCompose}
-                onAddDraft={handleAddDraft}
-                onRemoveDraft={handleRemoveDraft}
-                onCancelCompose={handleCancelCompose}
-                onAction={onAction}
-              />
-            );
-          })
-        )}
+            files.map((file, fileIdx) => {
+              const isComposingThis = composingTarget?.path === file.path;
+              return (
+                <SduiDiffFileSection
+                  key={file.path}
+                  file={file}
+                  mode={mode}
+                  wrapLines={wrapLines}
+                  isLast={fileIdx === files.length - 1}
+                  collapsed={Boolean(collapsedByPath[file.path])}
+                  mountedInWindow={isIndexInDiffWindow(fileIdx, renderWindow) || isComposingThis}
+                  cachedBodyHeight={
+                    measuredHeightsRef.current.get(file.path) ??
+                    DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT
+                  }
+                  pluginId={pluginId}
+                  daemonKey={daemonKey}
+                  workspaceRoot={workspaceRoot}
+                  sessionId={sessionId}
+                  mountId={mountId}
+                  headSha={headSha}
+                  avatarResolveDataKey={avatarResolveDataKey}
+                  inlineAvatarMap={inlineAvatarMap}
+                  allowInlineComment={allowInlineComment}
+                  fileDrafts={draftsByPath.get(file.path) ?? EMPTY_DRAFTS}
+                  composing={isComposingThis ? composingTarget : null}
+                  onAttachSection={handleAttachSection}
+                  onMeasureBodyHeight={handleMeasureBodyHeight}
+                  onToggleCollapse={handleToggleCollapse}
+                  onStartCompose={handleStartCompose}
+                  onAddDraft={handleAddDraft}
+                  onRemoveDraft={handleRemoveDraft}
+                  onCancelCompose={handleCancelCompose}
+                  onAction={onAction}
+                />
+              );
+            })
+          )}
+        </div>
       </div>
 
       {composingTarget ? (

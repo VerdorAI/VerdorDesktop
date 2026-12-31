@@ -513,13 +513,12 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !isMobileViewport &&
     !showDesktopFilesTabsBar &&
     !showDesktopPluginViewTabsBar &&
-    !isHistorySplitActive &&
     !activePluginSlot &&
+    effectiveActiveTab !== 'git' &&
     effectiveActiveTab !== 'artifacts' &&
     effectiveActiveTab !== 'terminal' &&
     effectiveActiveTab !== 'browser' &&
-    (isOverlaySheet ||
-      (inlineDetail && effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)));
+    isOverlaySheet;
   const activeLabelDrag = useActiveLabelDrag();
   const activePluginViewTabDrag =
     activeLabelDrag?.phase === 'dragging' &&

@@ -105,6 +105,14 @@ export function extractTextBlockBounds(
 }
 
 /**
+ * 计算当前 `EditorView` 文档首行顶边相对于 `containerTop`（如连接带容器顶边）的像素偏移，
+ * 供同一帧批量测量全部 Hunk 与折叠块时复用，避免逐块重复触发 `getBoundingClientRect()`。
+ */
+export function resolveViewDocumentOffset(view: EditorView, containerTop: number): number {
+  return getSafeDocumentTop(view) - containerTop;
+}
+
+/**
  * 计算源行区间 `[startLine0, endLine0)`（0-based 左闭右开）在给定 CM6 `EditorView` 中
  * 相对于 `containerTop`（即 `ribbonEl.getBoundingClientRect().top`）的精确像素坐标。
  */
@@ -114,9 +122,10 @@ export function measureSourceRangePixels(
   endLine0: number,
   containerTop: number,
   isDocEmpty = false,
+  cachedDocOffset?: number,
 ): MeasuredVerticalSpan {
   const doc = view.state.doc;
-  const docOffset = getSafeDocumentTop(view) - containerTop;
+  const docOffset = cachedDocOffset ?? getSafeDocumentTop(view) - containerTop;
 
   if (doc.lines <= 0 || isDocEmpty) {
     const base = extractTextBlockBounds(view.lineBlockAt(0));
@@ -157,9 +166,10 @@ export function measureFoldBlockPixels(
   view: EditorView,
   foldStartLine0: number,
   containerTop: number,
+  cachedDocOffset?: number,
 ): { readonly top: number; readonly bottom: number } {
   const doc = view.state.doc;
-  const docOffset = getSafeDocumentTop(view) - containerTop;
+  const docOffset = cachedDocOffset ?? getSafeDocumentTop(view) - containerTop;
   const lineNo = clampInt(foldStartLine0 + 1, 1, doc.lines);
   const bounds = extractTextBlockBounds(view.lineBlockAt(doc.line(lineNo).from), true);
   return {
@@ -175,10 +185,11 @@ export function measureRefoldBlockPixels(
   view: EditorView,
   sourceLine0: number,
   containerTop: number,
+  cachedDocOffset?: number,
 ): { readonly top: number; readonly bottom: number } | null {
   const doc = view.state.doc;
   if (doc.lines <= 0) return null;
-  const docOffset = getSafeDocumentTop(view) - containerTop;
+  const docOffset = cachedDocOffset ?? getSafeDocumentTop(view) - containerTop;
   const lineNo = clampInt(sourceLine0 + 1, 1, doc.lines);
   const block = view.lineBlockAt(doc.line(lineNo).from);
   const blockType = block.type;
@@ -206,10 +217,13 @@ export function measureRefoldBlockPixels(
 
 /**
  * 构造单侧差异视图全部 CM6 装饰扩展（整行底色、多区间词级高亮、折叠块、0 行锚线、对齐留空）。
+ * 支持传入 `initialPayload`，使 `EditorState.create` 首帧直接携带差异着色与折叠块，消除首帧白板与二次重排。
  */
-export function createDiffDecorationsExtension(): Extension {
+export function createDiffDecorationsExtension(
+  initialPayload: DiffPaneDecorationsPayload | null = null,
+): Extension {
   const payloadState = StateField.define<DiffPaneDecorationsPayload | null>({
-    create: () => null,
+    create: () => initialPayload,
     update(value, tr) {
       for (const eff of tr.effects) {
         if (eff.is(setDiffDecorationsEffect)) {
@@ -221,7 +235,8 @@ export function createDiffDecorationsExtension(): Extension {
   });
 
   const blockDecorationsField = StateField.define<DecorationSet>({
-    create: () => Decoration.none,
+    create: (state) =>
+      initialPayload ? buildBlockDecorations(state.doc, initialPayload) : Decoration.none,
     update(deco, tr) {
       const updated = tr.effects.some((e) => e.is(setDiffDecorationsEffect));
       if (!updated && !tr.docChanged) return deco;
@@ -233,7 +248,8 @@ export function createDiffDecorationsExtension(): Extension {
   });
 
   const inlineDecorationsField = StateField.define<DecorationSet>({
-    create: () => Decoration.none,
+    create: (state) =>
+      initialPayload ? buildInlineDecorations(state.doc, initialPayload) : Decoration.none,
     update(deco, tr) {
       const updated = tr.effects.some((e) => e.is(setDiffDecorationsEffect));
       if (!updated && !tr.docChanged) return deco;

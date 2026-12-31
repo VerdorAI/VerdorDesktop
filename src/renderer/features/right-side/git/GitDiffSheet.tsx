@@ -13,17 +13,21 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronsRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
   ExternalLink,
   FileCode2,
   GitMerge,
   MessageSquareQuote,
+  Rows2,
   Search,
   WrapText,
 } from 'lucide-react';
 import type { GetFileDiffContentsResponse__Output } from '@shared/types/index';
 import type { DiffLineAnnotation, SelectedLineRange } from '@/components/common/diffTypes';
-import { DiffViewer, extractValidDiffLineRanges } from '@/components/common/DiffViewer';
+import { DiffViewer } from '@/components/common/DiffViewer';
+import { FileTypeColorIcon } from '@/components/icons';
 
 const LazyRibbonDiffEditor = React.lazy(() =>
   import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
@@ -43,6 +47,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -64,6 +69,10 @@ import { cn } from '@/lib/utils';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { FileLoadError } from '../FileLoadError';
+import {
+  FILE_GIT_STATUS_META,
+  normalizeFileGitStatus,
+} from '../files/FileGitStatusBadge';
 import { useWorkspaceFile } from '../files/filePreview';
 import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitStatusLetter, isGitConflict } from './gitChanges';
@@ -152,48 +161,6 @@ const GitSectionHeaderDiffStat = React.memo(function GitSectionHeaderDiffStat({
   return <DiffFlipCounter added={added} removed={removed} onOpenDiff={onOpenDiff} />;
 });
 
-function resolveFirstDiffSelectionRange(
-  section: HTMLElement | null | undefined,
-  root: string,
-  file: EnrichedGitFile,
-): SelectedLineRange {
-  const ribbonLine = section?.querySelector<HTMLElement>(
-    '[data-slot="ribbon-diff-editor"] [data-line-number][data-diff-side]',
-  );
-  if (ribbonLine) {
-    const line = Number(ribbonLine.getAttribute('data-line-number'));
-    if (Number.isInteger(line) && line > 0) {
-      const side: 'deletions' | 'additions' =
-        ribbonLine.getAttribute('data-diff-side') === 'deletions' ? 'deletions' : 'additions';
-      return { start: line, end: line, side, endSide: side };
-    }
-  }
-  const first = section?.querySelector<HTMLElement>('[data-slot="diff-code-line"][data-line]');
-  if (first) {
-    const line = Number(first.getAttribute('data-line'));
-    if (Number.isInteger(line) && line > 0) {
-      const attrSide = first.getAttribute('data-side');
-      const lineType = first.getAttribute('data-line-type');
-      const isDeletion =
-        attrSide === 'deletions' ||
-        lineType === 'change-deletion' ||
-        Boolean(first.closest?.('[data-deletions]'));
-      const side: 'deletions' | 'additions' = isDeletion ? 'deletions' : 'additions';
-      return { start: line, end: line, side, endSide: side };
-    }
-  }
-  const cachedDiff =
-    useWorkspaceStore.getState().fileDiffCache[fileDiffKey(root, file.path, file.staged)]?.unifiedDiff ??
-    file.diffPatch ??
-    '';
-  const valid = extractValidDiffLineRanges(cachedDiff);
-  if (valid.firstValidLine) {
-    const { line, side } = valid.firstValidLine;
-    return { start: line, end: line, side, endSide: side };
-  }
-  return { start: 1, end: 1 };
-}
-
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
   if (!section) return null;
   const ribbon = section.querySelector<HTMLElement>('[data-slot="ribbon-diff-editor"]');
@@ -243,7 +210,7 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
  */
 export function GitDiffSheet(props: GitDiffSheetProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
-  const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onOpenInFiles, onClose, onStage, writable, pendingReview } = props;
+  const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onOpenInFiles, onStage, writable, pendingReview } = props;
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   // 从其他界面跳转、或大屏内嵌直显/缓存已展开态进入大 Diff 时，先让出首帧绘制轻量骨架，再经 rAF + startTransition 异步挂载 Diff 正文。
   const mountReady = useDeferredMount(root);
@@ -724,7 +691,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       const keepOpen = path.some((node) => {
         if (!(node instanceof Element)) return false;
         const slot = node.getAttribute('data-slot');
-        if (slot === 'git-review-draft' || slot === 'git-diff-comment-trigger') {
+        if (slot === 'git-review-draft') {
           return true;
         }
         // 正在点击行号列重新拖选代码行时交由 DiffViewer / RibbonDiffEditor 接管，不提前打断拖拽。
@@ -747,64 +714,90 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   return (
     <div ref={sheet} data-slot="right-git-sheet" className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border px-2 text-xs">
-        <button type="button" className={iconButton} disabled={index <= 0} aria-label={t('git.diffSheet.prevFileAria')}
-          onClick={() => {
-            const target = files[index - 1];
-            if (!target) return;
-            onNavigate(target);
-          }}><ChevronLeft className="size-3.5" /></button>
-        <span className="font-mono tabular">{files.length ? Math.max(0, index) + 1 : 0}/{files.length}</span>
-        <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label={t('git.diffSheet.nextFileAria')}
-          onClick={() => {
-            const target = files[index + 1];
-            if (!target) return;
-            onNavigate(target);
-          }}><ChevronRight className="size-3.5" /></button>
-        {(['unified', 'split'] as const).map((option) => (
-          <button key={option} data-slot={`git-diff-mode-${option}`} type="button" aria-pressed={mode === option}
-            className={cn(iconButton, mode === option && 'bg-accent text-foreground font-medium')}
-            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>
-            {option === 'unified' ? t('git.diffSheet.inlineDiff') : t('git.diffSheet.splitDiff')}
+        <div className="inline-flex items-center gap-0.5">
+          <button type="button" className={iconButton} disabled={index <= 0} aria-label={t('git.diffSheet.prevFileAria')}
+            onClick={() => {
+              const target = files[index - 1];
+              if (!target) return;
+              onNavigate(target);
+            }}><ChevronLeft className="size-3.5" /></button>
+          <span className="px-1 font-mono tabular">{files.length ? Math.max(0, index) + 1 : 0}/{files.length}</span>
+          <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label={t('git.diffSheet.nextFileAria')}
+            onClick={() => {
+              const target = files[index + 1];
+              if (!target) return;
+              onNavigate(target);
+            }}><ChevronRight className="size-3.5" /></button>
+        </div>
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        <div data-slot="git-diff-utility-actions" className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            data-slot="git-diff-find-btn"
+            aria-pressed={findController.open}
+            disabled={!activeFile}
+            title={t('git.diffSheet.findInDiffTitle')}
+            aria-label={t('git.diffSheet.findInDiffAria')}
+            className={cn(iconButton, findController.open && 'bg-accent text-emphasis')}
+            onClick={findController.toggleFind}
+          >
+            <Search className="size-3.5" strokeWidth={1.75} />
           </button>
-        ))}
-        <button
-          type="button"
-          data-slot="git-diff-wrap-toggle"
-          title={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-          aria-label={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-          aria-pressed={wrapLines}
-          className={cn(iconButton, wrapLines && 'bg-accent text-emphasis')}
-          onClick={() => useUiStore.getState().toggleCodeWrap()}
-        >
-          <WrapText className="size-3.5" />
-        </button>
-        <button type="button" className={iconButton}
-          onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
-          {allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
-        </button>
-        <button
-          type="button"
-          data-slot="git-diff-find-btn"
-          aria-pressed={findController.open}
-          disabled={!activeFile}
-          title={t('git.diffSheet.findInDiffTitle')}
-          aria-label={t('git.diffSheet.findInDiffAria')}
-          className={cn(iconButton, findController.open && 'bg-accent text-emphasis')}
-          onClick={findController.toggleFind}
-        >
-          <Search className="size-3.5" />
-        </button>
-        <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} disabled={!activeFile} onClick={() => {
-          if (!activeFile) return;
-          toggleIfCollapsed(activeFile);
-          const fallback = sections.current.get(gitFileId(activeFile));
-          const range = resolveFirstDiffSelectionRange(fallback, root, activeFile);
-          setSelection({ file: activeFile, range });
-        }}>{t('git.diffSheet.comment')}</button>
-        {onClose ? (
-          <button type="button" className={iconButton} title={t('shell.collapseDetail')} aria-label={t('shell.collapseDetail')}
-            onClick={onClose}><ChevronsRight className="size-4" /></button>
-        ) : null}
+          <button
+            type="button"
+            data-slot="git-diff-wrap-toggle"
+            title={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+            aria-label={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+            aria-pressed={wrapLines}
+            className={cn(iconButton, wrapLines && 'bg-accent text-emphasis')}
+            onClick={() => useUiStore.getState().toggleCodeWrap()}
+          >
+            <WrapText className="size-3.5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            data-slot="git-diff-collapse-all-btn"
+            aria-pressed={allFolded}
+            disabled={!files.length}
+            title={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
+            aria-label={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
+            className={cn(iconButton, allFolded && 'bg-accent text-foreground')}
+            onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}
+          >
+            {allFolded ? (
+              <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
+            ) : (
+              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+        </div>
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        <SegmentedControl
+          role="group"
+          size="xs"
+          dataSlot="git-diff-mode-group"
+          ariaLabel={t('common:diff.viewModeGroup')}
+          value={mode}
+          onChange={(option) => useWorkspaceStore.getState().setDiffViewMode(option)}
+          className="rounded-md bg-muted/75 p-0.5"
+          itemClassName="size-6 min-h-0 rounded-sm p-0"
+          options={[
+            {
+              value: 'unified',
+              dataSlot: 'git-diff-mode-unified',
+              ariaLabel: t('git.diffSheet.inlineDiff'),
+              title: t('git.diffSheet.inlineDiff'),
+              label: <Rows2 className="size-3.5" strokeWidth={1.75} />,
+            },
+            {
+              value: 'split',
+              dataSlot: 'git-diff-mode-split',
+              ariaLabel: t('git.diffSheet.splitDiff'),
+              title: t('git.diffSheet.splitDiff'),
+              label: <Columns2 className="size-3.5" strokeWidth={1.75} />,
+            },
+          ]}
+        />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <FloatingFindBar {...findController.findBarProps} />
@@ -897,7 +890,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
               const id = gitFileId(file);
               const mountedInWindow = isIndexInDiffWindow(fileIndex, renderWindow);
               const isAnchor = fileIndex === anchorIndex;
-              return <GitDiffSection key={id} id={id} index={fileIndex} root={root} file={file} mode={mode}
+              return <GitDiffSection key={id} id={id} index={fileIndex} isLast={fileIndex === files.length - 1} root={root} file={file} mode={mode}
                 collapsed={collapsed.has(id)} revealed={revealedFiles.has(id)} onReveal={revealFile}
                 mountedInWindow={mountedInWindow} isAnchor={isAnchor}
                 activeViewing={activeViewing}
@@ -938,11 +931,6 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         }} />}
     </div>
   );
-
-  function toggleIfCollapsed(file: EnrichedGitFile) {
-    const id = gitFileId(file);
-    if (collapsed.has(id)) toggle(id);
-  }
 }
 
 /**
@@ -1097,6 +1085,7 @@ function GitDiffVirtualizedSections({
             key={id}
             id={id}
             index={fileIndex}
+            isLast={fileIndex === files.length - 1}
             root={root}
             file={file}
             mode={mode}
@@ -1296,6 +1285,14 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
     [file, onSelect, pointerRef],
   );
 
+  const renderInlineAnnotation = React.useCallback(
+    ({ metadata }: DiffLineAnnotation<unknown>) => {
+      const item = metadata as PendingReviewComment;
+      return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
+    },
+    [onComment],
+  );
+
   return (
     <div ref={bodyRef}>
       {hiddenGate ? (
@@ -1310,10 +1307,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
               missingSide={full.oldMissing ? 'left' : full.newMissing ? 'right' : null}
               editableSide="none" wrapLines={wrap}
               selectedLines={selectedLines} lineAnnotations={annotations} onLineSelectionEnd={handleLineSelectionEnd}
-              renderAnnotation={({ metadata }) => {
-                const item = metadata as PendingReviewComment;
-                return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
-              }}
+              renderAnnotation={renderInlineAnnotation}
             />
           </React.Suspense>
         ) : diff || conflictText ? (
@@ -1335,10 +1329,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
                   comment: t('git.diffSheet.conflictCommentPrompt', { resolution: labels[resolution] }),
                 });
               }}
-              renderAnnotation={({ metadata }) => {
-                const item = metadata as PendingReviewComment;
-                return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
-              }} />
+              renderAnnotation={renderInlineAnnotation} />
             {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">{t('git.diffSheet.sessionFallbackNotice')}</p>}
             {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">{t('files.preview.diffTruncated')}</p>}
           </>
@@ -1476,11 +1467,12 @@ function DiffDeferredGateBanner({
   );
 }
 
-const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, file, mode, collapsed, revealed, onReveal, mountedInWindow, isAnchor, activeViewing,
+const GitDiffSection = React.memo(function GitDiffSection({ id, index, isLast = false, root, file, mode, collapsed, revealed, onReveal, mountedInWindow, isAnchor, activeViewing,
   cachedBodyHeight, onMeasureBodyHeight, onAttachSection, measureElement, onToggleSection, onOpenInFiles, onOpenThreeWayMerge, onStageFile, writable,
   comments, onComment, onSelect, selectedLines }: {
   id: string;
   index?: number;
+  isLast?: boolean;
   root: string;
   file: EnrichedGitFile;
   mode: 'unified' | 'split';
@@ -1509,6 +1501,10 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
   const section = React.useRef<HTMLElement>(null);
   const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
   const conflict = isGitConflict(file.status);
+  const statusCode = normalizeFileGitStatus(file.status);
+  const statusTone = statusCode
+    ? FILE_GIT_STATUS_META[statusCode].badgeClassName
+    : 'bg-muted/60 text-muted-foreground';
   const isDeletedFile = gitStatusLetter(file.status) === 'D';
   const physicalPath = isDeletedFile
     ? null
@@ -1544,7 +1540,7 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
             }
       }
       onPointerUpCapture={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
-      <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
+      <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-muted px-2 text-xs">
         <button
           type="button"
           onPointerDown={(event) => {
@@ -1568,6 +1564,7 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
           aria-expanded={!collapsed}
         >
           {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
+          <FileTypeColorIcon filePath={file.path} size={14} className="shrink-0" />
           <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium">{getFileBasename(file.path)}</span>
           {file.oldPath && file.oldPath !== file.path ? (
             <span
@@ -1581,7 +1578,16 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
             <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
           )}
         </button>
-        <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
+        <span
+          data-slot="git-diff-section-status"
+          data-git-status={statusCode ?? undefined}
+          className={cn(
+            'inline-flex size-[18px] shrink-0 items-center justify-center rounded-sm p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums',
+            statusTone,
+          )}
+        >
+          {gitStatusLetter(file.status)}
+        </span>
         <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />
         {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title={t('git.pane.jumpToFileComment')}
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
@@ -1660,6 +1666,17 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
           />
         )
       )}
+      {!collapsed ? (
+        isLast ? (
+          <div aria-hidden="true" className="border-b border-border" />
+        ) : (
+          <div
+            aria-hidden="true"
+            data-slot="git-diff-section-divider"
+            className="h-px bg-[color-mix(in_oklch,var(--foreground)_12%,var(--border))]"
+          />
+        )
+      ) : null}
     </section>
   );
 });

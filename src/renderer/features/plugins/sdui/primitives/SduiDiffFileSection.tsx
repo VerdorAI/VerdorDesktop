@@ -13,8 +13,8 @@
 
 import * as React from 'react';
 import {
+  ChevronDown,
   ChevronRight,
-  ExternalLink,
   FileCode2,
   Loader2,
   MessageSquarePlus,
@@ -27,6 +27,7 @@ import {
   type SelectedLineRange,
 } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
+import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
 import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
 import {
   normalizeDiffStatusLetter,
@@ -80,6 +81,8 @@ interface LazyPatchSnapshot {
 const AUTO_RENDER_MAX_DIFF_BYTES = 256 * 1024;
 const EMPTY_DRAFTS: readonly SduiPendingReviewDraft[] = [];
 const FIRST_HUNK_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
+const HEADER_ICON_BTN =
+  'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 cursor-pointer';
 
 function formatDiffByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -170,6 +173,8 @@ function parseLazyPatchPayload(payloadJson: string): LazyPatchSnapshot | null {
 export interface SduiDiffFileSectionProps {
   readonly file: SduiDiffFileEntry;
   readonly mode: 'unified' | 'split';
+  readonly wrapLines?: boolean;
+  readonly isLast?: boolean;
   readonly collapsed: boolean;
   readonly mountedInWindow: boolean;
   readonly cachedBodyHeight: number;
@@ -209,6 +214,7 @@ interface SduiDiffFileBodyProps
     SduiDiffFileSectionProps,
     | 'file'
     | 'mode'
+    | 'wrapLines'
     | 'pluginId'
     | 'daemonKey'
     | 'workspaceRoot'
@@ -242,6 +248,7 @@ interface AnnotationAnchorMeta {
 const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   file,
   mode,
+  wrapLines = false,
   pluginId,
   daemonKey,
   workspaceRoot,
@@ -724,13 +731,9 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
       ) : awaitingManualLoad ? (
         <div
           data-slot="sdui-diff-large-deferred"
-          className="flex flex-col items-center justify-center gap-2 bg-muted/20 px-4 py-6 text-center select-none"
+          className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground select-none"
         >
-          <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-            <FileCode2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
-            <span>{t('sdui.diff.largeDiffDeferredTitle')}</span>
-          </div>
-          <p className="text-[11.5px] text-muted-foreground">
+          <span className="min-w-0 truncate">
             {deferredSizeLabel
               ? t('sdui.diff.largeDiffDeferredMetaWithSize', {
                   size: deferredSizeLabel,
@@ -741,14 +744,14 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
                   add: file.additions ?? 0,
                   del: file.deletions ?? 0,
                 })}
-          </p>
+          </span>
           <button
             type="button"
             data-sdui-load-large-diff={file.path}
             onClick={() => setManualLoadRequested(true)}
-            className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="shrink-0 rounded-md border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
-            <span>{t('sdui.diff.loadLargeDiffBtn')}</span>
+            {t('sdui.diff.loadLargeDiffBtn')}
           </button>
         </div>
       ) : (
@@ -796,6 +799,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
                 filePath={file.path}
                 diff={effectiveDiff}
                 mode={mode}
+                wrapLines={wrapLines}
                 hideHeader
                 className="rounded-none border-0"
                 selectedLines={composing && !composing.fromHeader ? composing.range : null}
@@ -823,6 +827,8 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
   const {
     file,
     mode,
+    wrapLines = false,
+    isLast = false,
     collapsed,
     mountedInWindow,
     cachedBodyHeight,
@@ -866,6 +872,8 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
   const baseName = slashIdx >= 0 ? file.path.slice(slashIdx + 1) : file.path;
   const dirPrefix = slashIdx >= 0 ? file.path.slice(0, slashIdx + 1) : '';
   const isRenamed = Boolean(file.previousPath && file.previousPath !== file.path);
+  const isDeletedFile = normalizeDiffStatusLetter(file.status) === 'D';
+  const totalCommentCount = (file.comments?.length ?? 0) + fileDrafts.length;
 
   const handleHeaderAddComment = (event: React.MouseEvent<HTMLButtonElement>) => {
     let diffSource = latestDiffRef.current || file.unifiedDiff || '';
@@ -905,103 +913,104 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
         pointerRef.current = { x: event.clientX, y: event.clientY };
       }}
     >
-      <header className="sticky top-0 z-[var(--z-local-float)] flex min-h-8 items-center justify-between gap-2 border-b border-border bg-background px-2 text-xs select-none">
+      <header className="sticky top-0 z-[var(--z-local-float)] flex min-h-8 items-center gap-1.5 border-b border-border bg-muted px-2 text-xs select-none">
         <button
           type="button"
           aria-expanded={!collapsed}
           onClick={() => onToggleCollapse(file.path)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
         >
-          <ChevronRight
-            className={cn(
-              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
-              !collapsed && 'rotate-90',
-            )}
-          />
-          <FileTypeColorIcon filePath={file.path} size={14} className="shrink-0" />
-          {isRenamed ? (
-            <span className="truncate font-mono text-[length:var(--code-font-size)] font-medium text-foreground select-text">
-              {`${file.previousPath} → ${file.path}`}
-            </span>
+          {collapsed ? (
+            <ChevronRight className="size-3.5 shrink-0" />
           ) : (
-            <>
-              <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium text-foreground select-text">
-                {baseName}
-              </span>
-              {dirPrefix ? (
-                <span
-                  className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground select-text"
-                  title={file.path}
-                >
-                  {dirPrefix}
-                </span>
-              ) : null}
-            </>
+            <ChevronDown className="size-3.5 shrink-0" />
           )}
-          <FileGitStatusBadge status={file.status} filePath={file.path} />
-          {!file.isBinary && (file.additions || file.deletions) ? (
-            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-              {file.additions ? (
-                <span className="text-diff-add-fg">+{file.additions}</span>
-              ) : null}
-              {file.deletions ? (
-                <span className="text-[var(--diff-del-fg)]">-{file.deletions}</span>
-              ) : null}
+          <FileTypeColorIcon filePath={file.path} size={14} className="shrink-0" />
+          <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium text-foreground">
+            {baseName}
+          </span>
+          {isRenamed ? (
+            <span
+              data-slot="sdui-diff-section-rename"
+              className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground"
+              title={`${file.previousPath} → ${file.path}`}
+            >
+              {file.previousPath} → {file.path}
+            </span>
+          ) : dirPrefix ? (
+            <span
+              className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground"
+              title={file.path}
+            >
+              {dirPrefix}
             </span>
           ) : null}
         </button>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {allowInlineComment ? (
-            <button
-              type="button"
-              data-sdui-add-comment={file.path}
-              onClick={handleHeaderAddComment}
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <MessageSquarePlus className="size-3" strokeWidth={1.75} />
-              <span>{t('sdui.diff.commentBtn')}</span>
-            </button>
-          ) : null}
+        <FileGitStatusBadge status={file.status} filePath={file.path} />
+        {!file.isBinary ? (
+          <DiffFlipCounter added={file.additions ?? 0} removed={file.deletions ?? 0} />
+        ) : null}
+        {totalCommentCount > 0 ? (
+          <span
+            data-slot="sdui-diff-section-comment-count"
+            className="rounded bg-review/15 px-1.5 font-mono text-[11px] text-review tabular-nums"
+          >
+            {totalCommentCount}
+          </span>
+        ) : null}
+        {allowInlineComment ? (
           <button
             type="button"
-            data-sdui-quote-file={file.path}
+            data-sdui-add-comment={file.path}
+            title={t('sdui.diff.commentBtn')}
+            aria-label={t('sdui.diff.commentBtn')}
+            onClick={handleHeaderAddComment}
+            className={HEADER_ICON_BTN}
+          >
+            <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          data-sdui-quote-file={file.path}
+          title={t('sdui.diff.quoteFileBtn')}
+          aria-label={t('sdui.diff.quoteFileBtn')}
+          onClick={() =>
+            void onAction({
+              actionId: 'quote_diff_file',
+              actionKind: 'compose_quote',
+              payloadJson: JSON.stringify({ text: `\`${file.path}\`` }),
+            })
+          }
+          className={HEADER_ICON_BTN}
+        >
+          <MessageSquareQuote className="size-3.5" strokeWidth={1.75} />
+        </button>
+        {mountId && !isDeletedFile ? (
+          <button
+            type="button"
+            data-sdui-open-file={file.path}
+            title={t('sdui.diff.openFileBtn')}
+            aria-label={t('sdui.diff.openFileBtn')}
             onClick={() =>
               void onAction({
-                actionId: 'quote_diff_file',
-                actionKind: 'compose_quote',
-                payloadJson: JSON.stringify({ text: `\`${file.path}\`` }),
+                actionId: 'open_workspace_file',
+                actionKind: 'ui_navigate',
+                payloadJson: JSON.stringify({
+                  module: 'files',
+                  mountId,
+                  relativePath: file.path,
+                  line: 1,
+                  staged: false,
+                }),
               })
             }
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className={HEADER_ICON_BTN}
           >
-            <MessageSquareQuote className="size-3" strokeWidth={1.75} />
-            <span>{t('sdui.diff.quoteFileBtn')}</span>
+            <FileCode2 className="size-3.5" strokeWidth={1.75} />
           </button>
-          {mountId ? (
-            <button
-              type="button"
-              data-sdui-open-file={file.path}
-              onClick={() =>
-                void onAction({
-                  actionId: 'open_workspace_file',
-                  actionKind: 'ui_navigate',
-                  payloadJson: JSON.stringify({
-                    module: 'files',
-                    mountId,
-                    relativePath: file.path,
-                    line: 1,
-                    staged: false,
-                  }),
-                })
-              }
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <ExternalLink className="size-3" strokeWidth={1.75} />
-              <span>{t('sdui.diff.openFileBtn')}</span>
-            </button>
-          ) : null}
-        </div>
+        ) : null}
       </header>
 
       {mountedInWindow ? (
@@ -1016,6 +1025,7 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
             <SduiDiffFileBody
               file={file}
               mode={mode}
+              wrapLines={wrapLines}
               pluginId={pluginId}
               daemonKey={daemonKey}
               workspaceRoot={workspaceRoot}
@@ -1043,6 +1053,17 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
           style={{ height: `${cachedBodyHeight}px` }}
           aria-hidden="true"
         />
+      ) : null}
+      {!collapsed ? (
+        isLast ? (
+          <div aria-hidden="true" className="border-b border-border" />
+        ) : (
+          <div
+            aria-hidden="true"
+            data-slot="sdui-diff-section-divider"
+            className="h-px bg-[color-mix(in_oklch,var(--foreground)_12%,var(--border))]"
+          />
+        )
       ) : null}
     </section>
   );

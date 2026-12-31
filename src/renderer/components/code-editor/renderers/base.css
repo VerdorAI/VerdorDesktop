@@ -89,7 +89,8 @@
   font-variant-numeric: tabular-nums;
   font-size: 0.88em;
   cursor: pointer;
-  transition: color 120ms ease-out, background-color 120ms ease-out;
+  /* CM6 SingleGutterView 会复用行号槽 DOM 节点，禁设 background-color/color 过渡以杜绝滚动/拖拽残影 */
+  transition: none;
 }
 
 .verdor-code-editor .cm-lineNumbers .cm-gutterElement:hover {

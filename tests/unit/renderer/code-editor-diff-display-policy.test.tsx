@@ -206,13 +206,40 @@ describe('diffDisplayPolicy · 全增/全删单栏收口与默认延迟加载门
           onNavigate={vi.fn()}
           onComment={vi.fn()}
           onOpenInFiles={vi.fn()}
+          onClose={vi.fn()}
           onStage={vi.fn()}
           writable
           pendingReview={null}
         />,
       );
 
-      expect(html).toContain('data-slot="git-diff-wrap-toggle"');
+      // 1. 文件头状态徽标使用语义彩色方块（M 琥珀橙 / D 朱砂红），文件间具备明确分隔带
+      expect(html).toContain('data-slot="git-diff-section-status" data-git-status="M"');
+      expect(html).toContain('bg-amber/14 text-amber');
+      expect(html).toContain('data-slot="git-diff-section-status" data-git-status="D"');
+      expect(html).toContain('bg-destructive/14 text-destructive');
+      expect(html.match(/data-slot="git-diff-section-divider"/g)).toHaveLength(1);
+
+      // 2. 顶栏布局：搜索/换行/折叠三图标成排，行内/双栏以 ButtonGroup 纯图标收尾（>> 移至右侧列表头刷新按钮之后），且无「评论」文字按钮
+      const utilityIdx = html.indexOf('data-slot="git-diff-utility-actions"');
+      const findIdx = html.indexOf('data-slot="git-diff-find-btn"');
+      const wrapIdx = html.indexOf('data-slot="git-diff-wrap-toggle"');
+      const collapseAllIdx = html.indexOf('data-slot="git-diff-collapse-all-btn"');
+      const modeGroupIdx = html.indexOf('data-slot="git-diff-mode-group"');
+      expect(utilityIdx).toBeGreaterThan(-1);
+      expect(findIdx).toBeGreaterThan(utilityIdx);
+      expect(wrapIdx).toBeGreaterThan(findIdx);
+      expect(collapseAllIdx).toBeGreaterThan(wrapIdx);
+      expect(modeGroupIdx).toBeGreaterThan(collapseAllIdx);
+      expect(html).not.toContain('data-slot="git-diff-collapse-detail-btn"');
+      expect(html).toContain('data-slot="git-diff-mode-unified"');
+      expect(html).toContain('data-slot="git-diff-mode-split"');
+      expect(html).not.toContain('data-slot="git-diff-comment-trigger"');
+      expect(html).not.toContain('>评论<');
+      expect(html).not.toContain('>行内对比<');
+      expect(html).not.toContain('>双栏对比<');
+      expect(html).not.toContain('>全部折叠<');
+
       expect(html).toContain('data-slot="git-section-open-in-files-btn"');
       expect(html).toContain('data-slot="git-section-open-default-btn"');
       // 已删文件不显示「在文件中打开」和「默认软件打开」，因此两类按钮均仅出现 1 次（对应 src/app.ts）
@@ -222,8 +249,6 @@ describe('diffDisplayPolicy · 全增/全删单栏收口与默认延迟加载门
       expect(html).not.toContain('data-slot="git-diff-focus-toggle"');
       expect(html).not.toContain('data-slot="git-section-focus-btn"');
       expect(html).not.toContain('data-slot="git-diff-focus-viewport"');
-      // 仅顶栏保留 1 个「评论」文字按钮，文件头不再渲染多余的加批注图标
-      expect(html.match(/data-slot="git-diff-comment-trigger"/g)).toHaveLength(1);
 
       const filePreviewSrc = readFileSync(
         resolve(__dirname, '../../../src/renderer/features/right-side/files/FilePreviewSheet.tsx'),

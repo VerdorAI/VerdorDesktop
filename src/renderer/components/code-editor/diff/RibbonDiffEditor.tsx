@@ -39,7 +39,7 @@ import '../renderers/base.css';
 import './diff.css';
 import { ExternalSyncAnnotation, verdorSyntaxHighlighting } from '../extensions/highlighter';
 import { createVerdorSearchExtension, setVerdorFindHighlightEffect } from '../extensions/searchPanel';
-import { loadLanguageBundle } from '../languages/loadLanguage';
+import { getCachedLanguageBundle, loadLanguageBundle } from '../languages/loadLanguage';
 import { resolveLanguageProfile } from '../languages/registry';
 import {
   createDiffDecorationsExtension,
@@ -49,10 +49,14 @@ import {
   measureFoldBlockPixels,
   measureRefoldBlockPixels,
   measureSourceRangePixels,
+  resolveViewDocumentOffset,
   setDiffDecorationsEffect,
+  type DiffPaneDecorationsPayload,
 } from './cm6/diffDecorations';
 import {
   createDiffLineNumberGutter,
+  initVirtualLineNumbers,
+  initVirtualLineSides,
   setVirtualLineNumbersEffect,
   setVirtualLineSidesEffect,
 } from './cm6/mirrorGutter';
@@ -103,6 +107,22 @@ import type {
 
 const RIBBON_WIDTH_PX = 40;
 const PANE_FIND_SEPARATOR = '\u0000';
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+/**
+ * 同步冲刷单个 CodeMirror 6 视图的挂起布局测量（绕过 CM6 DOMObserver 默认 50–125ms resize 防抖），
+ * 使拖拽调宽与自动换行重排在同一帧绘制前完成行高表与行号槽同步。
+ */
+function flushViewMeasureNow(view: EditorView | null): void {
+  if (!view) return;
+  try {
+    view.requestMeasure();
+    view.lineBlockAtHeight(0);
+  } catch {
+    // 若视图正处于内部更新阶段，保留已排队的 requestMeasure 帧内合批
+  }
+}
 
 /**
  * `[Renderer]` JetBrains 风格双栏连接带与单栏统一代码差异编辑器组件。
@@ -375,6 +395,10 @@ function RibbonDiffEditorInner({
 
   // DOM & CM6 Refs
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const leftPaneRef = React.useRef<HTMLDivElement | null>(null);
+  const rightPaneRef = React.useRef<HTMLDivElement | null>(null);
+  const leftHeaderSideRef = React.useRef<HTMLDivElement | null>(null);
+  const rightHeaderSideRef = React.useRef<HTMLDivElement | null>(null);
   const leftMountRef = React.useRef<HTMLDivElement | null>(null);
   const rightMountRef = React.useRef<HTMLDivElement | null>(null);
   const unifiedMountRef = React.useRef<HTMLDivElement | null>(null);
@@ -393,6 +417,18 @@ function RibbonDiffEditorInner({
   const activeHunkIdxRef = React.useRef(-1);
   const contentVersionRef = React.useRef(0);
   const ribbonRafRef = React.useRef<number | null>(null);
+  const syncingGeometryRef = React.useRef(false);
+  const splitShareRef = React.useRef(splitShare);
+  splitShareRef.current = splitShare;
+  const splitterDragCleanupRef = React.useRef<(() => void) | null>(null);
+  const embeddedOffsetsRef = React.useRef<[number, number]>([0, 0]);
+  const lastDispatchedSplitDecoRef = React.useRef<{
+    readonly model: DiffComputedModel;
+    readonly layoutMode: DiffLayoutMode;
+  } | null>(null);
+  const lastDispatchedUnifiedProjRef = React.useRef<UnifiedViewProjection | null>(null);
+  const appliedLanguageIdRef = React.useRef<string | null>(null);
+  const prevCompartmentSigRef = React.useRef<string | null>(null);
 
   const modelRef = React.useRef(model);
   modelRef.current = model;
@@ -479,6 +515,8 @@ function RibbonDiffEditorInner({
     (!isPatchOnly && liveRightText.length === 0 && liveLeftText.length > 0)
       ? 'deletions'
       : 'additions';
+
+  const compartmentSig = `${filePath}|${embeddedInFlow}|${isUnifiedMode}|${editableSide}|${wrapLines}|${mirrorGutter}|${showLineNumbers}|${unifiedDiffSide}`;
 
   const unifiedReviewCallbacksRef = React.useRef<DiffReviewExtensionCallbacks>({
     side: unifiedDiffSide,
@@ -614,6 +652,8 @@ function RibbonDiffEditorInner({
     if (!lv || !rv || !ribbonEl) return null;
 
     const rect = ribbonEl.getBoundingClientRect();
+    const leftDocOffset = resolveViewDocumentOffset(lv, rect.top);
+    const rightDocOffset = resolveViewDocumentOffset(rv, rect.top);
     const curModel = modelRef.current;
     const canRight = editableSideRef.current === 'right' || editableSideRef.current === 'both';
     const canLeft = editableSideRef.current === 'both';
@@ -630,6 +670,7 @@ function RibbonDiffEditorInner({
         h.old.end,
         rect.top,
         curModel.oldLines.length === 0,
+        leftDocOffset,
       );
       const rightSpan = measureSourceRangePixels(
         rv,
@@ -637,6 +678,7 @@ function RibbonDiffEditorInner({
         h.new.end,
         rect.top,
         curModel.newLines.length === 0,
+        rightDocOffset,
       );
       return {
         key: `h-${h.index}-${h.old.start}-${h.new.start}`,
@@ -662,8 +704,8 @@ function RibbonDiffEditorInner({
       const lRow = curModel.rows[0][lRowIdx];
       const rRow = curModel.rows[1][rRowIdx];
       if (!lRow || !rRow || lRow.kind !== 'fold' || rRow.kind !== 'fold') continue;
-      const lPix = measureFoldBlockPixels(lv, lRow.lines.start, rect.top);
-      const rPix = measureFoldBlockPixels(rv, rRow.lines.start, rect.top);
+      const lPix = measureFoldBlockPixels(lv, lRow.lines.start, rect.top, leftDocOffset);
+      const rPix = measureFoldBlockPixels(rv, rRow.lines.start, rect.top, rightDocOffset);
       folds.push({
         key: `f-${lRow.gap}-${i}`,
         leftTop: lPix.top,
@@ -678,8 +720,8 @@ function RibbonDiffEditorInner({
       const lRow = curModel.rows[0][openFold.leftRow];
       const rRow = curModel.rows[1][openFold.rightRow];
       if (!lRow || !rRow || lRow.kind !== 'line' || rRow.kind !== 'line') continue;
-      const lPix = measureRefoldBlockPixels(lv, lRow.line, rect.top);
-      const rPix = measureRefoldBlockPixels(rv, rRow.line, rect.top);
+      const lPix = measureRefoldBlockPixels(lv, lRow.line, rect.top, leftDocOffset);
+      const rPix = measureRefoldBlockPixels(rv, rRow.line, rect.top, rightDocOffset);
       if (!lPix || !rPix) continue;
       folds.push({
         key: `rf-${openFold.gap}-${i}`,
@@ -760,14 +802,28 @@ function RibbonDiffEditorInner({
     const path = dualPath(lv, rv, modelRef.current, viewH, [hLeft - viewH, hRight - viewH]);
     const tops = path.at(path.length * s / maxOffset);
     // 短栏不引入顶部空洞也不反向移动：固定贴齐可见区顶边，滚出文件区段后随文件自然离场。
-    const translate = (side: number) => {
-      const offset = s - tops[side]!;
-      return Math.abs(offset) < 0.25 ? '' : `translate3d(0, ${offset.toFixed(1)}px, 0)`;
-    };
-    const nextL = translate(0);
-    const nextR = translate(1);
+    const offsetL = s - tops[0]!;
+    const offsetR = s - tops[1]!;
+    const formatTransform = (offset: number) =>
+      Math.abs(offset) < 0.25 ? '' : `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+    const nextL = formatTransform(offsetL);
+    const nextR = formatTransform(offsetR);
     if (leftMount.style.transform !== nextL) leftMount.style.transform = nextL;
     if (rightMount.style.transform !== nextR) rightMount.style.transform = nextR;
+    // 大幅不对称位移（例如拉动外层滚动条越过大变更块）时主动通知 CM6 同步视口，避免短栏渲染窗口落后
+    const prevOffsets = embeddedOffsetsRef.current;
+    const jumpedL = Math.abs(offsetL - prevOffsets[0]) > 200;
+    const jumpedR = Math.abs(offsetR - prevOffsets[1]) > 200;
+    embeddedOffsetsRef.current = [offsetL, offsetR];
+    if (!syncingGeometryRef.current && (jumpedL || jumpedR)) {
+      syncingGeometryRef.current = true;
+      try {
+        if (jumpedL) flushViewMeasureNow(lv);
+        if (jumpedR) flushViewMeasureNow(rv);
+      } finally {
+        syncingGeometryRef.current = false;
+      }
+    }
     return true;
   }, []);
 
@@ -811,6 +867,7 @@ function RibbonDiffEditorInner({
 
   React.useEffect(
     () => () => {
+      splitterDragCleanupRef.current?.();
       window.clearTimeout(idleRef.current);
       if (ribbonRafRef.current !== null) {
         window.cancelAnimationFrame(ribbonRafRef.current);
@@ -818,6 +875,24 @@ function RibbonDiffEditorInner({
     },
     [],
   );
+
+  // 同帧同步嵌入位移与中央连接带（带重入守卫，供 update.geometryChanged 与 ResizeObserver 共用）
+  const syncGeometrySameFrame = React.useCallback((flushEditors = false) => {
+    if (syncingGeometryRef.current) return;
+    syncingGeometryRef.current = true;
+    try {
+      if (flushEditors) {
+        flushViewMeasureNow(leftViewRef.current);
+        flushViewMeasureNow(rightViewRef.current);
+      }
+      if (embeddedRef.current) {
+        syncEmbeddedTransforms();
+      }
+      syncRibbonAndScrollbarsNow();
+    } finally {
+      syncingGeometryRef.current = false;
+    }
+  }, [syncEmbeddedTransforms, syncRibbonAndScrollbarsNow]);
 
   const applyDistance = React.useCallback(
     (path: ReturnType<typeof pixelPath>, target: number, source?: number) => {
@@ -861,8 +936,8 @@ function RibbonDiffEditorInner({
     applyDistance(path, path.inverse(side, top, distanceRef.current), side);
   }, [applyDistance]);
 
-  // 1. 挂载双栏 CodeMirror 6 实例（仅在切文件或切入/切出 unified 模式时重建）
-  React.useEffect(() => {
+  // 1. 挂载双栏 CodeMirror 6 实例（仅在切文件或切入/切出 unified 模式时重建；首帧同步注入差异装饰与已缓存语法包）
+  useIsomorphicLayoutEffect(() => {
     if (isUnifiedMode) return;
     const leftMount = leftMountRef.current;
     const rightMount = rightMountRef.current;
@@ -872,10 +947,32 @@ function RibbonDiffEditorInner({
 
     const leftReadOnly = editableSide !== 'both';
     const rightReadOnly = editableSide !== 'right' && editableSide !== 'both';
+    const cachedLang = getCachedLanguageBundle(langProfile);
+    appliedLanguageIdRef.current = cachedLang ? cachedLang.languageId : null;
+    const initialLangExt = cachedLang?.support ?? [];
+    const initialEnhancerExt = cachedLang?.enhancer ?? [];
+
+    const initialLeftPayload: DiffPaneDecorationsPayload = {
+      side: 0,
+      model,
+      layoutMode: effectiveLayoutMode,
+      onExpandFold: handleExpandFold,
+      onCollapseFold: handleCollapseFold,
+      lineHeightPx: 21.45,
+    };
+    const initialRightPayload: DiffPaneDecorationsPayload = {
+      side: 1,
+      model,
+      layoutMode: effectiveLayoutMode,
+      onExpandFold: handleExpandFold,
+      onCollapseFold: handleCollapseFold,
+      lineHeightPx: 21.45,
+    };
 
     const leftState = EditorState.create({
       doc: leftDisplayDoc,
       extensions: [
+        initVirtualLineNumbers(model.virtualLineNumbers?.[0] ?? null),
         lComps.gutter.of(
           showLineNumbers
             ? createDiffLineNumberGutter({
@@ -884,7 +981,7 @@ function RibbonDiffEditorInner({
               })
             : [],
         ),
-        createDiffDecorationsExtension(),
+        createDiffDecorationsExtension(initialLeftPayload),
         createDiffReviewExtension(leftReviewCallbacksRef),
         createVerdorSearchExtension(),
         verdorSyntaxHighlighting,
@@ -922,22 +1019,23 @@ function RibbonDiffEditorInner({
             }
           }
           if (update.geometryChanged || update.docChanged) {
-            scheduleRibbonRedraw();
+            syncGeometrySameFrame();
           }
         }),
-        lComps.language.of([]),
+        lComps.language.of(initialLangExt),
         lComps.readOnly.of([
           EditorState.readOnly.of(leftReadOnly),
           EditorView.editable.of(!leftReadOnly),
         ]),
         lComps.lineWrapping.of(wrapLines ? EditorView.lineWrapping : []),
-        lComps.enhancer.of([]),
+        lComps.enhancer.of(initialEnhancerExt),
       ],
     });
 
     const rightState = EditorState.create({
       doc: rightDisplayDoc,
       extensions: [
+        initVirtualLineNumbers(model.virtualLineNumbers?.[1] ?? null),
         rComps.gutter.of(
           showLineNumbers
             ? createDiffLineNumberGutter({
@@ -946,7 +1044,7 @@ function RibbonDiffEditorInner({
               })
             : [],
         ),
-        createDiffDecorationsExtension(),
+        createDiffDecorationsExtension(initialRightPayload),
         createDiffReviewExtension(rightReviewCallbacksRef),
         createVerdorSearchExtension(),
         verdorSyntaxHighlighting,
@@ -987,16 +1085,16 @@ function RibbonDiffEditorInner({
             }
           }
           if (update.geometryChanged || update.docChanged) {
-            scheduleRibbonRedraw();
+            syncGeometrySameFrame();
           }
         }),
-        rComps.language.of([]),
+        rComps.language.of(initialLangExt),
         rComps.readOnly.of([
           EditorState.readOnly.of(rightReadOnly),
           EditorView.editable.of(!rightReadOnly),
         ]),
         rComps.lineWrapping.of(wrapLines ? EditorView.lineWrapping : []),
-        rComps.enhancer.of([]),
+        rComps.enhancer.of(initialEnhancerExt),
       ],
     });
 
@@ -1005,8 +1103,11 @@ function RibbonDiffEditorInner({
     distanceRef.current = 0;
     masterPosRef.current = 0;
     expectedScrollTopRef.current = [0, 0];
+    embeddedOffsetsRef.current = [0, 0];
     leftViewRef.current = leftView;
     rightViewRef.current = rightView;
+    lastDispatchedSplitDecoRef.current = { model, layoutMode: effectiveLayoutMode };
+    prevCompartmentSigRef.current = compartmentSig;
 
     // 滚动监听：原生拖拉滚动条或键盘移动光标时同帧同步对侧与中央连接带，绝不回写用户正在拖动的侧
     const handlePaneScroll = (sourceSide: 0 | 1) => {
@@ -1028,16 +1129,44 @@ function RibbonDiffEditorInner({
     leftView.scrollDOM.addEventListener('scroll', onLeftScroll, { passive: true });
     rightView.scrollDOM.addEventListener('scroll', onRightScroll, { passive: true });
 
-    // ResizeObserver 监听容器宽度/高度变化重算贝塞尔坐标
+    // ResizeObserver 同时观测外框与左右双窗格：绘制前同帧冲刷 CM6 测量（绕过其 50–125ms 防抖）并直绘连接带
+    let lastLeftW = leftPaneRef.current?.clientWidth ?? -1;
+    let lastRightW = rightPaneRef.current?.clientWidth ?? -1;
+    let lastBodyH = bodyRef.current?.clientHeight ?? -1;
     const observer =
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            scheduleRibbonRedraw();
+            const leftW = leftPaneRef.current?.clientWidth ?? -1;
+            const rightW = rightPaneRef.current?.clientWidth ?? -1;
+            const bodyH = bodyRef.current?.clientHeight ?? -1;
+            if (leftW === lastLeftW && rightW === lastRightW && bodyH === lastBodyH) return;
+            const widthChanged =
+              (lastLeftW >= 0 && leftW !== lastLeftW) || (lastRightW >= 0 && rightW !== lastRightW);
+            lastLeftW = leftW;
+            lastRightW = rightW;
+            lastBodyH = bodyH;
+            syncGeometrySameFrame(widthChanged);
           });
     if (bodyRef.current) observer?.observe(bodyRef.current);
+    if (leftPaneRef.current) observer?.observe(leftPaneRef.current);
+    if (rightPaneRef.current) observer?.observe(rightPaneRef.current);
 
-    scheduleRibbonRedraw();
+    // 首帧绘制前同步测量初始 SVG 连接带与滚动条，避免首帧空白再晚一帧弹出
+    if (embeddedRef.current) {
+      syncEmbeddedTransforms();
+    }
+    syncLeftScrollbarDom();
+    const initialSnap = measureCurrentRibbonSnapshot();
+    if (initialSnap) {
+      setRibbonSnapshot((prev) =>
+        isSameRibbonSnapshot(prev, initialSnap.height, initialSnap.hunks, initialSnap.folds)
+          ? prev
+          : initialSnap,
+      );
+    } else {
+      scheduleRibbonRedraw();
+    }
 
     return () => {
       observer?.disconnect();
@@ -1047,21 +1176,28 @@ function RibbonDiffEditorInner({
       rightView.destroy();
       leftViewRef.current = null;
       rightViewRef.current = null;
+      lastDispatchedSplitDecoRef.current = null;
+      appliedLanguageIdRef.current = null;
     };
     // 仅在切换文件、布局进出 unified 或切换 embedded 模式时重建 EditorView；其余经 Compartment 热重配
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, isUnifiedMode, embeddedInFlow]);
 
-  // 2. 挂载 Unified 单栏 CodeMirror 6 实例
-  React.useEffect(() => {
+  // 2. 挂载 Unified 单栏 CodeMirror 6 实例（首帧同步注入差异装饰与已缓存语法包）
+  useIsomorphicLayoutEffect(() => {
     if (!isUnifiedMode) return;
     const mount = unifiedMountRef.current;
     const comps = unifiedCompsRef.current;
     if (!mount || !comps) return;
 
+    const cachedLang = getCachedLanguageBundle(langProfile);
+    appliedLanguageIdRef.current = cachedLang ? cachedLang.languageId : null;
+
     const state = EditorState.create({
       doc: unifiedProjection?.docText ?? '',
       extensions: [
+        initVirtualLineNumbers(unifiedProjection?.virtualNewNumbers ?? null),
+        initVirtualLineSides(unifiedProjection?.lineSides ?? null),
         comps.gutter.of(
           showLineNumbers
             ? createDiffLineNumberGutter({ side: 'before', diffSide: unifiedDiffSide })
@@ -1073,24 +1209,30 @@ function RibbonDiffEditorInner({
         drawSelection(),
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
-        comps.language.of([]),
+        comps.language.of(cachedLang?.support ?? []),
         comps.lineWrapping.of(wrapLines ? EditorView.lineWrapping : []),
-        comps.enhancer.of([]),
-        unifiedDecorationsField,
+        comps.enhancer.of(cachedLang?.enhancer ?? []),
+        unifiedDecorationsField.init((s) =>
+          unifiedProjection ? buildUnifiedDecorations(s.doc, unifiedProjection) : Decoration.none,
+        ),
         diffFoldWidgetGutterExtension(),
       ],
     });
     const view = new EditorView({ state, parent: mount });
     unifiedViewRef.current = view;
+    lastDispatchedUnifiedProjRef.current = unifiedProjection;
+    prevCompartmentSigRef.current = compartmentSig;
     return () => {
       view.destroy();
       unifiedViewRef.current = null;
+      lastDispatchedUnifiedProjRef.current = null;
+      appliedLanguageIdRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, isUnifiedMode, unifiedDiffSide]);
 
   // 3. 外部文本变更安全同步至 CM6（附带 ExternalSyncAnnotation 且不进撤销栈）
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (isUnifiedMode) return;
     const lv = leftViewRef.current;
     if (lv && lv.state.doc.toString() !== leftDisplayDoc) {
@@ -1109,10 +1251,12 @@ function RibbonDiffEditorInner({
   }, [isUnifiedMode, leftDisplayDoc, rightDisplayDoc]);
 
   // Unified 模式文档与高亮同步
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!isUnifiedMode || !unifiedProjection) return;
+    if (lastDispatchedUnifiedProjRef.current === unifiedProjection) return;
     const uv = unifiedViewRef.current;
     if (!uv) return;
+    lastDispatchedUnifiedProjRef.current = unifiedProjection;
     const current = uv.state.doc.toString();
     const effects = [
       setVirtualLineNumbersEffect.of(unifiedProjection.virtualNewNumbers),
@@ -1130,8 +1274,11 @@ function RibbonDiffEditorInner({
     }
   }, [isUnifiedMode, unifiedDiffSide, unifiedProjection]);
 
-  // 4. Compartment 原地热重配 readOnly / wrapLines / mirrorGutter / showLineNumbers
+  // 4. Compartment 原地热重配 readOnly / wrapLines / mirrorGutter / showLineNumbers（仅在配置真实变更时派发）
   React.useEffect(() => {
+    if (prevCompartmentSigRef.current === compartmentSig) return;
+    prevCompartmentSigRef.current = compartmentSig;
+
     if (isUnifiedMode) {
       const uv = unifiedViewRef.current;
       const comps = unifiedCompsRef.current;
@@ -1190,17 +1337,16 @@ function RibbonDiffEditorInner({
         ),
       ],
     });
-    scheduleRibbonRedraw();
-  }, [editableSide, isUnifiedMode, mirrorGutter, scheduleRibbonRedraw, showLineNumbers, unifiedDiffSide, wrapLines]);
+    syncGeometrySameFrame(true);
+  }, [compartmentSig, editableSide, isUnifiedMode, mirrorGutter, showLineNumbers, syncGeometrySameFrame, unifiedDiffSide, wrapLines]);
 
-  // 5. 异步加载 Lezer 18 家族语言包（带代次守卫）
+  // 5. 异步加载 Lezer 18 家族语言包（带代次守卫；若首帧已命中同步缓存则跳过重复派发）
   const langGenRef = React.useRef(0);
   React.useEffect(() => {
-    const gen = ++langGenRef.current;
-    let cancelled = false;
-    void loadLanguageBundle(langProfile).then((bundle) => {
-      if (cancelled || langGenRef.current !== gen) return;
+    if (appliedLanguageIdRef.current === langProfile.id) return;
+    const applyBundle = (bundle: { readonly languageId: string; readonly support: import('@codemirror/state').Extension; readonly enhancer: import('@codemirror/state').Extension }) => {
       if (bundle.languageId !== langProfile.id) return;
+      appliedLanguageIdRef.current = bundle.languageId;
       if (leftViewRef.current && leftCompsRef.current) {
         leftViewRef.current.dispatch({
           effects: [
@@ -1225,18 +1371,34 @@ function RibbonDiffEditorInner({
           ],
         });
       }
+    };
+
+    const cached = getCachedLanguageBundle(langProfile);
+    if (cached) {
+      applyBundle(cached);
+      return;
+    }
+
+    const gen = ++langGenRef.current;
+    let cancelled = false;
+    void loadLanguageBundle(langProfile).then((bundle) => {
+      if (cancelled || langGenRef.current !== gen) return;
+      applyBundle(bundle);
     });
     return () => {
       cancelled = true;
     };
   }, [filePath, isUnifiedMode, langProfile, unifiedDiffSide]);
 
-  // 6. 同步差异装饰、虚拟行号与折叠块至左右双栏
-  React.useEffect(() => {
+  // 6. 同步差异装饰、虚拟行号与折叠块至左右双栏（首帧已随 EditorState.create 注入时跳过重复派发）
+  useIsomorphicLayoutEffect(() => {
     if (isUnifiedMode) return;
+    const prev = lastDispatchedSplitDecoRef.current;
+    if (prev && prev.model === model && prev.layoutMode === effectiveLayoutMode) return;
     const lv = leftViewRef.current;
     const rv = rightViewRef.current;
     if (!lv || !rv) return;
+    lastDispatchedSplitDecoRef.current = { model, layoutMode: effectiveLayoutMode };
     const lineHeightPx = rv.defaultLineHeight || 21.45;
     lv.dispatch({
       effects: [
@@ -1264,14 +1426,29 @@ function RibbonDiffEditorInner({
         }),
       ],
     });
-    scheduleRibbonRedraw();
+    if (embeddedRef.current) {
+      syncEmbeddedTransforms();
+    }
+    syncLeftScrollbarDom();
+    const snap = measureCurrentRibbonSnapshot();
+    if (snap) {
+      syncRibbonCanvasDomDirect(ribbonElRef.current, RIBBON_WIDTH_PX, snap.height, snap.hunks, snap.folds);
+      setRibbonSnapshot((old) =>
+        isSameRibbonSnapshot(old, snap.height, snap.hunks, snap.folds) ? old : snap,
+      );
+    } else {
+      scheduleRibbonRedraw();
+    }
   }, [
     effectiveLayoutMode,
     handleCollapseFold,
     handleExpandFold,
     isUnifiedMode,
+    measureCurrentRibbonSnapshot,
     model,
     scheduleRibbonRedraw,
+    syncEmbeddedTransforms,
+    syncLeftScrollbarDom,
   ]);
 
   // 7. 同步外部 selectedLines、annotatedRanges 与 lineAnnotations 到双栏/单栏
@@ -1320,7 +1497,7 @@ function RibbonDiffEditorInner({
     return { left, right, unified };
   }, [annotatedRanges]);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const leftSel =
       selectedLines && selectedLines.side === 'deletions'
         ? { start: selectedLines.start, end: selectedLines.end }
@@ -1358,15 +1535,15 @@ function RibbonDiffEditorInner({
         setDiffAnnotationsEffect.of([...annotationDescriptors.left, ...annotationDescriptors.right]),
       ],
     });
-    scheduleRibbonRedraw();
+    syncGeometrySameFrame();
   }, [
     annotationDescriptors,
     filePath,
     isUnifiedMode,
-    scheduleRibbonRedraw,
     selectedLines,
     showLineNumbers,
     splitAnnotatedRanges,
+    syncGeometrySameFrame,
   ]);
 
   // 8. 全局统一滚轮拦截（按真实像素斜率 1:1 连续推进双栏并同帧直绘 SVG，彻底杜绝脱钩与跳帧）
@@ -1395,7 +1572,7 @@ function RibbonDiffEditorInner({
   }, [applyDistance, embeddedInFlow, isUnifiedMode]);
 
   // 8a. 连续流嵌入态：监听外层容器滚动，实时按 knots 中线同步双栏纵向位移并同帧直绘 SVG 连接带
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!embeddedInFlow || isUnifiedMode) return;
     const bodyEl = bodyRef.current;
     if (!bodyEl) return;
@@ -1405,6 +1582,7 @@ function RibbonDiffEditorInner({
     if (!scrollParent) return;
 
     const onOuterScroll = () => {
+      if (syncingGeometryRef.current) return;
       if (!syncEmbeddedTransforms()) return;
       syncRibbonAndScrollbarsNow();
     };
@@ -1421,6 +1599,7 @@ function RibbonDiffEditorInner({
       observer?.disconnect();
       unsubscribe();
       embeddedScrollParentRef.current = null;
+      embeddedOffsetsRef.current = [0, 0];
       if (leftMountRef.current) leftMountRef.current.style.transform = '';
       if (rightMountRef.current) rightMountRef.current.style.transform = '';
     };
@@ -1490,29 +1669,49 @@ function RibbonDiffEditorInner({
     [applyDistance],
   );
 
-  // 9. 左右分栏 0ms 拖拽调节（[0.25, 0.75]）
+  // 9. 左右分栏 0ms 拖拽调节（[0.25, 0.75]）：拖拽期间直写 DOM flex 零 React 重渲染，由同帧 ResizeObserver 冲刷 CM6 并直绘连接带，松手后一次落盘
   const handleResizeStart = React.useCallback((startX: number) => {
     const body = bodyRef.current;
     if (!body) return;
     const bodyWidth = body.getBoundingClientRect().width - RIBBON_WIDTH_PX;
     if (bodyWidth <= 100) return;
-    const initialShare = splitShare;
+    splitterDragCleanupRef.current?.();
+    const initialShare = splitShareRef.current;
+    document.body.classList.add('resizing-col');
+
+    const applyShareDom = (nextShare: number) => {
+      splitShareRef.current = nextShare;
+      const leftFlex = `${nextShare} 1 0%`;
+      const rightFlex = `${1 - nextShare} 1 0%`;
+      if (leftPaneRef.current) leftPaneRef.current.style.flex = leftFlex;
+      if (rightPaneRef.current) rightPaneRef.current.style.flex = rightFlex;
+      if (leftHeaderSideRef.current) leftHeaderSideRef.current.style.flex = leftFlex;
+      if (rightHeaderSideRef.current) rightHeaderSideRef.current.style.flex = rightFlex;
+    };
 
     const onMove = (ev: MouseEvent) => {
       const nextShare = Math.max(
         0.25,
         Math.min(0.75, initialShare + (ev.clientX - startX) / bodyWidth),
       );
-      setSplitShare(nextShare);
-      scheduleRibbonRedraw();
+      applyShareDom(nextShare);
+      if (typeof ResizeObserver === 'undefined') {
+        syncGeometrySameFrame(true);
+      }
     };
-    const onUp = () => {
+    const cleanup = () => {
+      document.body.classList.remove('resizing-col');
       window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+      splitterDragCleanupRef.current = null;
+      setSplitShare(splitShareRef.current);
     };
+    splitterDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, [scheduleRibbonRedraw, splitShare]);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
+  }, [syncGeometrySameFrame]);
 
   // 10. Hunk 搬运（`»` 左 → 右还原/采用，`«` 右 → 左采用）
   const handleApplyRight = React.useCallback((hunkIndex: number) => {
@@ -1890,6 +2089,7 @@ function RibbonDiffEditorInner({
         <div className="verdor-ribbon-diff-header" data-slot="ribbon-diff-header">
           {!embeddedInFlow && mirrorGutter ? <div className="w-[10px] flex-none" /> : null}
           <div
+            ref={leftHeaderSideRef}
             className="verdor-ribbon-diff-header-side"
             style={{ flex: `${splitShare} 1 0%` }}
           >
@@ -1897,6 +2097,7 @@ function RibbonDiffEditorInner({
           </div>
           <div className="verdor-ribbon-diff-header-spacer" />
           <div
+            ref={rightHeaderSideRef}
             className="verdor-ribbon-diff-header-side"
             style={{ flex: `${1 - splitShare} 1 0%` }}
           >
@@ -1935,6 +2136,7 @@ function RibbonDiffEditorInner({
 
             {/* 左侧旧版本窗格 */}
             <div
+              ref={leftPaneRef}
               data-slot="ribbon-diff-left-pane"
               style={{ flex: `${splitShare} 1 0%` }}
               className={cn(
@@ -1966,6 +2168,7 @@ function RibbonDiffEditorInner({
 
             {/* 右侧新版本窗格 */}
             <div
+              ref={rightPaneRef}
               data-slot="ribbon-diff-right-pane"
               style={{ flex: `${1 - splitShare} 1 0%` }}
               className="verdor-ribbon-diff-pane"
@@ -2006,6 +2209,43 @@ const UNIFIED_LINE_DEL = Decoration.line({ class: 'verdor-diff-line-del' });
 const UNIFIED_WORD_ADD = Decoration.mark({ class: 'verdor-diff-word-add' });
 const UNIFIED_WORD_DEL = Decoration.mark({ class: 'verdor-diff-word-del' });
 
+function buildUnifiedDecorations(
+  doc: EditorView['state']['doc'],
+  proj: UnifiedViewProjection,
+): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  const total = Math.min(doc.lines, proj.lineKinds.length);
+  for (const sep of proj.gapSeparators) {
+    if (sep.hiddenCount <= 0 || total <= 0) continue;
+    const lineNo = Math.max(1, Math.min(sep.beforeLineIndex + 1, doc.lines));
+    ranges.push(
+      Decoration.widget({
+        widget: createStaticFoldBarWidget(sep.gap, sep.hiddenCount),
+        block: true,
+        side: -1,
+      }).range(doc.line(lineNo).from),
+    );
+  }
+  for (let i = 0; i < total; i += 1) {
+    const kind = proj.lineKinds[i];
+    const lineObj = doc.line(i + 1);
+    if (kind === 'add' || kind === 'del') {
+      ranges.push((kind === 'add' ? UNIFIED_LINE_ADD : UNIFIED_LINE_DEL).range(lineObj.from));
+    }
+    const marks = proj.wordMarks[i];
+    if (!marks || marks.length === 0) continue;
+    const lineLen = lineObj.to - lineObj.from;
+    for (const m of marks) {
+      const s = Math.max(0, Math.min(m.start, lineLen));
+      const e = Math.max(s, Math.min(m.end, lineLen));
+      if (s < e) {
+        ranges.push((m.kind === 'add' ? UNIFIED_WORD_ADD : UNIFIED_WORD_DEL).range(lineObj.from + s, lineObj.from + e));
+      }
+    }
+  }
+  return Decoration.set(ranges, true);
+}
+
 const unifiedDecorationsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
@@ -2014,38 +2254,7 @@ const unifiedDecorationsField = StateField.define<DecorationSet>({
       if (eff.is(setUnifiedDecorationsEffect)) proj = eff.value;
     }
     if (!proj) return deco;
-    const ranges: Range<Decoration>[] = [];
-    const doc = tr.state.doc;
-    const total = Math.min(doc.lines, proj.lineKinds.length);
-    for (const sep of proj.gapSeparators) {
-      if (sep.hiddenCount <= 0 || total <= 0) continue;
-      const lineNo = Math.max(1, Math.min(sep.beforeLineIndex + 1, doc.lines));
-      ranges.push(
-        Decoration.widget({
-          widget: createStaticFoldBarWidget(sep.gap, sep.hiddenCount),
-          block: true,
-          side: -1,
-        }).range(doc.line(lineNo).from),
-      );
-    }
-    for (let i = 0; i < total; i += 1) {
-      const kind = proj.lineKinds[i];
-      const lineObj = doc.line(i + 1);
-      if (kind === 'add' || kind === 'del') {
-        ranges.push((kind === 'add' ? UNIFIED_LINE_ADD : UNIFIED_LINE_DEL).range(lineObj.from));
-      }
-      const marks = proj.wordMarks[i];
-      if (!marks || marks.length === 0) continue;
-      const lineLen = lineObj.to - lineObj.from;
-      for (const m of marks) {
-        const s = Math.max(0, Math.min(m.start, lineLen));
-        const e = Math.max(s, Math.min(m.end, lineLen));
-        if (s < e) {
-          ranges.push((m.kind === 'add' ? UNIFIED_WORD_ADD : UNIFIED_WORD_DEL).range(lineObj.from + s, lineObj.from + e));
-        }
-      }
-    }
-    return Decoration.set(ranges, true);
+    return buildUnifiedDecorations(tr.state.doc, proj);
   },
   provide: diffLineExtensions,
 });

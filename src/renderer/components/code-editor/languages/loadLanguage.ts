@@ -21,7 +21,26 @@ export interface LoadedLanguageBundle {
 }
 
 const supportCache = new Map<SupportedLanguageId, Promise<Extension>>();
+const resolvedSupportCache = new Map<SupportedLanguageId, Extension>();
 const cssLoaded = new Set<string>();
+
+/**
+ * 同步读取已预热缓存的语言解析与渲染扩展包；命中时可在 `EditorState.create` 首帧零闪烁着色。
+ */
+export function getCachedLanguageBundle(
+  profile: LanguageProfile,
+  options?: LanguageEnhancerOptions,
+): LoadedLanguageBundle | null {
+  if (!cssLoaded.has(profile.rendererCssFile)) return null;
+  const support = resolvedSupportCache.get(profile.id);
+  if (support === undefined) return null;
+  const enhancer = profile.enhancer ? profile.enhancer(options) : [];
+  return {
+    languageId: profile.id,
+    support,
+    enhancer,
+  };
+}
 
 /**
  * 并行按需加载语言解析器扩展与专属家族 CSS；若任一动态 chunk 加载失败则平滑降级为空扩展明文。
@@ -30,6 +49,9 @@ export async function loadLanguageBundle(
   profile: LanguageProfile,
   options?: LanguageEnhancerOptions,
 ): Promise<LoadedLanguageBundle> {
+  const cached = getCachedLanguageBundle(profile, options);
+  if (cached) return cached;
+
   const cssPromise = cssLoaded.has(profile.rendererCssFile)
     ? Promise.resolve()
     : profile
@@ -43,10 +65,16 @@ export async function loadLanguageBundle(
 
   let supportPromise = supportCache.get(profile.id);
   if (!supportPromise) {
-    supportPromise = profile.loadSupport().catch(() => {
-      supportCache.delete(profile.id);
-      return [] as Extension;
-    });
+    supportPromise = profile
+      .loadSupport()
+      .then((ext) => {
+        resolvedSupportCache.set(profile.id, ext);
+        return ext;
+      })
+      .catch(() => {
+        supportCache.delete(profile.id);
+        return [] as Extension;
+      });
     supportCache.set(profile.id, supportPromise);
   }
 

@@ -270,7 +270,7 @@ describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
       });
     });
 
-    it('renders desktop Sheet header bar with filename and directory path when expanded', () => {
+    it('omits redundant desktop Sheet header bar for git tab (diff sections own their headers)', () => {
       const store = useUiStore.getState();
       store.setRightOpen(true);
       store.openModuleInPane(0, 'git');
@@ -284,10 +284,8 @@ describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
         }),
       );
 
-      expect(html).toContain('data-sheet-header-bar="0"');
-      expect(html).toContain('data-sheet-header-title="0"');
-      expect(html).toContain('RightSideCard.tsx');
-      expect(html).toContain('src/renderer/features/right-side');
+      expect(html).not.toContain('data-sheet-header-bar="0"');
+      expect(html).not.toContain('data-sheet-header-title="0"');
       expect(html).toContain('data-pane-resize="true"');
       // BUG 0024：桌面端顶栏禁止渲染像素宽度角标与旧 Rows2 一分二按钮，改为直接展示关闭 RSide 按钮
       expect(html).not.toContain('data-pane-badge');

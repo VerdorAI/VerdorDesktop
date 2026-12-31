@@ -10,7 +10,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { GitCommitSummary__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
-import { ChevronDown, ChevronRight, FolderGit2, GitBranch, RefreshCw, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsRight, FolderGit2, GitBranch, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   buildFileLabelDragDescriptor,
   shouldSuppressLabelDragClick,
@@ -1141,7 +1141,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         activeViewing={diffActivity.sheetActive}
         comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
         onOpenInFiles={(file) => ui().openFileTabInPane(paneIdx, root, file.path)}
-        onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
         onStage={markConflictResolved} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         anySheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
@@ -1166,6 +1165,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           {subView !== 'history' && (
             <button
               type="button"
+              data-slot="git-refresh-status-btn"
               className={action}
               disabled={!root || loading}
               aria-label={t('git.pane.refreshStatus')}
@@ -1183,6 +1183,18 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
             </button>
           )}
+          {isOverlaySheet ? (
+            <button
+              type="button"
+              data-slot="git-collapse-detail-btn"
+              className={action}
+              title={t('shell.collapseDetail')}
+              aria-label={t('shell.collapseDetail')}
+              onClick={() => ui().collapsePaneSheet(paneIdx)}
+            >
+              <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel={t('git.pane.emptyModuleLabel')} />

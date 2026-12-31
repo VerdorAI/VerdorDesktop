@@ -116,6 +116,10 @@
   overflow-y: hidden;
 }
 
+.verdor-ribbon-diff--embedded .cm-content {
+  padding: 4px 0 8px 0;
+}
+
 /* 镜像行号（CM6 原生 gutter({ side: 'after' })）：严禁 flex-direction: row-reverse */
 .verdor-ribbon-diff-pane--mirror .cm-gutters-before:empty {
   display: none;
@@ -171,7 +175,7 @@
   background-color: color-mix(in oklch, var(--foreground) 40%, transparent);
 }
 
-/* 行号元素与虚拟行号对齐 */
+/* 行号元素与虚拟行号对齐（CM6 SingleGutterView 会跨行复用 .cm-gutterElement DOM 节点，严禁设 background-color/color 过渡，避免滚动与拖拽时旧底色残留滞后） */
 .verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement {
   min-width: 38px;
   padding: 0 7px 0 5px;
@@ -180,7 +184,7 @@
   font-size: 0.88em;
   color: var(--syn-gutter-fg);
   cursor: pointer;
-  transition: color 120ms ease-out, background-color 120ms ease-out;
+  transition: none;
 }
 
 .verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement:hover {
@@ -334,7 +338,14 @@
   font-size: 11px;
   cursor: pointer;
   user-select: none;
+}
+
+.verdor-ribbon-diff .verdor-diff-fold-bar {
   transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-ribbon-diff .cm-gutterElement.verdor-diff-gutter-fold {
+  transition: none;
 }
 
 .verdor-ribbon-diff .verdor-diff-fold-bar:hover {

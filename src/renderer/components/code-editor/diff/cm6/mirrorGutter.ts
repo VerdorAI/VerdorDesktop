@@ -22,6 +22,20 @@ export const setVirtualLineSidesEffect = StateEffect.define<
   readonly ('deletions' | 'additions')[] | null
 >();
 
+/** 为 `EditorState.create` 首帧直接注入初始虚拟行号映射表（避免挂后补 dispatch 引起行号跳动）。 */
+export function initVirtualLineNumbers(
+  numbers: readonly number[] | null,
+): Extension {
+  return virtualLineNumbersField.init(() => numbers);
+}
+
+/** 为 `EditorState.create` 首帧直接注入初始单栏逐行侧别映射表。 */
+export function initVirtualLineSides(
+  sides: readonly ('deletions' | 'additions')[] | null,
+): Extension {
+  return virtualLineSidesField.init(() => sides);
+}
+
 /** 构造差异视图行号槽位时的配置选项。 */
 export interface DiffLineNumberGutterOptions {
   /** 行号槽位置于正文左侧（`'before'`）还是贴近中央连接带右侧（`'after'`）。 */
