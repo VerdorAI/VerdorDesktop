@@ -11,6 +11,8 @@ import type {
   ArtifactEventFrameDto,
   AttachProjectMountInput,
   AttachProjectMountResult,
+  AttachTempCloneMountInput,
+  AttachTempCloneMountResult,
   AutomationRunDetailDto,
   AutomationScheduleDto,
   AutomationScheduleInputDto,
@@ -63,6 +65,8 @@ import type {
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
   DirectCredentialSummaryDto,
+  DiscoverProjectWorktreesInput,
+  DiscoverProjectWorktreesResult,
   EvaluatePluginActivationsInput,
   EvaluatePluginActivationsResult,
   ExportDiagnosticLogsRequest,
@@ -120,6 +124,8 @@ import type {
   InspectMarketItemInput,
   InspectRegisteredRepoInput,
   InspectRegisteredRepoResult,
+  InspectTempCloneMountInput,
+  InspectTempCloneMountResult,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
   InstallMarketItemInput,
@@ -168,6 +174,8 @@ import type {
   PreviewLinkInput,
   PreviewLinkResult,
   ProjectSummary__Output,
+  PromoteTempCloneMountInput,
+  PromoteTempCloneMountResult,
   ProviderPreset__Output,
   ProviderUsageDetailDto,
   QueryPluginDataInput,
@@ -277,6 +285,8 @@ import type {
   UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
+  UpdateProjectMountOptionsInput,
+  UpdateProjectMountOptionsResult,
   UpdateRegisteredRepoInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
@@ -2340,6 +2350,51 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<TranslatedPathEntry__Output[]> {
     return this.projectService.translateProjectPaths(req, nodeId);
+  }
+
+  /** 向虚拟项目附加远端临时克隆挂载点（210s 长超时与取消穿透），详见 {@link ProjectRpcService.attachTempCloneMount}。 */
+  public attachTempCloneMount(
+    req: AttachTempCloneMountInput,
+    nodeId?: string,
+  ): Promise<AttachTempCloneMountResult> {
+    return this.projectService.attachTempCloneMount(req, nodeId);
+  }
+
+  /** 中止在途临时克隆一元 gRPC 调用，详见 {@link ProjectRpcService.cancelTempCloneOperation}。 */
+  public cancelTempCloneOperation(clientOperationId: string, nodeId?: string): boolean {
+    return this.projectService.cancelTempCloneOperation(clientOperationId, nodeId);
+  }
+
+  /** 只读检查临时克隆挂载点未保存改动与磁盘占用，详见 {@link ProjectRpcService.inspectTempCloneMount}。 */
+  public inspectTempCloneMount(
+    req: InspectTempCloneMountInput,
+    nodeId?: string,
+  ): Promise<InspectTempCloneMountResult> {
+    return this.projectService.inspectTempCloneMount(req, nodeId);
+  }
+
+  /** 将临时克隆挂载点一键转正并登记入本地项目库（210s 长超时），详见 {@link ProjectRpcService.promoteTempCloneMount}。 */
+  public promoteTempCloneMount(
+    req: PromoteTempCloneMountInput,
+    nodeId?: string,
+  ): Promise<PromoteTempCloneMountResult> {
+    return this.projectService.promoteTempCloneMount(req, nodeId);
+  }
+
+  /** 更新虚拟项目指定挂载点的运行时选项，详见 {@link ProjectRpcService.updateProjectMountOptions}。 */
+  public updateProjectMountOptions(
+    req: UpdateProjectMountOptionsInput,
+    nodeId?: string,
+  ): Promise<UpdateProjectMountOptionsResult> {
+    return this.projectService.updateProjectMountOptions(req, nodeId);
+  }
+
+  /** 主动扫描虚拟项目已挂载主项目的新建独立工作目录候选，详见 {@link ProjectRpcService.discoverProjectWorktrees}。 */
+  public discoverProjectWorktrees(
+    req: DiscoverProjectWorktreesInput,
+    nodeId?: string,
+  ): Promise<DiscoverProjectWorktreesResult> {
+    return this.projectService.discoverProjectWorktrees(req, nodeId);
   }
 
   /** 获取已登录助手的订阅配额与本地用量总览，详见 {@link UsageRpcService.getUsageOverview}。 */

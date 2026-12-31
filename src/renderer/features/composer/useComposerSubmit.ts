@@ -10,9 +10,12 @@ import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import {
   isSubSessionSummary,
+  toWireProjectMountSpec,
   type DeliveryIntent,
+  type DraftMountSpec,
   type HarnessInfo__Output,
   type HarnessKind,
+  type ProjectMountSpecInput,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
   type TurnAttachmentInput,
@@ -35,7 +38,12 @@ import {
   isElicitationApproval,
 } from '@/features/approval/index';
 import { presentError, presentStructuredError } from '@/lib/presentError';
-import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import {
+  hasTempCloneWorktreeCapability,
+  resolveEffectiveDraftMountSpecs,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -317,6 +325,56 @@ function buildSubmissionSignature(params: {
     .map((item) => `${item.name}:${item.mimeType ?? ''}:${item.data?.byteLength ?? 0}:${item.localPath ?? ''}`)
     .join(',');
   return `${params.sessionId}\0${params.intent}\0${params.prompt}\0${params.mentions.join(',')}\0${attachKey}`;
+}
+
+function resolveDraftCreateSessionMounts(
+  draftMountSpecs: readonly DraftMountSpec[],
+  draftRepoIds: readonly string[],
+  legacyDaemonMode: boolean,
+  targetNodeId?: string,
+): { readonly repoIds?: string[]; readonly initialMounts?: ProjectMountSpecInput[] } {
+  if (legacyDaemonMode) {
+    return {};
+  }
+  if (!hasTempCloneWorktreeCapability(targetNodeId)) {
+    return { repoIds: [...draftRepoIds] };
+  }
+  const effective = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
+  const needsStructured = effective.some((spec) =>
+    Boolean(
+      spec.tempClone?.remoteUrl?.trim() ||
+        spec.worktreePath?.trim() ||
+        spec.createBranch?.trim() ||
+        spec.autoAttachNewWorktrees,
+    ),
+  );
+  if (!needsStructured || effective.length === 0) {
+    return { repoIds: [...draftRepoIds] };
+  }
+  const initialMounts: ProjectMountSpecInput[] = effective.map((spec) => {
+    const wire = toWireProjectMountSpec(spec);
+    return {
+      ...(wire.repoId ? { repoId: wire.repoId } : {}),
+      ...(wire.mountAlias ? { mountAlias: wire.mountAlias } : {}),
+      ...(wire.worktreePath ? { worktreePath: wire.worktreePath } : {}),
+      ...(wire.worktreeBranch ? { worktreeBranch: wire.worktreeBranch } : {}),
+      ...(wire.createBranch ? { createBranch: wire.createBranch } : {}),
+      ...(wire.baseRef ? { baseRef: wire.baseRef } : {}),
+      ...(wire.autoAttachNewWorktrees ? { autoAttachNewWorktrees: true } : {}),
+      ...(wire.tempClone?.remoteUrl
+        ? {
+            tempClone: {
+              remoteUrl: wire.tempClone.remoteUrl,
+              ...(wire.tempClone.cloneRef ? { cloneRef: wire.tempClone.cloneRef } : {}),
+              ...(wire.tempClone.depth !== undefined ? { depth: wire.tempClone.depth } : {}),
+              ...(wire.tempClone.fullClone ? { fullClone: true } : {}),
+              ...(wire.tempClone.mountAlias ? { mountAlias: wire.tempClone.mountAlias } : {}),
+            },
+          }
+        : {}),
+    };
+  });
+  return { initialMounts };
 }
 
 function useSafeComposerRouter() {
@@ -628,10 +686,17 @@ export function useComposerSubmit({
               ? (liveSessionView.session.projectId || '')
               : '';
           const projectState = useProjectStore.getState();
+          const firstDraftSpec = !submitSessionId
+            ? resolveEffectiveDraftMountSpecs(
+                projectState.draftMountSpecs,
+                projectState.draftRepoIds,
+              ).find((spec) => !spec.tempClone?.remoteUrl?.trim() && spec.repoId)
+            : undefined;
           const firstDraftRoot = !submitSessionId
             ? sanitizeWorkspaceRpcRoot(
-                orderedDraftRepos(projectState.draftRepoIds, projectState.registeredRepos)[0]
-                  ?.originRootPath,
+                firstDraftSpec?.worktreePath ||
+                  orderedDraftRepos(projectState.draftRepoIds, projectState.registeredRepos)[0]
+                    ?.originRootPath,
               )
             : '';
           const pluginCommandWorkspaceRoot =
@@ -848,6 +913,14 @@ export function useComposerSubmit({
               ? projectState.byNode[effectiveTargetNodeId]
               : undefined;
           const draftRepoIdsForTarget = targetBucket?.draftRepoIds ?? projectState.draftRepoIds;
+          const draftMountSpecsForTarget =
+            targetBucket?.draftMountSpecs ?? projectState.draftMountSpecs;
+          const mountFields = resolveDraftCreateSessionMounts(
+            draftMountSpecsForTarget,
+            draftRepoIdsForTarget,
+            legacyDaemonMode,
+            effectiveTargetNodeId,
+          );
           const firstTurnClientCmdId = generateClientCmdId();
           const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
           const backupQuotesForCreated = [...sessionScopedQuotes];
@@ -877,7 +950,7 @@ export function useComposerSubmit({
           const created = await createSession(
             {
               workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
-              ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIdsForTarget] }),
+              ...mountFields,
               ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
               harnessKind: effectiveHarnessKind,
               ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
@@ -908,7 +981,7 @@ export function useComposerSubmit({
             }
             clearSentExternalFiles();
           }
-          if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
+          if (!legacyDaemonMode) projectState.clearDraftMounts();
           if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
           removeSentQuotes();
 
@@ -1729,11 +1802,19 @@ export function useComposerSubmit({
             ? projectState.byNode[effectiveTargetNodeId]
             : undefined;
         const draftRepoIdsForTarget = targetBucket?.draftRepoIds ?? projectState.draftRepoIds;
+        const draftMountSpecsForTarget =
+          targetBucket?.draftMountSpecs ?? projectState.draftMountSpecs;
+        const quickShellMountFields = resolveDraftCreateSessionMounts(
+          draftMountSpecsForTarget,
+          draftRepoIdsForTarget,
+          legacyDaemonMode,
+          effectiveTargetNodeId,
+        );
 
         const created = await createSession(
           {
             workspaceRoot: legacyDaemonMode ? cleanWorkspaceRoot : '',
-            ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIdsForTarget] }),
+            ...quickShellMountFields,
             ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
             harnessKind: effectiveHarnessKind,
             ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
@@ -1749,7 +1830,7 @@ export function useComposerSubmit({
           effectiveTargetNodeId,
           { entranceMode: 'none' },
         );
-        if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
+        if (!legacyDaemonMode) projectState.clearDraftMounts();
         if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
 
         const connState = useConnectionStore.getState();

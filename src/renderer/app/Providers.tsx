@@ -39,10 +39,14 @@ import {
 } from '@/features/plugins/sdui/viewCache';
 import { useRightSideActivationStore } from '@/stores/right-side-activation';
 import {
+  buildDraftProjectMounts,
+  hasTempCloneWorktreeCapability,
+  resolveEffectiveDraftMountSpecs,
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
+import { extractProjectName } from '@/lib/format';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useAutomationStore } from '@/stores/automation.store';
 import {
@@ -1023,18 +1027,31 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
       const effectiveSessionId = targetSessionId || activeSessionId;
       const projectState = useProjectStore.getState();
+      const effectiveDraftSpecs = !effectiveSessionId
+        ? resolveEffectiveDraftMountSpecs(projectState.draftMountSpecs, projectState.draftRepoIds)
+        : [];
       const draftRepoIds = !effectiveSessionId ? projectState.draftRepoIds : [];
       const effectiveDraftRoot =
-        !effectiveSessionId && draftRepoIds.length > 0
+        !effectiveSessionId && effectiveDraftSpecs.length > 0
           ? (() => {
+              const draftMounts = buildDraftProjectMounts(
+                effectiveDraftSpecs,
+                projectState.registeredRepos,
+              );
               const preferredMountId = projectState.activeDraftMountIdByNode[activeNodeKey] ?? '';
-              const preferredRepoId = preferredMountId.startsWith('draft:')
-                ? preferredMountId.slice('draft:'.length)
-                : draftRepoIds[0];
-              const matched =
-                projectState.registeredRepos.find((r) => r.repoId === preferredRepoId) ??
-                projectState.registeredRepos.find((r) => draftRepoIds.includes(r.repoId));
-              return matched?.originRootPath?.trim() ?? '';
+              const preferred =
+                draftMounts.find(
+                  (m) =>
+                    m.mountId === preferredMountId &&
+                    m.mountKind !== 'temp_clone' &&
+                    Boolean(m.activeTargetPath || m.originRootPath),
+                ) ??
+                draftMounts.find(
+                  (m) =>
+                    m.mountKind !== 'temp_clone' &&
+                    Boolean(m.activeTargetPath || m.originRootPath),
+                );
+              return (preferred?.activeTargetPath || preferred?.originRootPath || '').trim();
             })()
           : '';
       const effectivePluginWsRoot = effectiveSessionId ? wsRoot : effectiveDraftRoot;
@@ -1438,6 +1455,24 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
       const rawNoticeFrame = frame as unknown as Record<string, unknown>;
       useProjectStore.getState().handleNotice(frame);
+      if (
+        frame.payload === 'worktreeDiscovered' &&
+        frame.worktreeDiscovered?.autoAttached &&
+        frame.worktreeDiscovered.item
+      ) {
+        const discoveredItem = frame.worktreeDiscovered.item;
+        const branchLabel =
+          discoveredItem.branch?.trim() || extractProjectName(discoveredItem.worktreePath);
+        useUiStore.getState().pushToast(
+          String(
+            rendererI18n.t('worktreeDiscovery.autoAttachedToast', {
+              ns: 'projects',
+              lng: getActiveRendererLocale(),
+              branch: branchLabel,
+            }),
+          ),
+        );
+      }
       usePluginStore.getState().handleNotice(frame, { skipStateChangedRefresh: true });
       if (
         (frame.payload === 'pluginStateChanged' ||
@@ -1615,6 +1650,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     // 3. 事件驱动同步活跃会话虚拟项目聚焦与会话级/工作区级后台任务兜底拉取。
     let lastSyncedSessionKey = '';
     let lastSyncedSessionId = '';
+    let lastDiscoveredProjectKey = '';
     let pendingFocusSync: { key: string; epoch: number } | null = null;
     let cancelPendingCommentsSync: (() => void) | null = null;
     const unsubSessionFocus = useSessionStore.subscribe((state) => {
@@ -1626,6 +1662,24 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useProjectStore.getState().loadProject(session.projectId);
         }
         useProjectStore.getState().syncActiveSessionFocus();
+        const sessionNode =
+          (session?.sessionId && state.activeSessionKey?.sessionId === session.sessionId
+            ? state.activeSessionKey.nodeId
+            : undefined) ||
+          (session?.sessionId ? state.nodeIdBySessionId[session.sessionId] : undefined) ||
+          undefined;
+        const discoverKey = session?.projectId ? `${sessionNode ?? ''}::${session.projectId}` : '';
+        if (
+          session?.projectId &&
+          discoverKey !== lastDiscoveredProjectKey &&
+          hasTempCloneWorktreeCapability(sessionNode)
+        ) {
+          lastDiscoveredProjectKey = discoverKey;
+          void useProjectStore
+            .getState()
+            .discoverProjectWorktrees({ projectId: session.projectId }, sessionNode)
+            .catch(() => {});
+        }
       }
       const nextSessionId = session?.sessionId ?? '';
       const nextSessionNodeId =
@@ -1784,6 +1838,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         });
         void ws.revalidateWorkspaceFiles(focusRoot, openPaths);
         void ws.loadWorkspaceGit(focusRoot, { silent: true });
+        if (session?.projectId) {
+          const focusSessionNode =
+            useSessionStore.getState().getSessionNodeId(session.sessionId) || undefined;
+          if (hasTempCloneWorktreeCapability(focusSessionNode)) {
+            void proj
+              .discoverProjectWorktrees({ projectId: session.projectId }, focusSessionNode)
+              .catch(() => {});
+          }
+        }
       }, 100);
     };
 

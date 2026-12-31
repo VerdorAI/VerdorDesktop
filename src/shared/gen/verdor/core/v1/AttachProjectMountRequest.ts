@@ -7,6 +7,10 @@ export interface AttachProjectMountRequest {
   'mountAlias'?: (string);
   'worktreePath'?: (string);
   'worktreeBranch'?: (string);
+  'createBranch'?: (string);
+  'baseRef'?: (string);
+  'autoAttachNewWorktrees'?: (boolean);
+  'parentMountId'?: (string);
 }
 
 export interface AttachProjectMountRequest__Output {
@@ -15,4 +19,8 @@ export interface AttachProjectMountRequest__Output {
   'mountAlias': (string);
   'worktreePath': (string);
   'worktreeBranch': (string);
+  'createBranch': (string);
+  'baseRef': (string);
+  'autoAttachNewWorktrees': (boolean);
+  'parentMountId': (string);
 }

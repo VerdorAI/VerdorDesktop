@@ -28,6 +28,8 @@ import type { AutomationChangedNotice as _verdor_core_v1_AutomationChangedNotice
 import type { ArtifactChangedNotice as _verdor_core_v1_ArtifactChangedNotice, ArtifactChangedNotice__Output as _verdor_core_v1_ArtifactChangedNotice__Output } from '../../../verdor/core/v1/ArtifactChangedNotice';
 import type { DirectEndpointsChangedNotice as _verdor_core_v1_DirectEndpointsChangedNotice, DirectEndpointsChangedNotice__Output as _verdor_core_v1_DirectEndpointsChangedNotice__Output } from '../../../verdor/core/v1/DirectEndpointsChangedNotice';
 import type { PluginWindowCommandNotice as _verdor_core_v1_PluginWindowCommandNotice, PluginWindowCommandNotice__Output as _verdor_core_v1_PluginWindowCommandNotice__Output } from '../../../verdor/core/v1/PluginWindowCommandNotice';
+import type { TempCloneProgressNotice as _verdor_core_v1_TempCloneProgressNotice, TempCloneProgressNotice__Output as _verdor_core_v1_TempCloneProgressNotice__Output } from '../../../verdor/core/v1/TempCloneProgressNotice';
+import type { WorktreeDiscoveredNotice as _verdor_core_v1_WorktreeDiscoveredNotice, WorktreeDiscoveredNotice__Output as _verdor_core_v1_WorktreeDiscoveredNotice__Output } from '../../../verdor/core/v1/WorktreeDiscoveredNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -61,7 +63,9 @@ export interface NoticeFrame {
   'artifactChanged'?: (_verdor_core_v1_ArtifactChangedNotice | null);
   'directEndpointsChanged'?: (_verdor_core_v1_DirectEndpointsChangedNotice | null);
   'pluginWindowCommand'?: (_verdor_core_v1_PluginWindowCommandNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand";
+  'tempCloneProgress'?: (_verdor_core_v1_TempCloneProgressNotice | null);
+  'worktreeDiscovered'?: (_verdor_core_v1_WorktreeDiscoveredNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand"|"tempCloneProgress"|"worktreeDiscovered";
 }
 
 export interface NoticeFrame__Output {
@@ -95,5 +99,7 @@ export interface NoticeFrame__Output {
   'artifactChanged'?: (_verdor_core_v1_ArtifactChangedNotice__Output | null);
   'directEndpointsChanged'?: (_verdor_core_v1_DirectEndpointsChangedNotice__Output | null);
   'pluginWindowCommand'?: (_verdor_core_v1_PluginWindowCommandNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand";
+  'tempCloneProgress'?: (_verdor_core_v1_TempCloneProgressNotice__Output | null);
+  'worktreeDiscovered'?: (_verdor_core_v1_WorktreeDiscoveredNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand"|"tempCloneProgress"|"worktreeDiscovered";
 }

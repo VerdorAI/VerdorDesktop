@@ -26,6 +26,39 @@ import type { BootstrapStepItem, BootstrapStepRuntimeStatus } from './types';
 // 导出状态归约与流式运行接口
 // ==============================
 
+/** 结构化解析建会引导步骤的阶段类别（识别 `temp_clone:<alias>` 与 `worktree_create`，`design/0105`）。 */
+export type ParsedBootstrapPhase =
+  | { readonly kind: 'temp_clone'; readonly alias: string }
+  | { readonly kind: 'worktree_create'; readonly target: string }
+  | { readonly kind: 'standard'; readonly phase: string };
+
+/**
+ * 解析服务端推送的 `BootstrapStepEvent.phase`，支持动态后缀阶段（如 `temp_clone:<alias>`）。
+ */
+export function parseBootstrapPhase(phase: string, target = ''): ParsedBootstrapPhase {
+  const cleanPhase = (phase ?? '').trim();
+  const cleanTarget = (target ?? '').trim();
+  if (cleanPhase === 'temp_clone' || cleanPhase.startsWith('temp_clone:')) {
+    const suffix = cleanPhase.startsWith('temp_clone:')
+      ? cleanPhase.slice('temp_clone:'.length).trim()
+      : '';
+    return {
+      kind: 'temp_clone',
+      alias: suffix || cleanTarget,
+    };
+  }
+  if (cleanPhase === 'worktree_create' || cleanPhase.startsWith('worktree_create:')) {
+    const suffix = cleanPhase.startsWith('worktree_create:')
+      ? cleanPhase.slice('worktree_create:'.length).trim()
+      : '';
+    return {
+      kind: 'worktree_create',
+      target: suffix || cleanTarget,
+    };
+  }
+  return { kind: 'standard', phase: cleanPhase };
+}
+
 /**
  * 判别错误是否表示服务端/Preload 未实现流式建会（`UNIMPLEMENTED`）。
  */

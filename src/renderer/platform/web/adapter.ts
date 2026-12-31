@@ -524,6 +524,7 @@ export class WebConnectAdapter implements VerdorClient {
   private readonly root: WebConnectAdapter;
   private scopedNodeId: string | null = null;
   private readonly scopedClientCache = new Map<string, VerdorNodeScopedClient>();
+  private readonly activeTempCloneControllers = new Map<string, AbortController>();
   private readonly nodeSlots = new Map<string, WebNodeSlot>();
   private readonly knownHubNodes = new Map<string, HubNodeInfo>();
   private readonly inMemoryConnectHttpsTokens = new Map<string, string>();
@@ -2218,6 +2219,10 @@ export class WebConnectAdapter implements VerdorClient {
     }
     root.nodeSlots.clear();
     root.scopedClientCache.clear();
+    for (const controller of root.activeTempCloneControllers.values()) {
+      controller.abort(new Error('连接已关闭'));
+    }
+    root.activeTempCloneControllers.clear();
     root.inMemoryConnectHttpsTokens.clear();
     root.devicesStateListeners.clear();
     root.focusedNodeId = null;
@@ -2416,6 +2421,52 @@ export class WebConnectAdapter implements VerdorClient {
       switchMountWorktree: (req) => serviceRpc.switchMountWorktreeViaConnect(getEndpoint(), req),
       translateProjectPaths: (req) =>
         serviceRpc.translateProjectPathsViaConnect(getEndpoint(), req),
+      attachTempCloneMount: (req, options) => {
+        const opId =
+          req.clientOperationId?.trim() ||
+          (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `temp-clone-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+        const externalSignal = options?.signal;
+        if (externalSignal?.aborted) {
+          return Promise.reject(new Error('[canceled] 临时克隆操作已取消'));
+        }
+        const controller = new AbortController();
+        const onExternalAbort = () => {
+          controller.abort(externalSignal?.reason ?? new Error('临时克隆操作已取消'));
+        };
+        externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+        this.root.activeTempCloneControllers.set(opId, controller);
+        return serviceRpc
+          .attachTempCloneMountViaConnect(
+            getEndpoint(),
+            { ...req, clientOperationId: opId },
+            { signal: controller.signal },
+          )
+          .finally(() => {
+            if (this.root.activeTempCloneControllers.get(opId) === controller) {
+              this.root.activeTempCloneControllers.delete(opId);
+            }
+            externalSignal?.removeEventListener('abort', onExternalAbort);
+          });
+      },
+      cancelTempCloneOperation: (clientOperationId) => {
+        const opId = (clientOperationId ?? '').trim();
+        if (!opId) return Promise.resolve(false);
+        const controller = this.root.activeTempCloneControllers.get(opId);
+        if (!controller) return Promise.resolve(false);
+        this.root.activeTempCloneControllers.delete(opId);
+        controller.abort(new Error('临时克隆操作已取消'));
+        return Promise.resolve(true);
+      },
+      inspectTempCloneMount: (req) =>
+        serviceRpc.inspectTempCloneMountViaConnect(getEndpoint(), req),
+      promoteTempCloneMount: (req) =>
+        serviceRpc.promoteTempCloneMountViaConnect(getEndpoint(), req),
+      updateProjectMountOptions: (req) =>
+        serviceRpc.updateProjectMountOptionsViaConnect(getEndpoint(), req),
+      discoverProjectWorktrees: (req) =>
+        serviceRpc.discoverProjectWorktreesViaConnect(getEndpoint(), req),
     };
   }
 

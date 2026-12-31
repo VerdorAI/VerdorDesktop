@@ -140,6 +140,7 @@ const NORMAL_PREVIEW: ArchiveSessionPreviewItem__Output = {
       recommendedAction: 'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE',
     },
   ],
+  tempCloneMounts: [],
 };
 
 const DANGER_PREVIEW: ArchiveSessionPreviewItem__Output = {

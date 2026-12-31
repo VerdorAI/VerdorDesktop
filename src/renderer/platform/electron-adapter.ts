@@ -368,6 +368,8 @@ export class ElectronIpcAdapter implements VerdorClient {
   private readonly scopedAdapters = new Map<string, ElectronIpcAdapter>();
   private cachedRawBrowser: DesktopBrowserBridge | undefined;
   private cachedBrowserBridge: DesktopBrowserBridge | undefined;
+  private cachedRawProject: DesktopProjectBridge | undefined;
+  private cachedProjectBridge: DesktopProjectBridge | undefined;
   private readonly fallbackBootstrapListeners = new Set<
     (envelope: CreateSessionStreamEnvelope) => void
   >();
@@ -462,9 +464,68 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.computer;
   }
 
-  /** 虚拟项目空间与项目库桥接（透传 `window.verdor.project`）。 */
+  /** 虚拟项目空间与项目库桥接（透传 `window.verdor.project`，并在渲染层隔离 `AbortSignal` 取消穿透，防跨 `contextBridge` 序列化报错）。 */
   get project(): DesktopProjectBridge | undefined {
-    return this.bridge.project;
+    const raw = this.bridge.project;
+    if (!raw) return undefined;
+    if (this.cachedRawProject === raw && this.cachedProjectBridge) {
+      return this.cachedProjectBridge;
+    }
+    const wrapped: DesktopProjectBridge = {
+      ...raw,
+      attachTempCloneMount: (req, options) => {
+        if (typeof raw.attachTempCloneMount !== 'function') {
+          return Promise.reject(new Error('UNIMPLEMENTED: ProjectService.AttachTempCloneMount'));
+        }
+        const clientOperationId =
+          req.clientOperationId?.trim() ||
+          (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `temp-clone-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+        const signal = options?.signal;
+        if (signal?.aborted) {
+          return Promise.reject(new Error('[gRPC CANCELLED] 临时克隆操作已取消'));
+        }
+        const onAbort = () => {
+          if (typeof raw.cancelTempCloneOperation === 'function') {
+            void raw.cancelTempCloneOperation(clientOperationId).catch(() => {});
+          }
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        return raw
+          .attachTempCloneMount({
+            projectId: req.projectId,
+            spec: req.spec,
+            clientOperationId,
+          })
+          .finally(() => {
+            signal?.removeEventListener('abort', onAbort);
+          });
+      },
+      cancelTempCloneOperation: (clientOperationId) =>
+        typeof raw.cancelTempCloneOperation === 'function'
+          ? raw.cancelTempCloneOperation(clientOperationId)
+          : Promise.resolve(false),
+      inspectTempCloneMount: (req) =>
+        typeof raw.inspectTempCloneMount === 'function'
+          ? raw.inspectTempCloneMount(req)
+          : Promise.reject(new Error('UNIMPLEMENTED: ProjectService.InspectTempCloneMount')),
+      promoteTempCloneMount: (req) =>
+        typeof raw.promoteTempCloneMount === 'function'
+          ? raw.promoteTempCloneMount(req)
+          : Promise.reject(new Error('UNIMPLEMENTED: ProjectService.PromoteTempCloneMount')),
+      updateProjectMountOptions: (req) =>
+        typeof raw.updateProjectMountOptions === 'function'
+          ? raw.updateProjectMountOptions(req)
+          : Promise.reject(new Error('UNIMPLEMENTED: ProjectService.UpdateProjectMountOptions')),
+      discoverProjectWorktrees: (req) =>
+        typeof raw.discoverProjectWorktrees === 'function'
+          ? raw.discoverProjectWorktrees(req)
+          : Promise.reject(new Error('UNIMPLEMENTED: ProjectService.DiscoverProjectWorktrees')),
+    };
+    this.cachedRawProject = raw;
+    this.cachedProjectBridge = wrapped;
+    return wrapped;
   }
 
   /** 桌面与外部服务联合更新桥接（透传 `window.verdor.updater`）。 */

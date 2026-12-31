@@ -38,6 +38,9 @@ export interface ProtoGrpcType {
         ArchiveSessionPreviewItem: MessageTypeDefinition
         ArchiveSessionRequest: MessageTypeDefinition
         ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveTempCloneAction: EnumTypeDefinition
+        ArchiveTempClonePreview: MessageTypeDefinition
+        ArchiveTempCloneSnapshot: MessageTypeDefinition
         ArchiveWorktreeAction: EnumTypeDefinition
         ArchiveWorktreePreview: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
@@ -46,6 +49,8 @@ export interface ProtoGrpcType {
         ArtifactToolDetail: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        AttachTempCloneMountRequest: MessageTypeDefinition
+        AttachTempCloneMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
         AutomationChangedNotice: MessageTypeDefinition
@@ -192,6 +197,9 @@ export interface ProtoGrpcType {
         DirectCredentialSummary: MessageTypeDefinition
         DirectEndpointInfo: MessageTypeDefinition
         DirectEndpointsChangedNotice: MessageTypeDefinition
+        DiscoverProjectWorktreesRequest: MessageTypeDefinition
+        DiscoverProjectWorktreesResponse: MessageTypeDefinition
+        DiscoveredWorktreeItem: MessageTypeDefinition
         EvaluatePluginActivationsRequest: MessageTypeDefinition
         EvaluatePluginActivationsResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
@@ -276,6 +284,8 @@ export interface ProtoGrpcType {
         InspectMarketItemResponse: MessageTypeDefinition
         InspectRegisteredRepoRequest: MessageTypeDefinition
         InspectRegisteredRepoResponse: MessageTypeDefinition
+        InspectTempCloneMountRequest: MessageTypeDefinition
+        InspectTempCloneMountResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
         InstallHarnessRequest: MessageTypeDefinition
@@ -413,9 +423,12 @@ export interface ProtoGrpcType {
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
         ProjectMount: MessageTypeDefinition
+        ProjectMountSpec: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         ProjectTopologyChangedNotice: MessageTypeDefinition
+        PromoteTempCloneMountRequest: MessageTypeDefinition
+        PromoteTempCloneMountResponse: MessageTypeDefinition
         PromptImageCapability: EnumTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
@@ -564,6 +577,8 @@ export interface ProtoGrpcType {
         TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition
         TaskTimelineEvent: MessageTypeDefinition
+        TempCloneProgressNotice: MessageTypeDefinition
+        TempCloneSpec: MessageTypeDefinition
         TextContentBlock: MessageTypeDefinition
         TextDeltaEvent: MessageTypeDefinition
         ThinkingContentBlock: MessageTypeDefinition
@@ -604,6 +619,8 @@ export interface ProtoGrpcType {
         UpdateDaemonResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
+        UpdateProjectMountOptionsRequest: MessageTypeDefinition
+        UpdateProjectMountOptionsResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
         UpdateRegisteredRepoResponse: MessageTypeDefinition
         UpdateSessionMetadataRequest: MessageTypeDefinition
@@ -630,6 +647,7 @@ export interface ProtoGrpcType {
         WorkspaceFsChangedNotice: MessageTypeDefinition
         WorkspaceMountToolDetail: MessageTypeDefinition
         WorkspacePreset: MessageTypeDefinition
+        WorktreeDiscoveredNotice: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
         WritePtyInputAction: MessageTypeDefinition
       }

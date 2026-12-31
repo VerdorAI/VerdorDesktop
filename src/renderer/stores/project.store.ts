@@ -13,32 +13,55 @@
 
 import * as React from 'react';
 import { create } from 'zustand';
-import type {
-  AttachProjectMountInput,
-  AttachProjectMountResult,
-  BatchUpdateRepoTagsInput,
-  BatchUpdateRepoTagsResult,
-  CreateProjectInput,
-  DeleteProjectInput,
-  DetachProjectMountInput,
-  ListProjectsInput,
-  ListProjectsResult,
-  NoticeFrame__Output,
-  ProjectMount__Output,
-  ProjectSummary__Output,
-  ProjectTopologyChangedNotice__Output,
-  RegisteredRepo__Output,
-  RegisterRepoInput,
-  RegisterRepoResult,
-  RepoTagRef__Output,
-  SessionSummary__Output,
-  SessionTagDefinition__Output,
-  SwitchMountWorktreeInput,
-  SwitchMountWorktreeResult,
-  TranslatedPathEntry__Output,
-  TranslateProjectPathsInput,
-  UpdateRegisteredRepoInput,
-  WorkspacePreset__Output,
+import {
+  CAPABILITY_TEMP_CLONE_WORKTREE_V1,
+  deriveTempCloneAlias,
+  formatMountDisplayTarget,
+  hasTempCloneWorktreeV1Capability,
+  isPlainHttpGitUrl,
+  normalizeTempCloneProgressNotice,
+  normalizeWorktreeDiscoveredNotice,
+  type AttachProjectMountInput,
+  type AttachProjectMountResult,
+  type AttachTempCloneMountInput,
+  type AttachTempCloneMountOptions,
+  type AttachTempCloneMountResult,
+  type BatchUpdateRepoTagsInput,
+  type BatchUpdateRepoTagsResult,
+  type CreateProjectInput,
+  type DeleteProjectInput,
+  type DetachProjectMountInput,
+  type DiscoveredWorktreeItem__Output,
+  type DiscoverProjectWorktreesInput,
+  type DraftMountSpec,
+  type InspectTempCloneMountInput,
+  type InspectTempCloneMountResult,
+  type ListProjectsInput,
+  type ListProjectsResult,
+  type NoticeFrame__Output,
+  type ProjectMount__Output,
+  type ProjectMountSpecInput,
+  type ProjectSummary__Output,
+  type ProjectTopologyChangedNotice__Output,
+  type PromoteTempCloneMountInput,
+  type PromoteTempCloneMountResult,
+  type RegisteredRepo__Output,
+  type RegisterRepoInput,
+  type RegisterRepoResult,
+  type RepoTagRef__Output,
+  type SessionSummary__Output,
+  type SessionTagDefinition__Output,
+  type SwitchMountWorktreeInput,
+  type SwitchMountWorktreeResult,
+  type TempCloneProgressNotice__Output,
+  type TempCloneSpecInput,
+  type TranslatedPathEntry__Output,
+  type TranslateProjectPathsInput,
+  type UpdateProjectMountOptionsInput,
+  type UpdateProjectMountOptionsResult,
+  type UpdateRegisteredRepoInput,
+  type WorkspacePreset__Output,
+  type WorktreeDiscoveredNotice__Output,
 } from '@shared/types/index';
 import type { DesktopProjectBridge } from '@shared/contracts/desktop-api';
 import { getVerdorClient } from '@/platform/runtime';
@@ -54,7 +77,16 @@ import {
 } from './workspace/helpers';
 import { registerProjectPathContextProvider, resolveWorkspacePathTarget } from './workspace/pathResolver';
 
-export { isVirtualProjectProjectionRoot, sanitizeWorkspaceRpcRoot };
+export {
+  CAPABILITY_TEMP_CLONE_WORKTREE_V1,
+  deriveTempCloneAlias,
+  formatMountDisplayTarget,
+  hasTempCloneWorktreeV1Capability,
+  isPlainHttpGitUrl,
+  isVirtualProjectProjectionRoot,
+  sanitizeWorkspaceRpcRoot,
+};
+export type { DraftMountSpec, ProjectMountSpecInput, TempCloneSpecInput };
 
 // ==============================
 // 导出纯工具函数与路径展示辅助
@@ -126,35 +158,276 @@ export function resolveRepoTags(
 }
 
 /**
- * 依据欢迎态预选的 `draftRepoIds` 与项目库 `registeredRepos` 合成只读草稿挂载列表（`design/0102`）。
- *
- * @remarks
- * 挂载 ID 统一使用 `draft:<repoId>` 前缀，与 Daemon `ResolveInvocationScope` 协议 100% 对齐。
+ * 检查指定节点（省略时取当前聚焦节点）的握手能力列表是否包含 `temp_clone_worktree_v1`（`design/0105`）。
  */
-export function buildDraftProjectMounts(
-  draftRepoIds: readonly string[],
-  registeredRepos: readonly RegisteredRepo__Output[],
-): ProjectMount__Output[] {
-  if (draftRepoIds.length === 0 || registeredRepos.length === 0) return [];
-  const byId = new Map(registeredRepos.map((repo) => [repo.repoId, repo]));
-  const out: ProjectMount__Output[] = [];
+export function hasTempCloneWorktreeCapability(nodeId?: string): boolean {
+  const conn = useConnectionStore.getState();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default') {
+    const devCaps = conn.devicesById[clean]?.handshake?.capabilities;
+    if (devCaps) return hasTempCloneWorktreeV1Capability(devCaps);
+    if (
+      clean === conn.focusedNodeId ||
+      clean === conn.activeNodeId ||
+      clean === conn.connection.handshake?.daemonId
+    ) {
+      return hasTempCloneWorktreeV1Capability(conn.connection.handshake?.capabilities);
+    }
+    return false;
+  }
+  const focused = conn.focusedNodeId || conn.activeNodeId || '';
+  const focusedCaps =
+    (focused ? conn.devicesById[focused]?.handshake?.capabilities : undefined) ??
+    conn.connection.handshake?.capabilities;
+  return hasTempCloneWorktreeV1Capability(focusedCaps);
+}
+
+/**
+ * React Hook：响应式订阅指定（或当前聚焦）节点是否支持 `temp_clone_worktree_v1`（`design/0105`）。
+ */
+export function useHasTempCloneWorktreeCapability(nodeId?: string): boolean {
+  const clean = (nodeId ?? '').trim();
+  return useConnectionStore((conn) => {
+    if (clean && clean !== 'default') {
+      const devCaps = conn.devicesById[clean]?.handshake?.capabilities;
+      if (devCaps) return hasTempCloneWorktreeV1Capability(devCaps);
+      if (
+        clean === conn.focusedNodeId ||
+        clean === conn.activeNodeId ||
+        clean === conn.connection.handshake?.daemonId
+      ) {
+        return hasTempCloneWorktreeV1Capability(conn.connection.handshake?.capabilities);
+      }
+      return false;
+    }
+    const focused = conn.focusedNodeId || conn.activeNodeId || '';
+    const focusedCaps =
+      (focused ? conn.devicesById[focused]?.handshake?.capabilities : undefined) ??
+      conn.connection.handshake?.capabilities;
+    return hasTempCloneWorktreeV1Capability(focusedCaps);
+  });
+}
+
+function normalizeWorktreePathKey(rawPath: string | null | undefined): string {
+  return (rawPath ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+function isTempCloneDraftSpec(spec: DraftMountSpec | null | undefined): boolean {
+  return Boolean(spec?.tempClone && spec.tempClone.remoteUrl?.trim());
+}
+
+/** 构造规范化的单条结构化草稿挂载条目（补齐稳定 `draftId`）。 */
+export function normalizeDraftMountSpec(spec: DraftMountSpec, fallbackIndex = 0): DraftMountSpec {
+  const cleanDraftId = (spec.draftId ?? '').trim();
+  if (isTempCloneDraftSpec(spec)) {
+    const tc = spec.tempClone!;
+    const remoteUrl = tc.remoteUrl.trim();
+    const cloneRef = tc.cloneRef?.trim() || undefined;
+    const mountAlias = (spec.mountAlias ?? tc.mountAlias ?? '').trim() || undefined;
+    const fullClone = Boolean(tc.fullClone);
+    const depth = !fullClone && tc.depth !== undefined && tc.depth > 0 ? Math.trunc(tc.depth) : undefined;
+    return {
+      draftId:
+        cleanDraftId ||
+        `draft:temp_clone:${remoteUrl}${cloneRef ? `@${cloneRef}` : ''}#${fallbackIndex}`,
+      ...(mountAlias ? { mountAlias } : {}),
+      tempClone: {
+        remoteUrl,
+        ...(cloneRef ? { cloneRef } : {}),
+        ...(depth !== undefined ? { depth } : {}),
+        ...(fullClone ? { fullClone: true } : {}),
+        ...(mountAlias ? { mountAlias } : {}),
+      },
+    };
+  }
+
+  const repoId = (spec.repoId ?? '').trim();
+  const worktreePath = (spec.worktreePath ?? '').trim() || undefined;
+  const worktreeBranch = (spec.worktreeBranch ?? '').trim() || undefined;
+  const createBranch = (spec.createBranch ?? '').trim() || undefined;
+  const baseRef = (spec.baseRef ?? '').trim() || undefined;
+  const mountAlias = (spec.mountAlias ?? '').trim() || undefined;
+  const autoAttachNewWorktrees = spec.autoAttachNewWorktrees ? true : undefined;
+
+  let computedDraftId = cleanDraftId;
+  if (!computedDraftId) {
+    if (worktreePath) {
+      computedDraftId = `draft:${repoId}:wt:${normalizeWorktreePathKey(worktreePath)}`;
+    } else if (createBranch) {
+      computedDraftId = `draft:${repoId}:branch:${createBranch}`;
+    } else {
+      computedDraftId = `draft:${repoId}`;
+    }
+  }
+
+  return {
+    draftId: computedDraftId,
+    repoId,
+    ...(mountAlias ? { mountAlias } : {}),
+    ...(worktreePath ? { worktreePath } : {}),
+    ...(worktreeBranch ? { worktreeBranch } : {}),
+    ...(createBranch ? { createBranch } : {}),
+    ...(baseRef ? { baseRef } : {}),
+    ...(autoAttachNewWorktrees ? { autoAttachNewWorktrees } : {}),
+  };
+}
+
+/** 从结构化草稿挂载列表派生去重后的 `draftRepoIds`（保持出现顺序）。 */
+export function deriveDraftRepoIdsFromSpecs(specs: readonly DraftMountSpec[]): string[] {
+  const out: string[] = [];
   const seen = new Set<string>();
+  for (const spec of specs) {
+    const rid = (spec.repoId ?? '').trim();
+    if (!rid || isTempCloneDraftSpec(spec) || seen.has(rid)) continue;
+    seen.add(rid);
+    out.push(rid);
+  }
+  return out;
+}
+
+/**
+ * 结合当前 `draftMountSpecs` 与 `draftRepoIds` 计算生效的结构化草稿挂载清单：
+ * - 完整保留远端临时克隆草稿；
+ * - 兼容直接覆写 `draftRepoIds` 的旧调用方或单测（自动补齐缺省 repo 条目并滤除已移除 repo）。
+ */
+export function resolveEffectiveDraftMountSpecs(
+  draftMountSpecs: readonly DraftMountSpec[],
+  draftRepoIds: readonly string[],
+): DraftMountSpec[] {
+  const allowedRepoIds = new Set(draftRepoIds.map((id) => id.trim()).filter(Boolean));
+  const out: DraftMountSpec[] = [];
+  const representedRepos = new Set<string>();
+
+  for (let i = 0; i < draftMountSpecs.length; i += 1) {
+    const raw = draftMountSpecs[i];
+    if (!raw) continue;
+    if (isTempCloneDraftSpec(raw)) {
+      out.push(normalizeDraftMountSpec(raw, i));
+      continue;
+    }
+    const rid = (raw.repoId ?? '').trim();
+    if (!rid || !allowedRepoIds.has(rid)) continue;
+    representedRepos.add(rid);
+    out.push(normalizeDraftMountSpec(raw, i));
+  }
+
   for (const rawId of draftRepoIds) {
     const rid = rawId.trim();
-    if (!rid || seen.has(rid)) continue;
+    if (!rid || representedRepos.has(rid)) continue;
+    representedRepos.add(rid);
+    out.push(normalizeDraftMountSpec({ repoId: rid }, out.length));
+  }
+  return out;
+}
+
+/**
+ * 依据欢迎态预选的 `draftRepoIds` 或结构化 `draftMountSpecs` 与项目库 `registeredRepos` 合成只读草稿挂载列表（`design/0102`、`design/0105`）。
+ *
+ * @remarks
+ * - 向后兼容仅传入 `readonly string[]`（`draftRepoIds`）的既有调用方；
+ * - 传入结构化 `DraftMountSpec[]` 时同时呈现直选独立工作目录分支、新建分支占位与远端临时克隆占位；
+ * - 常规项目库草稿挂载 ID 保持 `draft:<repoId>` 前缀，与 Daemon `ResolveInvocationScope` 协议 100% 对齐。
+ */
+export function buildDraftProjectMounts(
+  draftSpecsOrRepoIds: readonly (string | DraftMountSpec)[],
+  registeredRepos: readonly RegisteredRepo__Output[],
+): ProjectMount__Output[] {
+  if (draftSpecsOrRepoIds.length === 0) return [];
+  const byId = new Map(registeredRepos.map((repo) => [repo.repoId, repo]));
+  const out: ProjectMount__Output[] = [];
+  const seenPlainRepoIds = new Set<string>();
+  const seenMountIds = new Set<string>();
+
+  for (let i = 0; i < draftSpecsOrRepoIds.length; i += 1) {
+    const entry = draftSpecsOrRepoIds[i];
+    if (typeof entry === 'string') {
+      const rid = entry.trim();
+      if (!rid || seenPlainRepoIds.has(rid)) continue;
+      const repo = byId.get(rid);
+      if (!repo) continue;
+      seenPlainRepoIds.add(rid);
+      const mountId = `draft:${repo.repoId}`;
+      seenMountIds.add(mountId);
+      out.push({
+        mountId,
+        repoId: repo.repoId,
+        mountAlias: repo.displayName || repo.originRootPath,
+        originRootPath: repo.originRootPath,
+        activeTargetPath: repo.originRootPath,
+        activeWorktreeBranch: repo.gitMeta?.currentBranch ?? '',
+        isWorktree: false,
+        status: 'active',
+        sortOrder: out.length,
+        mountKind: 'repo_link',
+        remoteUrl: '',
+        cloneRef: '',
+        cloneDepth: 0,
+        parentMountId: '',
+        autoAttachNewWorktrees: false,
+      });
+      continue;
+    }
+
+    if (!entry) continue;
+    const spec = normalizeDraftMountSpec(entry, i);
+
+    if (isTempCloneDraftSpec(spec)) {
+      const tc = spec.tempClone!;
+      const alias = spec.mountAlias || deriveTempCloneAlias(tc) || tc.remoteUrl;
+      const baseId = spec.draftId || `draft:temp_clone:${out.length}`;
+      const mountId = seenMountIds.has(baseId) ? `${baseId}#${out.length}` : baseId;
+      seenMountIds.add(mountId);
+      out.push({
+        mountId,
+        repoId: '',
+        mountAlias: alias,
+        originRootPath: '',
+        activeTargetPath: '',
+        activeWorktreeBranch: tc.cloneRef ?? '',
+        isWorktree: false,
+        status: 'active',
+        sortOrder: out.length,
+        mountKind: 'temp_clone',
+        remoteUrl: tc.remoteUrl,
+        cloneRef: tc.cloneRef ?? '',
+        cloneDepth: tc.fullClone ? 0 : (tc.depth ?? 1),
+        parentMountId: '',
+        autoAttachNewWorktrees: false,
+      });
+      continue;
+    }
+
+    const rid = (spec.repoId ?? '').trim();
+    if (!rid) continue;
     const repo = byId.get(rid);
     if (!repo) continue;
-    seen.add(rid);
+    const hasWorktree = Boolean(spec.worktreePath || spec.createBranch);
+    if (!hasWorktree && seenPlainRepoIds.has(rid)) continue;
+    if (!hasWorktree) seenPlainRepoIds.add(rid);
+
+    const candidateId = !hasWorktree
+      ? `draft:${repo.repoId}`
+      : spec.draftId || `draft:${repo.repoId}:wt:${out.length}`;
+    const mountId = seenMountIds.has(candidateId) ? `${candidateId}#${out.length}` : candidateId;
+    seenMountIds.add(mountId);
+
     out.push({
-      mountId: `draft:${repo.repoId}`,
+      mountId,
       repoId: repo.repoId,
-      mountAlias: repo.displayName || repo.originRootPath,
+      mountAlias: spec.mountAlias || repo.displayName || repo.originRootPath,
       originRootPath: repo.originRootPath,
-      activeTargetPath: repo.originRootPath,
-      activeWorktreeBranch: repo.gitMeta?.currentBranch ?? '',
-      isWorktree: false,
+      activeTargetPath: spec.worktreePath || repo.originRootPath,
+      activeWorktreeBranch:
+        spec.createBranch || spec.worktreeBranch || repo.gitMeta?.currentBranch || '',
+      isWorktree: hasWorktree,
       status: 'active',
       sortOrder: out.length,
+      mountKind: 'repo_link',
+      remoteUrl: '',
+      cloneRef: '',
+      cloneDepth: 0,
+      parentMountId: '',
+      autoAttachNewWorktrees: Boolean(spec.autoAttachNewWorktrees),
     });
   }
   return out;
@@ -272,6 +545,10 @@ export interface PerNodeProjectBucket {
   readonly activeMountIdBySession: Record<string, string>;
   readonly selectedFilterRepoId: string | null;
   readonly draftRepoIds: string[];
+  readonly draftMountSpecs: DraftMountSpec[];
+  readonly tempCloneProgressByOpId: Record<string, TempCloneProgressNotice__Output>;
+  readonly discoveredWorktreesByProjectId: Record<string, DiscoveredWorktreeItem__Output[]>;
+  readonly dismissedWorktreePathsByProjectId: Record<string, string[]>;
   readonly workspacePresets: WorkspacePreset__Output[];
   readonly loadingRepos: boolean;
   readonly loadingProjectIds: Record<string, boolean>;
@@ -303,8 +580,16 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   activeDraftMountIdByNode: Record<string, string>;
   /** Sidebar 顶部按已登记项目库筛选的 `repoId`；`null` 表示显示全部。 */
   selectedFilterRepoId: string | null;
-  /** 新建会话草稿态中用户预选挂载的项目库 `repoId` 列表（默认空数组即 0 挂载直聊）。 */
+  /** 新建会话草稿态中用户预选挂载的项目库 `repoId` 列表（与 `draftMountSpecs` 双向同步，默认空数组即 0 挂载直聊）。 */
   draftRepoIds: string[];
+  /** 新建会话草稿态的结构化挂载规格列表（支持直选工作目录、新建分支与远端临时克隆，`design/0105`）。 */
+  draftMountSpecs: DraftMountSpec[];
+  /** 正在进行或最近结束的临时克隆进度快照（`clientOperationId -> TempCloneProgressNotice__Output`，`design/0105`）。 */
+  tempCloneProgressByOpId: Record<string, TempCloneProgressNotice__Output>;
+  /** 各虚拟项目已发现且尚未挂载/忽略的独立工作目录候选（`projectId -> DiscoveredWorktreeItem__Output[]`，`design/0105`）。 */
+  discoveredWorktreesByProjectId: Record<string, DiscoveredWorktreeItem__Output[]>;
+  /** 各虚拟项目已被用户忽略的独立工作目录路径集合（`projectId -> normalizedPath[]`，`design/0105`）。 */
+  dismissedWorktreePathsByProjectId: Record<string, string[]>;
   /** 节点级旧 Daemon `UNIMPLEMENTED` 降级标记（`nodeId -> true`）。 */
   unsupportedByNode: Record<string, boolean>;
   /** 是否正在拉取项目库列表。 */
@@ -315,6 +600,9 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   lastError: string | null;
   /** 外部请求打开顶栏挂载胶囊 Popover 的目标会话标识（`null` 表示无请求）。 */
   mountPopoverRequestId: number;
+
+  /** 判断指定（或当前聚焦）节点是否支持临时克隆与直选独立工作目录能力（`temp_clone_worktree_v1`）。 */
+  hasTempCloneWorktreeCapability: (nodeId?: string) => boolean;
 
   /** 将顶层字段原子切换投影至目标节点分桶（无损保留其他节点状态）。 */
   projectNode: (nodeId: string) => void;
@@ -386,6 +674,43 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
     targetNodeId?: string,
   ) => Promise<TranslatedPathEntry__Output[]>;
 
+  /** 向虚拟项目附加远端临时克隆挂载点（210s 长超时并支持取消穿透，`design/0105`）。 */
+  attachTempCloneMount: (
+    req: AttachTempCloneMountInput,
+    options?: AttachTempCloneMountOptions,
+    targetNodeId?: string,
+  ) => Promise<AttachTempCloneMountResult>;
+  /** 按 `clientOperationId` 中止在途临时克隆操作（`design/0105`）。 */
+  cancelTempCloneOperation: (clientOperationId: string, targetNodeId?: string) => Promise<boolean>;
+  /** 清理指定 `clientOperationId` 的临时克隆进度展示记录。 */
+  clearTempCloneProgress: (clientOperationId: string, targetNodeId?: string) => void;
+  /** 只读探测临时克隆挂载点是否存在未提交/未推送改动与磁盘占用（`design/0105`）。 */
+  inspectTempCloneMount: (
+    req: InspectTempCloneMountInput,
+    targetNodeId?: string,
+  ) => Promise<InspectTempCloneMountResult>;
+  /** 将临时克隆一键转正迁移至本机目标目录并自动刷新项目库与当前会话挂载（`design/0105`）。 */
+  promoteTempCloneMount: (
+    req: PromoteTempCloneMountInput,
+    targetNodeId?: string,
+  ) => Promise<PromoteTempCloneMountResult>;
+  /** 更新指定挂载点的运行时选项（如开启或关闭自动挂入新建独立工作目录，`design/0105`）。 */
+  updateProjectMountOptions: (
+    req: UpdateProjectMountOptionsInput,
+    targetNodeId?: string,
+  ) => Promise<UpdateProjectMountOptionsResult>;
+  /** 主动扫描虚拟项目已挂载主项目的新建独立工作目录候选并写入缓存（`design/0105`）。 */
+  discoverProjectWorktrees: (
+    req: DiscoverProjectWorktreesInput,
+    targetNodeId?: string,
+  ) => Promise<DiscoveredWorktreeItem__Output[]>;
+  /** 忽略指定虚拟项目下的某条新发现独立工作目录提示。 */
+  dismissDiscoveredWorktree: (
+    projectId: string,
+    worktreePath: string,
+    targetNodeId?: string,
+  ) => void;
+
   /** 切换指定会话在 `Right Side` 聚焦的活跃挂载点，并同步刷新工作区与 Git/文件树。 */
   setActiveMountForSession: (sessionId: string, mountId: string | null) => void;
   /** 切换欢迎态指定节点聚焦的草稿项目挂载点（`design/0102`）。 */
@@ -394,10 +719,23 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   syncActiveSessionFocus: (options?: { refreshGit?: boolean }) => void;
   /** 设置 Sidebar 按已登记项目库筛选的 `repoId`。 */
   setSelectedFilterRepoId: (repoId: string | null) => void;
-  /** 设置新建会话草稿态预选挂载的 `repoId` 列表。 */
+  /** 设置新建会话草稿态预选挂载的 `repoId` 列表（自动保留已有临时克隆草稿并同步 `draftMountSpecs`）。 */
   setDraftRepoIds: (repoIds: string[]) => void;
-  /** 切换新建会话草稿态预选挂载的某个 `repoId`。 */
+  /** 切换新建会话草稿态预选挂载的某个 `repoId`（与 `draftMountSpecs` 同步）。 */
   toggleDraftRepoId: (repoId: string) => void;
+  /** 直接设置新建会话草稿态的结构化挂载规格列表并自动派生 `draftRepoIds`。 */
+  setDraftMountSpecs: (specs: DraftMountSpec[]) => void;
+  /** 新增或更新一条已登记项目库的结构化草稿挂载（支持直选已有独立工作目录或新建分支）。 */
+  upsertDraftRepoMountSpec: (
+    spec: DraftMountSpec & { repoId: string },
+    options?: { readonly parallel?: boolean },
+  ) => void;
+  /** 向新建会话草稿追加或更新一条远端临时克隆挂载规格，返回其稳定 `draftId`。 */
+  addDraftTempCloneSpec: (spec: TempCloneSpecInput, draftId?: string) => string;
+  /** 按 `draftId` 或 `repoId` 移除指定草稿挂载条目并同步 `draftRepoIds`。 */
+  removeDraftMountSpec: (draftIdOrRepoId: string) => void;
+  /** 一键清空欢迎态草稿挂载（同时清空 `draftMountSpecs`、`draftRepoIds` 与草稿警告）。 */
+  clearDraftMounts: () => void;
   /** 请求打开顶栏动态挂载项目 Popover（供 Sidebar 右键菜单或 Right Side 空态引导调用）。 */
   requestOpenMountPopover: () => void;
   /**
@@ -415,7 +753,17 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
     notice: ProjectTopologyChangedNotice__Output,
     targetNodeId?: string,
   ) => Promise<void>;
-  /** 统一入口：过滤并消费 `NoticeFrame` 中的 `projectTopologyChanged` 事件。 */
+  /** 消费 `TempCloneProgressNotice`，更新对应节点分桶中的实时克隆进度。 */
+  applyTempCloneProgressNotice: (
+    notice: TempCloneProgressNotice__Output,
+    targetNodeId?: string,
+  ) => void;
+  /** 消费 `WorktreeDiscoveredNotice`，更新新发现独立工作目录候选或在已自动挂入时刷新项目。 */
+  applyWorktreeDiscoveredNotice: (
+    notice: WorktreeDiscoveredNotice__Output,
+    targetNodeId?: string,
+  ) => void;
+  /** 统一入口：过滤并消费 `NoticeFrame` 中的项目拓扑、临时克隆进度与新工作目录发现事件。 */
   handleNotice: (frame: NoticeFrame__Output & { readonly nodeId?: string }) => void;
   /** 节点断连时重置全部项目库与虚拟项目运行态缓存。 */
   reset: () => void;
@@ -442,6 +790,10 @@ function createEmptyProjectBucket(): PerNodeProjectBucket {
     activeMountIdBySession: {},
     selectedFilterRepoId: null,
     draftRepoIds: [],
+    draftMountSpecs: [],
+    tempCloneProgressByOpId: {},
+    discoveredWorktreesByProjectId: {},
+    dismissedWorktreePathsByProjectId: {},
     loadingRepos: false,
     loadingProjectIds: {},
     loaded: false,
@@ -457,6 +809,10 @@ function snapshotTopLevelToBucket(state: ProjectStoreState): PerNodeProjectBucke
     activeMountIdBySession: state.activeMountIdBySession,
     selectedFilterRepoId: state.selectedFilterRepoId,
     draftRepoIds: state.draftRepoIds,
+    draftMountSpecs: state.draftMountSpecs,
+    tempCloneProgressByOpId: state.tempCloneProgressByOpId,
+    discoveredWorktreesByProjectId: state.discoveredWorktreesByProjectId,
+    dismissedWorktreePathsByProjectId: state.dismissedWorktreePathsByProjectId,
     workspacePresets: state.workspacePresets,
     loadingRepos: state.loadingRepos,
     loadingProjectIds: state.loadingProjectIds,
@@ -478,6 +834,10 @@ function projectBucketFields(bucket: PerNodeProjectBucket) {
     activeMountIdBySession: bucket.activeMountIdBySession,
     selectedFilterRepoId: bucket.selectedFilterRepoId,
     draftRepoIds: bucket.draftRepoIds,
+    draftMountSpecs: bucket.draftMountSpecs,
+    tempCloneProgressByOpId: bucket.tempCloneProgressByOpId,
+    discoveredWorktreesByProjectId: bucket.discoveredWorktreesByProjectId,
+    dismissedWorktreePathsByProjectId: bucket.dismissedWorktreePathsByProjectId,
     workspacePresets: bucket.workspacePresets,
     loadingRepos: bucket.loadingRepos,
     loadingProjectIds: bucket.loadingProjectIds,
@@ -737,11 +1097,17 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     activeDraftMountIdByNode: {},
     selectedFilterRepoId: null,
     draftRepoIds: [],
+    draftMountSpecs: [],
+    tempCloneProgressByOpId: {},
+    discoveredWorktreesByProjectId: {},
+    dismissedWorktreePathsByProjectId: {},
     unsupportedByNode: {},
     loadingRepos: false,
     loadingProjectIds: {},
     lastError: null,
     mountPopoverRequestId: 0,
+
+    hasTempCloneWorktreeCapability: (nodeId) => hasTempCloneWorktreeCapability(nodeId),
 
     projectNode: (nodeId) => {
       const nextNode = nodeId.trim() || 'default';
@@ -1161,6 +1527,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
         const res = await bridge.attachProjectMount(req);
         markNodeSupported(nodeKey);
+        const mountedPathNorm = normalizeWorktreePathKey(
+          res.mount?.activeTargetPath || req.worktreePath,
+        );
         commitBucketPatch(nodeKey, (bucket) => {
           const nextActiveMap = { ...bucket.activeMountIdBySession };
           const activeSessionId = useSessionStore.getState().activeSessionId;
@@ -1172,9 +1541,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           ) {
             nextActiveMap[activeSessionId] = res.mount.mountId;
           }
+          const existingDiscovered = bucket.discoveredWorktreesByProjectId[res.project.projectId];
+          const nextDiscoveredMap =
+            mountedPathNorm && existingDiscovered?.length
+              ? {
+                  ...bucket.discoveredWorktreesByProjectId,
+                  [res.project.projectId]: existingDiscovered.filter(
+                    (item) => normalizeWorktreePathKey(item.worktreePath) !== mountedPathNorm,
+                  ),
+                }
+              : bucket.discoveredWorktreesByProjectId;
           return {
             projectsById: { ...bucket.projectsById, [res.project.projectId]: res.project },
             activeMountIdBySession: nextActiveMap,
+            discoveredWorktreesByProjectId: nextDiscoveredMap,
           };
         });
         syncProjectSummaryToSessionStore(res.project);
@@ -1246,6 +1626,200 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }
     },
 
+    attachTempCloneMount: async (req, options, targetNodeId) => {
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      const opId =
+        req.clientOperationId?.trim() ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `temp-clone-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      commitBucketPatch(nodeKey, () => ({ lastError: null }));
+      try {
+        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+        const res = await bridge.attachTempCloneMount(
+          { ...req, clientOperationId: opId },
+          options,
+        );
+        commitBucketPatch(nodeKey, (bucket) => {
+          const nextActiveMap = { ...bucket.activeMountIdBySession };
+          const activeSessionId = useSessionStore.getState().activeSessionId;
+          const activeSession = useSessionStore.getState().view.session;
+          if (
+            activeSessionId &&
+            activeSession?.projectId === res.project.projectId &&
+            res.mount?.mountId
+          ) {
+            nextActiveMap[activeSessionId] = res.mount.mountId;
+          }
+          const nextProgress = { ...bucket.tempCloneProgressByOpId };
+          delete nextProgress[opId];
+          return {
+            projectsById: { ...bucket.projectsById, [res.project.projectId]: res.project },
+            activeMountIdBySession: nextActiveMap,
+            tempCloneProgressByOpId: nextProgress,
+          };
+        });
+        syncProjectSummaryToSessionStore(res.project);
+        if (nodeKey === get().activeNodeId) syncWorkspaceForActiveSession(true);
+        return res;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        commitBucketPatch(nodeKey, () => ({ lastError: message }));
+        throw err;
+      }
+    },
+
+    cancelTempCloneOperation: async (clientOperationId, targetNodeId) => {
+      const opId = (clientOperationId ?? '').trim();
+      if (!opId) return false;
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+      const cancelled = await bridge.cancelTempCloneOperation(opId);
+      commitBucketPatch(nodeKey, (bucket) => {
+        if (!bucket.tempCloneProgressByOpId[opId]) return {};
+        const nextProgress = { ...bucket.tempCloneProgressByOpId };
+        delete nextProgress[opId];
+        return { tempCloneProgressByOpId: nextProgress };
+      });
+      return cancelled;
+    },
+
+    clearTempCloneProgress: (clientOperationId, targetNodeId) => {
+      const opId = (clientOperationId ?? '').trim();
+      if (!opId) return;
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        if (!bucket.tempCloneProgressByOpId[opId]) return {};
+        const nextProgress = { ...bucket.tempCloneProgressByOpId };
+        delete nextProgress[opId];
+        return { tempCloneProgressByOpId: nextProgress };
+      });
+    },
+
+    inspectTempCloneMount: async (req, targetNodeId) => {
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+      return bridge.inspectTempCloneMount(req);
+    },
+
+    promoteTempCloneMount: async (req, targetNodeId) => {
+      const start = epoch;
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, () => ({ lastError: null }));
+      try {
+        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+        const res = await bridge.promoteTempCloneMount(req);
+        acceptRegistryWrite(start, nodeKey);
+        commitBucketPatch(nodeKey, (bucket) => {
+          const existingRepo = bucket.registeredRepos.find(
+            (item) => item.repoId === res.repo.repoId,
+          );
+          const existingRev = safeParseRevision(existingRepo?.revision);
+          const incomingRev = safeParseRevision(res.repo.revision);
+          const nextRepos =
+            existingRev !== null && incomingRev !== null && existingRev > incomingRev
+              ? bucket.registeredRepos
+              : existingRepo
+                ? bucket.registeredRepos.map((item) =>
+                    item.repoId === res.repo.repoId ? res.repo : item,
+                  )
+                : [res.repo, ...bucket.registeredRepos];
+          return {
+            registeredRepos: nextRepos,
+            projectsById: { ...bucket.projectsById, [res.project.projectId]: res.project },
+          };
+        });
+        syncProjectSummaryToSessionStore(res.project);
+        if (nodeKey === get().activeNodeId) syncWorkspaceForActiveSession(true);
+        if (req.tagIds && req.tagIds.length > 0) {
+          void useSessionStore.getState().loadTagDefinitions(nodeKey);
+        }
+        return res;
+      } catch (err) {
+        if (epoch !== start) throw err;
+        const message = err instanceof Error ? err.message : String(err);
+        commitBucketPatch(nodeKey, () => ({ lastError: message }));
+        throw err;
+      }
+    },
+
+    updateProjectMountOptions: async (req, targetNodeId) => {
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, () => ({ lastError: null }));
+      try {
+        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+        const res = await bridge.updateProjectMountOptions(req);
+        commitBucketPatch(nodeKey, (bucket) => ({
+          projectsById: { ...bucket.projectsById, [res.project.projectId]: res.project },
+        }));
+        syncProjectSummaryToSessionStore(res.project);
+        return res;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        commitBucketPatch(nodeKey, () => ({ lastError: message }));
+        throw err;
+      }
+    },
+
+    discoverProjectWorktrees: async (req, targetNodeId) => {
+      const pid = req.projectId.trim();
+      if (!pid) return [];
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      try {
+        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey), nodeKey);
+        const res = await bridge.discoverProjectWorktrees({ projectId: pid });
+        let filtered: DiscoveredWorktreeItem__Output[] = [];
+        commitBucketPatch(nodeKey, (bucket) => {
+          const dismissed = new Set(bucket.dismissedWorktreePathsByProjectId[pid] ?? []);
+          filtered = (res.candidates ?? []).filter(
+            (item) =>
+              !item.alreadyMounted &&
+              Boolean(item.worktreePath.trim()) &&
+              !dismissed.has(normalizeWorktreePathKey(item.worktreePath)),
+          );
+          return {
+            discoveredWorktreesByProjectId: {
+              ...bucket.discoveredWorktreesByProjectId,
+              [pid]: filtered,
+            },
+          };
+        });
+        return filtered;
+      } catch (err) {
+        if (isProjectServiceUnimplemented(err)) {
+          return [];
+        }
+        throw err;
+      }
+    },
+
+    dismissDiscoveredWorktree: (projectId, worktreePath, targetNodeId) => {
+      const pid = projectId.trim();
+      const normPath = normalizeWorktreePathKey(worktreePath);
+      if (!pid || !normPath) return;
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const prevDismissed = bucket.dismissedWorktreePathsByProjectId[pid] ?? [];
+        const nextDismissed = prevDismissed.includes(normPath)
+          ? prevDismissed
+          : [...prevDismissed, normPath];
+        const prevItems = bucket.discoveredWorktreesByProjectId[pid] ?? [];
+        const nextItems = prevItems.filter(
+          (item) => normalizeWorktreePathKey(item.worktreePath) !== normPath,
+        );
+        return {
+          dismissedWorktreePathsByProjectId: {
+            ...bucket.dismissedWorktreePathsByProjectId,
+            [pid]: nextDismissed,
+          },
+          discoveredWorktreesByProjectId: {
+            ...bucket.discoveredWorktreesByProjectId,
+            [pid]: nextItems,
+          },
+        };
+      });
+    },
+
     setActiveMountForSession: (sessionId, mountId) => {
       if (!sessionId) return;
       set((prev) => {
@@ -1281,18 +1855,134 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     setDraftRepoIds: (repoIds) => {
-      set({ draftRepoIds: [...new Set(repoIds.filter(Boolean))] });
+      const cleanIds = [...new Set(repoIds.map((id) => id.trim()).filter(Boolean))];
+      set((prev) => {
+        const nextSpecs = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, cleanIds);
+        return {
+          draftRepoIds: cleanIds,
+          draftMountSpecs: nextSpecs,
+        };
+      });
     },
 
     toggleDraftRepoId: (repoId) => {
-      if (!repoId) return;
+      const rid = repoId.trim();
+      if (!rid) return;
       set((prev) => {
-        const exists = prev.draftRepoIds.includes(repoId);
+        const exists = prev.draftRepoIds.includes(rid);
+        const nextIds = exists
+          ? prev.draftRepoIds.filter((id) => id !== rid)
+          : [...prev.draftRepoIds, rid];
+        const nextSpecs = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, nextIds);
         return {
-          draftRepoIds: exists
-            ? prev.draftRepoIds.filter((id) => id !== repoId)
-            : [...prev.draftRepoIds, repoId],
+          draftRepoIds: nextIds,
+          draftMountSpecs: nextSpecs,
         };
+      });
+    },
+
+    setDraftMountSpecs: (specs) => {
+      const normalized = specs
+        .filter((item) => Boolean(item && (isTempCloneDraftSpec(item) || item.repoId?.trim())))
+        .map((item, idx) => normalizeDraftMountSpec(item, idx));
+      set({
+        draftMountSpecs: normalized,
+        draftRepoIds: deriveDraftRepoIdsFromSpecs(normalized),
+      });
+    },
+
+    upsertDraftRepoMountSpec: (spec, options) => {
+      const rid = spec.repoId.trim();
+      if (!rid) return;
+      set((prev) => {
+        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+        const normalized = normalizeDraftMountSpec({ ...spec, repoId: rid }, effective.length);
+        const parallel = Boolean(options?.parallel);
+
+        let matchIdx = -1;
+        if (spec.draftId?.trim()) {
+          matchIdx = effective.findIndex((item) => item.draftId === normalized.draftId);
+        }
+        if (matchIdx < 0 && !parallel) {
+          matchIdx = effective.findIndex(
+            (item) => !isTempCloneDraftSpec(item) && item.repoId === rid,
+          );
+        }
+        if (matchIdx < 0 && parallel) {
+          const targetWt = normalizeWorktreePathKey(normalized.worktreePath);
+          const targetBranch = normalized.createBranch ?? '';
+          matchIdx = effective.findIndex(
+            (item) =>
+              !isTempCloneDraftSpec(item) &&
+              item.repoId === rid &&
+              normalizeWorktreePathKey(item.worktreePath) === targetWt &&
+              (item.createBranch ?? '') === targetBranch,
+          );
+        }
+
+        const nextSpecs =
+          matchIdx >= 0
+            ? effective.map((item, idx) => (idx === matchIdx ? normalized : item))
+            : [...effective, normalized];
+        return {
+          draftMountSpecs: nextSpecs,
+          draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
+        };
+      });
+    },
+
+    addDraftTempCloneSpec: (spec, draftId) => {
+      const remoteUrl = spec.remoteUrl.trim();
+      if (!remoteUrl) return '';
+      let assignedId = '';
+      set((prev) => {
+        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+        const cleanDraftId =
+          (draftId ?? '').trim() ||
+          `draft:temp_clone:${typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${effective.length}`}`;
+        const normalized = normalizeDraftMountSpec(
+          {
+            draftId: cleanDraftId,
+            mountAlias: spec.mountAlias,
+            tempClone: spec,
+          },
+          effective.length,
+        );
+        assignedId = normalized.draftId!;
+        const idx = effective.findIndex((item) => item.draftId === assignedId);
+        const nextSpecs =
+          idx >= 0
+            ? effective.map((item, i) => (i === idx ? normalized : item))
+            : [...effective, normalized];
+        return {
+          draftMountSpecs: nextSpecs,
+          draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
+        };
+      });
+      return assignedId;
+    },
+
+    removeDraftMountSpec: (draftIdOrRepoId) => {
+      const key = draftIdOrRepoId.trim();
+      if (!key) return;
+      set((prev) => {
+        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+        const hasExactDraftId = effective.some((item) => item.draftId === key);
+        const nextSpecs = hasExactDraftId
+          ? effective.filter((item) => item.draftId !== key)
+          : effective.filter((item) => item.repoId !== key);
+        return {
+          draftMountSpecs: nextSpecs,
+          draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
+        };
+      });
+    },
+
+    clearDraftMounts: () => {
+      set({
+        draftMountSpecs: [],
+        draftRepoIds: [],
+        draftSelectionWarning: null,
       });
     },
 
@@ -1407,6 +2097,35 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }));
       }
 
+      const mountedPathNorm = normalizeWorktreePathKey(activeTargetPath);
+      if (
+        mountedPathNorm &&
+        (action === 'attach' || action === 'auto_attach_worktree' || action === 'switch_worktree')
+      ) {
+        commitBucketPatch(nodeKey, (bucket) => {
+          const existing = bucket.discoveredWorktreesByProjectId[projectId];
+          if (!existing?.length) return {};
+          const next = existing.filter(
+            (item) => normalizeWorktreePathKey(item.worktreePath) !== mountedPathNorm,
+          );
+          if (next.length === existing.length) return {};
+          return {
+            discoveredWorktreesByProjectId: {
+              ...bucket.discoveredWorktreesByProjectId,
+              [projectId]: next,
+            },
+          };
+        });
+      }
+
+      if (action === 'promote_temp_clone') {
+        if (registryRequestByNode.has(nodeKey)) {
+          loadReposGenByNode.set(nodeKey, (loadReposGenByNode.get(nodeKey) ?? 0) + 1);
+          registryRequestByNode.delete(nodeKey);
+        }
+        void get().loadRegisteredRepos('', nodeKey);
+      }
+
       const pending = topologyRefreshes.get(refreshKey);
       if (pending) return pending;
       const start = epoch;
@@ -1423,8 +2142,76 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       return refresh;
     },
 
+    applyTempCloneProgressNotice: (rawNotice, targetNodeId) => {
+      const notice = normalizeTempCloneProgressNotice(rawNotice);
+      const opId = notice.clientOperationId.trim();
+      if (!opId) return;
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => ({
+        tempCloneProgressByOpId: {
+          ...bucket.tempCloneProgressByOpId,
+          [opId]: notice,
+        },
+      }));
+    },
+
+    applyWorktreeDiscoveredNotice: (rawNotice, targetNodeId) => {
+      const notice = normalizeWorktreeDiscoveredNotice(rawNotice);
+      const pid = notice.projectId.trim();
+      const item = notice.item;
+      const normPath = normalizeWorktreePathKey(item?.worktreePath);
+      if (!pid || !item || !normPath) return;
+      const nodeKey = (targetNodeId ?? '').trim() || resolveCurrentNodeKey();
+
+      if (notice.autoAttached || item.alreadyMounted) {
+        commitBucketPatch(nodeKey, (bucket) => {
+          const existing = bucket.discoveredWorktreesByProjectId[pid];
+          if (!existing?.length) return {};
+          return {
+            discoveredWorktreesByProjectId: {
+              ...bucket.discoveredWorktreesByProjectId,
+              [pid]: existing.filter(
+                (entry) => normalizeWorktreePathKey(entry.worktreePath) !== normPath,
+              ),
+            },
+          };
+        });
+        if (notice.autoAttached) {
+          void get().loadProject(pid, () => true, nodeKey);
+        }
+        return;
+      }
+
+      commitBucketPatch(nodeKey, (bucket) => {
+        const dismissed = new Set(bucket.dismissedWorktreePathsByProjectId[pid] ?? []);
+        if (dismissed.has(normPath)) return {};
+        const prevList = bucket.discoveredWorktreesByProjectId[pid] ?? [];
+        const existingIdx = prevList.findIndex(
+          (entry) => normalizeWorktreePathKey(entry.worktreePath) === normPath,
+        );
+        const nextList =
+          existingIdx >= 0
+            ? prevList.map((entry, idx) => (idx === existingIdx ? item : entry))
+            : [...prevList, item];
+        return {
+          discoveredWorktreesByProjectId: {
+            ...bucket.discoveredWorktreesByProjectId,
+            [pid]: nextList,
+          },
+        };
+      });
+    },
+
     handleNotice: (frame) => {
       const nodeKey = (frame.nodeId ?? '').trim() || resolveCurrentNodeKey();
+      if (frame.payload === 'tempCloneProgress' && frame.tempCloneProgress) {
+        get().applyTempCloneProgressNotice(frame.tempCloneProgress, nodeKey);
+        return;
+      }
+      if (frame.payload === 'worktreeDiscovered' && frame.worktreeDiscovered) {
+        get().applyWorktreeDiscoveredNotice(frame.worktreeDiscovered, nodeKey);
+        return;
+      }
       if (frame.payload === 'repoDescription' && frame.repoDescription?.repoId) {
         const { repoId, updated } = frame.repoDescription;
         const descKey = `${nodeKey}::${repoId}`;
@@ -1558,6 +2345,7 @@ export function useEffectiveMounts(): {
   const projectsById = useProjectStore((s) => s.projectsById);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const draftMountSpecs = useProjectStore((s) => s.draftMountSpecs);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const activeDraftMountIdByNode = useProjectStore((s) => s.activeDraftMountIdByNode);
   const setActiveMountForSession = useProjectStore((s) => s.setActiveMountForSession);
@@ -1581,8 +2369,9 @@ export function useEffectiveMounts(): {
     if (!isWelcomeMode) {
       return resolveSessionMounts(activeSession, projectsById);
     }
-    return buildDraftProjectMounts(draftRepoIds, registeredRepos);
-  }, [isWelcomeMode, activeSession, projectsById, draftRepoIds, registeredRepos]);
+    const effectiveSpecs = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
+    return buildDraftProjectMounts(effectiveSpecs, registeredRepos);
+  }, [isWelcomeMode, activeSession, projectsById, draftMountSpecs, draftRepoIds, registeredRepos]);
 
   const activeMount = React.useMemo(() => {
     if (mounts.length === 0) return null;
@@ -1593,8 +2382,21 @@ export function useEffectiveMounts(): {
       const matched = mounts.find((m) => m.mountId === preferredId);
       if (matched) return matched;
     }
+    if (isWelcomeMode) {
+      const localMount = mounts.find(
+        (m) => m.status === 'active' && Boolean(m.activeTargetPath || m.originRootPath),
+      );
+      if (localMount) return localMount;
+    }
     return mounts.find((m) => m.status === 'active') ?? mounts[0] ?? null;
-  }, [mounts, effectiveSessionId, activeMountIdBySession, activeDraftMountIdByNode, nodeId]);
+  }, [
+    mounts,
+    isWelcomeMode,
+    effectiveSessionId,
+    activeMountIdBySession,
+    activeDraftMountIdByNode,
+    nodeId,
+  ]);
 
   const setActiveMountId = React.useCallback(
     (mountId: string | null) => {

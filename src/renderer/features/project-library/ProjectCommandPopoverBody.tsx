@@ -11,10 +11,16 @@ import {
   ChevronRight,
   FolderPlus,
   GitBranch,
+  Globe,
   Loader2,
   Plus,
 } from 'lucide-react';
-import type { ProjectMount__Output, RegisteredRepo__Output } from '@shared/types/index';
+import type {
+  DiscoveredWorktreeItem__Output,
+  DraftMountSpec,
+  ProjectMount__Output,
+  RegisteredRepo__Output,
+} from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import {
   PopoverActionRow,
@@ -24,8 +30,15 @@ import {
 } from '@/components/ui/headless-popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import {
+  buildDraftProjectMounts,
+  formatMountDisplayTarget,
+  resolveEffectiveDraftMountSpecs,
+} from '@/stores/project.store';
 import { projectSelection, workspaceRows } from './workspaceSelection';
 import { WorkspaceCommandRow } from './WorkspaceCommandRow';
+import { TempCloneInlineForm } from './TempCloneInlineForm';
+import { WorktreeDiscoveredBanner } from './WorktreeDiscoveredBanner';
 import type { useWorkspaceSelector } from './useWorkspaceSelector';
 
 // ==============================
@@ -66,6 +79,17 @@ export interface ProjectBranchPopoverCardProps {
   ) => Promise<void> | void;
   /** 当前虚拟项目中已并列挂载的全部目录路径（用于标记「已并列」并避免重复并列添加）。 */
   mountedTargetPaths?: readonly string[];
+  /** 是否在底部展示「自动挂入后续新建工作目录」开关（仅会话态 Git 主项目可用，`design/0105`）。 */
+  showAutoAttachSwitch?: boolean;
+  /** 当前是否开启自动挂入后续新建工作目录。 */
+  autoAttachNewWorktrees?: boolean;
+  /** 是否正在更新自动挂入开关。 */
+  autoAttachBusy?: boolean;
+  /** 切换自动挂入后续新建工作目录开关回调。 */
+  onToggleAutoAttachNewWorktrees?: (
+    mount: ProjectMount__Output,
+    enabled: boolean,
+  ) => Promise<void> | void;
   /** 请求关闭当前二级分支卡片回调。 */
   onClose?: () => void;
 }
@@ -84,6 +108,14 @@ export interface ProjectCommandPopoverBodyProps {
   mounts: readonly ProjectMount__Output[];
   /** 欢迎草稿态下已勾选的仓库 ID 集合。 */
   draftRepoIds?: readonly string[];
+  /** 欢迎草稿态下的结构化挂载规格列表（支持直选工作目录、新建分支与临时克隆，`design/0105`）。 */
+  draftMountSpecs?: readonly DraftMountSpec[];
+  /** 当前连接节点是否支持 `temp_clone_worktree_v1` 能力位（`design/0105`）。 */
+  supportsTempCloneWorktree?: boolean;
+  /** 会话模式下的当前虚拟项目 ID（供临时克隆内联表单与新工作目录发现条使用）。 */
+  projectId?: string;
+  /** 可选目标设备节点 ID。 */
+  targetNodeId?: string;
   /** 当前忙碌操作键（用于局部加载指示与防重锁）。 */
   busyKey: string | null;
   /** 当前打开二级分支卡片的 `mountId`。 */
@@ -110,6 +142,27 @@ export interface ProjectCommandPopoverBodyProps {
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
   ) => Promise<void> | void;
+  /** 可选：请求将指定临时克隆挂载一键转正保存至项目库（`design/0105`）。 */
+  onPromoteTempClone?: (mount: ProjectMount__Output) => void;
+  /** 可选：请求移除临时克隆挂载（会话态先执行脏检，草稿态直接移出清单，`design/0105`）。 */
+  onRemoveTempClone?: (mount: ProjectMount__Output) => Promise<void> | void;
+  /** 可选：切换指定主项目挂载的自动挂入新建工作目录选项（`design/0105`）。 */
+  onToggleAutoAttachNewWorktrees?: (
+    mount: ProjectMount__Output,
+    enabled: boolean,
+  ) => Promise<void> | void;
+  /** 正在更新自动挂入选项的挂载点 ID。 */
+  autoAttachBusyMountId?: string | null;
+  /** 当前会话项目新发现且未忽略的独立工作目录候选列表（`design/0105`）。 */
+  discoveredWorktrees?: readonly DiscoveredWorktreeItem__Output[];
+  /** 正在执行一键挂入的新发现工作目录路径。 */
+  attachingWorktreePath?: string | null;
+  /** 一键挂入新发现独立工作目录回调。 */
+  onAttachDiscoveredWorktree?: (item: DiscoveredWorktreeItem__Output) => Promise<void> | void;
+  /** 忽略新发现独立工作目录提示回调。 */
+  onDismissDiscoveredWorktree?: (item: DiscoveredWorktreeItem__Output) => void;
+  /** 临时克隆完成或加入草稿后的可选回调。 */
+  onTempCloneAttached?: () => void;
   /** 是否在二级分支卡片底部允许原地输入新建分支目录。 */
   allowCreateBranch?: boolean;
   /** 可选悬空失效目录告警列表。 */
@@ -164,19 +217,25 @@ function isSameNormalizedPath(a?: string, b?: string): boolean {
 // ==============================
 
 interface CommandRepoRow {
+  readonly rowKey: string;
   readonly repoId: string;
   readonly displayName: string;
   readonly rawPath: string;
   readonly shortPath: string;
   readonly checked: boolean;
   readonly matchedMount?: ProjectMount__Output;
+  /** 用于触发二级分支卡片的目标挂载对象（含草稿态未勾选 Git 仓库直选工作目录占位）。 */
+  readonly branchMount?: ProjectMount__Output;
   readonly branchLabel?: string;
   readonly isCoexistingMount?: boolean;
+  readonly isTempClone: boolean;
   readonly isMissing: boolean;
 }
 
 interface CommandRepoRowItemProps {
   row: CommandRepoRow;
+  isSessionMode: boolean;
+  supportsTempCloneWorktree: boolean;
   flatIndex: number;
   isFocused: boolean;
   isRowBusy: boolean;
@@ -186,8 +245,11 @@ interface CommandRepoRowItemProps {
   loadingWt: boolean;
   allowCreateBranch: boolean;
   mountedTargetPaths: readonly string[];
+  autoAttachBusy: boolean;
   onHover: (index: number) => void;
   onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
+  onRemoveTempClone?: (mount: ProjectMount__Output) => Promise<void> | void;
+  onPromoteTempClone?: (mount: ProjectMount__Output) => void;
   onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
   onCloseBranchPopover: (mount?: ProjectMount__Output) => void;
   onSwitchWorktree: (
@@ -198,12 +260,18 @@ interface CommandRepoRowItemProps {
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
   ) => Promise<void> | void;
+  onToggleAutoAttachNewWorktrees?: (
+    mount: ProjectMount__Output,
+    enabled: boolean,
+  ) => Promise<void> | void;
   onOpenProjectSettings?: () => void;
   onCloseMain?: () => void;
 }
 
 const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
   row,
+  isSessionMode,
+  supportsTempCloneWorktree,
   flatIndex,
   isFocused,
   isRowBusy,
@@ -213,24 +281,37 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
   loadingWt,
   allowCreateBranch,
   mountedTargetPaths,
+  autoAttachBusy,
   onHover,
   onToggleRepo,
+  onRemoveTempClone,
+  onPromoteTempClone,
   onToggleWorktree,
   onCloseBranchPopover,
   onSwitchWorktree,
   onAttachWorktree,
+  onToggleAutoAttachNewWorktrees,
   onOpenProjectSettings,
   onCloseMain,
 }) => {
   const { t } = useAppTranslation('projects');
   // 锚定到整行容器（覆盖主卡片全宽内缩 8px），确保二级分支卡片无论向右还是碰撞向左翻转都停靠在主卡片外侧 8px，绝不遮挡主卡片
   const rowRef = React.useRef<HTMLDivElement | null>(null);
+  const showAutoAttachSwitch = Boolean(
+    isSessionMode &&
+      supportsTempCloneWorktree &&
+      row.matchedMount &&
+      !row.isTempClone &&
+      !row.matchedMount.isWorktree &&
+      onToggleAutoAttachNewWorktrees,
+  );
 
   return (
     <div
       ref={rowRef}
       data-focused={isFocused}
       data-slot={row.matchedMount ? 'mounted-repo-item' : undefined}
+      data-mount-kind={row.isTempClone ? 'temp_clone' : undefined}
       onMouseEnter={() => onHover(flatIndex)}
       className={cn(
         'group flex items-center gap-2 rounded-md px-2.5 py-2 tx-fast',
@@ -252,8 +333,12 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
         data-mount-id={row.matchedMount?.mountId}
         aria-pressed={row.checked}
         onClick={() => {
-          if (isExpanded && row.matchedMount) {
-            onCloseBranchPopover(row.matchedMount);
+          if (isExpanded && row.branchMount) {
+            onCloseBranchPopover(row.branchMount);
+          }
+          if (row.isTempClone && row.matchedMount && onRemoveTempClone) {
+            void onRemoveTempClone(row.matchedMount);
+            return;
           }
           void onToggleRepo(row.repoId, row.matchedMount);
         }}
@@ -279,7 +364,16 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
             <span className="truncate text-[12.5px] font-medium text-foreground">
               {row.displayName}
             </span>
-            {row.isCoexistingMount ? (
+            {row.isTempClone ? (
+              <span
+                data-slot="temp-clone-badge"
+                title={t('tempClone.badgeTooltip')}
+                className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+              >
+                {t('tempClone.badge')}
+              </span>
+            ) : null}
+            {row.isCoexistingMount && !row.isTempClone ? (
               <span
                 data-slot="coexisting-mount-badge"
                 className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
@@ -302,8 +396,36 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
         </span>
       </button>
 
-      {/* 右侧行内青金石藏蓝分支微丸 → 锚定整行侧滑打开独立二级分支 Popover 卡片 */}
-      {row.matchedMount ? (
+      {/* 临时克隆挂载：隐藏分支切换器，提供只读引用徽标与「转正保存到项目库」入口 */}
+      {row.isTempClone && row.matchedMount ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {row.branchLabel ? (
+            <span
+              data-slot="temp-clone-ref-pill"
+              className="inline-flex max-w-[84px] items-center gap-1 truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+            >
+              <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{row.branchLabel}</span>
+            </span>
+          ) : null}
+          {isSessionMode && onPromoteTempClone ? (
+            <button
+              type="button"
+              disabled={anyBusy}
+              data-slot="temp-clone-promote-btn"
+              title={t('tempClone.promoteAction')}
+              onClick={() => {
+                onCloseMain?.();
+                onPromoteTempClone(row.matchedMount!);
+              }}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 text-[10.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/18 disabled:opacity-50"
+            >
+              <FolderPlus className="size-3 shrink-0" strokeWidth={1.75} />
+              <span className="max-w-[96px] truncate">{t('tempClone.promoteAction')}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : row.branchMount ? (
         row.isMissing ? (
           onOpenProjectSettings ? (
             <button
@@ -321,13 +443,13 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
           <Popover.Root
             open={isExpanded}
             onOpenChange={(nextOpen) => {
-              if (!row.matchedMount) return;
+              if (!row.branchMount) return;
               if (nextOpen) {
                 if (!isExpanded) {
-                  void onToggleWorktree(row.matchedMount);
+                  void onToggleWorktree(row.branchMount);
                 }
               } else if (isExpanded) {
-                onCloseBranchPopover(row.matchedMount);
+                onCloseBranchPopover(row.branchMount);
               }
             }}
           >
@@ -371,7 +493,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                   className="prokit-sub-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
                 >
                   <ProjectBranchPopoverCard
-                    mount={row.matchedMount}
+                    mount={row.branchMount}
                     worktrees={wtList}
                     loading={loadingWt}
                     busy={anyBusy}
@@ -379,7 +501,11 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                     onSwitchWorktree={onSwitchWorktree}
                     onAttachWorktree={onAttachWorktree}
                     mountedTargetPaths={mountedTargetPaths}
-                    onClose={() => onCloseBranchPopover(row.matchedMount)}
+                    showAutoAttachSwitch={showAutoAttachSwitch}
+                    autoAttachNewWorktrees={Boolean(row.matchedMount?.autoAttachNewWorktrees)}
+                    autoAttachBusy={autoAttachBusy}
+                    onToggleAutoAttachNewWorktrees={onToggleAutoAttachNewWorktrees}
+                    onClose={() => onCloseBranchPopover(row.branchMount)}
                   />
                 </Popover.Popup>
               </Popover.Positioner>
@@ -411,6 +537,10 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
   onSwitchWorktree,
   onAttachWorktree,
   mountedTargetPaths = [],
+  showAutoAttachSwitch = false,
+  autoAttachNewWorktrees = false,
+  autoAttachBusy = false,
+  onToggleAutoAttachNewWorktrees,
   onClose,
 }) => {
   const { t } = useAppTranslation('projects');
@@ -669,6 +799,43 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
           </button>
         </form>
       ) : null}
+
+      {/* 4. 已挂载 Git 主项目底部：自动挂入后续新建工作目录开关（design/0105） */}
+      {showAutoAttachSwitch && onToggleAutoAttachNewWorktrees ? (
+        <div
+          data-slot="worktree-auto-attach-row"
+          title={t('worktreeDiscovery.autoAttachSwitchDesc')}
+          className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-muted/45 px-2 py-1.5"
+        >
+          <span className="min-w-0 truncate text-[11px] text-foreground/90">
+            {t('worktreeDiscovery.autoAttachSwitchLabel')}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoAttachNewWorktrees}
+            aria-label={t('worktreeDiscovery.autoAttachSwitchLabel')}
+            data-slot="worktree-auto-attach-switch"
+            disabled={busy || autoAttachBusy}
+            onClick={() => void onToggleAutoAttachNewWorktrees(mount, !autoAttachNewWorktrees)}
+            className={cn(
+              'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+              autoAttachNewWorktrees
+                ? 'border-primary bg-primary'
+                : 'border-input bg-input/75 dark:bg-input',
+            )}
+          >
+            <span
+              className={cn(
+                'block size-2.5 rounded-full shadow-xs transition-transform duration-150',
+                autoAttachNewWorktrees
+                  ? 'translate-x-3 bg-primary-foreground'
+                  : 'translate-x-0 bg-card dark:bg-foreground/80',
+              )}
+            />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -695,6 +862,10 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   registeredRepos,
   mounts,
   draftRepoIds = [],
+  draftMountSpecs,
+  supportsTempCloneWorktree = false,
+  projectId,
+  targetNodeId,
   busyKey,
   expandedMountId,
   loadingWtMountId,
@@ -705,6 +876,15 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   onCloseWorktree,
   onSwitchWorktree,
   onAttachWorktree,
+  onPromoteTempClone,
+  onRemoveTempClone,
+  onToggleAutoAttachNewWorktrees,
+  autoAttachBusyMountId = null,
+  discoveredWorktrees = [],
+  attachingWorktreePath = null,
+  onAttachDiscoveredWorktree,
+  onDismissDiscoveredWorktree,
+  onTempCloneAttached,
   allowCreateBranch = true,
   missingMounts = [],
   forceConflict = null,
@@ -718,6 +898,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   const [query, setQuery] = React.useState('');
   const [cursor, setCursor] = React.useState(0);
   const [focusedWorkspace, setFocusedWorkspace] = React.useState<string | null>(null);
+  const [tempCloneFormOpen, setTempCloneFormOpen] = React.useState(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
@@ -726,45 +907,88 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
 
   const [showAll, setShowAll] = React.useState(false);
   const [actionError, setActionError] = React.useState<string | null>(null);
+
+  const effectiveDraftMounts = React.useMemo(() => {
+    if (isSessionMode) return null;
+    if (!draftMountSpecs && !supportsTempCloneWorktree) return null;
+    const effectiveSpecs = resolveEffectiveDraftMountSpecs(draftMountSpecs ?? [], draftRepoIds);
+    return buildDraftProjectMounts(effectiveSpecs, registeredRepos);
+  }, [draftMountSpecs, draftRepoIds, isSessionMode, registeredRepos, supportsTempCloneWorktree]);
+
+  const activeMountsForSelection = isSessionMode ? mounts : effectiveDraftMounts;
   const selection = React.useMemo(
-    () => projectSelection(registeredRepos, draftRepoIds, isSessionMode ? mounts : null),
-    [draftRepoIds, isSessionMode, mounts, registeredRepos],
+    () => projectSelection(registeredRepos, draftRepoIds, activeMountsForSelection),
+    [activeMountsForSelection, draftRepoIds, registeredRepos],
   );
   const mountedTargetPaths = React.useMemo(
     () =>
-      mounts
-        .filter((m) => m.status !== 'detached')
+      (activeMountsForSelection ?? [])
+        .filter((m) => m.status !== 'detached' && m.mountKind !== 'temp_clone')
         .map((m) => m.activeTargetPath || m.originRootPath)
         .filter(Boolean),
-    [mounts],
+    [activeMountsForSelection],
   );
   const allRows = React.useMemo<CommandRepoRow[]>(() => {
     const rows: CommandRepoRow[] = [];
     const linkedCountByRepo = new Map<string, number>();
     if (selection.linked) {
-      for (const { repoId } of selection.linked) {
-        if (!repoId) continue;
+      for (const { repoId, mount } of selection.linked) {
+        if (!repoId || mount.mountKind === 'temp_clone') continue;
         linkedCountByRepo.set(repoId, (linkedCountByRepo.get(repoId) ?? 0) + 1);
       }
     }
     function append(repoId: string, checked: boolean, matchedMount?: ProjectMount__Output) {
       const repo = selection.byId.get(repoId);
       if (!repo && !matchedMount) return;
-      const rawPath = matchedMount?.activeTargetPath || matchedMount?.originRootPath || repo?.originRootPath || '';
+      const isTempClone = matchedMount?.mountKind === 'temp_clone';
+      const rawPath = matchedMount
+        ? formatMountDisplayTarget(matchedMount) || (isTempClone ? t('tempClone.remoteTargetFallback') : '')
+        : repo?.originRootPath || '';
+      const shortPath = isTempClone ? rawPath : formatShortDisplayPath(rawPath);
       const isCoexistingMount = Boolean(
-        matchedMount && repoId && (linkedCountByRepo.get(repoId) ?? 0) > 1,
+        matchedMount && !isTempClone && repoId && (linkedCountByRepo.get(repoId) ?? 0) > 1,
       );
+      const isGitRepo = repo ? repo.gitMeta?.isGitRepo !== false : true;
+      let branchMount: ProjectMount__Output | undefined;
+      if (!isTempClone) {
+        if (matchedMount && (isSessionMode || supportsTempCloneWorktree)) {
+          branchMount = matchedMount;
+        } else if (!isSessionMode && supportsTempCloneWorktree && repo && isGitRepo) {
+          branchMount = {
+            mountId: `draft-pick:${repo.repoId}`,
+            repoId: repo.repoId,
+            mountAlias: repo.displayName || repo.originRootPath,
+            originRootPath: repo.originRootPath,
+            activeTargetPath: '',
+            activeWorktreeBranch: repo.gitMeta?.currentBranch ?? '',
+            isWorktree: false,
+            status: 'active',
+            sortOrder: 0,
+            mountKind: 'repo_link',
+            remoteUrl: '',
+            cloneRef: '',
+            cloneDepth: 0,
+            parentMountId: '',
+            autoAttachNewWorktrees: false,
+          };
+        }
+      }
       rows.push({
+        rowKey: matchedMount?.mountId || repoId,
         repoId,
-        displayName: isCoexistingMount
-          ? matchedMount?.mountAlias || repo?.displayName || ''
-          : repo?.displayName || matchedMount?.mountAlias || '',
+        displayName: isTempClone
+          ? matchedMount?.mountAlias || t('tempClone.remoteTargetFallback')
+          : isCoexistingMount
+            ? matchedMount?.mountAlias || repo?.displayName || ''
+            : repo?.displayName || matchedMount?.mountAlias || '',
         rawPath,
-        shortPath: formatShortDisplayPath(rawPath),
+        shortPath,
         checked,
         matchedMount,
-        branchLabel: matchedMount?.activeWorktreeBranch || undefined,
+        branchMount,
+        branchLabel: matchedMount?.activeWorktreeBranch || matchedMount?.cloneRef || undefined,
         isCoexistingMount,
+        isTempClone,
         isMissing: matchedMount?.status === 'missing',
       });
     }
@@ -777,7 +1001,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       if (!selection.selected.has(id)) append(id, false);
     }
     return rows;
-  }, [selection]);
+  }, [isSessionMode, selection, supportsTempCloneWorktree, t]);
 
   const trimmedQuery = query.trim().toLowerCase();
   const filteredRows = React.useMemo(() => {
@@ -878,8 +1102,13 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       event.preventDefault();
       event.stopPropagation();
       if (!target || anyBusy || event.repeat) return;
-      if ('preset' in target) void activateGroup(target);
-      else void onToggleRepo(target.repoId, target.matchedMount);
+      if ('preset' in target) {
+        void activateGroup(target);
+      } else if (target.isTempClone && target.matchedMount && onRemoveTempClone) {
+        void onRemoveTempClone(target.matchedMount);
+      } else {
+        void onToggleRepo(target.repoId, target.matchedMount);
+      }
       return;
     }
     if (event.key === 'Escape' && query) {
@@ -890,31 +1119,41 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   };
 
   const renderRepoRow = (row: CommandRepoRow, flatIndex: number) => {
+    const branchId = row.branchMount?.mountId;
     const isRowBusy =
-      busyKey === row.repoId ||
-      (row.matchedMount ? busyKey === `wt:${row.matchedMount.mountId}` : false);
-    const isExpanded = Boolean(row.matchedMount && expandedMountId === row.matchedMount.mountId);
-    const wtList = row.matchedMount ? (worktreesByMountId[row.matchedMount.mountId] ?? []) : [];
+      (row.repoId ? busyKey === row.repoId : false) ||
+      (row.matchedMount ? busyKey === row.matchedMount.mountId : false) ||
+      (branchId ? busyKey === `wt:${branchId}` : false);
+    const isExpanded = Boolean(branchId && expandedMountId === branchId);
+    const wtList = branchId ? (worktreesByMountId[branchId] ?? []) : [];
 
     return (
       <CommandRepoRowItem
-        key={row.matchedMount?.mountId || row.repoId}
+        key={row.rowKey}
         row={row}
+        isSessionMode={isSessionMode}
+        supportsTempCloneWorktree={supportsTempCloneWorktree}
         flatIndex={flatIndex}
         isFocused={flatIndex === focusedIndex}
         isRowBusy={isRowBusy}
         anyBusy={anyBusy}
         isExpanded={isExpanded}
         wtList={wtList}
-        loadingWt={Boolean(row.matchedMount && loadingWtMountId === row.matchedMount.mountId)}
-        allowCreateBranch={allowCreateBranch}
+        loadingWt={Boolean(branchId && loadingWtMountId === branchId)}
+        allowCreateBranch={allowCreateBranch || (!isSessionMode && supportsTempCloneWorktree)}
         mountedTargetPaths={mountedTargetPaths}
+        autoAttachBusy={Boolean(
+          row.matchedMount && autoAttachBusyMountId === row.matchedMount.mountId,
+        )}
         onHover={setFocusedIndex}
         onToggleRepo={onToggleRepo}
+        onRemoveTempClone={onRemoveTempClone}
+        onPromoteTempClone={onPromoteTempClone}
         onToggleWorktree={onToggleWorktree}
         onCloseBranchPopover={closeBranchPopover}
         onSwitchWorktree={onSwitchWorktree}
         onAttachWorktree={onAttachWorktree}
+        onToggleAutoAttachNewWorktrees={onToggleAutoAttachNewWorktrees}
         onOpenProjectSettings={onOpenProjectSettings}
         onCloseMain={onClose}
       />
@@ -1046,6 +1285,25 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         </div>
       ) : null}
 
+      {/* 新发现独立工作目录轻提示条（仅会话态且存在未忽略候选时呈现） */}
+      {isSessionMode &&
+      supportsTempCloneWorktree &&
+      projectId &&
+      discoveredWorktrees.length > 0 &&
+      onAttachDiscoveredWorktree &&
+      onDismissDiscoveredWorktree ? (
+        <div className="mt-1.5">
+          <WorktreeDiscoveredBanner
+            projectId={projectId}
+            candidates={discoveredWorktrees}
+            attachingPath={attachingWorktreePath}
+            onAttach={onAttachDiscoveredWorktree}
+            onDismiss={onDismissDiscoveredWorktree}
+            variant="inline"
+          />
+        </div>
+      ) : null}
+
       {/* 2. 已关联、虚拟工作区与其余项目共享同一键盘顺序 */}
       <div ref={listRef} className="mt-1.5 max-h-[300px] space-y-2.5 overflow-y-auto">
         {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
@@ -1140,9 +1398,39 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         )}
       </div>
 
-      {/* 3. 末行双端自然融入动作（零横线、零脚栏底色） */}
+      {/* 3. 远端临时克隆内联入口（仅当连接节点支持 temp_clone_worktree_v1 能力位时展示） */}
+      {supportsTempCloneWorktree ? (
+        <div className="mt-1.5">
+          {tempCloneFormOpen ? (
+            <TempCloneInlineForm
+              mode={isSessionMode ? 'session' : 'draft'}
+              projectId={projectId}
+              targetNodeId={targetNodeId}
+              disabled={anyBusy}
+              onCompleted={() => {
+                onTempCloneAttached?.();
+              }}
+              onClose={() => setTempCloneFormOpen(false)}
+            />
+          ) : (
+            <PopoverActionRow
+              data-slot="temp-clone-entry-btn"
+              disabled={anyBusy}
+              onClick={() => {
+                onCloseWorktree?.();
+                setTempCloneFormOpen(true);
+              }}
+              icon={<Globe className="size-3.5 text-emphasis" strokeWidth={1.75} />}
+            >
+              {t('tempClone.entryButton')}
+            </PopoverActionRow>
+          )}
+        </div>
+      ) : null}
+
+      {/* 4. 末行双端自然融入动作（零横线、零脚栏底色） */}
       {onOpenProjectSettings ? (
-        <div className="mt-1.5 flex items-center gap-1">
+        <div className="mt-1 flex items-center gap-1">
           <PopoverActionRow
             onClick={() => {
               onCloseWorktree?.();

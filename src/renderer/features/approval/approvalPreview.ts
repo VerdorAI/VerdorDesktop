@@ -7,12 +7,14 @@
  * 与 `spec/0007`（自然语言表达）。
  */
 
-import type {
-  PendingApproval__Output,
-  ProjectMount__Output,
-  RegisteredRepo__Output,
-  ToolInvocationMeta__Output,
-  ToolOrigin,
+import {
+  deriveTempCloneAlias,
+  isPlainHttpGitUrl,
+  type PendingApproval__Output,
+  type ProjectMount__Output,
+  type RegisteredRepo__Output,
+  type ToolInvocationMeta__Output,
+  type ToolOrigin,
 } from '@shared/types/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 
@@ -57,6 +59,24 @@ export interface ApprovalPreview {
 }
 
 /**
+ * `request_project_mount` 中 `action === 'attach_temp_clone'` 的脱敏临时克隆明细（`design/0105`）。
+ */
+export interface ProjectMountTempCloneApprovalMeta {
+  /** 脱敏后的远端 Git 仓库 URL（已剥离任何明文凭据段与内部投影路径）。 */
+  readonly remoteUrl: string;
+  /** 解析出的目标主机名（若含非默认端口则保留 `host:port`）。 */
+  readonly host: string;
+  /** 目标分支、标签或提交引用；空字符串表示克隆远端默认分支。 */
+  readonly cloneRef: string;
+  /** 是否执行完整历史克隆。 */
+  readonly fullClone: boolean;
+  /** 浅克隆深度（仅 `!fullClone` 时生效，默认 `1`）。 */
+  readonly depth: number;
+  /** 是否通过明文非加密 `http://` 协议拉取（触发琥珀色传输风险警示）。 */
+  readonly insecureTransport: boolean;
+}
+
+/**
  * `request_project_mount` 审批请求中的单条受影响项目/工作目录明细。
  */
 export interface ProjectMountApprovalItem {
@@ -76,6 +96,12 @@ export interface ProjectMountApprovalItem {
   readonly activeWorktreeBranch?: string;
   /** 是否指向独立工作目录。 */
   readonly isWorktree?: boolean;
+  /** 是否基于当前虚拟项目已挂载主项目派生新建隔离工作目录。 */
+  readonly parentRepoMounted?: boolean;
+  /** 归属主项目挂载点 ID（若有）。 */
+  readonly parentMountId?: string;
+  /** 归属主项目展示名（若有）。 */
+  readonly parentMountAlias?: string;
 }
 
 /**
@@ -85,6 +111,7 @@ export interface ProjectMountApprovalMeta {
   /** 挂载操作类型。 */
   readonly action:
     | 'attach'
+    | 'attach_temp_clone'
     | 'batch_attach'
     | 'attach_workspace'
     | 'detach'
@@ -112,6 +139,14 @@ export interface ProjectMountApprovalMeta {
   readonly reason: string;
   /** 脱敏后的格式化 JSON 预览（已剥离任何内部 `p/<hash>` 路径）。 */
   readonly sanitizedPrettyInput: string | null;
+  /** `attach_temp_clone` 场景下的结构化远端克隆元数据（`design/0105`）。 */
+  readonly tempClone?: ProjectMountTempCloneApprovalMeta;
+  /** 是否基于当前对话已挂载主项目新建独立工作目录（用于审批卡高亮归属，`design/0105`）。 */
+  readonly derivedFromMountedMain?: boolean;
+  /** 归属已挂载主项目挂载点 ID（若有）。 */
+  readonly parentMountId?: string;
+  /** 归属已挂载主项目展示名称（若有）。 */
+  readonly parentMountAlias?: string;
 }
 
 const VIRTUAL_PROJECTION_PATTERN =
@@ -119,6 +154,7 @@ const VIRTUAL_PROJECTION_PATTERN =
 
 const KNOWN_MOUNT_ACTIONS = new Set<ProjectMountApprovalMeta['action']>([
   'attach',
+  'attach_temp_clone',
   'batch_attach',
   'attach_workspace',
   'detach',
@@ -131,6 +167,46 @@ const KNOWN_MOUNT_ACTIONS = new Set<ProjectMountApprovalMeta['action']>([
 function sanitizeProjectionPath(raw: string): string {
   if (!raw) return '';
   return raw.replace(VIRTUAL_PROJECTION_PATTERN, tPreview('virtualProjectSpace'));
+}
+
+// 脱敏远端 Git URL：剥离 http(s) userinfo 凭据段与 ssh 明文密码，避免密钥泄露至审批卡。
+function sanitizeRemoteGitUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'http:' || protocol === 'https:') {
+      parsed.username = '';
+      parsed.password = '';
+      return sanitizeProjectionPath(parsed.toString());
+    }
+    if (protocol === 'ssh:') {
+      parsed.password = '';
+      return sanitizeProjectionPath(parsed.toString());
+    }
+  } catch {
+    // 非标准 URL（如 SCP 风格 git@host:owner/repo.git）走正则防凭据兜底。
+  }
+  const scrubbedHttp = trimmed.replace(/^(https?:\/\/)[^/@\s]+@/i, '$1');
+  const scrubbedSsh = scrubbedHttp.replace(/^(ssh:\/\/[^/:@\s]+):[^/@\s]+@/i, '$1@');
+  return sanitizeProjectionPath(scrubbedSsh);
+}
+
+// 提取远端 Git 仓库目标主机名（优先使用后端归一化 host，缺失时从 URL 解析）。
+function extractRemoteGitHost(rawUrl: string, explicitHost?: string): string {
+  const direct = (explicitHost ?? '').trim().replace(/^[^@\s]+@/, '');
+  if (direct) return direct;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.host) return parsed.host;
+  } catch {
+    // SCP 风格：git@github.com:org/repo.git
+  }
+  const scpMatch = /^(?:[^@\s/:]+@)?([^:\s/]+):/.exec(trimmed);
+  return scpMatch?.[1]?.trim() ?? '';
 }
 
 function parseMountApprovalItems(
@@ -158,12 +234,19 @@ function parseMountApprovalItems(
       (effectiveRepoId
         ? tPreview('projectShort', { id: effectiveRepoId.slice(0, 8) })
         : mountId || tPreview('targetProject'));
-    const originRootPath = sanitizeProjectionPath(
-      String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
-        matchedRepo?.originRootPath ||
-        matchedMount?.originRootPath ||
-        '',
+    const mountKind = String(rec.mount_kind ?? rec.mountKind ?? matchedMount?.mountKind ?? '').trim();
+    const isTempCloneItem = mountKind === 'temp_clone';
+    const remoteUrl = sanitizeRemoteGitUrl(
+      String(rec.remote_url ?? rec.remoteUrl ?? matchedMount?.remoteUrl ?? '').trim(),
     );
+    const originRootPath = isTempCloneItem
+      ? remoteUrl
+      : sanitizeProjectionPath(
+          String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
+            matchedRepo?.originRootPath ||
+            matchedMount?.originRootPath ||
+            '',
+        );
     const createBranch = String(rec.create_branch ?? rec.createBranch ?? '').trim();
     const targetWorktreePath = sanitizeProjectionPath(
       String(rec.target_worktree_path ?? rec.targetWorktreePath ?? '').trim(),
@@ -174,6 +257,16 @@ function parseMountApprovalItems(
     const isWorktree = Boolean(
       rec.is_worktree ?? rec.isWorktree ?? matchedMount?.isWorktree ?? createBranch ?? targetWorktreePath,
     );
+    const parentMountId = String(rec.parent_mount_id ?? rec.parentMountId ?? '').trim();
+    const parentMountAliasRaw = String(rec.parent_mount_alias ?? rec.parentMountAlias ?? '').trim();
+    const parentRepoMounted = Boolean(
+      rec.parent_repo_mounted ?? rec.parentRepoMounted ?? (parentMountId || parentMountAliasRaw),
+    );
+    const matchedParentMount = parentMountId
+      ? mounts.find((m) => m.mountId === parentMountId)
+      : undefined;
+    const parentMountAlias =
+      parentMountAliasRaw || matchedParentMount?.mountAlias || (parentRepoMounted ? displayName : '');
 
     out.push({
       ...(effectiveRepoId ? { repoId: effectiveRepoId } : {}),
@@ -184,6 +277,9 @@ function parseMountApprovalItems(
       ...(targetWorktreePath ? { targetWorktreePath } : {}),
       ...(activeWorktreeBranch ? { activeWorktreeBranch } : {}),
       ...(isWorktree ? { isWorktree: true } : {}),
+      ...(parentRepoMounted ? { parentRepoMounted: true } : {}),
+      ...(parentMountId ? { parentMountId } : {}),
+      ...(parentMountAlias ? { parentMountAlias } : {}),
     });
   }
   return out;
@@ -252,13 +348,64 @@ export function parseProjectMountApproval(
     ? registeredRepos.find((r) => r.repoId === effectiveRepoId)
     : undefined;
 
+  const rawRemoteUrl = String(rec.remote_url ?? rec.remoteUrl ?? matchedMount?.remoteUrl ?? '').trim();
+  const sanitizedRemoteUrl = sanitizeRemoteGitUrl(rawRemoteUrl);
+  const remoteHost = extractRemoteGitHost(
+    sanitizedRemoteUrl || rawRemoteUrl,
+    String(rec.remote_host ?? rec.remoteHost ?? ''),
+  );
+  const cloneRef = sanitizeProjectionPath(String(rec.clone_ref ?? rec.cloneRef ?? '').trim());
+  const fullClone = Boolean(rec.full_clone ?? rec.fullClone);
+  const rawDepth = Number(rec.depth ?? 0);
+  const cloneDepth = fullClone
+    ? 0
+    : Number.isFinite(rawDepth) && rawDepth > 0
+      ? Math.floor(rawDepth)
+      : 1;
+  const insecureTransport =
+    Boolean(rec.insecure_transport ?? rec.insecureTransport) ||
+    isPlainHttpGitUrl(rawRemoteUrl) ||
+    isPlainHttpGitUrl(sanitizedRemoteUrl);
+  const tempClone: ProjectMountTempCloneApprovalMeta | undefined =
+    action === 'attach_temp_clone'
+      ? {
+          remoteUrl: sanitizedRemoteUrl,
+          host: remoteHost,
+          cloneRef,
+          fullClone,
+          depth: cloneDepth,
+          insecureTransport,
+        }
+      : undefined;
+
+  const parentMountId = String(rec.parent_mount_id ?? rec.parentMountId ?? '').trim();
+  const parentMountAliasRaw = String(rec.parent_mount_alias ?? rec.parentMountAlias ?? '').trim();
+  const parentRepoMounted = Boolean(rec.parent_repo_mounted ?? rec.parentRepoMounted);
+  const matchedParentMount = parentMountId
+    ? mounts.find((m) => m.mountId === parentMountId)
+    : undefined;
+
   const singleDisplayName =
     String(rec.display_name ?? rec.displayName ?? rec.mount_alias ?? rec.mountAlias ?? '').trim() ||
     matchedRepo?.displayName ||
     matchedMount?.mountAlias ||
+    (action === 'attach_temp_clone'
+      ? deriveTempCloneAlias({ remoteUrl: sanitizedRemoteUrl }) || remoteHost || sanitizedRemoteUrl
+      : '') ||
     (effectiveRepoId
       ? tPreview('projectShort', { id: effectiveRepoId.slice(0, 8) })
       : mountId || tPreview('targetProject'));
+
+  const derivedFromMountedMain =
+    action === 'attach' &&
+    Boolean(createBranch) &&
+    (parentRepoMounted || Boolean(parentMountId) || Boolean(parentMountAliasRaw));
+  const resolvedParentMountAlias = derivedFromMountedMain
+    ? parentMountAliasRaw ||
+      matchedParentMount?.mountAlias ||
+      matchedRepo?.displayName ||
+      singleDisplayName
+    : '';
 
   let repoDisplayName = singleDisplayName;
   if (action === 'attach_workspace') {
@@ -291,19 +438,26 @@ export function parseProjectMountApproval(
         : tPreview('batchItemsSummary', { first: items[0]!.displayName, count: items.length });
   }
 
+  const singleMountKind = String(rec.mount_kind ?? rec.mountKind ?? matchedMount?.mountKind ?? '').trim();
   const originRootPath =
-    items.length > 1
+    action === 'attach_temp_clone'
       ? ''
-      : sanitizeProjectionPath(
-          String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
-            matchedRepo?.originRootPath ||
-            matchedMount?.originRootPath ||
-            items[0]?.originRootPath ||
-            '',
-        );
+      : items.length > 1
+        ? ''
+        : singleMountKind === 'temp_clone'
+          ? sanitizedRemoteUrl
+          : sanitizeProjectionPath(
+              String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
+                matchedRepo?.originRootPath ||
+                matchedMount?.originRootPath ||
+                items[0]?.originRootPath ||
+                '',
+            );
 
   let actionTitle = tPreview('actionChangeMount');
-  if (action === 'attach') {
+  if (action === 'attach_temp_clone') {
+    actionTitle = tPreview('actionTempClone');
+  } else if (action === 'attach') {
     actionTitle = createBranch
       ? tPreview('actionAttachNewBranch')
       : targetWorktreePath
@@ -354,6 +508,19 @@ export function parseProjectMountApproval(
     ...(clearAll ? { clear_all: true } : {}),
     ...(repoDisplayName ? { repository: repoDisplayName } : {}),
     ...(originRootPath ? { origin_root_path: originRootPath } : {}),
+    ...(tempClone
+      ? {
+          remote_url: tempClone.remoteUrl,
+          ...(tempClone.host ? { remote_host: tempClone.host } : {}),
+          ...(tempClone.cloneRef ? { clone_ref: tempClone.cloneRef } : {}),
+          full_clone: tempClone.fullClone,
+          ...(!tempClone.fullClone ? { depth: tempClone.depth } : {}),
+          ...(tempClone.insecureTransport ? { insecure_transport: true } : {}),
+        }
+      : {}),
+    ...(derivedFromMountedMain && resolvedParentMountAlias
+      ? { parent_mount_alias: resolvedParentMountAlias }
+      : {}),
     ...(createBranch ? { create_branch: createBranch } : {}),
     ...(targetWorktreePath
       ? { target_worktree_path: sanitizeProjectionPath(targetWorktreePath) }
@@ -387,6 +554,10 @@ export function parseProjectMountApproval(
     reason,
     sanitizedPrettyInput:
       sanitizedPretty.length <= 600 ? sanitizedPretty : `${sanitizedPretty.slice(0, 600)}\n…`,
+    ...(tempClone ? { tempClone } : {}),
+    ...(derivedFromMountedMain ? { derivedFromMountedMain: true } : {}),
+    ...(parentMountId ? { parentMountId } : {}),
+    ...(resolvedParentMountAlias ? { parentMountAlias: resolvedParentMountAlias } : {}),
   };
 }
 

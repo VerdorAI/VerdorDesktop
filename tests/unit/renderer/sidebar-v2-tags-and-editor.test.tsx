@@ -343,6 +343,12 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
       status: 'active',
       isWorktree: false,
       sortOrder: 0,
+      mountKind: 'repo_link',
+      remoteUrl: '',
+      cloneRef: '',
+      cloneDepth: 0,
+      parentMountId: '',
+      autoAttachNewWorktrees: false,
     };
     const freeSess = makeSession({
       sessionId: 's-free',
@@ -463,6 +469,12 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
           status: 'active',
           isWorktree: false,
           sortOrder: 0,
+          mountKind: 'repo_link',
+          remoteUrl: '',
+          cloneRef: '',
+          cloneDepth: 0,
+          parentMountId: '',
+          autoAttachNewWorktrees: false,
         },
       ],
       tags: [

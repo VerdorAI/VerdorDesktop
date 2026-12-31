@@ -343,7 +343,7 @@ describe('通配蓝图匹配、seedPendingViewState、4 类受治理动作路由
     registerProjectPathContextProvider({
       getContext: () => ({
         focusWorkspaceRoot: '/ws/repo',
-        mounts: [{ mountId: 'm-1', projectId: 'p-1', repoId: 'r-1', mountAlias: 'repo', originRootPath: '/ws/repo', activeTargetPath: '/ws/repo', activeWorktreeBranch: 'main', isWorktree: false, status: 'active', sortOrder: 0 }],
+        mounts: [{ mountId: 'm-1', repoId: 'r-1', mountAlias: 'repo', originRootPath: '/ws/repo', activeTargetPath: '/ws/repo', activeWorktreeBranch: 'main', isWorktree: false, status: 'active', sortOrder: 0, mountKind: 'repo_link', remoteUrl: '', cloneRef: '', cloneDepth: 0, parentMountId: '', autoAttachNewWorktrees: false }],
         activeMount: null, projectionDirs: [], registeredRepos: [],
       }),
       switchActiveMount: vi.fn(),

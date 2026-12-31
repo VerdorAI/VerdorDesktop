@@ -909,6 +909,18 @@
       "unknownPerson": "未知",
       "parentsLabel": "父提交",
       "jumpToParentTitle": "跳转至父提交 {{hash}}"
+    },
+    "worktreeDiscovery": {
+      "bannerTitle": "发现主项目「{{repo}}」新建的独立工作目录",
+      "bannerSubtitle": "分支 {{branch}} · {{path}}",
+      "bannerSubtitleNoBranch": "{{path}}",
+      "attachToChat": "一键挂入当前对话",
+      "attaching": "挂入中…",
+      "dismiss": "忽略",
+      "refreshDiscovery": "刷新发现",
+      "refreshingDiscovery": "正在扫描…",
+      "attachedToast": "已将独立工作目录「{{branch}}」挂入当前对话",
+      "attachFailedToast": "挂入独立工作目录失败"
     }
   },
   "fileHover": {

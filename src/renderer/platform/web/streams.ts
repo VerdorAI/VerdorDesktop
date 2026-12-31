@@ -40,9 +40,12 @@ import {
   normalizeStartHarnessAuthResponse,
   normalizeTaskScope,
   normalizeTaskStatus,
+  normalizeTempCloneProgressNotice,
   normalizeToolInvocationMeta,
+  normalizeWorktreeDiscoveredNotice,
   parseConnectJsonErrorDetails,
   serializeStructuredIpcError,
+  toWireProjectMountSpec,
   type ArtifactEventFrameDto,
   type CallbackFrame__Output,
   type ConnectionState,
@@ -2179,6 +2182,9 @@ export class WebStreamHub {
       ...(req.initialTagIds && req.initialTagIds.length > 0
         ? { initialTagIds: [...req.initialTagIds] }
         : {}),
+      ...(req.initialMounts && req.initialMounts.length > 0
+        ? { initialMounts: req.initialMounts.map(toWireProjectMountSpec) }
+        : {}),
     });
 
     try {
@@ -3069,6 +3075,8 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['artifactChanged', 'artifact_changed'],
   ['directEndpointsChanged', 'direct_endpoints_changed'],
   ['pluginWindowCommand', 'plugin_window_command'],
+  ['tempCloneProgress', 'temp_clone_progress'],
+  ['worktreeDiscovered', 'worktree_discovered'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -3532,7 +3540,17 @@ export function normalizeNoticeFrame(
           ),
           layoutMode: String(topo.layoutMode ?? topo.layout_mode ?? ''),
           isWorktree: Boolean(topo.isWorktree ?? topo.is_worktree),
+          mountKind: String(topo.mountKind ?? topo.mount_kind ?? ''),
+          remoteUrl: String(topo.remoteUrl ?? topo.remote_url ?? ''),
         };
+      } else if (camelKey === 'tempCloneProgress') {
+        normalized.tempCloneProgress = normalizeTempCloneProgressNotice(
+          val as Record<string, unknown>,
+        );
+      } else if (camelKey === 'worktreeDiscovered') {
+        normalized.worktreeDiscovered = normalizeWorktreeDiscoveredNotice(
+          val as Record<string, unknown>,
+        );
       } else if (camelKey === 'sessionChanged') {
         const changed = val as Record<string, unknown>;
         normalized.sessionChanged = {

@@ -13,6 +13,9 @@ import {
   type ArchiveSessionPreviewItem__Output,
   type ArchiveSessionRequest,
   type ArchiveSessionResponse__Output,
+  type ArchiveTempCloneAction__Output,
+  type ArchiveTempClonePreview__Output,
+  type ArchiveTempCloneSnapshot__Output,
   type ArchiveWorktreeAction__Output,
   type ArchiveWorktreePreview__Output,
   type ArchiveWorktreeState__Output,
@@ -45,6 +48,7 @@ export const ARCHIVE_DRIFT_ERROR_REASONS: ReadonlySet<string> = new Set([
   'ARCHIVE_WORKTREE_DIRTY',
   'ARCHIVE_WORKTREE_SHARED',
   'ARCHIVE_MOUNT_CHANGED',
+  'ARCHIVE_TEMP_CLONE_DIRTY',
   'SESSION_BUSY_CONFIRM_REQUIRED',
   'SESSION_HAS_PENDING_DELIVERIES',
 ]);
@@ -170,6 +174,7 @@ export function buildLegacyPreviewItem(session: Session): ArchiveSessionPreviewI
     hasBrowserSession: false,
     mainRepos: [],
     worktrees: [],
+    tempCloneMounts: [],
   };
 }
 
@@ -200,6 +205,67 @@ export function getDefaultWorktreeAction(
   return 'ARCHIVE_WORKTREE_ACTION_KEEP_WORKTREE';
 }
 
+/** 判断临时克隆归档预检项是否存在未保存改动（未提交、未推送、储藏）或状态检测失败。 */
+export function isDirtyOrFailedTempClone(tc: ArchiveTempClonePreview__Output): boolean {
+  return Boolean(
+    tc.hasUnsavedChanges ||
+      tc.inspectFailed ||
+      tc.dirtyFileCount > 0 ||
+      tc.unpushedCommitCount > 0 ||
+      tc.stashCount > 0,
+  );
+}
+
+/**
+ * 推导单条临时克隆挂载在归档确认弹窗打开或刷新后的默认安全处置动作（`design/0105`）。
+ *
+ * @remarks
+ * 严格遵循 Fail-Closed 保护原则：存在未保存改动或探测失败时默认保留目录（`KEEP_DIRECTORY`），
+ * 仅确认干净时默认自动清理目录（`CLEANUP_IF_CLEAN`）。
+ */
+export function defaultTempCloneAction(
+  tc: ArchiveTempClonePreview__Output,
+): ArchiveTempCloneAction__Output {
+  if (isDirtyOrFailedTempClone(tc)) {
+    return 'ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY';
+  }
+  return 'ARCHIVE_TEMP_CLONE_ACTION_CLEANUP_IF_CLEAN';
+}
+
+/**
+ * 校验当前临时克隆处置选择中，是否存在选中「强制丢弃并清理」但未完成高危二次确认的条目。
+ *
+ * @param tempCloneMounts - 预检返回的临时克隆条目列表
+ * @param selectedActions - 按 `mountId` 索引的选定处置动作映射
+ * @param confirmed - 全局二次确认布尔值，或按 `mountId` 索引的勾选状态映射
+ * @returns 返回 `true` 时应锁定确认按钮阻断提交
+ */
+export function hasTempCloneForceDiscardMissingConfirm(
+  tempCloneMounts: readonly ArchiveTempClonePreview__Output[],
+  selectedActions: Readonly<Record<string, ArchiveTempCloneAction__Output>>,
+  confirmed: boolean | Readonly<Record<string, boolean>>,
+): boolean {
+  for (const tc of tempCloneMounts) {
+    const action = selectedActions[tc.mountId] ?? defaultTempCloneAction(tc);
+    if (action !== 'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP') {
+      continue;
+    }
+    const isConfirmed =
+      typeof confirmed === 'boolean' ? confirmed : Boolean(confirmed[tc.mountId]);
+    if (!isConfirmed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 从归档快照中筛选归档时已清理目录、恢复时支持一键重新克隆的临时克隆条目。 */
+export function getCleanedTempCloneSnapshots(
+  snapshot?: SessionArchiveSnapshot__Output | null,
+): readonly ArchiveTempCloneSnapshot__Output[] {
+  return (snapshot?.tempCloneMounts ?? []).filter((item) => item.directoryCleaned === true);
+}
+
 /** 判断预检会话是否存在运行中回合、活跃子会话或待处理审批。 */
 export function isPreviewSessionBusy(item: ArchiveSessionPreviewItem__Output): boolean {
   return item.isRunning || item.activeSubsessionCount > 0 || item.pendingApprovalCount > 0;
@@ -213,7 +279,7 @@ export function isBatchItemPinned(
   return item.pinned || pinnedSessionIds.includes(item.sessionId);
 }
 
-/** 判断批量归档条目是否含高风险工作树、运行态或待发送队列。 */
+/** 判断批量归档条目是否含高风险工作树、脏临时克隆、运行态或待发送队列。 */
 export function isBatchItemRisky(
   item: ArchiveSessionPreviewItem__Output,
   localQueueCount: number,
@@ -222,7 +288,8 @@ export function isBatchItemRisky(
     isPreviewSessionBusy(item) ||
     item.pendingDeliveryCount + localQueueCount > 0 ||
     item.highestRisk === 'ARCHIVE_RISK_LEVEL_DANGER' ||
-    item.worktrees.some(isUnsnapshotableWorktree)
+    item.worktrees.some(isUnsnapshotableWorktree) ||
+    (item.tempCloneMounts ?? []).some(isDirtyOrFailedTempClone)
   );
 }
 

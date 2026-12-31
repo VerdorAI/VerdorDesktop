@@ -54,6 +54,12 @@ function makeMount(overrides: Partial<ProjectMount__Output>): ProjectMount__Outp
     isWorktree: false,
     status: 'active',
     sortOrder: 0,
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
     ...overrides,
   };
 }

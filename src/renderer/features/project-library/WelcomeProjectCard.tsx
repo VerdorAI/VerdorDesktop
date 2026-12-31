@@ -12,9 +12,16 @@
  */
 
 import * as React from 'react';
-import { ChevronUp, FolderOpen, Plus, Search, X } from 'lucide-react';
+import { Popover } from '@base-ui/react/popover';
+import { ChevronUp, FolderOpen, GitBranch, Globe, Plus, Search, X } from 'lucide-react';
 import { AnimatePresence, animate, m } from 'motion/react';
-import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
+import type {
+  DraftMountSpec,
+  ProjectMount__Output,
+  RegisteredRepo__Output,
+  WorkspacePreset__Output,
+  WorktreeInfo__Output,
+} from '@shared/types/index';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName } from '@/lib/format';
@@ -35,9 +42,19 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useOpenProjectsHub } from '@/features/projects';
-import { useProjectStore } from '@/stores/project.store';
+import {
+  buildDraftProjectMounts,
+  formatMountDisplayTarget,
+  resolveEffectiveDraftMountSpecs,
+  useHasTempCloneWorktreeCapability,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
-import { formatShortDisplayPath } from './ProjectCommandPopoverBody';
+import {
+  ProjectBranchPopoverCard,
+  formatShortDisplayPath,
+} from './ProjectCommandPopoverBody';
+import { TempCloneInlineForm } from './TempCloneInlineForm';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
@@ -259,6 +276,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
   const topWorkspacePresets = useProjectStore((s) => s.workspacePresets);
   const topDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const topDraftMountSpecs = useProjectStore((s) => s.draftMountSpecs);
   const topPresetsUnsupported = useProjectStore((s) => s.presetsUnsupported);
   const topLoadingRepos = useProjectStore((s) => s.loadingRepos);
 
@@ -269,14 +287,21 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const registeredRepos = targetBucket?.registeredRepos ?? topRegisteredRepos;
   const workspacePresets = targetBucket?.workspacePresets ?? topWorkspacePresets;
   const draftRepoIds = targetBucket?.draftRepoIds ?? topDraftRepoIds;
+  const draftMountSpecs = targetBucket?.draftMountSpecs ?? topDraftMountSpecs;
   const presetsUnsupported = targetBucket?.presetsUnsupported ?? topPresetsUnsupported;
   const loadingRepos = targetBucket?.loadingRepos ?? topLoadingRepos;
 
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
   const toggleDraftRepoId = useProjectStore((s) => s.toggleDraftRepoId);
+  const upsertDraftRepoMountSpec = useProjectStore((s) => s.upsertDraftRepoMountSpec);
+  const removeDraftMountSpec = useProjectStore((s) => s.removeDraftMountSpec);
+  const clearDraftMounts = useProjectStore((s) => s.clearDraftMounts);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const registerRepo = useProjectStore((s) => s.registerRepo);
+  const supportsTempCloneWorktree = useHasTempCloneWorktreeCapability(
+    effectiveTargetNodeId || undefined,
+  );
   const pushToast = useUiStore((s) => s.pushToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
@@ -292,6 +317,12 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [addingRepo, setAddingRepo] = React.useState(false);
+  const [tempCloneOpen, setTempCloneOpen] = React.useState(false);
+  const [openBranchRepoId, setOpenBranchRepoId] = React.useState<string | null>(null);
+  const [worktreesByRepoId, setWorktreesByRepoId] = React.useState<
+    Record<string, WorktreeInfo__Output[]>
+  >({});
+  const [loadingWtRepoId, setLoadingWtRepoId] = React.useState<string | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const cardBodyRef = React.useRef<HTMLDivElement | null>(null);
   const collapsedPanelRef = React.useRef<HTMLDivElement | null>(null);
@@ -317,12 +348,118 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     targetConnected,
   ]);
 
-  // 节点切换时清空局部悬停与筛选词。
+  // 节点切换时清空局部悬停、筛选词与草稿临时克隆展开态。
   React.useEffect(() => {
     setHoveredWsId(null);
     setSearchOpen(false);
     setSearchQuery('');
+    setTempCloneOpen(false);
+    setOpenBranchRepoId(null);
   }, [nodeKey]);
+
+  const effectiveDraftSpecs = React.useMemo(
+    () => resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds),
+    [draftMountSpecs, draftRepoIds],
+  );
+  const draftMounts = React.useMemo(
+    () => buildDraftProjectMounts(effectiveDraftSpecs, registeredRepos),
+    [effectiveDraftSpecs, registeredRepos],
+  );
+  const draftTempCloneMounts = React.useMemo(
+    () => draftMounts.filter((m) => m.mountKind === 'temp_clone'),
+    [draftMounts],
+  );
+  const draftSpecByRepoId = React.useMemo(() => {
+    const map = new Map<string, DraftMountSpec[]>();
+    for (const spec of effectiveDraftSpecs) {
+      if (spec.tempClone?.remoteUrl?.trim() || !spec.repoId) continue;
+      const list = map.get(spec.repoId) ?? [];
+      list.push(spec);
+      map.set(spec.repoId, list);
+    }
+    return map;
+  }, [effectiveDraftSpecs]);
+  const totalSelectedCount = effectiveDraftSpecs.length;
+
+  const isReadOnly = disabled || targetConnecting;
+
+  const getScopedClient = React.useCallback(() => {
+    const base = getVerdorClient();
+    return effectiveTargetNodeId && typeof base.forNode === 'function'
+      ? base.forNode(effectiveTargetNodeId)
+      : base;
+  }, [effectiveTargetNodeId]);
+
+  const handleOpenRepoBranchMenu = React.useCallback(
+    async (repo: RegisteredRepo__Output) => {
+      if (isReadOnly || !supportsTempCloneWorktree) return;
+      setOpenBranchRepoId(repo.repoId);
+      if (!repo.originRootPath) return;
+      setLoadingWtRepoId(repo.repoId);
+      try {
+        const list = await getScopedClient().listWorktrees(repo.originRootPath);
+        setWorktreesByRepoId((prev) => ({ ...prev, [repo.repoId]: list }));
+      } catch {
+        setWorktreesByRepoId((prev) => ({ ...prev, [repo.repoId]: [] }));
+      } finally {
+        setLoadingWtRepoId((prev) => (prev === repo.repoId ? null : prev));
+      }
+    },
+    [getScopedClient, isReadOnly, supportsTempCloneWorktree],
+  );
+
+  const handleDraftSelectWorktree = React.useCallback(
+    (
+      repo: RegisteredRepo__Output,
+      existingDraftId: string | undefined,
+      opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+      parallel = false,
+    ) => {
+      if (opts.resetToOrigin) {
+        upsertDraftRepoMountSpec(
+          { ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}), repoId: repo.repoId },
+          { parallel },
+        );
+        return;
+      }
+      if (opts.createBranch?.trim()) {
+        upsertDraftRepoMountSpec(
+          {
+            ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}),
+            repoId: repo.repoId,
+            createBranch: opts.createBranch.trim(),
+          },
+          { parallel },
+        );
+        return;
+      }
+      if (opts.targetWorktreePath?.trim()) {
+        const targetPath = opts.targetWorktreePath.trim();
+        const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+        const isMain = norm(targetPath) === norm(repo.originRootPath);
+        if (isMain) {
+          upsertDraftRepoMountSpec(
+            { ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}), repoId: repo.repoId },
+            { parallel },
+          );
+        } else {
+          const matched = (worktreesByRepoId[repo.repoId] ?? []).find(
+            (wt) => wt.path === targetPath,
+          );
+          upsertDraftRepoMountSpec(
+            {
+              ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}),
+              repoId: repo.repoId,
+              worktreePath: targetPath,
+              ...(matched?.branch ? { worktreeBranch: matched.branch } : {}),
+            },
+            { parallel },
+          );
+        }
+      }
+    },
+    [upsertDraftRepoMountSpec, worktreesByRepoId],
+  );
 
   // 搜索态开启后自动聚焦输入。
   React.useEffect(() => {
@@ -371,7 +508,6 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   }, [registeredRepos, searchQuery]);
 
   const showWorkspaceRail = !presetsUnsupported && workspacePresets.length > 0;
-  const isReadOnly = disabled || targetConnecting;
 
   // 卸载时清理任何在途高度弹簧，避免离屏残留内联样式。
   React.useEffect(() => {
@@ -509,8 +645,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
 
   const handleClearSelection = React.useCallback(() => {
     if (isReadOnly) return;
-    setDraftRepoIds([]);
-  }, [isReadOnly, setDraftRepoIds]);
+    clearDraftMounts();
+  }, [clearDraftMounts, isReadOnly]);
 
   const handleAddProject = React.useCallback(async () => {
     if (isReadOnly || addingRepo) return;
@@ -610,7 +746,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     );
   }
 
-  // 2. 项目库为空（首次启动）
+  // 2. 项目库为空（首次启动；若节点支持临时克隆则同步提供远端临时克隆入口与已加入草稿芯片）
   if (!loadingRepos && registeredRepos.length === 0) {
     return (
       <section
@@ -618,25 +754,87 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         data-mode="empty-library"
         aria-label={t('welcome.emptyAria')}
         className={cn(
-          'flex min-h-[44px] w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-border/55 bg-muted/25 px-4 py-2.5 select-none',
+          'flex min-h-[44px] w-full flex-col gap-2 rounded-xl border border-border/55 bg-muted/25 px-4 py-2.5 select-none',
           isReadOnly && 'opacity-70',
           className,
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5 text-[12.5px] text-muted-foreground">
-          <span className="truncate">{t('welcome.emptyHint')}</span>
-          <button
-            type="button"
-            disabled={isReadOnly || addingRepo}
-            data-slot="welcome-add-repo-btn"
-            onClick={() => void handleAddProject()}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-45"
-          >
-            <Plus className="size-3.5" strokeWidth={1.85} />
-            <span>{t('library.addProject')}</span>
-          </button>
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
+            <span className="truncate">{t('welcome.emptyHint')}</span>
+            <button
+              type="button"
+              disabled={isReadOnly || addingRepo}
+              data-slot="welcome-add-repo-btn"
+              onClick={() => void handleAddProject()}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-45"
+            >
+              <Plus className="size-3.5" strokeWidth={1.85} />
+              <span>{t('library.addProject')}</span>
+            </button>
+            {supportsTempCloneWorktree ? (
+              <button
+                type="button"
+                disabled={isReadOnly}
+                data-slot="welcome-temp-clone-trigger"
+                onClick={() => setTempCloneOpen((prev) => !prev)}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:pointer-events-none disabled:opacity-45"
+              >
+                <Globe className="size-3.5" strokeWidth={1.75} />
+                <span>{t('tempClone.entryButton')}</span>
+              </button>
+            ) : null}
+          </div>
+          {skillsNode}
         </div>
-        {skillsNode}
+
+        {draftTempCloneMounts.length > 0 ? (
+          <div data-slot="welcome-temp-clone-list" className="flex flex-wrap items-center gap-1.5">
+            {draftTempCloneMounts.map((tcMount) => {
+              const displayTarget = formatMountDisplayTarget(tcMount);
+              return (
+                <span
+                  key={tcMount.mountId}
+                  data-slot="welcome-temp-clone-chip"
+                  title={`${displayTarget}\n${t('tempClone.draftPendingHint')}`}
+                  className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 pl-2 pr-1 text-[11.5px] text-foreground"
+                >
+                  <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
+                  <span className="truncate font-medium">{tcMount.mountAlias}</span>
+                  <span
+                    data-slot="temp-clone-badge"
+                    className="shrink-0 rounded-sm bg-emphasis/15 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+                  >
+                    {t('tempClone.badge')}
+                  </span>
+                  {tcMount.cloneRef ? (
+                    <span className="max-w-[72px] truncate font-mono text-[10.5px] text-muted-foreground">
+                      {tcMount.cloneRef}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    aria-label={t('common.remove')}
+                    onClick={() => removeDraftMountSpec(tcMount.mountId)}
+                    className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.85} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {supportsTempCloneWorktree && tempCloneOpen ? (
+          <TempCloneInlineForm
+            mode="draft"
+            targetNodeId={effectiveTargetNodeId || undefined}
+            disabled={isReadOnly}
+            onClose={() => setTempCloneOpen(false)}
+          />
+        ) : null}
       </section>
     );
   }
@@ -753,18 +951,18 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                   </>
                 ) : (
                   <span className="inline-flex h-[26px] items-center truncate text-[12px] leading-none text-muted-foreground">
-                    {draftRepoIds.length > 0
-                      ? t('welcome.selectedProjectsCount', { count: draftRepoIds.length })
+                    {totalSelectedCount > 0
+                      ? t('welcome.selectedProjectsCount', { count: totalSelectedCount })
                       : t('welcome.unlinkedHint')}
                   </span>
                 )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                {draftRepoIds.length > 0 ? (
+                {totalSelectedCount > 0 ? (
                   <>
                     <span className="inline-flex h-[26px] shrink-0 items-center whitespace-nowrap font-mono text-[11px] leading-none text-muted-foreground tabular">
-                      {t('welcome.itemCount', { count: draftRepoIds.length })}
+                      {t('welcome.itemCount', { count: totalSelectedCount })}
                     </span>
                     <button
                       type="button"
@@ -943,11 +1141,11 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                     <span className="shrink-0 text-[10.5px] tracking-[0.05em] text-muted-foreground/75">
                       {t('common.project')}
                     </span>
-                    {draftRepoIds.length > 0 ? (
+                    {totalSelectedCount > 0 ? (
                       <>
                         <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular">
                           <span className="whitespace-nowrap">
-                            {t('welcome.selectedPrefix')}<strong className="font-medium text-foreground">{draftRepoIds.length}</strong>
+                            {t('welcome.selectedPrefix')}<strong className="font-medium text-foreground">{totalSelectedCount}</strong>
                           </span>
                           {extraCount > 0 ? (
                             <span
@@ -1096,29 +1294,66 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                       const selected = context.selectedSet.has(repo.repoId);
                       const isExtra = selected && hasIncludedWorkspace && !context.memberSet.has(repo.repoId);
                       const isPreview = hoveredMemberSet.has(repo.repoId);
-                      const shortPath = formatShortDisplayPath(repo.originRootPath);
+                      const repoSpecs = draftSpecByRepoId.get(repo.repoId) ?? [];
+                      const primarySpec = repoSpecs[0];
+                      const customBranchLabel =
+                        primarySpec?.createBranch ||
+                        primarySpec?.worktreeBranch ||
+                        (primarySpec?.worktreePath
+                          ? formatShortDisplayPath(primarySpec.worktreePath)
+                          : '');
+                      const displayTargetPath = primarySpec?.worktreePath || repo.originRootPath;
+                      const shortPath = formatShortDisplayPath(displayTargetPath);
                       const roleHint = selected
                         ? isExtra
                           ? t('welcome.roleHintExtra')
                           : t('welcome.roleHintMember')
                         : t('welcome.roleHintIdle');
+                      const isGitRepo = repo.gitMeta?.isGitRepo !== false;
+                      const showBranchMenu = supportsTempCloneWorktree && isGitRepo;
+                      const isBranchOpen = openBranchRepoId === repo.repoId;
+                      const virtualDraftMount: ProjectMount__Output | null = showBranchMenu
+                        ? {
+                            mountId: primarySpec?.draftId || `draft-pick:${repo.repoId}`,
+                            repoId: repo.repoId,
+                            mountAlias: repo.displayName || repo.originRootPath,
+                            originRootPath: repo.originRootPath,
+                            activeTargetPath: selected
+                              ? primarySpec?.worktreePath || repo.originRootPath
+                              : '',
+                            activeWorktreeBranch:
+                              customBranchLabel || repo.gitMeta?.currentBranch || '',
+                            isWorktree: Boolean(
+                              primarySpec?.worktreePath || primarySpec?.createBranch,
+                            ),
+                            status: 'active',
+                            sortOrder: 0,
+                            mountKind: 'repo_link',
+                            remoteUrl: '',
+                            cloneRef: '',
+                            cloneDepth: 0,
+                            parentMountId: '',
+                            autoAttachNewWorktrees: false,
+                          }
+                        : null;
 
-                      return (
+                      const repoButton = (
                         <button
-                          key={repo.repoId}
+                          key={showBranchMenu ? undefined : repo.repoId}
                           type="button"
                           disabled={isReadOnly}
                           data-slot="welcome-repo-item"
                           data-repo-id={repo.repoId}
                           data-kind={selected ? (isExtra ? 'extra' : 'member') : 'idle'}
                           aria-pressed={selected}
-                          title={`${roleHint} · ${shortPath || repo.originRootPath}`}
+                          title={`${roleHint} · ${shortPath || displayTargetPath}`}
                           onClick={() => {
                             if (isReadOnly) return;
                             toggleDraftRepoId(repo.repoId);
                           }}
                           className={cn(
-                            'group flex h-7 w-full min-w-0 items-center gap-[7.5px] rounded-md px-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
+                            'group flex h-7 min-w-0 flex-1 items-center gap-[7.5px] rounded-md px-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
+                            !showBranchMenu && 'w-full',
                             isPreview && !selected
                               ? 'bg-lapis/10 text-lapis'
                               : isPreview && selected
@@ -1142,11 +1377,174 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                             )}
                           />
                           <span className="min-w-0 flex-1 truncate">{repo.displayName}</span>
+                          {customBranchLabel ? (
+                            <span
+                              data-slot="welcome-repo-branch-badge"
+                              className="inline-flex max-w-[74px] shrink-0 items-center gap-0.5 truncate rounded-sm bg-emphasis/12 px-1 py-0.5 font-mono text-[9.5px] font-medium text-emphasis"
+                            >
+                              <GitBranch className="size-2.5 shrink-0" strokeWidth={1.8} />
+                              <span className="truncate">{customBranchLabel}</span>
+                            </span>
+                          ) : null}
                         </button>
+                      );
+
+                      if (!showBranchMenu || !virtualDraftMount) {
+                        return repoButton;
+                      }
+
+                      return (
+                        <div
+                          key={repo.repoId}
+                          className="group/cell flex min-w-0 items-center gap-0.5"
+                        >
+                          {repoButton}
+                          <Popover.Root
+                            open={isBranchOpen}
+                            onOpenChange={(nextOpen) => {
+                              if (nextOpen) {
+                                void handleOpenRepoBranchMenu(repo);
+                              } else if (isBranchOpen) {
+                                setOpenBranchRepoId(null);
+                              }
+                            }}
+                          >
+                            <Popover.Trigger
+                              type="button"
+                              disabled={isReadOnly}
+                              data-slot="welcome-repo-branch-trigger"
+                              data-repo-id={repo.repoId}
+                              aria-label={t('popover.branchPopoverAria', { name: repo.displayName })}
+                              title={t('popover.branchPillTitle')}
+                              className={cn(
+                                'flex size-6 shrink-0 items-center justify-center rounded-sm tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+                                isBranchOpen || customBranchLabel
+                                  ? 'bg-emphasis/12 text-emphasis'
+                                  : 'text-muted-foreground/65 opacity-75 hover:bg-accent/70 hover:text-foreground group-hover/cell:opacity-100',
+                              )}
+                            >
+                              <GitBranch className="size-3" strokeWidth={1.75} />
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                              <Popover.Positioner
+                                side="bottom"
+                                align="end"
+                                sideOffset={6}
+                                collisionPadding={12}
+                                className="z-[var(--z-popover)]"
+                              >
+                                <Popover.Popup
+                                  data-slot="project-branch-popover"
+                                  aria-label={t('popover.branchPopoverAria', {
+                                    name: repo.displayName,
+                                  })}
+                                  className="popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
+                                >
+                                  <ProjectBranchPopoverCard
+                                    mount={virtualDraftMount}
+                                    worktrees={worktreesByRepoId[repo.repoId] ?? []}
+                                    loading={loadingWtRepoId === repo.repoId}
+                                    busy={isReadOnly}
+                                    allowCreateBranch
+                                    mountedTargetPaths={repoSpecs
+                                      .map((s) => s.worktreePath || repo.originRootPath)
+                                      .filter(Boolean)}
+                                    onSwitchWorktree={(_m, opts) =>
+                                      handleDraftSelectWorktree(
+                                        repo,
+                                        primarySpec?.draftId,
+                                        opts,
+                                        false,
+                                      )
+                                    }
+                                    onAttachWorktree={(_m, opts) =>
+                                      handleDraftSelectWorktree(
+                                        repo,
+                                        primarySpec?.draftId,
+                                        opts,
+                                        true,
+                                      )
+                                    }
+                                    onClose={() => setOpenBranchRepoId(null)}
+                                  />
+                                </Popover.Popup>
+                              </Popover.Positioner>
+                            </Popover.Portal>
+                          </Popover.Root>
+                        </div>
                       );
                     })}
                   </div>
                 )}
+
+                {/* 远端临时克隆草稿芯片与内联入口（仅支持 temp_clone_worktree_v1 能力位时展示） */}
+                {supportsTempCloneWorktree ? (
+                  <div className="mt-1 space-y-1.5">
+                    {draftTempCloneMounts.length > 0 ? (
+                      <div
+                        data-slot="welcome-temp-clone-list"
+                        className="flex flex-wrap items-center gap-1.5"
+                      >
+                        {draftTempCloneMounts.map((tcMount) => {
+                          const displayTarget = formatMountDisplayTarget(tcMount);
+                          return (
+                            <span
+                              key={tcMount.mountId}
+                              data-slot="welcome-temp-clone-chip"
+                              title={`${displayTarget}\n${t('tempClone.draftPendingHint')}`}
+                              className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 pl-2 pr-1 text-[11.5px] text-foreground"
+                            >
+                              <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
+                              <span className="truncate font-medium">{tcMount.mountAlias}</span>
+                              <span
+                                data-slot="temp-clone-badge"
+                                className="shrink-0 rounded-sm bg-emphasis/15 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+                              >
+                                {t('tempClone.badge')}
+                              </span>
+                              {tcMount.cloneRef ? (
+                                <span className="max-w-[72px] truncate font-mono text-[10.5px] text-muted-foreground">
+                                  {tcMount.cloneRef}
+                                </span>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={isReadOnly}
+                                aria-label={t('common.remove')}
+                                onClick={() => removeDraftMountSpec(tcMount.mountId)}
+                                className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                              >
+                                <X className="size-3" strokeWidth={1.85} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    {tempCloneOpen ? (
+                      <TempCloneInlineForm
+                        mode="draft"
+                        targetNodeId={effectiveTargetNodeId || undefined}
+                        disabled={isReadOnly}
+                        onClose={() => setTempCloneOpen(false)}
+                      />
+                    ) : (
+                      <div className="flex items-center">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          data-slot="welcome-temp-clone-trigger"
+                          onClick={() => setTempCloneOpen(true)}
+                          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                        >
+                          <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
+                          <span>{t('tempClone.entryButton')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
             </m.div>
           )}

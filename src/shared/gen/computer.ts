@@ -33,6 +33,9 @@ export interface ProtoGrpcType {
         ArchiveSessionPreviewItem: MessageTypeDefinition
         ArchiveSessionRequest: MessageTypeDefinition
         ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveTempCloneAction: EnumTypeDefinition
+        ArchiveTempClonePreview: MessageTypeDefinition
+        ArchiveTempCloneSnapshot: MessageTypeDefinition
         ArchiveWorktreeAction: EnumTypeDefinition
         ArchiveWorktreePreview: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
@@ -40,6 +43,8 @@ export interface ProtoGrpcType {
         ArtifactToolDetail: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        AttachTempCloneMountRequest: MessageTypeDefinition
+        AttachTempCloneMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
         AutomationToolDetail: MessageTypeDefinition
@@ -160,6 +165,9 @@ export interface ProtoGrpcType {
         DeliveryIssue: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        DiscoverProjectWorktreesRequest: MessageTypeDefinition
+        DiscoverProjectWorktreesResponse: MessageTypeDefinition
+        DiscoveredWorktreeItem: MessageTypeDefinition
         ExternalPurgeStatus: EnumTypeDefinition
         ExternalSubagentSnapshot: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
@@ -210,6 +218,8 @@ export interface ProtoGrpcType {
         HarnessRuntimeState: EnumTypeDefinition
         InspectRegisteredRepoRequest: MessageTypeDefinition
         InspectRegisteredRepoResponse: MessageTypeDefinition
+        InspectTempCloneMountRequest: MessageTypeDefinition
+        InspectTempCloneMountResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InterruptCommand: MessageTypeDefinition
@@ -255,8 +265,11 @@ export interface ProtoGrpcType {
         PreviewArchiveSessionRequest: MessageTypeDefinition
         PreviewArchiveSessionResponse: MessageTypeDefinition
         ProjectMount: MessageTypeDefinition
+        ProjectMountSpec: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
+        PromoteTempCloneMountRequest: MessageTypeDefinition
+        PromoteTempCloneMountResponse: MessageTypeDefinition
         PromptImageCapability: EnumTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
@@ -359,6 +372,7 @@ export interface ProtoGrpcType {
         TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition
         TaskTimelineEvent: MessageTypeDefinition
+        TempCloneSpec: MessageTypeDefinition
         TextContentBlock: MessageTypeDefinition
         TextDeltaEvent: MessageTypeDefinition
         ThinkingContentBlock: MessageTypeDefinition
@@ -387,6 +401,8 @@ export interface ProtoGrpcType {
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateBrowserTabControlRequest: MessageTypeDefinition
         UpdateBrowserTabControlResponse: MessageTypeDefinition
+        UpdateProjectMountOptionsRequest: MessageTypeDefinition
+        UpdateProjectMountOptionsResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
         UpdateRegisteredRepoResponse: MessageTypeDefinition
         UpdateSessionMetadataRequest: MessageTypeDefinition

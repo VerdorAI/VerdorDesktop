@@ -9,13 +9,19 @@
 
 import {
   DEFAULT_PROVIDER_PRESETS,
+  PROJECT_LONG_RPC_TIMEOUT_MS,
   SESSION_RIGHT_SIDE_SCHEMA_VERSION,
   createUnimplementedResolveModelMetadataResponse,
+  hasTempCloneMountSpec,
   normalizeCheckHarnessCatalogUpdatesResponse,
   archiveSettingsPatch,
   normalizeArchiveSnapshot,
+  normalizeDiscoveredWorktreeItem,
+  normalizeInspectTempCloneMountResult,
   normalizePreviewArchiveSessionResponse,
+  normalizeProjectMount,
   normalizeSessionRuntimeState,
+  toWireProjectMountSpec,
   type ArchiveRequest,
   type ArchiveResponse,
   type CreateDirectPairLinkResultDto,
@@ -102,6 +108,9 @@ import {
   toProtoUsageTimeRange,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
+  type AttachTempCloneMountInput,
+  type AttachTempCloneMountOptions,
+  type AttachTempCloneMountResult,
   type AttachmentContentBlock__Output,
   type AutomationRunDetailDto,
   type AutomationScheduleDto,
@@ -148,7 +157,15 @@ import {
   type DetectSystemProxyResponseDto,
   type DeleteSessionResponse__Output,
   type DetachProjectMountInput,
+  type DiscoverProjectWorktreesInput,
+  type DiscoverProjectWorktreesResult,
   type DiscardWorkspaceFilesInput,
+  type InspectTempCloneMountInput,
+  type InspectTempCloneMountResult,
+  type PromoteTempCloneMountInput,
+  type PromoteTempCloneMountResult,
+  type UpdateProjectMountOptionsInput,
+  type UpdateProjectMountOptionsResult,
   type DiscardWorkspaceFilesResponse__Output,
   type ExportDiagnosticLogsRequest,
   type ExportDiagnosticLogsResponse__Output,
@@ -768,11 +785,15 @@ export async function getRuntimeMonitorSnapshotViaConnect(
   return normalizeRuntimeMonitorSnapshot(res?.snapshot ?? res);
 }
 
-/** 在远端工作区创建新会话（支持 `parentSessionId`、`spawnPurpose` 与 `providerId`）。 @internal */
+/** 在远端工作区创建新会话（支持 `parentSessionId`、`spawnPurpose`、`providerId` 与结构化 `initialMounts`）。 @internal */
 export async function createSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateSessionInput,
 ): Promise<SessionSummary__Output> {
+  const initialMounts =
+    req.initialMounts && req.initialMounts.length > 0
+      ? req.initialMounts.map(toWireProjectMountSpec)
+      : undefined;
   const payload: Record<string, unknown> = {
     ...req,
     ...(req.parentSessionId ? { parentSessionId: req.parentSessionId } : {}),
@@ -784,11 +805,21 @@ export async function createSessionViaConnect(
     ...(req.initialTagIds && req.initialTagIds.length > 0
       ? { initialTagIds: [...req.initialTagIds] }
       : {}),
+    ...(initialMounts ? { initialMounts } : {}),
   };
+  const timeoutMs = hasTempCloneMountSpec(req.initialMounts)
+    ? PROJECT_LONG_RPC_TIMEOUT_MS
+    : undefined;
   const res = await invokeConnectUnary<
     Record<string, unknown>,
     { session?: Partial<SessionSummary__Output> }
-  >(endpoint, 'verdor.core.v1.SessionService', 'CreateSession', payload);
+  >(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'CreateSession',
+    payload,
+    timeoutMs ? { timeoutMs } : undefined,
+  );
   if (!res.session) {
     throw new Error('CreateSession 返回空会话摘要');
   }
@@ -895,13 +926,16 @@ export async function archiveSessionViaConnect(
   };
 }
 
-/** 经 Connect-Web 从归档箱恢复会话并按模式重建工作树（`design/0042`）。 @internal */
+/** 经 Connect-Web 从归档箱恢复会话并按模式重建工作树（开启重克隆临时克隆时自动升至 210s 超时，`design/0042`、`design/0105`）。 @internal */
 export async function unarchiveSessionViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['unarchive'],
 ): Promise<ArchiveResponse['unarchive']> {
+  const timeoutMs = req.recloneTempClones
+    ? PROJECT_LONG_RPC_TIMEOUT_MS
+    : ARCHIVE_CONNECT_RPC_TIMEOUT_MS;
   const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['unarchive']>>(
     endpoint, 'verdor.core.v1.SessionService', 'UnarchiveSession', req,
-    { timeoutMs: ARCHIVE_CONNECT_RPC_TIMEOUT_MS },
+    { timeoutMs },
   );
   return {
     session: res.session ? normalizeSessionSummary(res.session) : null,
@@ -3725,16 +3759,32 @@ export async function unregisterRepoViaConnect(
   return Boolean(res.removed);
 }
 
-/** 在远端节点创建虚拟项目空间（支持 0 挂载）。 @internal */
+/** 在远端节点创建虚拟项目空间（支持 0 挂载与结构化 `initialMounts`；含临时克隆时自动升至 210s 超时）。 @internal */
 export async function createProjectViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateProjectInput = {},
 ): Promise<ProjectSummary__Output> {
-  const res = await invokeConnectUnary<CreateProjectInput, { project?: ProjectSummary__Output }>(
+  const initialMounts =
+    req.initialMounts && req.initialMounts.length > 0
+      ? req.initialMounts.map(toWireProjectMountSpec)
+      : undefined;
+  const payload: Record<string, unknown> = {
+    displayName: req.displayName ?? '',
+    initialRepoIds: req.initialRepoIds ? [...req.initialRepoIds] : [],
+    ...(initialMounts ? { initialMounts } : {}),
+  };
+  const timeoutMs = hasTempCloneMountSpec(req.initialMounts)
+    ? PROJECT_LONG_RPC_TIMEOUT_MS
+    : undefined;
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { project?: ProjectSummary__Output }
+  >(
     endpoint,
     'verdor.core.v1.ProjectService',
     'CreateProject',
-    req,
+    payload,
+    timeoutMs ? { timeoutMs } : undefined,
   );
   if (!res.project) throw new Error('CreateProject 返回空项目信息');
   return normalizeConnectProjectSummary(res.project);
@@ -3796,32 +3846,45 @@ export async function deleteProjectViaConnect(
   return Boolean(res.deleted);
 }
 
-/** 归一化 Connect-Web ProtoJSON 响应中的 ProjectSummary，补齐可能被省略的空 mounts 数组。 */
-function normalizeConnectProjectSummary(project: ProjectSummary__Output): ProjectSummary__Output {
+/** 归一化 Connect-Web ProtoJSON 响应中的 ProjectSummary，补齐可能被省略的空 mounts 数组与 `design/0105` 新增挂载字段。 */
+function normalizeConnectProjectSummary(
+  project: ProjectSummary__Output | Record<string, unknown>,
+): ProjectSummary__Output {
+  const rec = project as Record<string, unknown>;
+  const rawMounts = rec.mounts;
   return {
-    ...project,
-    archivedUnixMs: String(project.archivedUnixMs ?? 0),
-    mounts: Array.isArray(project.mounts) ? project.mounts : [],
+    ...(project as ProjectSummary__Output),
+    archivedUnixMs: String(rec.archivedUnixMs ?? rec.archived_unix_ms ?? 0),
+    mounts: Array.isArray(rawMounts)
+      ? rawMounts.map((item) => normalizeProjectMount(item as Record<string, unknown>))
+      : [],
   };
 }
 
-/** 向远端节点虚拟项目动态挂载项目库仓库。 @internal */
+/** 向远端节点虚拟项目动态挂载项目库仓库（支持直选工作目录、新建分支与自动挂入新工作目录）。 @internal */
 export async function attachProjectMountViaConnect(
   endpoint: ConnectEndpointConfig,
   req: AttachProjectMountInput,
 ): Promise<AttachProjectMountResult> {
+  const timeoutMs = req.createBranch?.trim() ? 60_000 : undefined;
   const res = await invokeConnectUnary<
     AttachProjectMountInput,
     { project?: ProjectSummary__Output; mount?: ProjectMount__Output }
-  >(endpoint, 'verdor.core.v1.ProjectService', 'AttachProjectMount', req);
+  >(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'AttachProjectMount',
+    req,
+    timeoutMs ? { timeoutMs } : undefined,
+  );
   if (!res.project) throw new Error('AttachProjectMount 返回空项目信息');
   return {
     project: normalizeConnectProjectSummary(res.project),
-    mount: res.mount,
+    mount: res.mount ? normalizeProjectMount(res.mount) : undefined,
   };
 }
 
-/** 从远端节点虚拟项目安全卸载指定挂载点。 @internal */
+/** 从远端节点虚拟项目安全卸载指定挂载点（支持 `confirmDiscardTempClone` 二次确认）。 @internal */
 export async function detachProjectMountViaConnect(
   endpoint: ConnectEndpointConfig,
   req: DetachProjectMountInput,
@@ -3846,7 +3909,7 @@ export async function switchMountWorktreeViaConnect(
   if (!res.project) throw new Error('SwitchMountWorktree 返回空项目信息');
   return {
     project: normalizeConnectProjectSummary(res.project),
-    mount: res.mount,
+    mount: res.mount ? normalizeProjectMount(res.mount) : undefined,
   };
 }
 
@@ -3860,6 +3923,146 @@ export async function translateProjectPathsViaConnect(
     { entries?: TranslatedPathEntry__Output[] }
   >(endpoint, 'verdor.core.v1.ProjectService', 'TranslateProjectPaths', req);
   return res.entries ?? [];
+}
+
+/** 向远端节点虚拟项目附加远端临时克隆挂载点（210s 长超时并透传 `AbortSignal`，`design/0105`）。 @internal */
+export async function attachTempCloneMountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: AttachTempCloneMountInput,
+  options?: AttachTempCloneMountOptions,
+): Promise<AttachTempCloneMountResult> {
+  const payload = {
+    projectId: req.projectId,
+    spec: {
+      remoteUrl: req.spec.remoteUrl.trim(),
+      ...(req.spec.cloneRef?.trim() ? { cloneRef: req.spec.cloneRef.trim() } : {}),
+      ...(req.spec.depth !== undefined && req.spec.depth > 0
+        ? { depth: Math.trunc(req.spec.depth) }
+        : {}),
+      ...(req.spec.fullClone ? { fullClone: true } : {}),
+      ...(req.spec.mountAlias?.trim() ? { mountAlias: req.spec.mountAlias.trim() } : {}),
+    },
+    ...(req.clientOperationId?.trim() ? { clientOperationId: req.clientOperationId.trim() } : {}),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      project?: ProjectSummary__Output | Record<string, unknown>;
+      mount?: ProjectMount__Output | Record<string, unknown>;
+      headCommitSha?: string;
+      head_commit_sha?: string;
+      activeBranch?: string;
+      active_branch?: string;
+      insecureTransport?: boolean;
+      insecure_transport?: boolean;
+    }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'AttachTempCloneMount', payload, {
+    timeoutMs: PROJECT_LONG_RPC_TIMEOUT_MS,
+    signal: options?.signal,
+  });
+  if (!res.project) throw new Error('AttachTempCloneMount 返回空项目信息');
+  return {
+    project: normalizeConnectProjectSummary(res.project),
+    mount: res.mount ? normalizeProjectMount(res.mount) : undefined,
+    headCommitSha: String(res.headCommitSha ?? res.head_commit_sha ?? ''),
+    activeBranch: String(res.activeBranch ?? res.active_branch ?? ''),
+    insecureTransport: Boolean(res.insecureTransport ?? res.insecure_transport),
+  };
+}
+
+/** 只读探测远端节点指定临时克隆挂载点的未保存改动与磁盘占用（`design/0105`）。 @internal */
+export async function inspectTempCloneMountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InspectTempCloneMountInput,
+): Promise<InspectTempCloneMountResult> {
+  const res = await invokeConnectUnary<InspectTempCloneMountInput, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'InspectTempCloneMount',
+    {
+      projectId: req.projectId,
+      mountId: req.mountId,
+    },
+  );
+  return normalizeInspectTempCloneMountResult(res);
+}
+
+/** 将远端节点临时克隆挂载点一键转正迁移至目标本机目录并登记入项目库（210s 长超时，`design/0105`）。 @internal */
+export async function promoteTempCloneMountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: PromoteTempCloneMountInput,
+): Promise<PromoteTempCloneMountResult> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      repo?: Partial<RegisteredRepo__Output>;
+      project?: ProjectSummary__Output | Record<string, unknown>;
+      mount?: ProjectMount__Output | Record<string, unknown>;
+    }
+  >(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'PromoteTempCloneMount',
+    {
+      projectId: req.projectId,
+      mountId: req.mountId,
+      targetRootPath: req.targetRootPath,
+      displayName: req.displayName ?? '',
+      description: req.description ?? '',
+      tagIds: req.tagIds ? [...req.tagIds] : [],
+      force: Boolean(req.force),
+    },
+    { timeoutMs: PROJECT_LONG_RPC_TIMEOUT_MS },
+  );
+  if (!res.repo || !res.project) {
+    throw new Error('PromoteTempCloneMount 返回不完整的项目信息');
+  }
+  return {
+    repo: normalizeConnectRegisteredRepo(res.repo),
+    project: normalizeConnectProjectSummary(res.project),
+    mount: res.mount ? normalizeProjectMount(res.mount) : undefined,
+  };
+}
+
+/** 更新远端节点指定挂载点的运行时选项（`design/0105`）。 @internal */
+export async function updateProjectMountOptionsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateProjectMountOptionsInput,
+): Promise<UpdateProjectMountOptionsResult> {
+  const res = await invokeConnectUnary<
+    UpdateProjectMountOptionsInput,
+    {
+      project?: ProjectSummary__Output | Record<string, unknown>;
+      mount?: ProjectMount__Output | Record<string, unknown>;
+    }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'UpdateProjectMountOptions', {
+    projectId: req.projectId,
+    mountId: req.mountId,
+    autoAttachNewWorktrees: Boolean(req.autoAttachNewWorktrees),
+  });
+  if (!res.project) throw new Error('UpdateProjectMountOptions 返回空项目信息');
+  return {
+    project: normalizeConnectProjectSummary(res.project),
+    mount: res.mount ? normalizeProjectMount(res.mount) : undefined,
+  };
+}
+
+/** 主动扫描远端节点虚拟项目已挂载主项目的新建独立工作目录候选（`design/0105`）。 @internal */
+export async function discoverProjectWorktreesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DiscoverProjectWorktreesInput,
+): Promise<DiscoverProjectWorktreesResult> {
+  const res = await invokeConnectUnary<
+    DiscoverProjectWorktreesInput,
+    { candidates?: Array<Record<string, unknown>> }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'DiscoverProjectWorktrees', {
+    projectId: req.projectId,
+  });
+  return {
+    candidates: Array.isArray(res.candidates)
+      ? res.candidates.map((item) => normalizeDiscoveredWorktreeItem(item))
+      : [],
+  };
 }
 
 // ==============================

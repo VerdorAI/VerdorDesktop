@@ -12,16 +12,21 @@ import type {
   DeleteWorkspacePresetInput,
   SaveWorkspacePresetInput,
   AttachProjectMountInput,
+  AttachTempCloneMountInput,
   BatchUpdateRepoTagsInput,
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
+  DiscoverProjectWorktreesInput,
   InspectRegisteredRepoInput,
+  InspectTempCloneMountInput,
   ListProjectsInput,
+  PromoteTempCloneMountInput,
   RegisterRepoInput,
   SwitchMountWorktreeInput,
   TranslateProjectPathsInput,
   ApplyRepoNameInput,
+  UpdateProjectMountOptionsInput,
   UpdateRegisteredRepoInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -115,6 +120,24 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.projectTranslatePaths, (bridge, [req]) =>
     bridge.translateProjectPaths(req as TranslateProjectPathsInput),
   );
+  handleScoped(IPC_INVOKE.projectAttachTempCloneMount, (bridge, [req]) =>
+    bridge.attachTempCloneMount(req as AttachTempCloneMountInput),
+  );
+  handleScoped(IPC_INVOKE.projectCancelTempCloneOperation, (bridge, [clientOperationId]) =>
+    bridge.cancelTempCloneOperation(String(clientOperationId ?? '')),
+  );
+  handleScoped(IPC_INVOKE.projectInspectTempCloneMount, (bridge, [req]) =>
+    bridge.inspectTempCloneMount(req as InspectTempCloneMountInput),
+  );
+  handleScoped(IPC_INVOKE.projectPromoteTempCloneMount, (bridge, [req]) =>
+    bridge.promoteTempCloneMount(req as PromoteTempCloneMountInput),
+  );
+  handleScoped(IPC_INVOKE.projectUpdateMountOptions, (bridge, [req]) =>
+    bridge.updateProjectMountOptions(req as UpdateProjectMountOptionsInput),
+  );
+  handleScoped(IPC_INVOKE.projectDiscoverWorktrees, (bridge, [req]) =>
+    bridge.discoverProjectWorktrees(req as DiscoverProjectWorktreesInput),
+  );
 
   return [
     IPC_INVOKE.projectRegisterRepo,
@@ -139,5 +162,11 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.projectDetachMount,
     IPC_INVOKE.projectSwitchWorktree,
     IPC_INVOKE.projectTranslatePaths,
+    IPC_INVOKE.projectAttachTempCloneMount,
+    IPC_INVOKE.projectCancelTempCloneOperation,
+    IPC_INVOKE.projectInspectTempCloneMount,
+    IPC_INVOKE.projectPromoteTempCloneMount,
+    IPC_INVOKE.projectUpdateMountOptions,
+    IPC_INVOKE.projectDiscoverWorktrees,
   ];
 }

@@ -44,6 +44,12 @@ function makeMount(overrides: Partial<ProjectMount__Output> & { mountId: string 
     status: overrides.status ?? 'active',
     isWorktree: overrides.isWorktree ?? false,
     sortOrder: overrides.sortOrder ?? 0,
+    mountKind: overrides.mountKind ?? 'repo_link',
+    remoteUrl: overrides.remoteUrl ?? '',
+    cloneRef: overrides.cloneRef ?? '',
+    cloneDepth: overrides.cloneDepth ?? 0,
+    parentMountId: overrides.parentMountId ?? '',
+    autoAttachNewWorktrees: overrides.autoAttachNewWorktrees ?? false,
   };
 }
 
@@ -287,6 +293,7 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
       activeTargetPath: '/work/VerdorDaemon-wt-hot',
       activeWorktreeBranch: 'feat/hot-switch',
       layoutMode: 'single', isWorktree: false,
+      mountKind: 'repo_link', remoteUrl: '',
     });
 
     expect(getProject).toHaveBeenCalledWith('proj-1');

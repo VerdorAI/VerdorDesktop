@@ -48,7 +48,11 @@ import {
 } from './browser.store';
 import { deriveNodeIdFromConnection, useConnectionStore } from './connection.store';
 import { usePluginStore } from './plugin.store';
-import { resolveSessionMounts, useProjectStore } from './project.store';
+import {
+  resolveSessionMounts,
+  useProjectStore,
+  type DraftMountSpec,
+} from './project.store';
 import {
   createDefaultSessionRightSide,
   createDefaultWelcomeRightSide,
@@ -184,11 +188,12 @@ const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshots = new Map<string, PendingRightSideSnapshot>();
 const inFlightFlushes = new Map<string, Promise<void>>();
 
-/** 欢迎态建会接力失败时的完整内存回滚备份（`design/0102`）。 */
+/** 欢迎态建会接力失败时的完整内存回滚备份（`design/0102`、`design/0105`）。 */
 export interface WelcomeRightSideRollbackBackup {
   readonly nodeId: string;
   readonly cached: CachedSessionRightSide | null;
   readonly draftRepoIds: readonly string[];
+  readonly draftMountSpecs?: readonly DraftMountSpec[];
 }
 
 function touchRightSideCacheEntry(cacheKey: string, entry: CachedSessionRightSide): void {
@@ -1245,10 +1250,12 @@ export function snapshotWelcomeRightSideForRollback(
     activeWelcomeNodeId === targetNode
       ? saveWelcomeMemorySnapshot(targetNode)
       : (welcomeRightSideByNode.get(targetNode) ?? null);
+  const projectState = useProjectStore.getState();
   return {
     nodeId: targetNode,
     cached: cached ? { ...cached, payload: structuredClone(cached.payload) } : null,
-    draftRepoIds: [...useProjectStore.getState().draftRepoIds],
+    draftRepoIds: [...projectState.draftRepoIds],
+    draftMountSpecs: structuredClone(projectState.draftMountSpecs),
   };
 }
 
@@ -1273,7 +1280,11 @@ export function restoreWelcomeRightSideFromBackup(
       .hydrateSessionManualTabs(welcomeBucketKey, backup.cached.payload.browser);
     projectWelcomePayloadToStores(backup.nodeId, backup.cached.payload);
   }
-  useProjectStore.getState().setDraftRepoIds([...backup.draftRepoIds]);
+  if (backup.draftMountSpecs && backup.draftMountSpecs.length > 0) {
+    useProjectStore.getState().setDraftMountSpecs([...backup.draftMountSpecs]);
+  } else {
+    useProjectStore.getState().setDraftRepoIds([...backup.draftRepoIds]);
+  }
 }
 
 /**
@@ -1368,13 +1379,39 @@ export async function handoffWelcomeRightSideToSession(
   addValidRoot(createdSession.workspaceRoot);
   addValidRoot(createdSession.effectiveCwd);
 
-  // 1. 映射 draft:<repoId> -> 新会话真实 mountId
+  // 1. 映射 draft:<repoId> / draft:<repoId>:wt:<path> / draft:temp_clone:* -> 新会话真实 mountId
   let nextActiveMountId = '';
   const draftMountId = basePayload.workspace_context.active_mount_id.trim();
-  if (draftMountId.startsWith('draft:')) {
-    const targetRepoId = draftMountId.slice('draft:'.length);
-    const matched = createdMounts.find((m) => m.repoId === targetRepoId);
-    if (matched) nextActiveMountId = matched.mountId;
+  if (draftMountId.startsWith('draft:temp_clone:')) {
+    const matchedTemp = createdMounts.find((m) => m.mountKind === 'temp_clone');
+    if (matchedTemp) nextActiveMountId = matchedTemp.mountId;
+  } else if (draftMountId.startsWith('draft:')) {
+    const rest = draftMountId.slice('draft:'.length);
+    const wtSep = rest.indexOf(':wt:');
+    const branchSep = rest.indexOf(':branch:');
+    if (wtSep > 0) {
+      const targetRepoId = rest.slice(0, wtSep);
+      const targetWt = rest.slice(wtSep + ':wt:'.length).replace(/#\d+$/, '');
+      const matched =
+        createdMounts.find(
+          (m) =>
+            m.repoId === targetRepoId &&
+            (m.activeTargetPath || '').trim().replace(/\\/g, '/').replace(/\/+$/, '') === targetWt,
+        ) ?? createdMounts.find((m) => m.repoId === targetRepoId);
+      if (matched) nextActiveMountId = matched.mountId;
+    } else if (branchSep > 0) {
+      const targetRepoId = rest.slice(0, branchSep);
+      const targetBranch = rest.slice(branchSep + ':branch:'.length).replace(/#\d+$/, '');
+      const matched =
+        createdMounts.find(
+          (m) => m.repoId === targetRepoId && m.activeWorktreeBranch === targetBranch,
+        ) ?? createdMounts.find((m) => m.repoId === targetRepoId);
+      if (matched) nextActiveMountId = matched.mountId;
+    } else {
+      const targetRepoId = rest;
+      const matched = createdMounts.find((m) => m.repoId === targetRepoId);
+      if (matched) nextActiveMountId = matched.mountId;
+    }
   }
   if (!nextActiveMountId && createdMounts.length > 0) {
     nextActiveMountId =

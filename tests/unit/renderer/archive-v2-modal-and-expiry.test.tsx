@@ -88,7 +88,7 @@ const makePreview = (o: Partial<ArchiveSessionPreviewItem__Output> = {}): Archiv
   sessionId: 'sess-1', title: '归档重构验证', pinned: false, alreadyArchived: false,
   highestRisk: 'ARCHIVE_RISK_LEVEL_SAFE', isRunning: false, activeSubsessionCount: 0, pendingApprovalCount: 0,
   pendingDeliveryCount: 0, sessionBackgroundTaskCount: 0, totalSubsessionCount: 0, hasBrowserSession: false,
-  mainRepos: [], worktrees: [], ...o,
+  mainRepos: [], worktrees: [], tempCloneMounts: [], ...o,
 });
 
 describe('Stage 3A · 四阶段归档确认 Modal、归档箱 30 天生命周期与设置页', () => {
@@ -316,7 +316,7 @@ describe('Stage 3A · 四阶段归档确认 Modal、归档箱 30 天生命周期
         sessionId: 'a1', archivedUnixMs: String(now - 5 * 86_400_000), archiveReason: 'manual', frozenTitle: '有效快照',
         turnCount: 3, messageCount: 6, frozenLatestSeq: '6', lastAssistantExcerpt: '摘要', frozenTags: [],
         archivedSubsessionCount: 0, snapshotExpiresUnixMs: expFuture, snapshotPurgedUnixMs: '0', mainRepoNotices: [],
-        gitMounts: [baseMount], ...o,
+        gitMounts: [baseMount], tempCloneMounts: [], ...o,
       },
     });
     const getSnapshot = vi.fn(async (sid: string) => {

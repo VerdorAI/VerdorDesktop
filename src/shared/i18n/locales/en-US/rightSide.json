@@ -909,6 +909,18 @@
       "unknownPerson": "Unknown",
       "parentsLabel": "Parents",
       "jumpToParentTitle": "Jump to parent {{hash}}"
+    },
+    "worktreeDiscovery": {
+      "bannerTitle": "New branch folder detected in \"{{repo}}\"",
+      "bannerSubtitle": "Branch {{branch}} · {{path}}",
+      "bannerSubtitleNoBranch": "{{path}}",
+      "attachToChat": "Attach to Conversation",
+      "attaching": "Attaching…",
+      "dismiss": "Dismiss",
+      "refreshDiscovery": "Refresh Discovery",
+      "refreshingDiscovery": "Scanning…",
+      "attachedToast": "Attached branch folder \"{{branch}}\" to this conversation",
+      "attachFailedToast": "Failed to attach branch folder"
     }
   },
   "fileHover": {

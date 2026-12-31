@@ -144,6 +144,7 @@ function setupGitRepo(workspaceRoot = '/work/verdor') {
     mountedRepos: [{
       mountId: 'mount-1', repoId: 'repo-1', mountAlias: 'verdor', originRootPath: workspaceRoot,
       activeTargetPath: workspaceRoot, activeWorktreeBranch: 'feat/platform-ai', status: 'active', isWorktree: false, sortOrder: 0,
+      mountKind: 'repo_link', remoteUrl: '', cloneRef: '', cloneDepth: 0, parentMountId: '', autoAttachNewWorktrees: false,
     }],
   });
   const status: GetGitStatusResponse__Output = {

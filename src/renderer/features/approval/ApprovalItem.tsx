@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
+  AlertTriangle,
   Archive,
   Bot,
   Check,
@@ -18,6 +19,7 @@ import {
   FolderMinus,
   FolderPlus,
   GitBranch,
+  Globe,
   Layers,
   ShieldAlert,
   X,
@@ -425,6 +427,8 @@ export function ApprovalItem({
     mountApproval?.action === 'detach' ||
     mountApproval?.action === 'batch_detach' ||
     mountApproval?.action === 'detach_workspace';
+  const isTempCloneMountAction = mountApproval?.action === 'attach_temp_clone';
+  const tempCloneMeta = mountApproval?.tempClone;
   const isWorkspaceMountAction =
     mountApproval?.action === 'attach_workspace' ||
     mountApproval?.action === 'detach_workspace';
@@ -663,12 +667,14 @@ export function ApprovalItem({
                   aria-hidden="true"
                   className={cn(
                     'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-                    isDetachMountAction || expandsParentScope
+                    isDetachMountAction || expandsParentScope || tempCloneMeta?.insecureTransport
                       ? 'bg-amber/12 text-amber'
                       : 'bg-emphasis/12 text-emphasis',
                   )}
                 >
-                  {isDetachMountAction ? (
+                  {isTempCloneMountAction ? (
+                    <Globe className="size-3.5" strokeWidth={1.75} />
+                  ) : isDetachMountAction ? (
                     <FolderMinus className="size-3.5" strokeWidth={1.75} />
                   ) : isWorkspaceMountAction ? (
                     <Layers className="size-3.5" strokeWidth={1.75} />
@@ -679,7 +685,13 @@ export function ApprovalItem({
                   )}
                 </span>
                 <span>{headerTitle}</span>
-                <StatusMicroBadge tone={expandsParentScope || isDetachMountAction ? 'amber' : 'primary'}>
+                <StatusMicroBadge
+                  tone={
+                    expandsParentScope || isDetachMountAction || tempCloneMeta?.insecureTransport
+                      ? 'amber'
+                      : 'primary'
+                  }
+                >
                   {mountApproval.repoDisplayName}
                 </StatusMicroBadge>
                 {mountApproval.worktreeDetail ? (
@@ -690,7 +702,13 @@ export function ApprovalItem({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                <StatusMicroBadge tone={expandsParentScope || isDetachMountAction ? 'amber' : 'primary'}>
+                <StatusMicroBadge
+                  tone={
+                    expandsParentScope || isDetachMountAction || tempCloneMeta?.insecureTransport
+                      ? 'amber'
+                      : 'primary'
+                  }
+                >
                   {mountApproval.repoDisplayName}
                 </StatusMicroBadge>
                 {mountApproval.worktreeDetail ? (
@@ -700,7 +718,81 @@ export function ApprovalItem({
                 ) : null}
               </div>
             )}
-            {showMountItemsList ? (
+            {mountApproval.derivedFromMountedMain && mountApproval.parentMountAlias ? (
+              <div
+                data-slot="approval-derived-main-repo-badge"
+                className="flex items-center gap-1.5 rounded-lg border border-emphasis/35 bg-emphasis/10 px-2.5 py-1.5 text-[11.5px] font-medium text-emphasis"
+              >
+                <GitBranch className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {t('approval.tempClone.derivedMainRepoHighlight', {
+                    repo: mountApproval.parentMountAlias,
+                  })}
+                </span>
+              </div>
+            ) : null}
+            {tempCloneMeta ? (
+              <div className="space-y-2">
+                {tempCloneMeta.insecureTransport ? (
+                  <div
+                    data-slot="approval-temp-clone-http-warning"
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-amber/40 bg-amber/12 px-2.5 py-2 text-[11.5px]"
+                  >
+                    <AlertTriangle
+                      className="mt-0.5 size-3.5 shrink-0 text-amber"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-medium text-foreground">
+                        {t('approval.tempClone.plainHttpWarningTitle')}
+                      </p>
+                      <p className="leading-relaxed text-muted-foreground">
+                        {t('approval.tempClone.plainHttpWarningDesc')}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+                <dl
+                  data-slot="approval-temp-clone-details"
+                  className={cn(
+                    'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11.5px]',
+                    !isRim && 'rounded-lg border border-border bg-muted/35 px-3 py-2',
+                  )}
+                >
+                  {tempCloneMeta.host ? (
+                    <>
+                      <dt className="text-muted-foreground">{t('approval.tempClone.hostLabel')}</dt>
+                      <dd className="min-w-0 truncate font-mono text-foreground select-text">
+                        {tempCloneMeta.host}
+                      </dd>
+                    </>
+                  ) : null}
+                  {tempCloneMeta.remoteUrl ? (
+                    <>
+                      <dt className="text-muted-foreground">{t('approval.tempClone.urlLabel')}</dt>
+                      <dd
+                        className="min-w-0 break-all font-mono text-foreground select-text"
+                        title={tempCloneMeta.remoteUrl}
+                      >
+                        {tempCloneMeta.remoteUrl}
+                      </dd>
+                    </>
+                  ) : null}
+                  <dt className="text-muted-foreground">{t('approval.tempClone.refLabel')}</dt>
+                  <dd className="min-w-0 truncate font-mono text-foreground select-text">
+                    {tempCloneMeta.cloneRef || t('approval.tempClone.defaultRefValue')}
+                  </dd>
+                  <dt className="text-muted-foreground">{t('approval.tempClone.depthLabel')}</dt>
+                  <dd className="min-w-0 text-foreground">
+                    {tempCloneMeta.fullClone
+                      ? t('approval.tempClone.fullCloneValue')
+                      : t('approval.tempClone.shallowValue', { depth: tempCloneMeta.depth })}
+                  </dd>
+                </dl>
+              </div>
+            ) : showMountItemsList ? (
               <ul
                 data-slot="approval-mount-items"
                 className={cn(
@@ -728,6 +820,16 @@ export function ApprovalItem({
                                 ? t('approval.item.createBranchTag', { branch: item.createBranch })
                                 : branchTag}
                             </span>
+                          </span>
+                        ) : null}
+                        {item.createBranch && item.parentRepoMounted && item.parentMountAlias ? (
+                          <span
+                            data-slot="approval-item-derived-main-badge"
+                            className="inline-flex shrink-0 items-center rounded bg-emphasis/12 px-1.5 py-0.5 text-[10px] font-medium text-emphasis"
+                          >
+                            {t('approval.preview.derivedFromMountedMainBadge', {
+                              repo: item.parentMountAlias,
+                            })}
                           </span>
                         ) : null}
                       </div>
@@ -970,11 +1072,13 @@ export function ApprovalItem({
             <span>
               {expandsParentScope
                 ? t('approval.item.allowParentAndSub')
-                : mountApproval
-                  ? t('approval.item.allowMountChange')
-                  : isStructuredConfirm
-                    ? t('approval.item.confirm')
-                    : t('approval.item.allowRun')}
+                : isTempCloneMountAction
+                  ? t('approval.tempClone.allowButton')
+                  : mountApproval
+                    ? t('approval.item.allowMountChange')
+                    : isStructuredConfirm
+                      ? t('approval.item.confirm')
+                      : t('approval.item.allowRun')}
             </span>
             {isPrimaryShortcutTarget ? (
               <ShortcutBadge
@@ -993,7 +1097,13 @@ export function ApprovalItem({
             className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
           >
             <X className="size-3.5" strokeWidth={1.75} />
-            <span>{isStructuredConfirm ? t('approval.item.cancel') : t('approval.item.deny')}</span>
+            <span>
+              {isTempCloneMountAction
+                ? t('approval.tempClone.denyButton')
+                : isStructuredConfirm
+                  ? t('approval.item.cancel')
+                  : t('approval.item.deny')}
+            </span>
             {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
           </AsyncActionButton>
 
@@ -1059,7 +1169,16 @@ export function ApprovalItem({
           <DockedRimRow className="shrink-0 py-1.5 text-[11.5px]">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {mountApproval ? (
-              isDetachMountAction ? (
+              isTempCloneMountAction ? (
+                <Globe
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    tempCloneMeta?.insecureTransport ? 'text-amber' : 'text-emphasis',
+                  )}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              ) : isDetachMountAction ? (
                 <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
               ) : isWorkspaceMountAction ? (
                 <Layers className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />

@@ -40,6 +40,7 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
 import { isDeviceConnected, useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { isSessionPinned, useUiStore } from '@/stores/ui.store';
 import {
@@ -70,9 +71,19 @@ type Question = {
   readonly hint?: string;
 };
 
+/** 归档恢复可选参数（支持指定分支与一键重克隆已清理临时克隆，`design/0105`）。 */
+export interface RestoreArchiveOptions {
+  readonly targetBranch?: string;
+  readonly recloneTempClones?: boolean;
+}
+
 type Actions = {
   archive: (sessions: Session[], batch?: boolean) => Promise<void>;
-  restore: (session: Session, beforeSend?: boolean) => Promise<boolean>;
+  restore: (
+    session: Session,
+    beforeSend?: boolean,
+    options?: RestoreArchiveOptions,
+  ) => Promise<boolean>;
   reclaim: (session: Session) => Promise<void>;
 };
 
@@ -644,11 +655,20 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         }
 
         // 先同步发起后台归档（进入第一个 await 前即置入 archivingSessionIds），随后立即关窗并退回欢迎页，零阻塞等待。
+        const singleRequest = {
+          ...decision.request,
+          ...(decision.mountTempCloneActions && !decision.request.mountTempCloneActions
+            ? { mountTempCloneActions: { ...decision.mountTempCloneActions } }
+            : {}),
+          ...(decision.confirmDiscardTempClone && !decision.request.confirmDiscardTempClone
+            ? { confirmDiscardTempClone: true }
+            : {}),
+        };
         let archivePromise: ReturnType<typeof archiveStore.archive>;
         try {
           archivePromise = decision.legacyMode
-            ? archiveStore.archive(target.sessionId, Boolean(decision.request.force), targetNodeId)
-            : archiveStore.archive(decision.request, undefined, targetNodeId);
+            ? archiveStore.archive(target.sessionId, Boolean(singleRequest.force), targetNodeId)
+            : archiveStore.archive(singleRequest, undefined, targetNodeId);
         } catch (syncError) {
           archivePromise = Promise.reject(syncError);
         }
@@ -849,6 +869,22 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
     ]);
   }, [actions, shortcut, supported, t]);
 
+  const handlePromoteTempClone = React.useCallback(
+    (_mountId: string) => {
+      const target = modalStateRef.current.sessions[0];
+      closeArchiveModal();
+      if (target && useSessionStore.getState().activeSessionId !== target.sessionId) {
+        const targetNodeId = resolveSessionArchiveNodeId(target.sessionId);
+        void (targetNodeId
+          ? useSessionStore.getState().selectSession(target.sessionId, targetNodeId)
+          : useSessionStore.getState().selectSession(target.sessionId)
+        ).catch(() => {});
+      }
+      useProjectStore.getState().requestOpenMountPopover();
+    },
+    [closeArchiveModal],
+  );
+
   return (
     <Context.Provider value={actions}>
       {children}
@@ -867,6 +903,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         onRefreshPreview={handleRefreshModalPreview}
         onCancel={closeArchiveModal}
         onConfirm={handleConfirmArchiveModal}
+        onPromoteTempClone={handlePromoteTempClone}
       />
 
       <Dialog
@@ -1154,7 +1191,7 @@ export function createArchiveActions(
       if (current()) toast(tArchive('batchSummary', { success, pinned, skipped, failed }));
     },
 
-    restore: (session, beforeSend) =>
+    restore: (session, beforeSend, options) =>
       runSessionTask(session.sessionId, async () => {
         const id = session.sessionId;
         const targetNodeId = resolveSessionArchiveNodeId(id);
@@ -1162,13 +1199,26 @@ export function createArchiveActions(
           return false;
         }
         const store = useArchiveStore.getState();
-        const callUnarchive = (
-          sessionId: string,
-          mode: Parameters<typeof store.unarchive>[1],
-        ) =>
-          targetNodeId
+        const hasStructuredOptions = Boolean(
+          options && (options.recloneTempClones !== undefined || options.targetBranch?.trim()),
+        );
+        const callUnarchive = (sessionId: string, mode: string) => {
+          if (hasStructuredOptions) {
+            return store.unarchive(sessionId, {
+              recoveryMode: mode,
+              ...(options?.targetBranch?.trim()
+                ? { targetBranch: options.targetBranch.trim() }
+                : {}),
+              ...(options?.recloneTempClones !== undefined
+                ? { recloneTempClones: options.recloneTempClones }
+                : {}),
+              ...(targetNodeId ? { targetNodeId } : {}),
+            });
+          }
+          return targetNodeId
             ? store.unarchive(sessionId, mode, targetNodeId)
             : store.unarchive(sessionId, mode);
+        };
         const worktreeState = session.archiveWorktreeState;
 
         let usedRecoveryWizard = false;

@@ -23,7 +23,9 @@ import {
   ChevronUp,
   Clock,
   FolderGit2,
+  FolderInput,
   GitBranch,
+  Globe,
   Loader2,
   RefreshCw,
   Trash2,
@@ -31,6 +33,8 @@ import {
 import type {
   ArchiveSessionPreviewItem__Output,
   ArchiveSessionRequest,
+  ArchiveTempCloneAction__Output,
+  ArchiveTempClonePreview__Output,
   ArchiveWorktreeAction__Output,
   ArchiveWorktreePreview__Output,
   SessionSummary__Output as Session,
@@ -46,11 +50,15 @@ import {
 } from '@/components/ui/dialog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   classifyBatchItems,
   countLocalOnlyQueuedMessages,
+  defaultTempCloneAction,
   getDefaultWorktreeAction,
+  hasTempCloneForceDiscardMissingConfirm,
+  isDirtyOrFailedTempClone,
   isNormalExclusiveWorktree,
   isPreviewSessionBusy,
   isUnsnapshotableWorktree,
@@ -89,6 +97,10 @@ export interface ArchiveConfirmDecision {
   readonly selectedActions?: Readonly<Record<string, ArchiveWorktreeAction__Output>>;
   /** 单条模式是否存在受管工作树挂载。 */
   readonly hasWorktrees?: boolean;
+  /** 单条模式各临时克隆挂载选定的处置动作（`design/0105`）。 */
+  readonly mountTempCloneActions?: Readonly<Record<string, ArchiveTempCloneAction__Output>>;
+  /** 单条模式是否已勾选强制丢弃临时克隆未保存改动的二次确认（`design/0105`）。 */
+  readonly confirmDiscardTempClone?: boolean;
 }
 
 /** {@link ArchiveConfirmModal} 组件输入属性。 */
@@ -107,6 +119,8 @@ export interface ArchiveConfirmModalProps {
   readonly onRefreshPreview: () => void;
   readonly onCancel: () => void;
   readonly onConfirm: (decision: ArchiveConfirmDecision) => void;
+  /** 可选：阶段 4 临时克隆点击「先转正保存到项目库」时的引导回调。 */
+  readonly onPromoteTempClone?: (mountId: string) => void;
 }
 
 // ==============================
@@ -258,7 +272,7 @@ function WorktreeRadioChoice({
   badge,
   description,
 }: {
-  readonly value: ArchiveWorktreeAction__Output;
+  readonly value: string;
   readonly selected: boolean;
   readonly danger?: boolean;
   readonly disabled?: boolean;
@@ -330,8 +344,9 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   onRefreshPreview,
   onCancel,
   onConfirm,
+  onPromoteTempClone,
 }) => {
-  const { t } = useAppTranslation('chat');
+  const { t } = useAppTranslation(['chat', 'diagnostics']);
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
 
   const [discardQueueConfirmed, setDiscardQueueConfirmed] = React.useState(false);
@@ -339,6 +354,12 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
     Record<string, ArchiveWorktreeAction__Output>
   >({});
   const [confirmForceByMount, setConfirmForceByMount] = React.useState<Record<string, boolean>>({});
+  const [tempCloneActions, setTempCloneActions] = React.useState<
+    Record<string, ArchiveTempCloneAction__Output>
+  >({});
+  const [confirmDiscardTempCloneByMount, setConfirmDiscardTempCloneByMount] = React.useState<
+    Record<string, boolean>
+  >({});
   const [batchSkipRisky, setBatchSkipRisky] = React.useState(true);
   const [batchDetailsExpanded, setBatchDetailsExpanded] = React.useState(false);
 
@@ -350,11 +371,12 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
     if (!open) return;
     setDiscardQueueConfirmed(false);
     setConfirmForceByMount({});
+    setConfirmDiscardTempCloneByMount({});
     setBatchSkipRisky(true);
     setBatchDetailsExpanded(false);
   }, [open, batch, singleSession?.sessionId]);
 
-  // 预检加载完成或 TOCTOU 漂移刷新后，对齐每个受管工作树的合法动作选项。
+  // 预检加载完成或 TOCTOU 漂移刷新后，对齐每个受管工作树与临时克隆的合法动作选项。
   React.useEffect(() => {
     if (!open || batch || !singlePreview) return;
     setWorktreeActions((prev) => {
@@ -388,6 +410,36 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
       }
       return next;
     });
+    const tempClones = singlePreview.tempCloneMounts ?? [];
+    setTempCloneActions((prev) => {
+      const next: Record<string, ArchiveTempCloneAction__Output> = {};
+      for (const tc of tempClones) {
+        const existing = prev[tc.mountId];
+        if (isDirtyOrFailedTempClone(tc)) {
+          next[tc.mountId] =
+            existing === 'ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY' ||
+            existing === 'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP'
+              ? existing
+              : defaultTempCloneAction(tc);
+        } else {
+          next[tc.mountId] =
+            existing === 'ARCHIVE_TEMP_CLONE_ACTION_CLEANUP_IF_CLEAN' ||
+            existing === 'ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY'
+              ? existing
+              : defaultTempCloneAction(tc);
+        }
+      }
+      return next;
+    });
+    setConfirmDiscardTempCloneByMount((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const tc of tempClones) {
+        if (isDirtyOrFailedTempClone(tc) && prev[tc.mountId]) {
+          next[tc.mountId] = true;
+        }
+      }
+      return next;
+    });
   }, [open, batch, singlePreview]);
 
   const sessionsById = React.useMemo(
@@ -406,6 +458,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   const singleTotalQueued = (singlePreview?.pendingDeliveryCount ?? 0) + singleLocalQueueCount;
   const singleIsBusy = singlePreview ? isPreviewSessionBusy(singlePreview) : false;
   const singleWorktrees = singlePreview?.worktrees ?? [];
+  const singleTempClones = singlePreview?.tempCloneMounts ?? [];
   const singleMainRepos = singlePreview?.mainRepos ?? [];
   const singleHasDangerWorktree = singleWorktrees.some(isUnsnapshotableWorktree);
   const singleIsDanger =
@@ -417,6 +470,12 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
     [worktreeActions],
   );
 
+  const resolveTempCloneAction = React.useCallback(
+    (tc: ArchiveTempClonePreview__Output): ArchiveTempCloneAction__Output =>
+      tempCloneActions[tc.mountId] ?? defaultTempCloneAction(tc),
+    [tempCloneActions],
+  );
+
   const singleSelectedForceMounts = singleWorktrees.filter(
     (wt) =>
       isUnsnapshotableWorktree(wt) &&
@@ -424,6 +483,11 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
       resolveWtAction(wt) === 'ARCHIVE_WORKTREE_ACTION_FORCE_REMOVE_WITHOUT_SNAPSHOT',
   );
   const singleAnyForceSelected = singleSelectedForceMounts.length > 0;
+  const singleAnyTempCloneForceSelected = singleTempClones.some(
+    (tc) =>
+      resolveTempCloneAction(tc) === 'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP',
+  );
+  const singleAnyForceDanger = singleAnyForceSelected || singleAnyTempCloneForceSelected;
   const singleAnyRemoveSelected = singleWorktrees.some(
     (wt) =>
       isNormalExclusiveWorktree(wt) &&
@@ -436,12 +500,31 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   const singleForceMissingConfirm = singleSelectedForceMounts.some(
     (wt) => !confirmForceByMount[wt.mountKey],
   );
+  const singleTempCloneForceMissingConfirm = hasTempCloneForceDiscardMissingConfirm(
+    singleTempClones,
+    tempCloneActions,
+    confirmDiscardTempCloneByMount,
+  );
   const singleCanSubmit =
     Boolean(singleSession) &&
     !loading &&
     !submitting &&
     !singleQueueMissingConfirm &&
-    !singleForceMissingConfirm;
+    !singleForceMissingConfirm &&
+    !singleTempCloneForceMissingConfirm;
+
+  const handlePromoteTempCloneClick = React.useCallback(
+    (mountId: string) => {
+      if (submitting) return;
+      if (onPromoteTempClone) {
+        onPromoteTempClone(mountId);
+        return;
+      }
+      onCancel();
+      useProjectStore.getState().requestOpenMountPopover();
+    },
+    [onCancel, onPromoteTempClone, submitting],
+  );
 
   // ==============================
   // 批量模式状态推导
@@ -497,6 +580,14 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
       mountWorktreeActions[wt.mountKey] = resolveWtAction(wt);
     }
 
+    const mountTempCloneActions: Record<string, ArchiveTempCloneAction__Output> = {};
+    for (const tc of singleTempClones) {
+      mountTempCloneActions[tc.mountId] = resolveTempCloneAction(tc);
+    }
+    const hasTempClones = Object.keys(mountTempCloneActions).length > 0;
+    const confirmDiscardTempClone =
+      singleAnyTempCloneForceSelected && !singleTempCloneForceMissingConfirm;
+
     const actionableActions = singleWorktrees
       .filter((wt) => !wt.dirMissing && !wt.isShared)
       .map((wt) => mountWorktreeActions[wt.mountKey]);
@@ -520,6 +611,8 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
         worktreeAction: topAction,
         confirmDiscardUntrackedOrUnsnapshotable: confirmDiscardForce,
         ...(Object.keys(mountWorktreeActions).length > 0 ? { mountWorktreeActions } : {}),
+        ...(hasTempClones ? { mountTempCloneActions } : {}),
+        ...(confirmDiscardTempClone ? { confirmDiscardTempClone: true } : {}),
         clearPendingDeliveries: singleTotalQueued > 0 && discardQueueConfirmed,
       },
       clearLocalQueues,
@@ -527,6 +620,8 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
       legacyMode: false,
       selectedActions: mountWorktreeActions,
       hasWorktrees: singleWorktrees.length > 0,
+      ...(hasTempClones ? { mountTempCloneActions } : {}),
+      ...(confirmDiscardTempClone ? { confirmDiscardTempClone: true } : {}),
     });
   };
 
@@ -555,12 +650,17 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
         continue;
       }
 
-      // 批量模式绝不静默强删：正常独占工作树拍快照并移除，异常/共享/缺失一律安全走 KEEP_WORKTREE。
+      // 批量模式绝不静默强删：正常独占工作树拍快照并移除，异常/共享/缺失一律安全走 KEEP_WORKTREE；
+      // 临时克隆干净项自动清理，存在未保存改动或探测失败项一律安全保留目录。
       const mountWorktreeActions: Record<string, ArchiveWorktreeAction__Output> = {};
       for (const wt of item.worktrees) {
         mountWorktreeActions[wt.mountKey] = isNormalExclusiveWorktree(wt)
           ? 'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE'
           : 'ARCHIVE_WORKTREE_ACTION_KEEP_WORKTREE';
+      }
+      const mountTempCloneActions: Record<string, ArchiveTempCloneAction__Output> = {};
+      for (const tc of item.tempCloneMounts ?? []) {
+        mountTempCloneActions[tc.mountId] = defaultTempCloneAction(tc);
       }
       const hasNormalWt = item.worktrees.some(isNormalExclusiveWorktree);
       const hasUnsnapshotableWt = item.worktrees.some(isUnsnapshotableWorktree);
@@ -580,6 +680,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
           worktreeAction: topAction,
           confirmDiscardUntrackedOrUnsnapshotable: false,
           ...(Object.keys(mountWorktreeActions).length > 0 ? { mountWorktreeActions } : {}),
+          ...(Object.keys(mountTempCloneActions).length > 0 ? { mountTempCloneActions } : {}),
           clearPendingDeliveries: hasQueue,
         },
         clearLocalQueue: localQueueCount > 0,
@@ -814,43 +915,71 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   };
 
   const renderSingleStage4 = (item: ArchiveSessionPreviewItem__Output) => {
-    if (legacyMode || item.worktrees.length === 0) return null;
+    const tempClones = item.tempCloneMounts ?? [];
+    if (legacyMode || (item.worktrees.length === 0 && tempClones.length === 0)) return null;
 
     const anyUnsnapshotable = item.worktrees.some(isUnsnapshotableWorktree);
     const anyNormal = item.worktrees.some(isNormalExclusiveWorktree);
     const anyShared = item.worktrees.some((wt) => wt.isShared);
-    const tone: SemanticTone = anyUnsnapshotable
-      ? 'danger'
-      : anyNormal
-        ? 'safe'
-        : anyShared
-          ? 'notice'
-          : 'safe';
+    const anyDirtyTempClone = tempClones.some(isDirtyOrFailedTempClone);
+    const anyInspectFailedTempClone = tempClones.some((tc) => tc.inspectFailed);
+    const tone: SemanticTone =
+      anyUnsnapshotable || singleAnyTempCloneForceSelected || anyInspectFailedTempClone
+        ? 'danger'
+        : anyDirtyTempClone
+          ? 'warning'
+          : anyNormal
+            ? 'safe'
+            : anyShared
+              ? 'notice'
+              : 'safe';
 
-    const badgeContent = anyUnsnapshotable ? (
-      <>
-        <AlertTriangle className="size-3" strokeWidth={1.75} aria-hidden="true" />
-        <span>{t('archive.modal.stage4.badgeCannotSnapshot')}</span>
-      </>
-    ) : anyNormal ? (
-      <>
-        <Clock className="size-3" strokeWidth={1.75} aria-hidden="true" />
-        <span>
-          {snapshotRetentionDays === 0
-            ? t('archive.modal.stage4.badgeCanSnapshotForever')
-            : t('archive.modal.stage4.badgeCanSnapshot', { days: snapshotRetentionDays })}
-        </span>
-      </>
-    ) : anyShared ? (
-      <span>{t('archive.modal.stage4.badgeShared')}</span>
-    ) : (
-      <span>{t('archive.modal.stage4.badgeMissing')}</span>
-    );
+    const badgeContent =
+      item.worktrees.length === 0 ? (
+        anyInspectFailedTempClone ? (
+          <>
+            <AlertTriangle className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>{t('diagnostics:archiveTempClone.badgeInspectFailed')}</span>
+          </>
+        ) : anyDirtyTempClone ? (
+          <>
+            <AlertTriangle className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>{t('diagnostics:archiveTempClone.badgeDirty')}</span>
+          </>
+        ) : (
+          <>
+            <Check className="size-3" strokeWidth={2} aria-hidden="true" />
+            <span>{t('diagnostics:archiveTempClone.badgeClean')}</span>
+          </>
+        )
+      ) : anyUnsnapshotable ? (
+        <>
+          <AlertTriangle className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          <span>{t('archive.modal.stage4.badgeCannotSnapshot')}</span>
+        </>
+      ) : anyNormal ? (
+        <>
+          <Clock className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            {snapshotRetentionDays === 0
+              ? t('archive.modal.stage4.badgeCanSnapshotForever')
+              : t('archive.modal.stage4.badgeCanSnapshot', { days: snapshotRetentionDays })}
+          </span>
+        </>
+      ) : anyShared ? (
+        <span>{t('archive.modal.stage4.badgeShared')}</span>
+      ) : (
+        <span>{t('archive.modal.stage4.badgeMissing')}</span>
+      );
 
     return (
       <StageCard
         index="4"
-        title={t('archive.modal.stage4.title')}
+        title={
+          item.worktrees.length === 0
+            ? t('diagnostics:archiveTempClone.stageTitle')
+            : t('archive.modal.stage4.title')
+        }
         tone={tone}
         dataSlot="archive-stage-4"
         badge={<StageChip tone={tone}>{badgeContent}</StageChip>}
@@ -1080,6 +1209,209 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
               </div>
             );
           })}
+
+          {tempClones.length > 0 ? (
+            <div data-slot="archive-stage-4-temp-clones" className="flex flex-col gap-2.5">
+              {item.worktrees.length > 0 ? (
+                <h4 className="pt-1 text-[12px] font-medium text-muted-foreground">
+                  {t('diagnostics:archiveTempClone.stageTitle')}
+                </h4>
+              ) : null}
+              {tempClones.map((tc) => {
+                const name = tc.mountAlias || tc.remoteUrl || tc.mountId;
+                const branchLabel = tc.activeBranch || tc.cloneRef;
+                const dirtyOrFailed = isDirtyOrFailedTempClone(tc);
+                const selectedAction = resolveTempCloneAction(tc);
+                const isForce =
+                  selectedAction === 'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP';
+
+                if (!dirtyOrFailed) {
+                  return (
+                    <div
+                      key={tc.mountId}
+                      data-slot={`archive-temp-clone-${tc.mountId}`}
+                      className="flex flex-col gap-2 rounded-lg bg-muted/50 px-3 py-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Globe
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="text-[12.5px] font-medium text-foreground">{name}</span>
+                        {branchLabel ? <StageChip tone="neutral">{branchLabel}</StageChip> : null}
+                        <StageChip tone="safe">
+                          {t('diagnostics:archiveTempClone.badgeClean')}
+                        </StageChip>
+                      </div>
+                      {tc.remoteUrl ? (
+                        <p
+                          className="truncate font-mono text-[11px] text-muted-foreground select-text"
+                          title={tc.remoteUrl}
+                        >
+                          {tc.remoteUrl}
+                        </p>
+                      ) : null}
+                      <RadioGroup
+                        value={selectedAction}
+                        disabled={submitting}
+                        onValueChange={(next) => {
+                          const action = next as ArchiveTempCloneAction__Output;
+                          setTempCloneActions((prev) => ({ ...prev, [tc.mountId]: action }));
+                        }}
+                        className="flex flex-col gap-1.5"
+                      >
+                        <WorktreeRadioChoice
+                          value="ARCHIVE_TEMP_CLONE_ACTION_CLEANUP_IF_CLEAN"
+                          selected={selectedAction === 'ARCHIVE_TEMP_CLONE_ACTION_CLEANUP_IF_CLEAN'}
+                          disabled={submitting}
+                          dataSlot={`archive-tc-opt-cleanup-${tc.mountId}`}
+                          title={t('diagnostics:archiveTempClone.badgeClean')}
+                          description={t('diagnostics:archiveTempClone.cleanAutoCleanupDesc')}
+                        />
+                        <WorktreeRadioChoice
+                          value="ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY"
+                          selected={selectedAction === 'ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY'}
+                          disabled={submitting}
+                          dataSlot={`archive-tc-opt-keep-${tc.mountId}`}
+                          title={t('diagnostics:archiveTempClone.optionKeepTitle')}
+                          description={t('diagnostics:archiveTempClone.optionKeepDesc')}
+                        />
+                      </RadioGroup>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={tc.mountId}
+                    data-slot={`archive-temp-clone-${tc.mountId}`}
+                    className="flex flex-col gap-2 rounded-lg bg-muted/50 px-3 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Globe
+                        className={cn(
+                          'size-3.5 shrink-0',
+                          tc.inspectFailed ? 'text-destructive' : 'text-amber',
+                        )}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[12.5px] font-medium text-foreground">{name}</span>
+                      {branchLabel ? <StageChip tone="neutral">{branchLabel}</StageChip> : null}
+                      <StageChip tone={tc.inspectFailed ? 'danger' : 'warning'}>
+                        {tc.inspectFailed
+                          ? t('diagnostics:archiveTempClone.badgeInspectFailed')
+                          : t('diagnostics:archiveTempClone.badgeDirty')}
+                      </StageChip>
+                    </div>
+                    {tc.remoteUrl ? (
+                      <p
+                        className="truncate font-mono text-[11px] text-muted-foreground select-text"
+                        title={tc.remoteUrl}
+                      >
+                        {tc.remoteUrl}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-col gap-1 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11.5px]">
+                      {tc.inspectFailed ? (
+                        <p className="leading-relaxed text-foreground">
+                          {t('diagnostics:archiveTempClone.inspectFailedDesc')}
+                        </p>
+                      ) : (
+                        <>
+                          <p className="font-medium text-foreground">
+                            {t('diagnostics:archiveTempClone.unsavedWarningTitle')}
+                          </p>
+                          <p className="text-muted-foreground tabular-nums">
+                            {t('diagnostics:archiveTempClone.unsavedStats', {
+                              dirty: tc.dirtyFileCount,
+                              unpushed: tc.unpushedCommitCount,
+                              stashes: tc.stashCount,
+                            })}
+                          </p>
+                        </>
+                      )}
+                      <div className="pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={submitting}
+                          data-slot={`archive-tc-promote-btn-${tc.mountId}`}
+                          onClick={() => handlePromoteTempCloneClick(tc.mountId)}
+                        >
+                          <FolderInput className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('diagnostics:archiveTempClone.actionPromoteFirst')}</span>
+                        </Button>
+                      </div>
+                    </div>
+
+                    <RadioGroup
+                      value={selectedAction}
+                      disabled={submitting}
+                      onValueChange={(next) => {
+                        const action = next as ArchiveTempCloneAction__Output;
+                        setTempCloneActions((prev) => ({ ...prev, [tc.mountId]: action }));
+                        if (action !== 'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP') {
+                          setConfirmDiscardTempCloneByMount((prev) => ({
+                            ...prev,
+                            [tc.mountId]: false,
+                          }));
+                        }
+                      }}
+                      className="flex flex-col gap-1.5"
+                    >
+                      <WorktreeRadioChoice
+                        value="ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY"
+                        selected={!isForce}
+                        disabled={submitting}
+                        dataSlot={`archive-tc-opt-keep-${tc.mountId}`}
+                        title={t('diagnostics:archiveTempClone.optionKeepTitle')}
+                        description={t('diagnostics:archiveTempClone.optionKeepDesc')}
+                      />
+                      <WorktreeRadioChoice
+                        value="ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP"
+                        selected={isForce}
+                        danger
+                        disabled={submitting}
+                        dataSlot={`archive-tc-opt-force-${tc.mountId}`}
+                        title={
+                          <span className="inline-flex items-center gap-1.5 text-destructive">
+                            <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>{t('diagnostics:archiveTempClone.optionForceDiscardTitle')}</span>
+                          </span>
+                        }
+                        description={t('diagnostics:archiveTempClone.optionForceDiscardDesc')}
+                      />
+                    </RadioGroup>
+
+                    {isForce ? (
+                      <div
+                        data-slot="archive-tc-force-danger-box"
+                        className="flex flex-col gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2.5"
+                      >
+                        <ArchiveCheckbox
+                          checked={Boolean(confirmDiscardTempCloneByMount[tc.mountId])}
+                          onCheckedChange={(checked) =>
+                            setConfirmDiscardTempCloneByMount((prev) => ({
+                              ...prev,
+                              [tc.mountId]: checked,
+                            }))
+                          }
+                          disabled={submitting}
+                          tone="destructive"
+                          dataSlot="archive-tc-force-confirm-checkbox"
+                        >
+                          {t('diagnostics:archiveTempClone.forceDiscardCheckbox')}
+                        </ArchiveCheckbox>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       </StageCard>
     );
@@ -1232,9 +1564,9 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
   // ==============================
 
   const singleFooterHint =
-    singleQueueMissingConfirm || singleForceMissingConfirm
+    singleQueueMissingConfirm || singleForceMissingConfirm || singleTempCloneForceMissingConfirm
       ? t('archive.modal.actions.hintConfirmRequired')
-      : singleTotalQueued > 0 || singleAnyForceSelected
+      : singleTotalQueued > 0 || singleAnyForceDanger
         ? t('archive.modal.actions.hintAllConfirmed')
         : singleWorktrees.some(isNormalExclusiveWorktree)
           ? snapshotRetentionDays === 0
@@ -1244,7 +1576,7 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
 
   const singleConfirmLabel = submitting
     ? t('archive.modal.actions.archiving')
-    : singleAnyForceSelected
+    : singleAnyForceDanger
       ? t('archive.modal.actions.confirmForceRemove')
       : singleAnyRemoveSelected
         ? t('archive.modal.actions.confirmAndRemove')
@@ -1365,7 +1697,10 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
 
         <DialogFooter className="flex-row items-center justify-between gap-3 sm:justify-between">
           <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-            {!batch && !singleQueueMissingConfirm && !singleForceMissingConfirm ? (
+            {!batch &&
+            !singleQueueMissingConfirm &&
+            !singleForceMissingConfirm &&
+            !singleTempCloneForceMissingConfirm ? (
               <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             ) : null}
             <span className="truncate">
@@ -1399,13 +1734,13 @@ export const ArchiveConfirmModal: React.FC<ArchiveConfirmModalProps> = ({
               </Button>
             ) : (
               <Button
-                variant={singleAnyForceSelected ? 'destructive' : 'default'}
+                variant={singleAnyForceDanger ? 'destructive' : 'default'}
                 size="sm"
                 disabled={!singleCanSubmit}
                 onClick={handleSingleConfirm}
                 data-slot="archive-modal-confirm-btn"
               >
-                {singleAnyForceSelected ? (
+                {singleAnyForceDanger ? (
                   <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
                   <Archive className="size-3.5" strokeWidth={1.75} aria-hidden="true" />

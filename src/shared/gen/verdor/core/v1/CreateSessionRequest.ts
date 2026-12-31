@@ -3,6 +3,7 @@
 import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as _verdor_core_v1_HarnessKind__Output } from '../../../verdor/core/v1/HarnessKind';
 import type { WorktreeMode as _verdor_core_v1_WorktreeMode, WorktreeMode__Output as _verdor_core_v1_WorktreeMode__Output } from '../../../verdor/core/v1/WorktreeMode';
 import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
+import type { ProjectMountSpec as _verdor_core_v1_ProjectMountSpec, ProjectMountSpec__Output as _verdor_core_v1_ProjectMountSpec__Output } from '../../../verdor/core/v1/ProjectMountSpec';
 
 export interface CreateSessionRequest {
   'workspaceRoot'?: (string);
@@ -26,6 +27,7 @@ export interface CreateSessionRequest {
   'workspaceId'?: (string);
   'deferHarnessOpen'?: (boolean);
   'initialTagIds'?: (string)[];
+  'initialMounts'?: (_verdor_core_v1_ProjectMountSpec)[];
 }
 
 export interface CreateSessionRequest__Output {
@@ -50,4 +52,5 @@ export interface CreateSessionRequest__Output {
   'workspaceId': (string);
   'deferHarnessOpen': (boolean);
   'initialTagIds': (string)[];
+  'initialMounts': (_verdor_core_v1_ProjectMountSpec__Output)[];
 }

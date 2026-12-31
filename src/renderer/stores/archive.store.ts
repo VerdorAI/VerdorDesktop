@@ -31,6 +31,14 @@ export interface ArchiveNodeBucket {
   readonly archivingSessionIds: Record<string, true>;
 }
 
+/** `[Renderer]` 从归档箱恢复会话的可选参数（支持指定分支与一键重克隆已清理的临时克隆，`design/0105`）。 */
+export interface UnarchiveSessionOptions {
+  readonly recoveryMode?: string;
+  readonly targetBranch?: string;
+  readonly recloneTempClones?: boolean;
+  readonly targetNodeId?: string;
+}
+
 /** `[Renderer]` 会话归档箱 Zustand Store 完整状态与动作契约。 */
 export interface ArchiveState {
   activeNodeId: string;
@@ -70,7 +78,11 @@ export interface ArchiveState {
     force?: boolean,
     targetNodeId?: string,
   ): Promise<ArchiveResponse['archive'] | void>;
-  unarchive(sessionId: string, recoveryMode?: string, targetNodeId?: string): Promise<void>;
+  unarchive(
+    sessionId: string,
+    recoveryModeOrOptions?: string | UnarchiveSessionOptions,
+    targetNodeId?: string,
+  ): Promise<void>;
   reclaim(sessionId: string, targetNodeId?: string): Promise<void>;
   getSnapshot(
     sessionId: string,
@@ -426,8 +438,13 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
       }
     },
 
-    unarchive: (sessionId, recoveryMode = 'ARCHIVE_RECOVERY_MODE_UNSPECIFIED', targetNodeId) => {
-      const nodeId = resolveArchiveNodeId(targetNodeId);
+    unarchive: (sessionId, recoveryModeOrOptions, targetNodeId) => {
+      const opts: UnarchiveSessionOptions =
+        typeof recoveryModeOrOptions === 'string'
+          ? { recoveryMode: recoveryModeOrOptions, targetNodeId }
+          : { ...(recoveryModeOrOptions ?? {}), targetNodeId: recoveryModeOrOptions?.targetNodeId ?? targetNodeId };
+      const recoveryMode = opts.recoveryMode ?? 'ARCHIVE_RECOVERY_MODE_UNSPECIFIED';
+      const nodeId = resolveArchiveNodeId(opts.targetNodeId);
       return mutate(nodeId, async () => {
         const mode = Object.values(ArchiveRecoveryMode).find((value) => value === recoveryMode);
         if (!mode) throw new Error('无效的工作区恢复模式');
@@ -435,6 +452,8 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
         const result = await getScopedArchiveClient(nodeId).unarchiveSession({
           sessionId,
           recoveryMode: mode,
+          ...(opts.targetBranch?.trim() ? { targetBranch: opts.targetBranch.trim() } : {}),
+          ...(opts.recloneTempClones ? { recloneTempClones: true } : {}),
         });
         evictCachedSessionView(sessionId, nodeId);
         checkDevice(generation, nodeId);

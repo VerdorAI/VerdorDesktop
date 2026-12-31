@@ -7,10 +7,26 @@
 
 import * as React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { GitCommitSummary__Output } from '@shared/types/index';
+import type {
+  DiscoveredWorktreeItem__Output,
+  GitCommitSummary__Output,
+} from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
-import { ChevronDown, ChevronRight, ChevronsRight, FolderGit2, FolderTree, GitBranch, List, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsRight,
+  FolderGit2,
+  FolderPlus,
+  FolderTree,
+  GitBranch,
+  GitFork,
+  List,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {
   buildFileLabelDragDescriptor,
   shouldSuppressLabelDragClick,
@@ -38,9 +54,11 @@ import {
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
+  formatMountDisplayTarget,
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,
   useEffectiveMounts,
+  useHasTempCloneWorktreeCapability,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -146,6 +164,10 @@ function buildDuplicateBasenameHints(
     }
   }
   return hints;
+}
+
+function normalizeDiscoveredWorktreePathKey(rawPath: string | null | undefined): string {
+  return (rawPath ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
 /** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
@@ -299,7 +321,39 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [committedTurns, activeTurnToolSig]);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
+  const sessionProjectId = session?.projectId?.trim() || '';
+  const discoveredWorktrees = useProjectStore((state) =>
+    sessionProjectId ? state.discoveredWorktreesByProjectId[sessionProjectId] : undefined,
+  );
+  const dismissedWorktreePaths = useProjectStore((state) =>
+    sessionProjectId ? state.dismissedWorktreePathsByProjectId[sessionProjectId] : undefined,
+  );
+  const canTempCloneWorktree = useHasTempCloneWorktreeCapability();
   const { mounts, activeMount, setActiveMountId } = useEffectiveMounts();
+  const hasRepoLinkMount = React.useMemo(
+    () => mounts.some((m) => m.mountKind !== 'temp_clone'),
+    [mounts],
+  );
+  const visibleDiscoveredWorktrees = React.useMemo<readonly DiscoveredWorktreeItem__Output[]>(() => {
+    if (!sessionProjectId || !discoveredWorktrees || discoveredWorktrees.length === 0) return [];
+    const dismissedSet = new Set(
+      (dismissedWorktreePaths ?? []).map((p) => normalizeDiscoveredWorktreePathKey(p)),
+    );
+    const mountedPaths = new Set(
+      mounts
+        .map((m) => normalizeDiscoveredWorktreePathKey(m.activeTargetPath || m.originRootPath))
+        .filter(Boolean),
+    );
+    return discoveredWorktrees.filter((item) => {
+      if (item.alreadyMounted) return false;
+      const norm = normalizeDiscoveredWorktreePathKey(item.worktreePath);
+      if (!norm) return false;
+      if (dismissedSet.has(norm) || mountedPaths.has(norm)) return false;
+      return true;
+    });
+  }, [discoveredWorktrees, dismissedWorktreePaths, mounts, sessionProjectId]);
+  const [attachingWorktreePath, setAttachingWorktreePath] = React.useState<string | null>(null);
+  const [refreshingDiscovery, setRefreshingDiscovery] = React.useState(false);
   // 有会话走会话聚焦挂载/旧单仓；欢迎态走已选草稿项目（design/0102）。
   const home = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
@@ -313,7 +367,13 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const loading = useWorkspaceStore((state) => state.loadingGit && state.gitStatusRoot === root);
   const gitError = useWorkspaceStore((state) => state.gitStatusRoot === root ? state.lastError : null);
   const mountRepos = React.useMemo(() => {
-    const out: Array<{ mountId: string; root: string; label: string; isMissing: boolean }> = [];
+    const out: Array<{
+      mountId: string;
+      root: string;
+      displayTarget: string;
+      label: string;
+      isMissing: boolean;
+    }> = [];
     const seen = new Set<string>();
     for (const mount of mounts) {
       const mRoot = sanitizeWorkspaceRpcRoot(mount.activeTargetPath || mount.originRootPath || '');
@@ -322,12 +382,17 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       out.push({
         mountId: mount.mountId,
         root: mRoot,
+        displayTarget: formatMountDisplayTarget(mount) || mRoot,
         label: mount.mountAlias || getFileBasename(mRoot) || mount.mountId,
         isMissing: mount.status === 'missing',
       });
     }
     return out;
   }, [mounts]);
+  const mountDisplayTargetById = React.useMemo(
+    () => new Map(mountRepos.map((item) => [item.mountId, item.displayTarget])),
+    [mountRepos],
+  );
   const isMultiMount = mountRepos.length >= 2 && !gitTarget;
   const mountsForHistory = React.useMemo(() => {
     const allowedIds = new Set(mountRepos.map((m) => m.mountId));
@@ -1380,6 +1445,54 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     />
   );
 
+  const handleRefreshWorktreeDiscovery = React.useCallback(async () => {
+    if (!sessionProjectId || refreshingDiscovery) return;
+    setRefreshingDiscovery(true);
+    try {
+      await useProjectStore.getState().discoverProjectWorktrees({ projectId: sessionProjectId });
+    } catch {
+      // 旧版服务或瞬时故障静默保持现状，不打断 Git 面板主浏览流。
+    } finally {
+      setRefreshingDiscovery(false);
+    }
+  }, [refreshingDiscovery, sessionProjectId]);
+
+  const handleAttachDiscoveredWorktree = React.useCallback(
+    async (item: DiscoveredWorktreeItem__Output) => {
+      if (!sessionProjectId || attachingWorktreePath) return;
+      const targetKey = normalizeDiscoveredWorktreePathKey(item.worktreePath);
+      setAttachingWorktreePath(targetKey);
+      try {
+        await useProjectStore.getState().attachMount({
+          projectId: sessionProjectId,
+          repoId: item.repoId,
+          worktreePath: item.worktreePath,
+          ...(item.branch.trim() ? { worktreeBranch: item.branch.trim() } : {}),
+          ...(item.parentMountId.trim() ? { parentMountId: item.parentMountId.trim() } : {}),
+        });
+        ui().pushToast(
+          t('git.worktreeDiscovery.attachedToast', {
+            branch: item.branch || getFileBasename(item.worktreePath) || item.repoDisplayName,
+          }),
+          'success',
+        );
+      } catch {
+        ui().pushToast(t('git.worktreeDiscovery.attachFailedToast'), 'error');
+      } finally {
+        setAttachingWorktreePath(null);
+      }
+    },
+    [attachingWorktreePath, sessionProjectId, t, ui],
+  );
+
+  const handleDismissDiscoveredWorktree = React.useCallback(
+    (item: DiscoveredWorktreeItem__Output) => {
+      if (!sessionProjectId) return;
+      useProjectStore.getState().dismissDiscoveredWorktree(sessionProjectId, item.worktreePath);
+    },
+    [sessionProjectId],
+  );
+
   const branchLabel = !root
     ? t('git.pane.unmounted')
     : isMultiMount
@@ -1390,7 +1503,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           : loading
             ? t('git.pane.loadingBranch')
             : t('git.pane.branchNotLoaded'));
-  const branchTitle = isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root;
+  const branchTitle = isMultiMount
+    ? mountRepos.map((m) => m.displayTarget).join('\n')
+    : activeMount
+      ? formatMountDisplayTarget(activeMount) || root
+      : root;
 
   const renderDirRow = (
     item: Extract<FlatSingleGitVirtualItem | FlatMultiGitVirtualItem, { readonly kind: 'dir-row' }>,
@@ -1699,6 +1816,35 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               )}
             </button>
           ) : null}
+          {subView === 'changes' &&
+          hasSession &&
+          sessionProjectId &&
+          hasRepoLinkMount &&
+          (canTempCloneWorktree || visibleDiscoveredWorktrees.length > 0) ? (
+            <button
+              type="button"
+              data-slot="git-discover-worktrees-btn"
+              className={action}
+              disabled={refreshingDiscovery}
+              aria-label={
+                refreshingDiscovery
+                  ? t('git.worktreeDiscovery.refreshingDiscovery')
+                  : t('git.worktreeDiscovery.refreshDiscovery')
+              }
+              title={
+                refreshingDiscovery
+                  ? t('git.worktreeDiscovery.refreshingDiscovery')
+                  : t('git.worktreeDiscovery.refreshDiscovery')
+              }
+              onClick={() => void handleRefreshWorktreeDiscovery()}
+            >
+              <GitFork
+                className={cn('size-3.5', refreshingDiscovery && 'animate-pulse')}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
           {subView !== 'history' && (
             <button
               type="button"
@@ -1798,6 +1944,110 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         )}
         {subView === 'changes' && (
           <>
+            {visibleDiscoveredWorktrees.length > 0 ? (
+              <section
+                data-slot="git-worktree-discovery-banner"
+                aria-label={t('git.worktreeDiscovery.bannerTitle', {
+                  repo: visibleDiscoveredWorktrees[0]!.repoDisplayName,
+                })}
+                className="mx-2 mb-1.5 flex shrink-0 flex-col gap-1.5 rounded-lg border border-emphasis/30 bg-emphasis/8 px-2.5 py-2 text-xs select-none"
+              >
+                {visibleDiscoveredWorktrees.map((item, idx) => {
+                  const normPath = normalizeDiscoveredWorktreePathKey(item.worktreePath);
+                  const isAttaching = attachingWorktreePath === normPath;
+                  const subtitle = item.branch
+                    ? t('git.worktreeDiscovery.bannerSubtitle', {
+                        branch: item.branch,
+                        path: item.worktreePath,
+                      })
+                    : t('git.worktreeDiscovery.bannerSubtitleNoBranch', {
+                        path: item.worktreePath,
+                      });
+                  return (
+                    <div
+                      key={`${item.repoId}:${normPath}`}
+                      data-slot="git-worktree-discovery-item"
+                      className={cn(
+                        'flex flex-col gap-1.5',
+                        idx > 0 && 'border-t border-emphasis/20 pt-1.5',
+                      )}
+                    >
+                      <div className="flex items-start gap-1.5">
+                        <GitFork
+                          className="mt-0.5 size-3.5 shrink-0 text-emphasis"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[11.5px] font-medium text-foreground">
+                            {t('git.worktreeDiscovery.bannerTitle', {
+                              repo: item.repoDisplayName || item.repoId,
+                            })}
+                          </p>
+                          <p
+                            className="truncate font-mono text-[10.5px] text-muted-foreground select-text"
+                            title={item.worktreePath}
+                          >
+                            {subtitle}
+                          </p>
+                        </div>
+                        {idx === 0 ? (
+                          <button
+                            type="button"
+                            data-slot="git-worktree-discovery-refresh-btn"
+                            disabled={refreshingDiscovery}
+                            aria-label={
+                              refreshingDiscovery
+                                ? t('git.worktreeDiscovery.refreshingDiscovery')
+                                : t('git.worktreeDiscovery.refreshDiscovery')
+                            }
+                            title={
+                              refreshingDiscovery
+                                ? t('git.worktreeDiscovery.refreshingDiscovery')
+                                : t('git.worktreeDiscovery.refreshDiscovery')
+                            }
+                            onClick={() => void handleRefreshWorktreeDiscovery()}
+                            className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-45"
+                          >
+                            <RefreshCw
+                              className={cn('size-3', refreshingDiscovery && 'animate-spin')}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pl-5">
+                        <button
+                          type="button"
+                          data-slot="git-worktree-discovery-attach-btn"
+                          disabled={Boolean(attachingWorktreePath)}
+                          onClick={() => void handleAttachDiscoveredWorktree(item)}
+                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          <FolderPlus className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          <span>
+                            {isAttaching
+                              ? t('git.worktreeDiscovery.attaching')
+                              : t('git.worktreeDiscovery.attachToChat')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-slot="git-worktree-discovery-dismiss-btn"
+                          disabled={isAttaching}
+                          onClick={() => handleDismissDiscoveredWorktree(item)}
+                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('git.worktreeDiscovery.dismiss')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            ) : null}
             <div
               ref={(node) => {
                 listScrollRef.current = node;
@@ -1883,7 +2133,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                     'truncate font-mono text-[12px]',
                                     isFocusedRepo ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
                                   )}
-                                  title={m.root}
+                                  title={mountDisplayTargetById.get(m.mountId) ?? m.root}
                                 >
                                   {m.label}
                                 </span>
@@ -2035,7 +2285,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                 'truncate font-mono text-[12px]',
                                 isFocusedRepo ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
                               )}
-                              title={m.root}
+                              title={m.displayTarget}
                             >
                               {m.label}
                             </span>

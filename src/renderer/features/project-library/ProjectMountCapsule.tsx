@@ -18,10 +18,13 @@ import {
   FolderGit2,
   FolderPlus,
   GitBranch,
+  Globe,
 } from 'lucide-react';
 import {
   ERROR_REASONS,
   extractStructuredErrorInfo,
+  type DiscoveredWorktreeItem__Output,
+  type InspectTempCloneMountResult,
   type ProjectMount__Output,
   type WorktreeInfo__Output,
 } from '@shared/types/index';
@@ -32,14 +35,20 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
-import { orderedDraftRepos } from './workspaceSelection';
 import { useWorkspaceSelector } from './useWorkspaceSelector';
-import { ProjectCommandPopoverBody } from './ProjectCommandPopoverBody';
+import { ProjectCommandPopoverBody, formatShortDisplayPath } from './ProjectCommandPopoverBody';
+import { TempCloneDetachConfirmModal } from './TempCloneDetachConfirmModal';
+import { TempClonePromoteModal } from './TempClonePromoteModal';
+import { WorktreeDiscoveredBanner } from './WorktreeDiscoveredBanner';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
+  buildDraftProjectMounts,
+  formatMountDisplayTarget,
   resolveActiveMountForSession,
+  resolveEffectiveDraftMountSpecs,
   resolveSessionMounts,
+  useHasTempCloneWorktreeCapability,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -133,19 +142,46 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       : base;
   }, [effectiveTargetNodeId]);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topProjectsById = useProjectStore((s) => s.projectsById);
+  const topActiveMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const topDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const topDraftMountSpecs = useProjectStore((s) => s.draftMountSpecs);
+  const topDiscoveredWorktreesByProjectId = useProjectStore(
+    (s) => s.discoveredWorktreesByProjectId,
+  );
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
   const mountPopoverRequestId = useProjectStore((s) => s.mountPopoverRequestId);
+
+  const targetBucket =
+    effectiveTargetNodeId && effectiveTargetNodeId !== projectActiveNodeId
+      ? projectByNode[effectiveTargetNodeId]
+      : undefined;
+  const registeredRepos = targetBucket?.registeredRepos ?? topRegisteredRepos;
+  const projectsById = targetBucket?.projectsById ?? topProjectsById;
+  const activeMountIdBySession = targetBucket?.activeMountIdBySession ?? topActiveMountIdBySession;
+  const draftRepoIds = targetBucket?.draftRepoIds ?? topDraftRepoIds;
+  const draftMountSpecs = targetBucket?.draftMountSpecs ?? topDraftMountSpecs;
+  const discoveredWorktreesByProjectId =
+    targetBucket?.discoveredWorktreesByProjectId ?? topDiscoveredWorktreesByProjectId;
 
   const attachMount = useProjectStore((s) => s.attachMount);
   const detachMount = useProjectStore((s) => s.detachMount);
   const switchWorktree = useProjectStore((s) => s.switchWorktree);
+  const inspectTempCloneMount = useProjectStore((s) => s.inspectTempCloneMount);
+  const updateProjectMountOptions = useProjectStore((s) => s.updateProjectMountOptions);
+  const discoverProjectWorktrees = useProjectStore((s) => s.discoverProjectWorktrees);
+  const dismissDiscoveredWorktree = useProjectStore((s) => s.dismissDiscoveredWorktree);
   const toggleDraftRepoId = useProjectStore((s) => s.toggleDraftRepoId);
-  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+  const upsertDraftRepoMountSpec = useProjectStore((s) => s.upsertDraftRepoMountSpec);
+  const removeDraftMountSpec = useProjectStore((s) => s.removeDraftMountSpec);
+  const clearDraftMounts = useProjectStore((s) => s.clearDraftMounts);
 
+  const supportsTempCloneWorktree = useHasTempCloneWorktreeCapability(
+    effectiveTargetNodeId || undefined,
+  );
   const pushToast = useUiStore((s) => s.pushToast);
 
   const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
@@ -164,9 +200,13 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     [activeMountIdBySession, isSessionMode, projectsById, session],
   );
 
-  const draftSelectedRepos = React.useMemo(
-    () => orderedDraftRepos(draftRepoIds, registeredRepos),
-    [draftRepoIds, registeredRepos],
+  const effectiveDraftSpecs = React.useMemo(
+    () => resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds),
+    [draftMountSpecs, draftRepoIds],
+  );
+  const draftMounts = React.useMemo(
+    () => buildDraftProjectMounts(effectiveDraftSpecs, registeredRepos),
+    [effectiveDraftSpecs, registeredRepos],
   );
 
   const missingMounts = React.useMemo(
@@ -174,12 +214,37 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     [mounts],
   );
 
+  const discoveredCandidates = React.useMemo(() => {
+    if (!isSessionMode || !supportsTempCloneWorktree || !session?.projectId) return [];
+    const raw = discoveredWorktreesByProjectId[session.projectId] ?? [];
+    if (raw.length === 0) return [];
+    const norm = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    const mountedPaths = new Set(
+      mounts
+        .filter((m) => m.status !== 'detached' && m.mountKind !== 'temp_clone')
+        .flatMap((m) => [m.activeTargetPath, m.originRootPath])
+        .map(norm)
+        .filter(Boolean),
+    );
+    return raw.filter((item) => !item.alreadyMounted && !mountedPaths.has(norm(item.worktreePath)));
+  }, [discoveredWorktreesByProjectId, isSessionMode, mounts, session?.projectId, supportsTempCloneWorktree]);
+
   const [open, setOpen] = React.useState(false);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  const [autoAttachBusyMountId, setAutoAttachBusyMountId] = React.useState<string | null>(null);
+  const [attachingWorktreePath, setAttachingWorktreePath] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState<string | null>(null);
   const [forceConflict, setForceConflict] = React.useState<{
     message: string;
     action: PendingForceAction;
+  } | null>(null);
+  const [promoteTarget, setPromoteTarget] = React.useState<ProjectMount__Output | null>(null);
+  const [detachTempCloneState, setDetachTempCloneState] = React.useState<{
+    mount: ProjectMount__Output;
+    inspection: InspectTempCloneMountResult | null;
+    inspecting: boolean;
+    removing: boolean;
+    errorText: string | null;
   } | null>(null);
 
   // 独立工作目录热切展开状态
@@ -205,8 +270,26 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   React.useEffect(() => {
     if (!open) {
       setExpandedMountId(null);
+      return;
     }
-  }, [open]);
+    if (isSessionMode && supportsTempCloneWorktree && session?.projectId) {
+      const hasLinkedRepo = mounts.some((m) => m.mountKind !== 'temp_clone' && m.status !== 'detached');
+      if (hasLinkedRepo) {
+        void discoverProjectWorktrees(
+          { projectId: session.projectId },
+          effectiveTargetNodeId || undefined,
+        ).catch(() => {});
+      }
+    }
+  }, [
+    discoverProjectWorktrees,
+    effectiveTargetNodeId,
+    isSessionMode,
+    mounts,
+    open,
+    session?.projectId,
+    supportsTempCloneWorktree,
+  ]);
 
   // 响应 Sidebar 右键菜单或 Right Side 空态按钮触发的打开挂载弹窗请求。
   React.useEffect(() => {
@@ -240,7 +323,11 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     if (!open) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest?.('[data-slot="project-branch-popover"]')) {
+      if (
+        target?.closest?.('[data-slot="project-branch-popover"]') ||
+        target?.closest?.('[data-slot="dialog-content"]') ||
+        target?.closest?.('[data-slot="dialog-overlay"]')
+      ) {
         return;
       }
       if (
@@ -280,9 +367,109 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     [openProjectsHub],
   );
 
+  const handleRemoveTempClone = React.useCallback(
+    async (mount: ProjectMount__Output) => {
+      if (!isSessionMode || !session?.projectId) {
+        removeDraftMountSpec(mount.mountId);
+        return;
+      }
+      setErrorText(null);
+      setForceConflict(null);
+      setBusyKey(mount.mountId);
+      const explicitNode = effectiveTargetNodeId || undefined;
+      try {
+        let inspection: InspectTempCloneMountResult;
+        try {
+          inspection = await inspectTempCloneMount(
+            { projectId: session.projectId, mountId: mount.mountId },
+            explicitNode,
+          );
+        } catch {
+          inspection = {
+            mountId: mount.mountId,
+            remoteUrl: mount.remoteUrl || '',
+            activeBranch: mount.activeWorktreeBranch || mount.cloneRef || '',
+            headCommitSha: '',
+            dirtyFileCount: 0,
+            unpushedCommitCount: 0,
+            stashCount: 0,
+            inspectFailed: true,
+            hasUnsavedChanges: true,
+            diskUsageBytes: '0',
+          };
+        }
+
+        if (!inspection.hasUnsavedChanges && !inspection.inspectFailed) {
+          await detachMount(
+            { projectId: session.projectId, mountId: mount.mountId },
+            explicitNode,
+          );
+          pushToast(t('detachTempClone.cleanRemovedToast', { name: mount.mountAlias }));
+          return;
+        }
+
+        setOpen(false);
+        setDetachTempCloneState({
+          mount,
+          inspection,
+          inspecting: false,
+          removing: false,
+          errorText: null,
+        });
+      } catch (err) {
+        setErrorText(presentError(err).message);
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [
+      detachMount,
+      effectiveTargetNodeId,
+      inspectTempCloneMount,
+      isSessionMode,
+      pushToast,
+      removeDraftMountSpec,
+      session?.projectId,
+      t,
+    ],
+  );
+
+  const handleConfirmForceDiscardTempClone = React.useCallback(
+    async (mount: ProjectMount__Output) => {
+      if (!session?.projectId) return;
+      const explicitNode = effectiveTargetNodeId || undefined;
+      setDetachTempCloneState((prev) => (prev ? { ...prev, removing: true, errorText: null } : prev));
+      try {
+        await detachMount(
+          {
+            projectId: session.projectId,
+            mountId: mount.mountId,
+            confirmDiscardTempClone: true,
+          },
+          explicitNode,
+        );
+        setDetachTempCloneState(null);
+        pushToast(t('detachTempClone.forceDiscardedToast', { name: mount.mountAlias }));
+      } catch (err) {
+        setDetachTempCloneState((prev) =>
+          prev ? { ...prev, removing: false, errorText: presentError(err).message } : prev,
+        );
+      }
+    },
+    [detachMount, effectiveTargetNodeId, pushToast, session?.projectId, t],
+  );
+
   const handleToggleRepoMount = async (repoId: string, existingMount?: ProjectMount__Output) => {
+    if (existingMount?.mountKind === 'temp_clone') {
+      await handleRemoveTempClone(existingMount);
+      return;
+    }
     if (!isSessionMode || !session?.projectId) {
-      toggleDraftRepoId(repoId);
+      if (existingMount?.mountId && existingMount.isWorktree) {
+        removeDraftMountSpec(existingMount.mountId);
+      } else {
+        toggleDraftRepoId(repoId);
+      }
       return;
     }
     setErrorText(null);
@@ -356,7 +543,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
 
   const handleClearAllMounts = async () => {
     if (!isSessionMode || !session?.projectId) {
-      setDraftRepoIds([]);
+      clearDraftMounts();
       return;
     }
     if (mounts.length === 0 || busyKey) return;
@@ -365,8 +552,49 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setBusyKey('__clear__');
     const explicitNode = effectiveTargetNodeId || undefined;
     try {
-      for (const m of mounts) {
+      const regularMounts = mounts.filter((m) => m.mountKind !== 'temp_clone');
+      const tempCloneMounts = mounts.filter((m) => m.mountKind === 'temp_clone');
+      for (const m of regularMounts) {
         await detachMount({ projectId: session.projectId, mountId: m.mountId }, explicitNode);
+      }
+      if (tempCloneMounts.length === 0) {
+        pushToast(t('capsule.clearedAllToast'));
+        return;
+      }
+      for (const tc of tempCloneMounts) {
+        let inspection: InspectTempCloneMountResult | null = null;
+        try {
+          inspection = await inspectTempCloneMount(
+            { projectId: session.projectId, mountId: tc.mountId },
+            explicitNode,
+          );
+        } catch {
+          inspection = {
+            mountId: tc.mountId,
+            remoteUrl: tc.remoteUrl || '',
+            activeBranch: tc.activeWorktreeBranch || tc.cloneRef || '',
+            headCommitSha: '',
+            dirtyFileCount: 0,
+            unpushedCommitCount: 0,
+            stashCount: 0,
+            inspectFailed: true,
+            hasUnsavedChanges: true,
+            diskUsageBytes: '0',
+          };
+        }
+        if (inspection && !inspection.hasUnsavedChanges && !inspection.inspectFailed) {
+          await detachMount({ projectId: session.projectId, mountId: tc.mountId }, explicitNode);
+        } else {
+          setOpen(false);
+          setDetachTempCloneState({
+            mount: tc,
+            inspection,
+            inspecting: false,
+            removing: false,
+            errorText: null,
+          });
+          return;
+        }
       }
       pushToast(t('capsule.clearedAllToast'));
     } catch (err) {
@@ -381,7 +609,51 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean; force?: boolean },
   ) => {
-    if (!session?.projectId) return;
+    if (!isSessionMode || !session?.projectId) {
+      if (!supportsTempCloneWorktree || !mount.repoId) return;
+      const isExistingDraftEntry = !mount.mountId.startsWith('draft-pick:');
+      const draftId = isExistingDraftEntry ? mount.mountId : undefined;
+      if (opts.resetToOrigin) {
+        upsertDraftRepoMountSpec({
+          ...(draftId ? { draftId } : {}),
+          repoId: mount.repoId,
+        });
+        return;
+      }
+      if (opts.createBranch?.trim()) {
+        upsertDraftRepoMountSpec({
+          ...(draftId ? { draftId } : {}),
+          repoId: mount.repoId,
+          createBranch: opts.createBranch.trim(),
+        });
+        return;
+      }
+      if (opts.targetWorktreePath?.trim()) {
+        const targetPath = opts.targetWorktreePath.trim();
+        const isMain =
+          mount.originRootPath &&
+          targetPath.replace(/\\/g, '/').replace(/\/+$/, '') ===
+            mount.originRootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (isMain) {
+          upsertDraftRepoMountSpec({
+            ...(draftId ? { draftId } : {}),
+            repoId: mount.repoId,
+          });
+        } else {
+          const matchedWt = (worktreesByMountId[mount.mountId] ?? []).find(
+            (wt) => wt.path === targetPath,
+          );
+          upsertDraftRepoMountSpec({
+            ...(draftId ? { draftId } : {}),
+            repoId: mount.repoId,
+            worktreePath: targetPath,
+            ...(matchedWt?.branch ? { worktreeBranch: matchedWt.branch } : {}),
+          });
+        }
+      }
+      return;
+    }
+
     setErrorText(null);
     setForceConflict(null);
     setBusyKey(`wt:${mount.mountId}`);
@@ -431,7 +703,27 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
   ) => {
-    if (!session?.projectId || !mount.repoId) return;
+    if (!mount.repoId) return;
+    if (!isSessionMode || !session?.projectId) {
+      if (!supportsTempCloneWorktree) return;
+      if (opts.createBranch?.trim()) {
+        upsertDraftRepoMountSpec(
+          { repoId: mount.repoId, createBranch: opts.createBranch.trim() },
+          { parallel: true },
+        );
+      } else if (opts.targetWorktreePath?.trim()) {
+        upsertDraftRepoMountSpec(
+          {
+            repoId: mount.repoId,
+            worktreePath: opts.targetWorktreePath.trim(),
+            ...(opts.worktreeBranch?.trim() ? { worktreeBranch: opts.worktreeBranch.trim() } : {}),
+          },
+          { parallel: true },
+        );
+      }
+      return;
+    }
+
     setErrorText(null);
     setForceConflict(null);
     setBusyKey(`wt:${mount.mountId}`);
@@ -440,10 +732,30 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     const scopedClient = getScopedClient();
     let createdWorktreePath = '';
     try {
+      const branchName = opts.createBranch?.trim() || '';
+      if (branchName && supportsTempCloneWorktree) {
+        // 新版 Daemon（temp_clone_worktree_v1）：单次服务端原子新建分支工作目录并并列挂入
+        const res = await attachMount(
+          {
+            projectId: session.projectId,
+            repoId: mount.repoId,
+            createBranch: branchName,
+            ...(mount.mountId ? { parentMountId: mount.mountId } : {}),
+          },
+          explicitNode,
+        );
+        pushToast(
+          t('capsule.attachedParallelToast', {
+            name: res.mount?.mountAlias || branchName || t('common.worktree'),
+          }),
+        );
+        return;
+      }
+
       let targetPath = opts.targetWorktreePath?.trim() || '';
       let targetBranch = opts.worktreeBranch?.trim() || '';
-      if (opts.createBranch?.trim()) {
-        const branchName = opts.createBranch.trim();
+      if (branchName) {
+        // 旧版 Daemon 降级回退：先 createWorktree 再 attachMount(worktreePath)
         if (typeof scopedClient.createWorktree !== 'function') {
           return;
         }
@@ -464,11 +776,16 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           repoId: mount.repoId,
           worktreePath: targetPath,
           worktreeBranch: targetBranch || undefined,
+          ...(supportsTempCloneWorktree && mount.mountId ? { parentMountId: mount.mountId } : {}),
         },
         explicitNode,
       );
       createdWorktreePath = '';
-      pushToast(t('capsule.attachedParallelToast', { name: res.mount?.mountAlias || targetBranch || t('common.worktree') }));
+      pushToast(
+        t('capsule.attachedParallelToast', {
+          name: res.mount?.mountAlias || targetBranch || t('common.worktree'),
+        }),
+      );
     } catch (err) {
       if (createdWorktreePath && originRoot && typeof scopedClient.removeWorktree === 'function') {
         void scopedClient
@@ -484,6 +801,87 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       setBusyKey(null);
     }
   };
+
+  const handleToggleAutoAttachNewWorktrees = React.useCallback(
+    async (mount: ProjectMount__Output, enabled: boolean) => {
+      if (!session?.projectId || !mount.mountId || autoAttachBusyMountId) return;
+      setAutoAttachBusyMountId(mount.mountId);
+      try {
+        await updateProjectMountOptions(
+          {
+            projectId: session.projectId,
+            mountId: mount.mountId,
+            autoAttachNewWorktrees: enabled,
+          },
+          effectiveTargetNodeId || undefined,
+        );
+        pushToast(
+          t(
+            enabled
+              ? 'worktreeDiscovery.autoAttachEnabledToast'
+              : 'worktreeDiscovery.autoAttachDisabledToast',
+            { name: mount.mountAlias },
+          ),
+        );
+      } catch (err) {
+        pushToast(
+          presentError(err, t('worktreeDiscovery.autoAttachFailedToast')).message,
+          'error',
+        );
+      } finally {
+        setAutoAttachBusyMountId(null);
+      }
+    },
+    [
+      autoAttachBusyMountId,
+      effectiveTargetNodeId,
+      pushToast,
+      session?.projectId,
+      t,
+      updateProjectMountOptions,
+    ],
+  );
+
+  const handleAttachDiscoveredWorktree = React.useCallback(
+    async (item: DiscoveredWorktreeItem__Output) => {
+      if (!session?.projectId || attachingWorktreePath) return;
+      setAttachingWorktreePath(item.worktreePath);
+      try {
+        await attachMount(
+          {
+            projectId: session.projectId,
+            repoId: item.repoId,
+            worktreePath: item.worktreePath,
+            ...(item.branch ? { worktreeBranch: item.branch } : {}),
+            ...(item.parentMountId ? { parentMountId: item.parentMountId } : {}),
+          },
+          effectiveTargetNodeId || undefined,
+        );
+        pushToast(
+          t('worktreeDiscovery.attachedToast', {
+            branch: item.branch || formatShortDisplayPath(item.worktreePath),
+          }),
+        );
+      } catch (err) {
+        pushToast(presentError(err).message, 'error');
+      } finally {
+        setAttachingWorktreePath(null);
+      }
+    },
+    [attachMount, attachingWorktreePath, effectiveTargetNodeId, pushToast, session?.projectId, t],
+  );
+
+  const handleDismissDiscoveredWorktree = React.useCallback(
+    (item: DiscoveredWorktreeItem__Output) => {
+      if (!session?.projectId) return;
+      dismissDiscoveredWorktree(
+        session.projectId,
+        item.worktreePath,
+        effectiveTargetNodeId || undefined,
+      );
+    },
+    [dismissDiscoveredWorktree, effectiveTargetNodeId, session?.projectId],
+  );
 
   const handleForceConfirm = async () => {
     if (!forceConflict) return;
@@ -520,7 +918,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     }
   };
 
-  // 计算触发胶囊的紧凑展示文案（须置于早期 return 之前以严格遵守 React Hook 调用顺序）
+  // 计算触发胶囊的紧凑展示文案（统一走 formatMountDisplayTarget 脱敏，彻底消除 p/<hash> Tooltip 泄露）
   const capsuleDisplay = React.useMemo(() => {
     if (isSessionMode) {
       if (mounts.length === 0) {
@@ -528,6 +926,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           empty: true,
           label: t('library.addProject'),
           branch: '',
+          isTempClone: false,
           extraCount: 0,
           hasMissing: false,
           title: t('capsule.sessionEmptyTitle'),
@@ -537,35 +936,41 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       return {
         empty: false,
         label: primary.mountAlias,
-        branch: primary.activeWorktreeBranch || '',
+        branch: primary.activeWorktreeBranch || primary.cloneRef || '',
+        isTempClone: primary.mountKind === 'temp_clone',
         extraCount: Math.max(0, mounts.length - 1),
         hasMissing: missingMounts.length > 0,
         title: mounts
-          .map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
+          .map((m) => `${m.mountAlias}: ${formatMountDisplayTarget(m)}`)
           .join('\n'),
       };
     }
 
-    // 草稿模式
-    if (draftSelectedRepos.length === 0) {
+    // 草稿模式（含直选工作目录与临时克隆）
+    if (draftMounts.length === 0) {
       return {
         empty: true,
         label: t('library.addProject'),
         branch: '',
+        isTempClone: false,
         extraCount: 0,
         hasMissing: false,
         title: t('capsule.draftEmptyTitle'),
       };
     }
+    const primaryDraft = draftMounts[0]!;
     return {
       empty: false,
-      label: draftSelectedRepos[0].displayName,
-      branch: '',
-      extraCount: Math.max(0, draftSelectedRepos.length - 1),
+      label: primaryDraft.mountAlias,
+      branch: primaryDraft.activeWorktreeBranch || primaryDraft.cloneRef || '',
+      isTempClone: primaryDraft.mountKind === 'temp_clone',
+      extraCount: Math.max(0, draftMounts.length - 1),
       hasMissing: false,
-      title: draftSelectedRepos.map((r) => `${r.displayName}: ${r.originRootPath}`).join('\n'),
+      title: draftMounts
+        .map((m) => `${m.mountAlias}: ${formatMountDisplayTarget(m)}`)
+        .join('\n'),
     };
-  }, [activeMount, draftSelectedRepos, isSessionMode, missingMounts.length, mounts, t]);
+  }, [activeMount, draftMounts, isSessionMode, missingMounts.length, mounts, t]);
 
   if (unsupported) {
     return null;
@@ -575,7 +980,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     <div
       ref={containerRef}
       data-slot="project-mount-capsule"
-      className={cn('relative inline-flex shrink-0 items-center', className)}
+      className={cn('relative inline-flex shrink-0 items-center gap-1.5', className)}
     >
       <button
         type="button"
@@ -597,11 +1002,22 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
         ) : capsuleDisplay.empty ? (
           <FolderPlus className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+        ) : capsuleDisplay.isTempClone ? (
+          <Globe className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
         ) : (
           <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
         )}
 
         <span className="min-w-0 truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
+
+        {capsuleDisplay.isTempClone ? (
+          <span
+            data-slot="capsule-temp-clone-badge"
+            className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+          >
+            {t('tempClone.badge')}
+          </span>
+        ) : null}
 
         {capsuleDisplay.branch ? (
           <span className="inline-flex max-w-[96px] items-center gap-0.5 truncate rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
@@ -625,6 +1041,18 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         />
       </button>
 
+      {/* 顶栏挂载胶囊旁：新发现独立工作目录紧凑提示条 */}
+      {isSessionMode && session?.projectId && discoveredCandidates.length > 0 ? (
+        <WorktreeDiscoveredBanner
+          projectId={session.projectId}
+          candidates={discoveredCandidates}
+          attachingPath={attachingWorktreePath}
+          onAttach={handleAttachDiscoveredWorktree}
+          onDismiss={handleDismissDiscoveredWorktree}
+          variant="compact"
+        />
+      ) : null}
+
       {open
         ? renderAnchoredPortal(
             <div
@@ -646,6 +1074,10 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
                 registeredRepos={registeredRepos}
                 mounts={mounts}
                 draftRepoIds={draftRepoIds}
+                draftMountSpecs={draftMountSpecs}
+                supportsTempCloneWorktree={supportsTempCloneWorktree}
+                projectId={session?.projectId || undefined}
+                targetNodeId={effectiveTargetNodeId || undefined}
                 busyKey={busyKey}
                 expandedMountId={expandedMountId}
                 loadingWtMountId={loadingWtMountId}
@@ -655,8 +1087,22 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
                 onToggleWorktree={handleToggleWorktreeDrawer}
                 onCloseWorktree={handleCloseWorktreeDrawer}
                 onSwitchWorktree={handleSwitchWorktree}
-                onAttachWorktree={isSessionMode ? handleAttachWorktree : undefined}
-                allowCreateBranch={isSessionMode}
+                onAttachWorktree={
+                  isSessionMode || supportsTempCloneWorktree ? handleAttachWorktree : undefined
+                }
+                onPromoteTempClone={isSessionMode ? (m) => setPromoteTarget(m) : undefined}
+                onRemoveTempClone={handleRemoveTempClone}
+                onToggleAutoAttachNewWorktrees={
+                  isSessionMode && supportsTempCloneWorktree
+                    ? handleToggleAutoAttachNewWorktrees
+                    : undefined
+                }
+                autoAttachBusyMountId={autoAttachBusyMountId}
+                discoveredWorktrees={discoveredCandidates}
+                attachingWorktreePath={attachingWorktreePath}
+                onAttachDiscoveredWorktree={handleAttachDiscoveredWorktree}
+                onDismissDiscoveredWorktree={handleDismissDiscoveredWorktree}
+                allowCreateBranch={isSessionMode || supportsTempCloneWorktree}
                 missingMounts={missingMounts}
                 forceConflict={forceConflict}
                 onCancelForceConflict={() => setForceConflict(null)}
@@ -668,6 +1114,34 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
             </div>,
           )
         : null}
+
+      {isSessionMode && session?.projectId ? (
+        <>
+          <TempClonePromoteModal
+            mount={promoteTarget}
+            projectId={session.projectId}
+            targetNodeId={effectiveTargetNodeId || undefined}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setPromoteTarget(null);
+            }}
+          />
+          <TempCloneDetachConfirmModal
+            mount={detachTempCloneState?.mount ?? null}
+            inspection={detachTempCloneState?.inspection ?? null}
+            inspecting={detachTempCloneState?.inspecting ?? false}
+            removing={detachTempCloneState?.removing ?? false}
+            errorText={detachTempCloneState?.errorText ?? null}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setDetachTempCloneState(null);
+            }}
+            onRequestPromote={(mountToPromote) => {
+              setDetachTempCloneState(null);
+              setPromoteTarget(mountToPromote);
+            }}
+            onConfirmForceDiscard={handleConfirmForceDiscardTempClone}
+          />
+        </>
+      ) : null}
     </div>
   );
 };

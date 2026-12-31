@@ -528,6 +528,18 @@ export const IPC_INVOKE = {
   projectSwitchWorktree: 'verdor:project:switch-worktree',
   /** ProjectService：批量执行虚拟/真实路径双向转义。 */
   projectTranslatePaths: 'verdor:project:translate-paths',
+  /** ProjectService：向虚拟项目附加远端临时克隆挂载点（`design/0105`）。 */
+  projectAttachTempCloneMount: 'verdor:project:attach-temp-clone-mount',
+  /** ProjectService：中止在途远端临时克隆挂载调用（`design/0105`）。 */
+  projectCancelTempCloneOperation: 'verdor:project:cancel-temp-clone-operation',
+  /** ProjectService：只读检查临时克隆挂载点未保存改动与磁盘占用（`design/0105`）。 */
+  projectInspectTempCloneMount: 'verdor:project:inspect-temp-clone-mount',
+  /** ProjectService：将临时克隆挂载点一键转正并登记至本地项目库（`design/0105`）。 */
+  projectPromoteTempCloneMount: 'verdor:project:promote-temp-clone-mount',
+  /** ProjectService：更新挂载点运行时选项（如自动挂入新建工作目录，`design/0105`）。 */
+  projectUpdateMountOptions: 'verdor:project:update-mount-options',
+  /** ProjectService：主动扫描已挂载主项目的新建独立工作目录候选（`design/0105`）。 */
+  projectDiscoverWorktrees: 'verdor:project:discover-worktrees',
 
   /** UpdaterService：获取当前桌面与已连服务联合更新状态快照。 */
   updaterGetState: 'verdor:updater:get-state',

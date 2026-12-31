@@ -10,7 +10,8 @@
  */
 
 import * as React from 'react';
-import { AlertTriangle, Clock, FileDiff, FolderGit2, GitBranch, RotateCcw } from 'lucide-react';
+import { Checkbox } from '@base-ui/react/checkbox';
+import { AlertTriangle, Check, Clock, FileDiff, FolderGit2, GitBranch, Globe, RotateCcw } from 'lucide-react';
 import type {
   ArchiveGitMountSnapshot__Output as Mount,
   GetSessionArchiveSnapshotResponse__Output as Response,
@@ -34,6 +35,7 @@ import { useArchiveActions } from './ArchiveProvider';
 import {
   computeSnapshotDaysRemaining,
   formatArchiveDate,
+  getCleanedTempCloneSnapshots,
   KNOWN_WORKTREE_RISK_REASON_CODES,
   resolveArchiveDisplayLifecycle,
   resolveSnapshotRetentionDaysLabel,
@@ -149,15 +151,26 @@ function ArchivedDiff({
  * @param props - 包含目标已归档会话摘要 `session` 的属性对象
  */
 export function ArchiveSnapshotBanner({ session }: { readonly session: Session }) {
-  const { t, locale } = useAppTranslation('chat');
+  const { t, locale } = useAppTranslation(['chat', 'diagnostics']);
   const { result, error } = useSnapshot(session.sessionId);
   const snapshot = result?.snapshot;
   const storeRetentionDays = useArchiveStore((s) => s.snapshotRetentionDays);
   const [selected, setSelected] = React.useState<Mount>();
+  const [recloneTempClones, setRecloneTempClones] = React.useState(false);
+  const [restoring, setRestoring] = React.useState(false);
   const { restore, reclaim } = useArchiveActions();
+
+  React.useEffect(() => {
+    setRecloneTempClones(false);
+    setRestoring(false);
+  }, [session.sessionId]);
 
   const lifecycle = resolveArchiveDisplayLifecycle(session, snapshot);
   const worktreeMounts = (snapshot?.gitMounts ?? []).filter((m) => m.isWorktree);
+  const cleanedTempClones = React.useMemo(
+    () => getCleanedTempCloneSnapshots(snapshot),
+    [snapshot],
+  );
   const mainRepoNotices = snapshot?.mainRepoNotices ?? [];
   const dirtyMainNotices = mainRepoNotices.filter((m) => m.isDirty);
 
@@ -296,6 +309,20 @@ export function ArchiveSnapshotBanner({ session }: { readonly session: Session }
           date: expiryDateText,
         });
 
+  const handleRestoreClick = React.useCallback(async () => {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      await restore(
+        restoreTargetSession,
+        undefined,
+        cleanedTempClones.length > 0 ? { recloneTempClones } : undefined,
+      );
+    } finally {
+      setRestoring(false);
+    }
+  }, [cleanedTempClones.length, recloneTempClones, restore, restoreTargetSession, restoring]);
+
   return (
     <section
       aria-label={t('archive.snapshotBannerAria')}
@@ -313,6 +340,7 @@ export function ArchiveSnapshotBanner({ session }: { readonly session: Session }
             size="sm"
             variant="outline"
             data-slot="archive-reclaim-btn"
+            disabled={restoring}
             onClick={() => void reclaim(session)}
           >
             {t('archive.reclaimAction')}
@@ -321,10 +349,15 @@ export function ArchiveSnapshotBanner({ session }: { readonly session: Session }
         <Button
           size="sm"
           data-slot="archive-restore-btn"
-          onClick={() => void restore(restoreTargetSession)}
+          disabled={restoring}
+          onClick={() => void handleRestoreClick()}
         >
           <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          <span>{t('archive.restoreTitle')}</span>
+          <span>
+            {restoring && cleanedTempClones.length > 0 && recloneTempClones
+              ? t('diagnostics:archiveTempClone.restoreRecloning')
+              : t('archive.restoreTitle')}
+          </span>
         </Button>
       </div>
 
@@ -436,6 +469,80 @@ export function ArchiveSnapshotBanner({ session }: { readonly session: Session }
                   </div>
                 );
               })}
+            </div>
+          ) : null}
+
+          {cleanedTempClones.length > 0 ? (
+            <div
+              data-slot="archive-temp-clone-restore-box"
+              className="flex flex-col gap-2 rounded-lg border border-border bg-muted/45 px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Globe className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+                <span className="font-medium text-foreground">
+                  {t('diagnostics:archiveTempClone.restoreBannerTitle')}
+                </span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {t('diagnostics:archiveTempClone.restoreBannerDesc', {
+                    count: cleanedTempClones.length,
+                  })}
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {cleanedTempClones.map((tc) => {
+                  const branchLabel = tc.activeBranch || tc.cloneRef;
+                  return (
+                    <li
+                      key={tc.mountId || tc.remoteUrl || tc.mountAlias}
+                      className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground"
+                    >
+                      <span className="font-medium text-foreground">
+                        {tc.mountAlias || tc.remoteUrl}
+                      </span>
+                      {branchLabel ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-1.5 py-0.2 font-mono text-[10.5px]">
+                          <GitBranch className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{branchLabel}</span>
+                        </span>
+                      ) : null}
+                      {tc.remoteUrl ? (
+                        <span
+                          className="min-w-0 truncate font-mono text-[10.5px] select-text"
+                          title={tc.remoteUrl}
+                        >
+                          {tc.remoteUrl}
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+              <label
+                className={cn(
+                  'flex items-start gap-2 text-[11.5px] leading-relaxed text-foreground select-none',
+                  restoring ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
+                )}
+              >
+                <Checkbox.Root
+                  checked={recloneTempClones}
+                  onCheckedChange={(next) => setRecloneTempClones(Boolean(next))}
+                  disabled={restoring}
+                  data-slot="archive-reclone-temp-clones-checkbox"
+                  className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border border-input bg-background tx-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:text-primary-foreground"
+                >
+                  <Checkbox.Indicator className="flex items-center justify-center">
+                    <Check className="size-3" strokeWidth={2.5} aria-hidden="true" />
+                  </Checkbox.Indicator>
+                </Checkbox.Root>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-foreground">
+                    {t('diagnostics:archiveTempClone.restoreRecloneToggle')}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                    {t('diagnostics:archiveTempClone.restoreRecloneHint')}
+                  </span>
+                </span>
+              </label>
             </div>
           ) : null}
 

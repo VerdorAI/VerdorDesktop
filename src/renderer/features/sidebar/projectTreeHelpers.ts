@@ -22,7 +22,7 @@ import {
 } from '@/features/approval/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
-import { resolveSessionMounts } from '@/stores/project.store';
+import { formatMountDisplayTarget, resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
 import {
   deriveSidebarSessionIndicator,
@@ -607,7 +607,7 @@ export function formatSessionMountBadge(
     const label = formatPrimaryWorkspaceBadgeLabel(primary);
     const mountLines =
       mounts.length > 0
-        ? mounts.map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
+        ? mounts.map((m) => `${m.mountAlias}: ${formatMountDisplayTarget(m)}`)
         : session.workspaceRoot
           ? [session.workspaceRoot]
           : [];
@@ -620,18 +620,20 @@ export function formatSessionMountBadge(
 
   if (mounts.length === 1) {
     const primary = mounts[0];
+    const displayTarget = formatMountDisplayTarget(primary);
     return {
-      label: primary.mountAlias || extractProjectName(primary.originRootPath),
-      title: primary.activeTargetPath || primary.originRootPath,
+      label: primary.mountAlias || extractProjectName(displayTarget),
+      title: displayTarget,
       kind: 'project',
     };
   }
   if (mounts.length > 1) {
-    const primaryName = mounts[0].mountAlias || extractProjectName(mounts[0].originRootPath);
+    const primaryName =
+      mounts[0].mountAlias || extractProjectName(formatMountDisplayTarget(mounts[0]));
     return {
       label: `${primaryName} +${mounts.length - 1}`,
       title: mounts
-        .map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
+        .map((m) => `${m.mountAlias}: ${formatMountDisplayTarget(m)}`)
         .join('\n'),
       kind: 'project',
     };
@@ -844,7 +846,7 @@ function deriveFilteredSidebarItems(
         deviceAliasForSearch,
         ...matchedWorkspaces.map((m) => m.preset.name),
         ...(session.tags ?? []).map((t) => t.name),
-        ...mounts.flatMap((m) => [m.mountAlias, m.originRootPath, m.activeTargetPath]),
+        ...mounts.flatMap((m) => [m.mountAlias, formatMountDisplayTarget(m)]),
       ];
       const matched = haystacks.some((h) => h.toLowerCase().includes(normalizedQuery));
       if (!matched) continue;

@@ -377,7 +377,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 />
               )}
               {session?.projectId ? (
-                <ProjectMountCapsule mode="session" />
+                <ProjectMountCapsule
+                  mode="session"
+                  targetNodeId={activeSessionNodeId || undefined}
+                />
               ) : (
                 <span className="max-w-[180px] shrink-0 truncate font-mono text-[12px] text-muted-foreground">
                   {projectLabel}

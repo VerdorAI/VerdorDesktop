@@ -392,6 +392,14 @@
         "completed": "已创建独立工作目录",
         "running": "正在创建独立工作目录"
       },
+      "temp_clone": {
+        "failed": "临时克隆 {{alias}} 失败",
+        "completed": "已临时克隆 {{alias}}",
+        "running": "正在临时克隆 {{alias}}",
+        "failedFallback": "临时克隆远端仓库失败",
+        "completedFallback": "已临时克隆远端仓库",
+        "runningFallback": "正在临时克隆远端仓库"
+      },
       "project_fetch": {
         "failed": "同步项目更新失败",
         "completed": "已同步项目更新",
@@ -442,7 +450,10 @@
       "ready": "{{provider}} 会话环境已就绪"
     },
     "retry": "重试激活",
-    "backToEdit": "退回调整配置"
+    "backToEdit": "退回调整配置",
+    "cancel": "取消启动",
+    "cancelling": "正在取消…",
+    "cancelledNotice": "已取消创建对话并清理临时目录"
   },
   "errors": {
     "turnInterrupted": "轮次已中断",
@@ -1288,12 +1299,29 @@
       "actionBatchDetach": "AI 申请批量移出挂载",
       "actionClearAll": "AI 申请清空全部项目挂载",
       "actionDetachWorkspace": "AI 申请移出虚拟工作区",
+      "actionTempClone": "AI 申请临时克隆远端仓库",
+      "derivedFromMountedMainBadge": "基于已挂载主项目「{{repo}}」新建隔离工作目录",
       "detailResetToOrigin": "回切至主仓目录",
       "detailSwitchNewBranch": "新建分支独立工作目录：{{branch}}",
       "detailSwitchWorktree": "切换至独立工作目录：{{path}}",
       "detailParallelNewBranch": "并列新建分支目录：{{branch}}",
       "detailParallelWorktree": "并列挂载独立目录：{{path}}",
       "sensitiveAction": "敏感操作"
+    },
+    "tempClone": {
+      "title": "AI 申请临时克隆远端仓库",
+      "hostLabel": "目标主机",
+      "urlLabel": "远端地址",
+      "refLabel": "分支 / 引用",
+      "defaultRefValue": "默认分支",
+      "depthLabel": "克隆方式",
+      "shallowValue": "浅克隆（深度 {{depth}}）",
+      "fullCloneValue": "完整历史克隆",
+      "plainHttpWarningTitle": "非加密明文 HTTP 地址",
+      "plainHttpWarningDesc": "该远端仓库使用明文 HTTP 协议，请确认主机可信后再批准临时克隆。",
+      "allowButton": "允许临时克隆",
+      "denyButton": "拒绝",
+      "derivedMainRepoHighlight": "基于已挂载主项目「{{repo}}」新建隔离工作目录"
     }
   },
   "multiDevice": {

@@ -70,6 +70,7 @@ function makeMount(repoId: string, alias: string): ProjectMount__Output {
     mountId: `m-${alias}`, repoId, mountAlias: alias,
     originRootPath: `/workspace/${alias}`, activeTargetPath: `/workspace/${alias}`,
     activeWorktreeBranch: 'main', status: 'active', isWorktree: false, sortOrder: 0,
+    mountKind: 'repo_link', remoteUrl: '', cloneRef: '', cloneDepth: 0, parentMountId: '', autoAttachNewWorktrees: false,
   };
 }
 

@@ -11,6 +11,12 @@ export interface ProjectMount {
   'status'?: (string);
   'isWorktree'?: (boolean);
   'sortOrder'?: (number);
+  'mountKind'?: (string);
+  'remoteUrl'?: (string);
+  'cloneRef'?: (string);
+  'cloneDepth'?: (number);
+  'parentMountId'?: (string);
+  'autoAttachNewWorktrees'?: (boolean);
 }
 
 export interface ProjectMount__Output {
@@ -23,4 +29,10 @@ export interface ProjectMount__Output {
   'status': (string);
   'isWorktree': (boolean);
   'sortOrder': (number);
+  'mountKind': (string);
+  'remoteUrl': (string);
+  'cloneRef': (string);
+  'cloneDepth': (number);
+  'parentMountId': (string);
+  'autoAttachNewWorktrees': (boolean);
 }

@@ -12,12 +12,16 @@ import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
 import { VerdorBrandIcon } from '@/components/icons';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { TagPill } from '@/components/ui/tag-pill';
-import type {
-  BootstrapAuthRequiredEvent__Output,
-  HarnessAuthMethod__Output,
-  HarnessKind,
-  SessionSummary__Output,
-  TurnAttachmentInput,
+import {
+  hasTempCloneMountSpec,
+  toWireProjectMountSpec,
+  type BootstrapAuthRequiredEvent__Output,
+  type DraftMountSpec,
+  type HarnessAuthMethod__Output,
+  type HarnessKind,
+  type ProjectMountSpecInput,
+  type SessionSummary__Output,
+  type TurnAttachmentInput,
 } from '@shared/types/index';
 import { AuthGuideCard } from '@/features/approval';
 import { sanitizeBootstrapCopyText } from '@/features/chat-timeline';
@@ -86,7 +90,12 @@ import { useOpenProjectsHub } from '@/features/projects';
 import { useConnectionStore } from '@/stores/connection.store';
 import { WelcomeProjectCard } from '@/features/project-library';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
-import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import {
+  hasTempCloneWorktreeCapability,
+  resolveEffectiveDraftMountSpecs,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { projectNodeStoresForFocus } from '@/app/Providers';
 import {
   buildSessionRightSideSanitizeContext,
@@ -107,6 +116,8 @@ import {
   runSessionBootstrapStream,
   useSessionStore,
 } from '@/stores/session.store';
+import { parseBootstrapPhase } from '@/stores/session/bootstrap';
+import type { BootstrapStepItem } from '@/stores/session/types';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { CorridorColumn } from './CorridorMotion';
@@ -159,9 +170,66 @@ interface FrozenPendingTurn {
   readonly targetNodeId: string;
   readonly workspaceRoot: string;
   readonly repoIds: readonly string[];
+  readonly initialMounts?: readonly ProjectMountSpecInput[];
+  readonly hasLongBootstrapMounts: boolean;
   readonly initialTagIds: readonly string[];
   readonly title: string;
   readonly providerName: string;
+}
+
+function buildInitialMountsForWelcomeDraft(
+  draftMountSpecs: readonly DraftMountSpec[],
+  draftRepoIds: readonly string[],
+  supportsTempCloneWorktree: boolean,
+): {
+  readonly initialMounts?: ProjectMountSpecInput[];
+  readonly hasLongBootstrapMounts: boolean;
+} {
+  if (!supportsTempCloneWorktree) {
+    return { hasLongBootstrapMounts: false };
+  }
+  const effective = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
+  const needsStructured = effective.some((spec) =>
+    Boolean(
+      spec.tempClone?.remoteUrl?.trim() ||
+        spec.worktreePath?.trim() ||
+        spec.createBranch?.trim() ||
+        spec.autoAttachNewWorktrees,
+    ),
+  );
+  if (!needsStructured || effective.length === 0) {
+    return { hasLongBootstrapMounts: false };
+  }
+  const initialMounts: ProjectMountSpecInput[] = effective.map((spec) => {
+    const wire = toWireProjectMountSpec(spec);
+    return {
+      ...(wire.repoId ? { repoId: wire.repoId } : {}),
+      ...(wire.mountAlias ? { mountAlias: wire.mountAlias } : {}),
+      ...(wire.worktreePath ? { worktreePath: wire.worktreePath } : {}),
+      ...(wire.worktreeBranch ? { worktreeBranch: wire.worktreeBranch } : {}),
+      ...(wire.createBranch ? { createBranch: wire.createBranch } : {}),
+      ...(wire.baseRef ? { baseRef: wire.baseRef } : {}),
+      ...(wire.autoAttachNewWorktrees ? { autoAttachNewWorktrees: true } : {}),
+      ...(wire.tempClone?.remoteUrl
+        ? {
+            tempClone: {
+              remoteUrl: wire.tempClone.remoteUrl,
+              ...(wire.tempClone.cloneRef ? { cloneRef: wire.tempClone.cloneRef } : {}),
+              ...(wire.tempClone.depth !== undefined ? { depth: wire.tempClone.depth } : {}),
+              ...(wire.tempClone.fullClone ? { fullClone: true } : {}),
+              ...(wire.tempClone.mountAlias ? { mountAlias: wire.tempClone.mountAlias } : {}),
+            },
+          }
+        : {}),
+    };
+  });
+  const hasLongBootstrapMounts =
+    hasTempCloneMountSpec(initialMounts) ||
+    initialMounts.some((item) => Boolean(item.createBranch?.trim()));
+  return {
+    initialMounts,
+    hasLongBootstrapMounts,
+  };
 }
 
 type BootstrapUiPhase =
@@ -226,6 +294,7 @@ const welcomeActionClass =
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
   const { t } = useAppTranslation('nav');
   const { t: tCommon } = useAppTranslation('common');
+  const { t: tChat } = useAppTranslation('chat');
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -378,6 +447,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
   const projectByNode = useProjectStore((s) => s.byNode);
   const storeDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const storeDraftMountSpecs = useProjectStore((s) => s.draftMountSpecs);
   const storeRegisteredRepos = useProjectStore((s) => s.registeredRepos);
   const targetProjectBucket =
     effectiveTargetNodeId &&
@@ -386,9 +456,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       ? projectByNode[effectiveTargetNodeId]
       : null;
   const draftRepoIds = targetProjectBucket?.draftRepoIds ?? storeDraftRepoIds;
+  const draftMountSpecs = targetProjectBucket?.draftMountSpecs ?? storeDraftMountSpecs;
   const registeredRepos = targetProjectBucket?.registeredRepos ?? storeRegisteredRepos;
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
-  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+  const clearDraftMounts = useProjectStore((s) => s.clearDraftMounts);
 
   const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
@@ -510,10 +581,15 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const capabilities = getPlatformCapabilities();
 
   const draftSelectedRoot = React.useMemo(() => {
+    const effectiveSpecs = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
+    const firstLocalSpec = effectiveSpecs.find((spec) => !spec.tempClone?.remoteUrl?.trim() && spec.repoId);
+    if (firstLocalSpec?.worktreePath?.trim()) {
+      return sanitizeWorkspaceRpcRoot(firstLocalSpec.worktreePath);
+    }
     if (draftRepoIds.length === 0) return '';
     const firstRepo = orderedDraftRepos(draftRepoIds, registeredRepos)[0];
     return sanitizeWorkspaceRpcRoot(firstRepo?.originRootPath);
-  }, [draftRepoIds, registeredRepos]);
+  }, [draftMountSpecs, draftRepoIds, registeredRepos]);
 
   // 正常虚拟项目模式下默认 0 挂载纯对话（不继承历史会话的 p/<hash> 投影目录）；仅在旧版 Daemon 降级态回退历史路径。
   const effectiveWorkspaceRoot = legacyDaemonMode
@@ -564,6 +640,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const prevNodeKeyRef = React.useRef(nodeKey);
   const [authDialogOpen, setAuthDialogOpen] = React.useState(false);
   const [bootstrapPhase, setBootstrapPhase] = React.useState<BootstrapUiPhase>('idle');
+  const [bootstrapSteps, setBootstrapSteps] = React.useState<readonly BootstrapStepItem[]>([]);
+  const [cancellingBootstrap, setCancellingBootstrap] = React.useState(false);
   const [frozenTurn, setFrozenTurn] = React.useState<FrozenPendingTurn | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [authGuide, setAuthGuide] = React.useState<PendingAuthGuideState | null>(null);
@@ -787,6 +865,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   React.useLayoutEffect(() => {
     setFrozenTurn(null);
     setBootstrapPhase('idle');
+    setBootstrapSteps([]);
+    setCancellingBootstrap(false);
     setAuthGuide(null);
     setError(null);
     pendingEnterChatRef.current = null;
@@ -920,12 +1000,22 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
       setError(null);
       setAuthGuide(null);
+      setBootstrapSteps([]);
+      setCancellingBootstrap(false);
       setBootstrapPhase('bootstrapping');
+
+      const hasStructuredMounts = Boolean(
+        !legacyDaemonMode && frozen.initialMounts && frozen.initialMounts.length > 0,
+      );
 
       const streamHandle = runSessionBootstrapStream(
         {
           workspaceRoot: legacyDaemonMode ? frozen.workspaceRoot : '',
-          ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
+          ...(legacyDaemonMode
+            ? {}
+            : hasStructuredMounts
+              ? { initialMounts: [...frozen.initialMounts!] }
+              : { repoIds: [...frozen.repoIds] }),
           ...(frozen.initialTagIds.length > 0 ? { initialTagIds: [...frozen.initialTagIds] } : {}),
           harnessKind: frozen.payload.harnessKind,
           ...(frozen.payload.providerId ? { providerId: frozen.payload.providerId } : {}),
@@ -940,8 +1030,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           deferHarnessOpen: true,
         },
         {
-          onStepsChange: () => {
-            // 首页等待期间不再渲染初始化步骤过程，仅静默等待会话就绪并确认消息发出。
+          onStepsChange: (steps) => {
+            if (activeTokenRef.current !== token) return;
+            setBootstrapSteps(steps);
           },
           onAuthRequired: (authEv: BootstrapAuthRequiredEvent__Output) => {
             if (activeTokenRef.current !== token) return;
@@ -1061,7 +1152,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 }
 
                 if (!legacyDaemonMode) {
-                  setDraftRepoIds([]);
+                  clearDraftMounts();
                 }
                 if (frozen.initialTagIds.length > 0) {
                   setDraftTagIds([]);
@@ -1271,7 +1362,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       nodeKey,
       selectedProviderId,
       sendCommand,
-      setDraftRepoIds,
+      clearDraftMounts,
       setDraftTagIds,
       settleSubmitOutcome,
       t,
@@ -1279,6 +1370,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
 
   const handleCancelAndRestoreDraft = React.useCallback(() => {
+    const wasLongBootstrap = Boolean(
+      frozenTurn?.hasLongBootstrapMounts ||
+        bootstrapSteps.some((step) => {
+          const parsed = parseBootstrapPhase(step.phase, step.target);
+          return parsed.kind === 'temp_clone' || parsed.kind === 'worktree_create';
+        }),
+    );
+    setCancellingBootstrap(true);
     activeTokenRef.current += 1;
     activeStreamRef.current?.cancel();
     activeStreamRef.current = null;
@@ -1286,12 +1385,17 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     submittingRef.current = false;
 
     setFrozenTurn(null);
+    setBootstrapSteps([]);
+    setCancellingBootstrap(false);
     setAuthGuide(null);
     setError(null);
     setBootstrapPhase('idle');
     setSyncVersion((v) => v + 1);
     settleSubmitOutcome('skipped');
-  }, [settleSubmitOutcome]);
+    if (wasLongBootstrap) {
+      useUiStore.getState().pushToast(tChat('bootstrap.cancelledNotice'));
+    }
+  }, [bootstrapSteps, frozenTurn?.hasLongBootstrapMounts, settleSubmitOutcome, tChat]);
 
   const handleSubmitDraft = React.useCallback(
     async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
@@ -1340,6 +1444,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
       const effectivePid = payload.providerId || selectedProviderId;
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
+      const supportsTempCloneWorktree =
+        !legacyDaemonMode && hasTempCloneWorktreeCapability(effectiveTargetNodeId || undefined);
+      const mountResolution = buildInitialMountsForWelcomeDraft(
+        draftMountSpecs,
+        draftRepoIds,
+        supportsTempCloneWorktree,
+      );
       const frozen: FrozenPendingTurn = {
         draft,
         model,
@@ -1351,6 +1462,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         },
         workspaceRoot: workspace,
         repoIds: [...draftRepoIds],
+        ...(mountResolution.initialMounts
+          ? { initialMounts: mountResolution.initialMounts }
+          : {}),
+        hasLongBootstrapMounts: mountResolution.hasLongBootstrapMounts,
         initialTagIds: [...draftTagIds],
         title,
         providerName,
@@ -1367,6 +1482,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     [
       allowLocalDirectoryPicker,
       draftKey,
+      draftMountSpecs,
       draftRepoIds,
       draftTagIds,
       effectiveTargetNodeId,
@@ -1865,34 +1981,97 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 <span>{t('app.welcome.suggestionConnectRemoteLabel')}</span>
               </m.button>
 
-              {isWaitingSend ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  data-slot="welcome-waiting-status"
-                  className="absolute inset-x-0 top-full mt-3 flex items-center justify-center gap-2 text-[12px] text-muted-foreground select-none"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
-                  />
-                  <span>
-                    {bootstrapPhase === 'dispatching'
-                      ? t('app.welcome.waitingDispatching')
-                      : t('app.welcome.waitingSending')}
-                  </span>
-                  {bootstrapPhase === 'bootstrapping' ? (
-                    <button
-                      type="button"
-                      data-slot="welcome-waiting-cancel"
-                      onClick={handleCancelAndRestoreDraft}
-                      className="rounded-sm px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    >
-                      {t('app.welcome.cancel')}
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
+              {isWaitingSend ? (() => {
+                const activeBootstrapStep =
+                  [...bootstrapSteps].reverse().find((step) => step.status === 'running') ??
+                  bootstrapSteps[bootstrapSteps.length - 1] ??
+                  null;
+                const parsedStep = activeBootstrapStep
+                  ? parseBootstrapPhase(activeBootstrapStep.phase, activeBootstrapStep.target)
+                  : null;
+                let waitingLabel =
+                  bootstrapPhase === 'dispatching'
+                    ? t('app.welcome.waitingDispatching')
+                    : t('app.welcome.waitingSending');
+                let stepDetail = '';
+                const showLongBootstrapCopy = Boolean(
+                  frozenTurn?.hasLongBootstrapMounts ||
+                    parsedStep?.kind === 'temp_clone' ||
+                    parsedStep?.kind === 'worktree_create',
+                );
+                if (bootstrapPhase === 'bootstrapping' && activeBootstrapStep && parsedStep) {
+                  if (parsedStep.kind === 'temp_clone') {
+                    const alias = parsedStep.alias.trim();
+                    if (activeBootstrapStep.status === 'failed') {
+                      waitingLabel = alias
+                        ? tChat('bootstrap.phases.temp_clone.failed', { alias })
+                        : tChat('bootstrap.phases.temp_clone.failedFallback');
+                    } else if (activeBootstrapStep.status === 'completed') {
+                      waitingLabel = alias
+                        ? tChat('bootstrap.phases.temp_clone.completed', { alias })
+                        : tChat('bootstrap.phases.temp_clone.completedFallback');
+                    } else {
+                      waitingLabel = alias
+                        ? tChat('bootstrap.phases.temp_clone.running', { alias })
+                        : tChat('bootstrap.phases.temp_clone.runningFallback');
+                    }
+                    stepDetail = sanitizeBootstrapCopyText(activeBootstrapStep.detail);
+                  } else if (parsedStep.kind === 'worktree_create') {
+                    waitingLabel =
+                      activeBootstrapStep.status === 'failed'
+                        ? tChat('bootstrap.phases.worktree_create.failed')
+                        : activeBootstrapStep.status === 'completed'
+                          ? tChat('bootstrap.phases.worktree_create.completed')
+                          : tChat('bootstrap.phases.worktree_create.running');
+                    stepDetail = sanitizeBootstrapCopyText(activeBootstrapStep.detail);
+                  }
+                } else if (bootstrapPhase === 'bootstrapping' && frozenTurn?.hasLongBootstrapMounts) {
+                  waitingLabel = hasTempCloneMountSpec(frozenTurn.initialMounts)
+                    ? tChat('bootstrap.phases.temp_clone.runningFallback')
+                    : tChat('bootstrap.phases.worktree_create.running');
+                }
+                const cancelText = showLongBootstrapCopy
+                  ? cancellingBootstrap
+                    ? tChat('bootstrap.cancelling')
+                    : tChat('bootstrap.cancel')
+                  : t('app.welcome.cancel');
+
+                return (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-slot="welcome-waiting-status"
+                    className="absolute inset-x-0 top-full mt-3 flex items-center justify-center gap-2 text-[12px] text-muted-foreground select-none"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
+                    />
+                    <span data-slot="welcome-waiting-label" className="truncate">
+                      {waitingLabel}
+                    </span>
+                    {stepDetail ? (
+                      <span
+                        data-slot="welcome-waiting-detail"
+                        className="max-w-[180px] truncate font-mono text-[11px] text-muted-foreground/80"
+                      >
+                        {stepDetail}
+                      </span>
+                    ) : null}
+                    {bootstrapPhase === 'bootstrapping' ? (
+                      <button
+                        type="button"
+                        data-slot="welcome-waiting-cancel"
+                        disabled={cancellingBootstrap}
+                        onClick={handleCancelAndRestoreDraft}
+                        className="rounded-sm px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
+                      >
+                        {cancelText}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })() : null}
             </m.div>
           ) : null}
         </AnimatePresence>

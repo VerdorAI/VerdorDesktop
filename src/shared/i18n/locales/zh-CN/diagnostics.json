@@ -276,5 +276,27 @@
       "errorBanner": "采集运行状态时出现波动：{{message}}",
       "unavailable": "—"
     }
+  },
+  "archiveTempClone": {
+    "stageTitle": "临时克隆目录处置",
+    "badgeClean": "干净 · 自动清理",
+    "badgeDirty": "存在未保存改动",
+    "badgeInspectFailed": "状态检测失败",
+    "cleanAutoCleanupDesc": "该临时克隆无未提交文件、未推送提交或储藏，归档时将自动清理临时目录释放磁盘空间；恢复对话时可一键重新克隆。",
+    "unsavedWarningTitle": "检测到未保存的代码改动",
+    "unsavedStats": "{{dirty}} 个未提交文件 · {{unpushed}} 笔未推送提交 · {{stashes}} 条储藏",
+    "inspectFailedDesc": "未能完整读取该临时克隆的改动状态，默认建议保留目录或先转正保存到本机项目库。",
+    "actionPromoteFirst": "先转正保存到项目库",
+    "optionKeepTitle": "保留临时目录，仅归档对话（推荐）",
+    "optionKeepDesc": "保留临时目录原样不动，避免丢失未保存改动，日后恢复对话可无缝续用。",
+    "optionForceDiscardTitle": "确认强制丢弃并清理临时目录",
+    "optionForceDiscardDesc": "立即清理该临时目录释放空间，所有未提交改动与未推送提交将永久丢失。",
+    "forceDiscardCheckbox": "我已知晓将永久放弃该临时克隆的未保存改动，确认强制清理",
+    "restoreBannerTitle": "已清理的临时克隆仓库",
+    "restoreBannerDesc": "归档时已清理 {{count}} 个临时克隆目录（原始远端地址已完整记录）。",
+    "restoreRecloneToggle": "恢复对话时自动重新克隆已清理的临时仓库",
+    "restoreRecloneHint": "重新克隆将按归档时记录的远端地址与分支拉取代码，耗时可能略长，请保持网络连通。",
+    "restoreRecloning": "正在恢复并重新克隆…",
+    "restoreFallbackNotice": "未找到原始分支，已自动回退至默认分支重新克隆"
   }
 }

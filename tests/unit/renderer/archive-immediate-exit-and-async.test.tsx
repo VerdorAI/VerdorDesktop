@@ -103,7 +103,7 @@ const makePreview = (o: Partial<ArchiveSessionPreviewItem__Output> = {}): Archiv
   sessionId: 'sess-1', title: '异步归档测试', pinned: false, alreadyArchived: false,
   highestRisk: 'ARCHIVE_RISK_LEVEL_SAFE', isRunning: false, activeSubsessionCount: 0,
   pendingApprovalCount: 0, pendingDeliveryCount: 0, sessionBackgroundTaskCount: 0,
-  totalSubsessionCount: 0, hasBrowserSession: false, mainRepos: [], worktrees: [], ...o,
+  totalSubsessionCount: 0, hasBrowserSession: false, mainRepos: [], worktrees: [], tempCloneMounts: [], ...o,
 });
 
 function mountProvider() {

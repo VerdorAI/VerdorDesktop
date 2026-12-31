@@ -350,7 +350,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           !railFellBackToMain &&
           !hideCompactList &&
           hasLivePlugin &&
-          hasActiveMirroredGitGraph(sheetDoc?.root, sheetCachedEntry?.state ?? {}),
+          hasActiveMirroredGitGraph(sheetDoc?.root ?? undefined, sheetCachedEntry?.state ?? {}),
       ),
     [
       hasLivePlugin,

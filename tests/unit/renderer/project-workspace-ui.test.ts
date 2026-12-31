@@ -112,6 +112,12 @@ const sampleMounts: ProjectMount__Output[] = [
     status: 'active',
     isWorktree: true,
     sortOrder: 0,
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
   },
   {
     mountId: 'm-2',
@@ -123,6 +129,12 @@ const sampleMounts: ProjectMount__Output[] = [
     status: 'active',
     isWorktree: false,
     sortOrder: 1,
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
   },
 ];
 

@@ -12,6 +12,10 @@ import type {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import type { ProjectStoreState } from './project.store';
+import {
+  deriveDraftRepoIdsFromSpecs,
+  resolveEffectiveDraftMountSpecs,
+} from './project.store';
 import { useSessionStore } from './session.store';
 
 /** `[Renderer]` 混入 `ProjectStore` 的虚拟工作区预设状态与增删改查动作切片契约（`design/0051`）。 */
@@ -55,13 +59,16 @@ export function emptyPresetState() {
   };
 }
 
-/** 仅在完整登记清单发生变化时清理草稿；警告保留到用户确认。 */
+/** 仅在完整登记清单发生变化时清理草稿（同时保留远端临时克隆草稿）；警告保留到用户确认。 */
 export function reconcileDraft(state: ProjectStoreState, available: Set<string>) {
   const removed = state.draftRepoIds.filter((id) => !available.has(id));
   if (!removed.length) return {};
   const names = new Map(state.registeredRepos.map((repo) => [repo.repoId, repo.displayName]));
+  const nextRepoIds = state.draftRepoIds.filter((id) => available.has(id));
+  const nextSpecs = resolveEffectiveDraftMountSpecs(state.draftMountSpecs, nextRepoIds);
   return {
-    draftRepoIds: state.draftRepoIds.filter((id) => available.has(id)),
+    draftRepoIds: nextRepoIds,
+    draftMountSpecs: nextSpecs,
     draftSelectionWarning: `项目 ${removed.map((id) => names.get(id) || id).join('、')} 已移出，请检查本次选择`,
   };
 }
@@ -299,7 +306,14 @@ export function createPresetSlice(
       if (missing.length) {
         throw new Error(`项目不可用，本次未加入：${missing.join('、')}`);
       }
-      set((state) => ({ draftRepoIds: [...new Set([...state.draftRepoIds, ...current.repoIds])] }));
+      set((state) => {
+        const nextRepoIds = [...new Set([...state.draftRepoIds, ...current.repoIds])];
+        const nextSpecs = resolveEffectiveDraftMountSpecs(state.draftMountSpecs, nextRepoIds);
+        return {
+          draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
+          draftMountSpecs: nextSpecs,
+        };
+      });
     },
 
     addWorkspaceToSession: async (input, targetNodeId) => {

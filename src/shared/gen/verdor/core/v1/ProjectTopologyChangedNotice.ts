@@ -10,6 +10,8 @@ export interface ProjectTopologyChangedNotice {
   'activeWorktreeBranch'?: (string);
   'layoutMode'?: (string);
   'isWorktree'?: (boolean);
+  'mountKind'?: (string);
+  'remoteUrl'?: (string);
 }
 
 export interface ProjectTopologyChangedNotice__Output {
@@ -21,4 +23,6 @@ export interface ProjectTopologyChangedNotice__Output {
   'activeWorktreeBranch': (string);
   'layoutMode': (string);
   'isWorktree': (boolean);
+  'mountKind': (string);
+  'remoteUrl': (string);
 }

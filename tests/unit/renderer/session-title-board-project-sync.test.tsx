@@ -276,6 +276,8 @@ describe('Session title, floating board, and virtual project displayName unified
       activeWorktreeBranch: '',
       layoutMode: 'multi',
       isWorktree: false,
+      mountKind: '',
+      remoteUrl: '',
     });
     expect(getProject).toHaveBeenCalledWith('proj-1');
     expect(listSessions).not.toHaveBeenCalled();

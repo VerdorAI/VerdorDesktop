@@ -10,16 +10,25 @@ import type { IPC_INVOKE } from '../channels';
 import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
+  AttachTempCloneMountInput,
+  AttachTempCloneMountOptions,
+  AttachTempCloneMountResult,
   BatchUpdateRepoTagsInput,
   BatchUpdateRepoTagsResult,
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
+  DiscoverProjectWorktreesInput,
+  DiscoverProjectWorktreesResult,
   InspectRegisteredRepoInput,
   InspectRegisteredRepoResult,
+  InspectTempCloneMountInput,
+  InspectTempCloneMountResult,
   ListProjectsInput,
   ListProjectsResult,
   ProjectSummary__Output,
+  PromoteTempCloneMountInput,
+  PromoteTempCloneMountResult,
   AddWorkspaceToSessionInput,
   AddWorkspaceToSessionResult,
   DeleteWorkspacePresetInput,
@@ -35,6 +44,8 @@ import type {
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
   TranslateProjectPathsInput,
+  UpdateProjectMountOptionsInput,
+  UpdateProjectMountOptionsResult,
   UpdateRegisteredRepoInput,
 } from '../../types/project';
 
@@ -147,4 +158,47 @@ export interface DesktopProjectBridge {
    * 对应通道 {@link IPC_INVOKE.projectTranslatePaths}。
    */
   translateProjectPaths(req: TranslateProjectPathsInput): Promise<TranslatedPathEntry__Output[]>;
+
+  /**
+   * 向虚拟项目附加远端临时克隆挂载点（210s 长超时，支持 `AbortSignal` 与 `cancelTempCloneOperation` 取消穿透，`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectAttachTempCloneMount}。
+   */
+  attachTempCloneMount(
+    req: AttachTempCloneMountInput,
+    options?: AttachTempCloneMountOptions,
+  ): Promise<AttachTempCloneMountResult>;
+
+  /**
+   * 按 `clientOperationId` 中止正在进行的临时克隆操作（穿透至主进程 gRPC `call.cancel()` 或 Web `AbortController.abort()`，`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectCancelTempCloneOperation}。
+   */
+  cancelTempCloneOperation(clientOperationId: string): Promise<boolean>;
+
+  /**
+   * 只读探测指定临时克隆挂载点的未提交文件、未推送提交、储藏与磁盘占用（`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectInspectTempCloneMount}。
+   */
+  inspectTempCloneMount(req: InspectTempCloneMountInput): Promise<InspectTempCloneMountResult>;
+
+  /**
+   * 将临时克隆挂载点一键转正迁移至目标本地文件夹并登记入项目库（210s 长超时，`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectPromoteTempCloneMount}。
+   */
+  promoteTempCloneMount(req: PromoteTempCloneMountInput): Promise<PromoteTempCloneMountResult>;
+
+  /**
+   * 更新指定挂载点的运行时选项（如开启或关闭自动挂入新建工作目录，`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectUpdateMountOptions}。
+   */
+  updateProjectMountOptions(
+    req: UpdateProjectMountOptionsInput,
+  ): Promise<UpdateProjectMountOptionsResult>;
+
+  /**
+   * 主动扫描虚拟项目已挂载主项目的新建独立工作目录候选（`design/0105`）。
+   * 对应通道 {@link IPC_INVOKE.projectDiscoverWorktrees}。
+   */
+  discoverProjectWorktrees(
+    req: DiscoverProjectWorktreesInput,
+  ): Promise<DiscoverProjectWorktreesResult>;
 }

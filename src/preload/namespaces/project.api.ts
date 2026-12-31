@@ -6,8 +6,16 @@
  */
 
 import type { DesktopProjectBridge } from '../../shared/contracts/apis/project.api';
+import type { AttachTempCloneMountResult } from '../../shared/types/project';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';
+
+function createTempCloneOperationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `temp-clone-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 // ==============================
 // 导出虚拟项目与项目库 Preload 桥接
@@ -45,6 +53,31 @@ export function createProjectApi(
     detachProjectMount: (req) => invoke(IPC_INVOKE.projectDetachMount, req),
     switchMountWorktree: (req) => invoke(IPC_INVOKE.projectSwitchWorktree, req),
     translateProjectPaths: (req) => invoke(IPC_INVOKE.projectTranslatePaths, req),
+
+    attachTempCloneMount: (req, options) => {
+      const clientOperationId = req.clientOperationId?.trim() || createTempCloneOperationId();
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        return Promise.reject(new Error('[gRPC CANCELLED] 临时克隆操作已取消'));
+      }
+      const onAbort = () => {
+        void invoke(IPC_INVOKE.projectCancelTempCloneOperation, clientOperationId).catch(() => {});
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      return invoke<AttachTempCloneMountResult>(IPC_INVOKE.projectAttachTempCloneMount, {
+        projectId: req.projectId,
+        spec: req.spec,
+        clientOperationId,
+      }).finally(() => {
+        signal?.removeEventListener('abort', onAbort);
+      });
+    },
+    cancelTempCloneOperation: (clientOperationId) =>
+      invoke(IPC_INVOKE.projectCancelTempCloneOperation, clientOperationId),
+    inspectTempCloneMount: (req) => invoke(IPC_INVOKE.projectInspectTempCloneMount, req),
+    promoteTempCloneMount: (req) => invoke(IPC_INVOKE.projectPromoteTempCloneMount, req),
+    updateProjectMountOptions: (req) => invoke(IPC_INVOKE.projectUpdateMountOptions, req),
+    discoverProjectWorktrees: (req) => invoke(IPC_INVOKE.projectDiscoverWorktrees, req),
   };
 }
 

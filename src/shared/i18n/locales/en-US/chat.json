@@ -392,6 +392,14 @@
         "completed": "Isolated workspace created",
         "running": "Creating isolated workspace"
       },
+      "temp_clone": {
+        "failed": "Failed to temporarily clone {{alias}}",
+        "completed": "Temporarily cloned {{alias}}",
+        "running": "Temporarily cloning {{alias}}",
+        "failedFallback": "Failed to temporarily clone remote repository",
+        "completedFallback": "Temporarily cloned remote repository",
+        "runningFallback": "Temporarily cloning remote repository"
+      },
       "project_fetch": {
         "failed": "Failed to sync project updates",
         "completed": "Project updates synced",
@@ -442,7 +450,10 @@
       "ready": "{{provider}} environment ready"
     },
     "retry": "Retry activation",
-    "backToEdit": "Back to setup"
+    "backToEdit": "Back to setup",
+    "cancel": "Cancel",
+    "cancelling": "Cancelling…",
+    "cancelledNotice": "Conversation creation cancelled and temporary folder cleaned up"
   },
   "errors": {
     "turnInterrupted": "Turn interrupted",
@@ -1288,12 +1299,29 @@
       "actionBatchDetach": "Assistant requested to detach projects",
       "actionClearAll": "Assistant requested to clear all project mounts",
       "actionDetachWorkspace": "Assistant requested to detach a virtual workspace",
+      "actionTempClone": "Assistant requested to temporarily clone a remote repository",
+      "derivedFromMountedMainBadge": "New isolated branch folder based on linked main project \"{{repo}}\"",
       "detailResetToOrigin": "Switch back to main repository directory",
       "detailSwitchNewBranch": "New isolated branch directory: {{branch}}",
       "detailSwitchWorktree": "Switch to isolated directory: {{path}}",
       "detailParallelNewBranch": "New parallel branch directory: {{branch}}",
       "detailParallelWorktree": "Attach parallel isolated directory: {{path}}",
       "sensitiveAction": "Sensitive action"
+    },
+    "tempClone": {
+      "title": "Assistant Requested Temporary Clone",
+      "hostLabel": "Target Host",
+      "urlLabel": "Repository URL",
+      "refLabel": "Branch / Ref",
+      "defaultRefValue": "Default branch",
+      "depthLabel": "Clone Mode",
+      "shallowValue": "Shallow clone (depth {{depth}})",
+      "fullCloneValue": "Full history clone",
+      "plainHttpWarningTitle": "Unencrypted HTTP Repository URL",
+      "plainHttpWarningDesc": "This remote repository uses unencrypted HTTP. Verify the host is trusted before approving.",
+      "allowButton": "Allow Temporary Clone",
+      "denyButton": "Deny",
+      "derivedMainRepoHighlight": "Creating isolated branch folder from linked main project \"{{repo}}\""
     }
   },
   "multiDevice": {

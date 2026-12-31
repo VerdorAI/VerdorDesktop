@@ -14,7 +14,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { requestFocusWelcomeProjectPicker } from '@/app/layout/welcomeFocusBridge';
 import { useOpenProjectsHub } from '@/features/projects';
-import { useProjectStore } from '@/stores/project.store';
+import { formatMountDisplayTarget, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -51,7 +51,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
   nonGitMountIds,
   className,
 }) => {
-  const { t } = useAppTranslation('rightSide');
+  const { t } = useAppTranslation(['rightSide', 'projects']);
   if (mounts.length < 2) {
     return null;
   }
@@ -69,14 +69,16 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
       {mounts.map((mount) => {
         const isActive = mount.mountId === activeMountId;
         const isMissing = mount.status === 'missing';
+        const isTempClone = mount.mountKind === 'temp_clone';
         const isNonGit = Boolean(nonGitMountIds?.has(mount.mountId));
         const isExplicitDisabled = Boolean(disabledMountIds?.has(mount.mountId));
         const isDisabled = isMissing || isNonGit || isExplicitDisabled;
+        const displayTarget = formatMountDisplayTarget(mount);
         const pillTitle = isNonGit
           ? t('mount.nonGitRepo')
           : isMissing || isExplicitDisabled
             ? t('mount.dirUnavailable')
-            : mount.activeTargetPath || mount.originRootPath;
+            : displayTarget;
         return (
           <button
             key={mount.mountId}
@@ -86,6 +88,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
             aria-disabled={isDisabled || undefined}
             disabled={isDisabled}
             data-mount-id={mount.mountId}
+            data-mount-kind={mount.mountKind}
             data-mount-disabled={isDisabled ? 'true' : undefined}
             title={pillTitle}
             onClick={() => {
@@ -109,6 +112,15 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
               <FolderGit2 className="size-3 shrink-0" strokeWidth={1.75} />
             )}
             <span className="truncate font-mono">{mount.mountAlias}</span>
+            {isTempClone ? (
+              <span
+                data-slot="mount-temp-clone-badge"
+                title={t('projects:tempClone.badgeTooltip')}
+                className="shrink-0 rounded-sm bg-amber/12 px-1 py-0.2 text-[10px] font-medium text-amber"
+              >
+                {t('projects:tempClone.badge')}
+              </span>
+            ) : null}
             {mount.activeWorktreeBranch ? (
               <span className="inline-flex max-w-[68px] items-center gap-0.5 truncate rounded-sm bg-background/70 px-1 py-0.2 font-mono text-[10px] opacity-85">
                 <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />

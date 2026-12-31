@@ -18,6 +18,12 @@ import type { ArchiveSessionPreviewItem__Output } from '../gen/verdor/core/v1/Ar
 import type { ArchiveSessionRequest } from '../gen/verdor/core/v1/ArchiveSessionRequest';
 import type { ArchiveSessionResponse__Output } from '../gen/verdor/core/v1/ArchiveSessionResponse';
 import {
+  ArchiveTempCloneAction,
+  type ArchiveTempCloneAction__Output,
+} from '../gen/verdor/core/v1/ArchiveTempCloneAction';
+import type { ArchiveTempClonePreview__Output } from '../gen/verdor/core/v1/ArchiveTempClonePreview';
+import type { ArchiveTempCloneSnapshot__Output } from '../gen/verdor/core/v1/ArchiveTempCloneSnapshot';
+import {
   ArchiveWorktreeAction,
   type ArchiveWorktreeAction__Output,
 } from '../gen/verdor/core/v1/ArchiveWorktreeAction';
@@ -45,6 +51,9 @@ export type {
   PreviewArchiveSessionResponse__Output,
   ArchiveSessionPreviewItem__Output,
   ArchiveMainRepoNotice__Output,
+  ArchiveTempCloneAction__Output,
+  ArchiveTempClonePreview__Output,
+  ArchiveTempCloneSnapshot__Output,
   ArchiveWorktreePreview__Output,
   UnarchiveSessionResponse__Output,
   GetSessionArchiveSnapshotResponse__Output,
@@ -59,7 +68,7 @@ export type {
 };
 export { ArchiveRecoveryMode } from '../gen/verdor/core/v1/ArchiveRecoveryMode';
 export { SessionArchiveFilter } from '../gen/verdor/core/v1/SessionArchiveFilter';
-export { ArchiveRiskLevel, ArchiveWorktreeAction, ArchiveWorktreeState };
+export { ArchiveRiskLevel, ArchiveTempCloneAction, ArchiveWorktreeAction, ArchiveWorktreeState };
 
 // ==============================
 // 导出归档通道聚合请求与响应契约
@@ -193,11 +202,70 @@ export function normalizeArchiveWorktreePreview(raw: unknown): ArchiveWorktreePr
   };
 }
 
+const TEMP_CLONE_ACTION_BY_NUM: readonly ArchiveTempCloneAction__Output[] = [
+  'ARCHIVE_TEMP_CLONE_ACTION_UNSPECIFIED',
+  'ARCHIVE_TEMP_CLONE_ACTION_CLEANUP_IF_CLEAN',
+  'ARCHIVE_TEMP_CLONE_ACTION_KEEP_DIRECTORY',
+  'ARCHIVE_TEMP_CLONE_ACTION_FORCE_DISCARD_AND_CLEANUP',
+];
+
+/** 归一化临时克隆归档处置动作枚举（兼容数字枚举值与省略零值）。 */
+export function normalizeArchiveTempCloneAction(raw: unknown): ArchiveTempCloneAction__Output {
+  if (typeof raw === 'number') {
+    return TEMP_CLONE_ACTION_BY_NUM[raw] ?? 'ARCHIVE_TEMP_CLONE_ACTION_UNSPECIFIED';
+  }
+  if (typeof raw === 'string' && raw in ArchiveTempCloneAction) {
+    return raw as ArchiveTempCloneAction__Output;
+  }
+  return 'ARCHIVE_TEMP_CLONE_ACTION_UNSPECIFIED';
+}
+
+/** 归一化单条临时克隆归档预检项（`design/0105`）。 */
+export function normalizeArchiveTempClonePreview(raw: unknown): ArchiveTempClonePreview__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    mountId: String(rec.mountId ?? rec.mount_id ?? ''),
+    mountAlias: String(rec.mountAlias ?? rec.mount_alias ?? ''),
+    remoteUrl: String(rec.remoteUrl ?? rec.remote_url ?? ''),
+    cloneRef: String(rec.cloneRef ?? rec.clone_ref ?? ''),
+    cloneDepth: Number(rec.cloneDepth ?? rec.clone_depth ?? 0) || 0,
+    activeBranch: String(rec.activeBranch ?? rec.active_branch ?? ''),
+    headCommitSha: String(rec.headCommitSha ?? rec.head_commit_sha ?? ''),
+    dirtyFileCount: Number(rec.dirtyFileCount ?? rec.dirty_file_count ?? 0) || 0,
+    unpushedCommitCount: Number(rec.unpushedCommitCount ?? rec.unpushed_commit_count ?? 0) || 0,
+    stashCount: Number(rec.stashCount ?? rec.stash_count ?? 0) || 0,
+    inspectFailed: (rec.inspectFailed ?? rec.inspect_failed) === true,
+    hasUnsavedChanges: (rec.hasUnsavedChanges ?? rec.has_unsaved_changes) === true,
+    diskUsageBytes: String(rec.diskUsageBytes ?? rec.disk_usage_bytes ?? '0'),
+    riskLevel: normalizeArchiveRiskLevel(rec.riskLevel ?? rec.risk_level),
+    recommendedAction: normalizeArchiveTempCloneAction(
+      rec.recommendedAction ?? rec.recommended_action,
+    ),
+  };
+}
+
+/** 归一化单条临时克隆归档持久化快照项（`design/0105`）。 */
+export function normalizeArchiveTempCloneSnapshot(raw: unknown): ArchiveTempCloneSnapshot__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    mountId: String(rec.mountId ?? rec.mount_id ?? ''),
+    mountAlias: String(rec.mountAlias ?? rec.mount_alias ?? ''),
+    remoteUrl: String(rec.remoteUrl ?? rec.remote_url ?? ''),
+    cloneRef: String(rec.cloneRef ?? rec.clone_ref ?? ''),
+    cloneDepth: Number(rec.cloneDepth ?? rec.clone_depth ?? 0) || 0,
+    activeBranch: String(rec.activeBranch ?? rec.active_branch ?? ''),
+    headCommitSha: String(rec.headCommitSha ?? rec.head_commit_sha ?? ''),
+    directoryCleaned: (rec.directoryCleaned ?? rec.directory_cleaned) === true,
+    cleanupError: String(rec.cleanupError ?? rec.cleanup_error ?? ''),
+  };
+}
+
 /** 归一化单条会话四阶段归档预检项。 */
 export function normalizeArchiveSessionPreviewItem(raw: unknown): ArchiveSessionPreviewItem__Output {
   const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const rawMainRepos = rec.mainRepos ?? rec.main_repos;
   const rawWorktrees = rec.worktrees;
+  const rawTempClones = rec.tempCloneMounts ?? rec.temp_clone_mounts;
   return {
     sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
     title: String(rec.title ?? ''),
@@ -216,6 +284,9 @@ export function normalizeArchiveSessionPreviewItem(raw: unknown): ArchiveSession
     mainRepos: Array.isArray(rawMainRepos) ? rawMainRepos.map(normalizeArchiveMainRepoNotice) : [],
     worktrees: Array.isArray(rawWorktrees)
       ? rawWorktrees.map(normalizeArchiveWorktreePreview)
+      : [],
+    tempCloneMounts: Array.isArray(rawTempClones)
+      ? rawTempClones.map(normalizeArchiveTempClonePreview)
       : [],
   };
 }
@@ -294,6 +365,7 @@ export function normalizeArchiveSnapshot(
   const rawTags = rec.frozenTags ?? rec.frozen_tags;
   const rawMounts = rec.gitMounts ?? rec.git_mounts;
   const rawNotices = rec.mainRepoNotices ?? rec.main_repo_notices;
+  const rawTempClones = rec.tempCloneMounts ?? rec.temp_clone_mounts;
   return {
     sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
     archivedUnixMs: String(rec.archivedUnixMs ?? rec.archived_unix_ms ?? '0'),
@@ -311,6 +383,9 @@ export function normalizeArchiveSnapshot(
     snapshotPurgedUnixMs: String(rec.snapshotPurgedUnixMs ?? rec.snapshot_purged_unix_ms ?? '0'),
     mainRepoNotices: Array.isArray(rawNotices)
       ? rawNotices.map(normalizeArchiveMainRepoNotice)
+      : [],
+    tempCloneMounts: Array.isArray(rawTempClones)
+      ? rawTempClones.map(normalizeArchiveTempCloneSnapshot)
       : [],
   };
 }

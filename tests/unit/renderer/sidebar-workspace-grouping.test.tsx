@@ -104,6 +104,12 @@ function makeMount(repoId: string, alias: string, rootPath?: string): ProjectMou
     status: 'active',
     isWorktree: false,
     sortOrder: 0,
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
   };
 }
 

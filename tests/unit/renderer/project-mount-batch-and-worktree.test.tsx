@@ -48,6 +48,12 @@ const COEXISTING_MOUNTS: ProjectMount__Output[] = [
     isWorktree: false,
     sortOrder: 0,
     status: 'active',
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
   },
   {
     mountId: 'mnt-alpha-wt-a',
@@ -59,6 +65,12 @@ const COEXISTING_MOUNTS: ProjectMount__Output[] = [
     isWorktree: true,
     sortOrder: 1,
     status: 'active',
+    mountKind: 'repo_link',
+    remoteUrl: '',
+    cloneRef: '',
+    cloneDepth: 0,
+    parentMountId: '',
+    autoAttachNewWorktrees: false,
   },
 ];
 

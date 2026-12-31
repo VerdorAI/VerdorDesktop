@@ -32,6 +32,7 @@ import {
   useConnectionStore,
 } from './connection.store';
 import {
+  resolveEffectiveDraftMountSpecs,
   resolveSessionMounts,
   useProjectStore,
 } from './project.store';
@@ -675,7 +676,12 @@ export function getCurrentRightSideActivationContext(): RightSideActivationConte
       const root = (mount.activeTargetPath || mount.originRootPath || '').trim();
       if (root && !roots.includes(root)) roots.push(root);
       const reg = mount.repoId ? repoById.get(mount.repoId) : undefined;
-      if (mount.isWorktree || Boolean(mount.activeWorktreeBranch) || Boolean(reg?.gitMeta?.isGitRepo)) {
+      if (
+        mount.mountKind === 'temp_clone' ||
+        mount.isWorktree ||
+        Boolean(mount.activeWorktreeBranch) ||
+        Boolean(reg?.gitMeta?.isGitRepo)
+      ) {
         hasGitRepo = true;
       }
       const hostKind = (reg?.gitMeta?.hostKind ?? '').trim().toLowerCase();
@@ -726,20 +732,35 @@ export function getCurrentRightSideActivationContext(): RightSideActivationConte
     };
   }
 
-  // 欢迎态：仅从当前节点 draftRepoIds 派生工作区，严禁把 $HOME 当作 hasWorkspace
+  // 欢迎态：从当前节点结构化 draftMountSpecs（兼容直接写 draftRepoIds）派生工作区，严禁把 $HOME 当作 hasWorkspace
   const repoById = new Map(projectState.registeredRepos.map((r) => [r.repoId, r]));
+  const effectiveDraftSpecs = resolveEffectiveDraftMountSpecs(
+    projectState.draftMountSpecs,
+    projectState.draftRepoIds,
+  );
   const repoIds: string[] = [];
   const roots: string[] = [];
   const gitHostSet = new Set<string>();
   let hasGitRepo = false;
 
-  for (const rid of projectState.draftRepoIds) {
-    const repo = repoById.get(rid);
+  for (const spec of effectiveDraftSpecs) {
+    if (spec.tempClone?.remoteUrl?.trim()) {
+      // 远端临时克隆草稿在建会前尚无本地磁盘目录，不计入可浏览本地根目录
+      continue;
+    }
+    const rid = (spec.repoId ?? '').trim();
+    const repo = rid ? repoById.get(rid) : undefined;
     if (!repo) continue;
-    repoIds.push(repo.repoId);
-    const root = repo.originRootPath.trim();
+    if (!repoIds.includes(repo.repoId)) repoIds.push(repo.repoId);
+    const root = (spec.worktreePath || repo.originRootPath).trim();
     if (root && !roots.includes(root)) roots.push(root);
-    if (repo.gitMeta?.isGitRepo) hasGitRepo = true;
+    if (
+      Boolean(spec.worktreePath?.trim()) ||
+      Boolean(spec.createBranch?.trim()) ||
+      repo.gitMeta?.isGitRepo
+    ) {
+      hasGitRepo = true;
+    }
     const hostKind = (repo.gitMeta?.hostKind ?? '').trim().toLowerCase();
     if (hostKind) gitHostSet.add(hostKind);
   }
@@ -750,7 +771,7 @@ export function getCurrentRightSideActivationContext(): RightSideActivationConte
     nodeId,
     sessionId: null,
     isArchivedSession: false,
-    hasWorkspace: repoIds.length > 0,
+    hasWorkspace: roots.length > 0,
     repoIds,
     workspaceRoots: roots,
     hasGitRepo,
@@ -775,6 +796,7 @@ export function useRightSideActivationContext(): RightSideActivationContext {
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
   const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const draftMountSpecs = useProjectStore((s) => s.draftMountSpecs);
   const rightSideContextKind = useUiStore((s) => s.rightSideContextKind);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
 
@@ -794,6 +816,7 @@ export function useRightSideActivationContext(): RightSideActivationContext {
       registeredRepos,
       projectsById,
       draftRepoIds,
+      draftMountSpecs,
       rightSideContextKind,
       workspaceRoot,
     ],

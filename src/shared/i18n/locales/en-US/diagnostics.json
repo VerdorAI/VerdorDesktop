@@ -276,5 +276,27 @@
       "errorBanner": "Telemetry hiccup: {{message}}",
       "unavailable": "—"
     }
+  },
+  "archiveTempClone": {
+    "stageTitle": "Temporary Clone Directories",
+    "badgeClean": "Clean · Auto-cleanup",
+    "badgeDirty": "Unsaved Changes",
+    "badgeInspectFailed": "Status Check Failed",
+    "cleanAutoCleanupDesc": "This temporary clone has no uncommitted files, unpushed commits, or stashes. Its temporary directory will be cleaned up automatically on archive and can be re-cloned when restoring.",
+    "unsavedWarningTitle": "Unsaved Changes Detected",
+    "unsavedStats": "{{dirty}} uncommitted file(s) · {{unpushed}} unpushed commit(s) · {{stashes}} stash(es)",
+    "inspectFailedDesc": "Could not fully inspect this temporary clone's changes. Keeping the directory or saving it to your Project Library first is recommended.",
+    "actionPromoteFirst": "Save to Project Library First",
+    "optionKeepTitle": "Keep temporary directory and archive conversation (Recommended)",
+    "optionKeepDesc": "Leaves the temporary directory untouched so unsaved work stays safe and ready when you restore.",
+    "optionForceDiscardTitle": "Force discard and clear temporary directory",
+    "optionForceDiscardDesc": "Immediately deletes the temporary directory to free disk space. All uncommitted edits and unpushed commits will be permanently lost.",
+    "forceDiscardCheckbox": "I understand unsaved work in this temporary clone will be permanently lost and confirm clearing it",
+    "restoreBannerTitle": "Cleaned Temporary Clones",
+    "restoreBannerDesc": "{{count}} temporary clone directory(ies) were cleaned on archive; their remote URLs are preserved.",
+    "restoreRecloneToggle": "Automatically re-clone cleaned temporary repositories on restore",
+    "restoreRecloneHint": "Re-cloning fetches code from the archived remote URL and branch; keep your network connected.",
+    "restoreRecloning": "Restoring & re-cloning…",
+    "restoreFallbackNotice": "Original branch was unavailable; re-cloned using the default branch"
   }
 }

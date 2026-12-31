@@ -147,6 +147,7 @@ import type { SessionRightSideChangedNotice, SessionRightSideChangedNotice__Outp
 import type { SessionRightSideState, SessionRightSideState__Output } from '../gen/verdor/core/v1/SessionRightSideState';
 import type { SessionRolledBackEvent, SessionRolledBackEvent__Output } from '../gen/verdor/core/v1/SessionRolledBackEvent';
 import { normalizeArchiveWorktreeAction } from './archive';
+import { normalizeProjectMount, type ProjectMountSpecInput } from './project';
 import type { SessionRuntimeState, SessionRuntimeState__Output } from '../gen/verdor/core/v1/SessionRuntimeState';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
@@ -547,6 +548,8 @@ export interface CreateSessionInput {
   deferHarnessOpen?: boolean;
   /** 可选建会即绑定的初始全局标签 ID 列表（`design/0082`，不计入首轮 ContextDelta）。 */
   initialTagIds?: string[];
+  /** 可选结构化初始挂载规格列表（支持直选工作目录、新建分支与远端临时克隆，`design/0105`）。 */
+  initialMounts?: ProjectMountSpecInput[];
 }
 
 /**
@@ -1198,7 +1201,9 @@ export function normalizeSessionSummary(
     redoCount: typeof rec.redoCount === 'number' ? rec.redoCount : Number(rec.redo_count ?? 0) || 0,
     projectId: String(rec.projectId ?? rec.project_id ?? ''),
     projectHash: String(rec.projectHash ?? rec.project_hash ?? ''),
-    mountedRepos: Array.isArray(rawMounts) ? (rawMounts as SessionSummary__Output['mountedRepos']) : [],
+    mountedRepos: Array.isArray(rawMounts)
+      ? rawMounts.map((item) => normalizeProjectMount(item as Record<string, unknown>))
+      : [],
     parentSessionId,
     archivedUnixMs: String(rec.archivedUnixMs ?? rec.archived_unix_ms ?? '0'),
     hasArchiveSnapshot: Boolean(rec.hasArchiveSnapshot ?? rec.has_archive_snapshot),

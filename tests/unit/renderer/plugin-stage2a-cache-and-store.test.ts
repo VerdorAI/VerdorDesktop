@@ -312,9 +312,10 @@ describe('Stage 2A · 插件通信全链路、切片缓存 v2、会话看板与 
       getContext: () => ({
         focusWorkspaceRoot: '/repo-1',
         mounts: [{
-          mountId: 'm-daemon', projectId: 'p1', repoId: 'r1', mountAlias: 'VerdorDaemon',
+          mountId: 'm-daemon', repoId: 'r1', mountAlias: 'VerdorDaemon',
           originRootPath: '/ws/VerdorDaemon', activeTargetPath: '/ws/VerdorDaemon',
           activeWorktreeBranch: 'main', isWorktree: false, status: 'active', sortOrder: 0,
+          mountKind: 'repo_link', remoteUrl: '', cloneRef: '', cloneDepth: 0, parentMountId: '', autoAttachNewWorktrees: false,
         }],
         activeMount: null, projectionDirs: [], registeredRepos: [],
       }),

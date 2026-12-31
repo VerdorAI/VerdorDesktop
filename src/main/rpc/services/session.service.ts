@@ -7,7 +7,9 @@ import * as grpc from '@grpc/grpc-js';
 import type { SessionRightSideState__Output } from '../../../shared/gen/verdor/core/v1/SessionRightSideState';
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
+  PROJECT_LONG_RPC_TIMEOUT_MS,
   SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  hasTempCloneMountSpec,
   normalizeArchiveSnapshot,
   normalizeBatchDeleteTagDefinitionsResult,
   normalizeBatchUpdateSessionTagsResult,
@@ -32,6 +34,7 @@ import {
   normalizeSessionTagDefinition,
   normalizeStoredMessage,
   normalizeTurnCheckpointSummary,
+  toWireProjectMountSpec,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
   type CommitContinuationInput,
@@ -165,6 +168,9 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     ...(req.initialTagIds && req.initialTagIds.length > 0
       ? { initialTagIds: [...req.initialTagIds] }
       : {}),
+    ...(req.initialMounts && req.initialMounts.length > 0
+      ? { initialMounts: req.initialMounts.map(toWireProjectMountSpec) }
+      : {}),
   };
 }
 
@@ -200,11 +206,14 @@ export class SessionRpcService {
     nodeId?: string,
   ): Promise<SessionSummary__Output> {
     const conn = this.pool.require('SessionService', nodeId);
+    const timeoutMs = hasTempCloneMountSpec(req.initialMounts)
+      ? PROJECT_LONG_RPC_TIMEOUT_MS
+      : undefined;
     return new Promise((resolve, reject) => {
       conn.session.createSession(
         buildCreateSessionPayload(req),
         conn.buildMetadata(),
-        conn.buildCallOptions(),
+        conn.buildCallOptions(timeoutMs),
         (err, res) => {
           if (err) {
             reject(formatGrpcError(err));
@@ -428,13 +437,16 @@ export class SessionRpcService {
 
   public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
+    const timeoutMs = req.recloneTempClones
+      ? PROJECT_LONG_RPC_TIMEOUT_MS
+      : SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS;
     return this.invokeArchive<ArchiveResponse['unarchive']>(
       { op: 'unarchiveSession', sessionId: req.sessionId },
       (done) =>
         conn.session.unarchiveSession(
           req,
           conn.buildMetadata(),
-          conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
+          conn.buildCallOptions(timeoutMs),
           done,
         ),
     ).then((res) => ({

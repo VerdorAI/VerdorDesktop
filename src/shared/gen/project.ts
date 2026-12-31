@@ -17,6 +17,8 @@ export interface ProtoGrpcType {
         ApplyRepoNameResponse: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        AttachTempCloneMountRequest: MessageTypeDefinition
+        AttachTempCloneMountResponse: MessageTypeDefinition
         BatchUpdateRepoTagsRequest: MessageTypeDefinition
         BatchUpdateRepoTagsResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
@@ -27,10 +29,15 @@ export interface ProtoGrpcType {
         DeleteWorkspacePresetResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        DiscoverProjectWorktreesRequest: MessageTypeDefinition
+        DiscoverProjectWorktreesResponse: MessageTypeDefinition
+        DiscoveredWorktreeItem: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
         InspectRegisteredRepoRequest: MessageTypeDefinition
         InspectRegisteredRepoResponse: MessageTypeDefinition
+        InspectTempCloneMountRequest: MessageTypeDefinition
+        InspectTempCloneMountResponse: MessageTypeDefinition
         ListProjectsRequest: MessageTypeDefinition
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
@@ -39,8 +46,11 @@ export interface ProtoGrpcType {
         ListWorkspacePresetsResponse: MessageTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         ProjectMount: MessageTypeDefinition
+        ProjectMountSpec: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
+        PromoteTempCloneMountRequest: MessageTypeDefinition
+        PromoteTempCloneMountResponse: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
@@ -55,6 +65,7 @@ export interface ProtoGrpcType {
         SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
+        TempCloneSpec: MessageTypeDefinition
         TranslateProjectPathsRequest: MessageTypeDefinition
         TranslateProjectPathsResponse: MessageTypeDefinition
         TranslatedPathEntry: MessageTypeDefinition
@@ -62,6 +73,8 @@ export interface ProtoGrpcType {
         UnarchiveProjectResponse: MessageTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition
         UnregisterRepoResponse: MessageTypeDefinition
+        UpdateProjectMountOptionsRequest: MessageTypeDefinition
+        UpdateProjectMountOptionsResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
         UpdateRegisteredRepoResponse: MessageTypeDefinition
         WorkspacePreset: MessageTypeDefinition

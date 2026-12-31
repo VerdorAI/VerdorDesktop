@@ -284,6 +284,12 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       status: 'active',
       isWorktree: false,
       sortOrder: 0,
+      mountKind: 'repo_link',
+      remoteUrl: '',
+      cloneRef: '',
+      cloneDepth: 0,
+      parentMountId: '',
+      autoAttachNewWorktrees: false,
     };
     const mountDesktop = {
       mountId: 'm2',
@@ -295,6 +301,12 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       status: 'active',
       isWorktree: false,
       sortOrder: 1,
+      mountKind: 'repo_link',
+      remoteUrl: '',
+      cloneRef: '',
+      cloneDepth: 0,
+      parentMountId: '',
+      autoAttachNewWorktrees: false,
     };
 
     const sApproval = makeSession({

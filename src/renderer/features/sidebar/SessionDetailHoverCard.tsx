@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { Cpu, FolderGit2, Folders, GitBranch, MessageSquare, Pencil, Sparkles } from 'lucide-react';
+import { Cpu, FolderGit2, Folders, GitBranch, Globe, MessageSquare, Pencil, Sparkles } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
@@ -25,7 +25,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
-import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
+import { formatMountDisplayTarget, resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
 import { resolveDeviceDisplayName, resolveDeviceLinkLabel } from './deviceDisplayHelpers';
@@ -164,6 +164,7 @@ export const SessionDetailHoverCard: React.FC<
 }) => {
   const { t } = useAppTranslation('nav');
   const { t: tCommon } = useAppTranslation('common');
+  const { t: tProjects } = useAppTranslation('projects');
   const [open, setOpen] = React.useState(Boolean(hover));
   const wasOpenRef = React.useRef(false);
   const triggerNodeRef = React.useRef<HTMLDivElement | null>(null);
@@ -486,26 +487,44 @@ export const SessionDetailHoverCard: React.FC<
               ) : (
                 <ul data-slot="session-detail-projects" className="max-h-32 space-y-[3px] overflow-y-auto">
                   {mounts.map((mount) => {
-                    const realPath = mount.activeTargetPath || mount.originRootPath;
-                    const label = mount.mountAlias?.trim() || extractProjectName(realPath);
+                    const isTempClone = mount.mountKind === 'temp_clone';
+                    const displayTarget = formatMountDisplayTarget(mount);
+                    const label = mount.mountAlias?.trim() || extractProjectName(displayTarget);
+                    const branchText = mount.activeWorktreeBranch || mount.cloneRef;
                     return (
                       <li
-                        key={mount.mountId || mount.repoId || realPath}
-                        title={realPath || label}
+                        key={mount.mountId || mount.repoId || displayTarget}
+                        title={displayTarget || label}
                         className="-mx-1.5 flex items-center justify-between gap-2.5 rounded-md px-1.5 py-1 text-[12px] tx-fast hover:bg-foreground/[0.05]"
                       >
                         <span className="flex min-w-0 items-center gap-[7px] font-medium text-foreground/85">
-                          <FolderGit2
-                            className="size-[13px] shrink-0 text-muted-foreground"
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
+                          {isTempClone ? (
+                            <Globe
+                              className="size-[13px] shrink-0 text-emphasis"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <FolderGit2
+                              className="size-[13px] shrink-0 text-muted-foreground"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          )}
                           <span className="truncate">{label}</span>
+                          {isTempClone ? (
+                            <span
+                              data-slot="session-detail-temp-clone-badge"
+                              className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+                            >
+                              {tProjects('tempClone.badge')}
+                            </span>
+                          ) : null}
                         </span>
-                        {mount.activeWorktreeBranch ? (
+                        {branchText ? (
                           <span className="inline-flex max-w-[126px] shrink-0 items-center gap-1 truncate font-mono text-[10.5px] text-muted-foreground/75">
                             <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                            <span className="truncate">{mount.activeWorktreeBranch}</span>
+                            <span className="truncate">{branchText}</span>
                           </span>
                         ) : null}
                       </li>

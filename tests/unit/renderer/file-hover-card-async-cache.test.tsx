@@ -83,6 +83,12 @@ const mountDoc: ProjectMount__Output = {
   isWorktree: false,
   status: 'active',
   sortOrder: 0,
+  mountKind: 'repo_link',
+  remoteUrl: '',
+  cloneRef: '',
+  cloneDepth: 0,
+  parentMountId: '',
+  autoAttachNewWorktrees: false,
 };
 
 const mountDesktop: ProjectMount__Output = {
@@ -95,6 +101,12 @@ const mountDesktop: ProjectMount__Output = {
   isWorktree: false,
   status: 'mounted',
   sortOrder: 1,
+  mountKind: 'repo_link',
+  remoteUrl: '',
+  cloneRef: '',
+  cloneDepth: 0,
+  parentMountId: '',
+  autoAttachNewWorktrees: false,
 };
 
 function makeMultiMountSession(): SessionSummary__Output {
