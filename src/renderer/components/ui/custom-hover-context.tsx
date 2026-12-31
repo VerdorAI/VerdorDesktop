@@ -98,7 +98,7 @@ function collectAncestorChainFromElement(start: Element | null): Element[] {
  * 统一承接原 `BUG 0121` / `BUG 0061` 的原生提示屏蔽需求并升级为整套应用全局单一真源，
  * 同时覆盖主窗口与 `verdor-overlay-portal` 透明子窗口，业务组件与悬浮层不再需要各自维护局部守卫：
  * - **指针路径捕获抑制**：在 `pointerover`、`mouseover` 与 `pointermove` 捕获阶段沿
- *   `event.composedPath()`（自动穿透 `@pierre/diffs` 等 Shadow DOM）将当前悬停祖先链上的原生
+ *   `event.composedPath()`（支持穿透 Shadow DOM）将当前悬停祖先链上的原生
  *   `title` 暂存至 `WeakMap` 并移除，在无 `aria-label` / `aria-description` 时补齐 `aria-description`
  *   保留无障碍语义；离开该元素时无损还原（未悬停的正常元素保留原始 `title`，兼容现有 E2E 选择器）；
  * - **静止鼠标滚动与动态变更守卫**：监听被动 `scroll`（`rAF` 合帧按 `elementFromPoint` 穿透

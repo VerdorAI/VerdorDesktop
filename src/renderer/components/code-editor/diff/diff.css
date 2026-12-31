@@ -1,0 +1,530 @@
+/*
+ * 幽篁 JetBrains 风格双栏连接带代码差异与三栏合并样式表（design/0103 · spec/0008）
+ * 100% 消费语义 CSS Token（--diff-* / --syn-* / --border / --card / --review），零硬编码色值、零 transition-all。
+ */
+
+.verdor-ribbon-diff,
+.verdor-ribbon-diff-pane,
+.verdor-ribbon-strip {
+  isolation: isolate;
+  z-index: 0;
+}
+
+.verdor-ribbon-diff .cm-editor .cm-gutters {
+  z-index: 2;
+  background: var(--syn-bg, var(--background));
+  border: none;
+}
+
+.verdor-ribbon-diff .cm-content .cm-line {
+  padding-inline: 10px;
+}
+
+.verdor-ribbon-diff .cm-content { user-select: text; }
+
+.verdor-ribbon-diff {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--syn-bg, var(--background));
+  color: var(--syn-fg, var(--foreground));
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.verdor-ribbon-diff--embedded {
+  height: auto;
+  overflow: hidden;
+}
+
+.verdor-ribbon-diff-header {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 72%, transparent);
+  background-color: var(--syn-gutter-bg, var(--muted));
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.verdor-ribbon-diff-header-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px;
+}
+
+.verdor-ribbon-diff-header-spacer {
+  flex: none;
+  width: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.verdor-ribbon-diff-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.verdor-ribbon-diff--embedded .verdor-ribbon-diff-body {
+  overflow: hidden;
+}
+
+.verdor-ribbon-diff-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.verdor-ribbon-diff-pane .verdor-code-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.verdor-ribbon-diff:not(.verdor-ribbon-diff--embedded) .cm-scroller {
+  overscroll-behavior: none;
+}
+
+.verdor-ribbon-diff--embedded .verdor-ribbon-diff-pane .verdor-code-editor {
+  flex: 0 0 auto;
+  height: auto;
+  will-change: transform;
+  /* 显式屏蔽全局 data-motion="off" 的 0.01ms 兜底过渡，避免连续流每帧 transform 同步产生 1 帧回拉抖动 */
+  transition-property: none;
+}
+
+.verdor-ribbon-diff--embedded .verdor-ribbon-diff-pane .cm-editor {
+  height: auto;
+}
+
+.verdor-ribbon-diff--embedded .verdor-ribbon-diff-pane .cm-scroller {
+  overflow-y: hidden;
+}
+
+/* 镜像行号（CM6 原生 gutter({ side: 'after' })）：严禁 flex-direction: row-reverse */
+.verdor-ribbon-diff-pane--mirror .cm-gutters-before:empty {
+  display: none;
+}
+
+.verdor-ribbon-diff-pane--mirror .cm-gutters-after {
+  border-right: none;
+  border-left: 1px solid color-mix(in oklch, var(--border) 68%, transparent);
+}
+
+.verdor-ribbon-diff-pane--mirror .cm-scroller {
+  scrollbar-width: none;
+}
+
+.verdor-ribbon-diff-pane--mirror .cm-scroller::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 左栏远左侧同步滚动条（对称于右侧滚动条，彻底避免滚条插入镜像行号与中央丝带之间） */
+.verdor-ribbon-left-scrollbar {
+  position: relative;
+  flex: none;
+  width: 10px;
+  min-height: 0;
+  background-color: var(--syn-bg, var(--background));
+  border-right: 1px solid color-mix(in oklch, var(--border) 32%, transparent);
+  user-select: none;
+  isolation: isolate;
+  z-index: 1;
+}
+
+.verdor-ribbon-left-scrollbar[data-scrollable="false"] {
+  border-right-color: transparent;
+}
+
+.verdor-ribbon-left-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  right: 2px;
+  border-radius: var(--verdor-radius-full, 9999px);
+  background-color: color-mix(in oklch, var(--foreground) 22%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: background-color 120ms ease-out, opacity 120ms ease-out;
+}
+
+.verdor-ribbon-left-scrollbar:hover .verdor-ribbon-left-scrollbar-thumb,
+.verdor-ribbon-left-scrollbar-thumb:active {
+  background-color: color-mix(in oklch, var(--foreground) 40%, transparent);
+}
+
+/* 行号元素与虚拟行号对齐 */
+.verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement {
+  min-width: 38px;
+  padding: 0 7px 0 5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88em;
+  color: var(--syn-gutter-fg);
+  cursor: pointer;
+  transition: color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement:hover {
+  color: var(--foreground);
+}
+
+.verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement.verdor-diff-selected-gutter {
+  background-color: color-mix(in oklch, var(--review) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--review);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement.verdor-diff-annotated-gutter {
+  background-color: color-mix(in oklch, var(--review) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--review);
+  color: var(--foreground);
+}
+
+/* 镜像左栏选中与已批注高亮单竖条对称落于行号外侧（贴近中央丝带），杜绝正文与行号双竖条并排 */
+.verdor-ribbon-diff-pane--mirror .cm-gutters-after .verdor-diff-lineNumbers .cm-gutterElement.verdor-diff-selected-gutter,
+.verdor-ribbon-diff-pane--mirror .cm-gutters-after .verdor-diff-lineNumbers .cm-gutterElement.verdor-diff-annotated-gutter {
+  box-shadow: inset -3px 0 0 var(--review);
+}
+
+/* 差异整行背景高亮与上下 1px 轮廓边线（与中央 SVG 连接带 52% 描边像素级连通） */
+.verdor-ribbon-diff .verdor-diff-gutter-add,
+.verdor-ribbon-diff .verdor-diff-line-add {
+  background-color: var(--diff-add-bg);
+  --diff-edge-color: color-mix(in oklch, var(--diff-add-fg) 52%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-gutter-del,
+.verdor-ribbon-diff .verdor-diff-line-del {
+  background-color: var(--diff-del-bg);
+  --diff-edge-color: color-mix(in oklch, var(--diff-del-fg) 52%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-gutter-mod,
+.verdor-ribbon-diff .verdor-diff-line-mod {
+  background-color: var(--diff-mod-bg);
+  --diff-edge-color: color-mix(in oklch, var(--diff-mod-fg) 52%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-gutter-ours,
+.verdor-ribbon-diff .verdor-diff-line-ours {
+  background-color: var(--diff-ours-bg);
+  --diff-edge-color: color-mix(in oklch, var(--diff-ours-fg) 52%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-gutter-conflict,
+.verdor-ribbon-diff .verdor-diff-line-conflict {
+  background-color: color-mix(in oklch, var(--diff-del-fg) 15%, transparent);
+  --diff-edge-color: color-mix(in oklch, var(--diff-del-fg) 52%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-edge-top {
+  box-shadow: inset 0 1px 0 var(--diff-edge-color);
+}
+
+.verdor-ribbon-diff .verdor-diff-edge-bottom {
+  box-shadow: inset 0 -1px 0 var(--diff-edge-color);
+}
+
+.verdor-ribbon-diff .verdor-diff-edge-top.verdor-diff-edge-bottom {
+  box-shadow:
+    inset 0 1px 0 var(--diff-edge-color),
+    inset 0 -1px 0 var(--diff-edge-color);
+}
+
+.verdor-ribbon-diff .verdor-diff-line-annotated {
+  background-color: color-mix(in oklch, var(--review) 11%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-line-selected {
+  background-color: color-mix(in oklch, var(--review) 14%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-line-reveal {
+  box-shadow: inset 3px 0 0 var(--emphasis, var(--primary));
+  background-color: color-mix(in oklch, var(--emphasis, var(--primary)) 16%, transparent);
+}
+
+/* 多区间词级行内高亮 */
+.verdor-ribbon-diff .verdor-diff-word-add {
+  background-color: color-mix(in oklch, var(--diff-add-fg) 26%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-ribbon-diff .verdor-diff-word-del {
+  background-color: color-mix(in oklch, var(--diff-del-fg) 26%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-ribbon-diff .verdor-diff-word-mod {
+  background-color: color-mix(in oklch, var(--diff-mod-fg) 28%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-ribbon-diff .verdor-diff-word-ours {
+  background-color: color-mix(in oklch, var(--diff-ours-fg) 26%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-ribbon-diff .verdor-diff-word-ws {
+  opacity: 0.45;
+}
+
+/* 0 行插入 / 删除锚定细线 */
+.verdor-ribbon-diff .verdor-diff-zero-marker,
+.verdor-ribbon-diff .verdor-diff-gutter-zero {
+  position: relative;
+  height: 0;
+  width: 100%;
+  pointer-events: none;
+  color: var(--diff-mod-fg);
+}
+
+.verdor-ribbon-diff :is(.verdor-diff-zero-marker, .verdor-diff-gutter-zero)::before {
+  content: '';
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: color-mix(in oklch, currentColor 65%, transparent);
+}
+
+.verdor-ribbon-diff .cm-gutterElement.verdor-diff-zero-marker--add,
+.verdor-ribbon-diff .verdor-diff-zero-marker--add { color: var(--diff-add-fg); }
+.verdor-ribbon-diff .cm-gutterElement.verdor-diff-zero-marker--del,
+.verdor-ribbon-diff .verdor-diff-zero-marker--del { color: var(--diff-del-fg); }
+.verdor-ribbon-diff .cm-gutterElement.verdor-diff-zero-marker--ours,
+.verdor-ribbon-diff .verdor-diff-zero-marker--ours { color: var(--diff-ours-fg); }
+
+/* 折叠未改动代码条与重折叠标记 */
+.verdor-ribbon-diff .verdor-diff-gutter-fold::after { content: '···'; }
+.verdor-ribbon-diff .cm-gutterElement.verdor-diff-gutter-fold,
+.verdor-ribbon-diff .verdor-diff-fold-bar {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 2px 6px;
+  border-block: 1px solid color-mix(in oklch, var(--border) 38%, transparent);
+  background-color: color-mix(in oklch, var(--muted) 48%, transparent);
+  color: var(--muted-foreground);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-ribbon-diff .verdor-diff-fold-bar:hover {
+  background-color: color-mix(in oklch, var(--accent) 82%, transparent);
+  color: var(--foreground);
+}
+
+.verdor-ribbon-diff .verdor-diff-fold-bar--static {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.verdor-ribbon-diff .verdor-diff-fold-bar--static:hover {
+  background-color: color-mix(in oklch, var(--muted) 62%, transparent);
+  color: var(--muted-foreground);
+}
+
+.verdor-ribbon-diff .verdor-diff-refold-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  padding: 2px 6px;
+  border-block: 1px solid color-mix(in oklch, var(--border) 38%, transparent);
+  background-color: color-mix(in oklch, var(--muted) 48%, transparent);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-ribbon-diff .verdor-diff-refold-bar:hover {
+  background-color: color-mix(in oklch, var(--accent) 82%, transparent);
+  color: var(--foreground);
+}
+
+.verdor-ribbon-diff .verdor-diff-refold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 1px 6px;
+  border-radius: var(--verdor-radius-xs, 4px);
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+.verdor-ribbon-diff .verdor-diff-refold-btn:hover {
+  color: var(--foreground);
+}
+
+/* aligned 模式留空斜纹占位区 */
+.verdor-ribbon-diff .verdor-diff-spacer-widget {
+  width: 100%;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    color-mix(in oklch, var(--muted-foreground) 9%, transparent) 5px,
+    color-mix(in oklch, var(--muted-foreground) 9%, transparent) 6px
+  );
+  background-color: color-mix(in oklch, var(--muted) 30%, transparent);
+}
+
+/* 审阅批注 Portal 承载容器 */
+.verdor-ribbon-diff .verdor-diff-annotation-slot {
+  margin: 4px 12px 6px 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 空文件 / 该版本不存在占位覆盖提示 */
+.verdor-ribbon-diff-missing-badge {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-sticky, 20);
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: var(--verdor-radius-sm, 6px);
+  border: 1px solid color-mix(in oklch, var(--border) 78%, transparent);
+  background-color: color-mix(in oklch, var(--card) 92%, transparent);
+  color: var(--muted-foreground);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+/* 中央 SVG 贝塞尔连接带区域 */
+.verdor-ribbon-strip {
+  position: relative;
+  flex: none;
+  width: 40px;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--syn-bg, var(--background));
+  --strip-edge: color-mix(in oklch, var(--border) 38%, transparent);
+  box-shadow: inset 1px 0 var(--strip-edge), inset -1px 0 var(--strip-edge);
+  user-select: none;
+}
+
+.verdor-ribbon-strip--resizable {
+  cursor: col-resize;
+}
+
+.verdor-ribbon-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.verdor-ribbon-path {
+  transition: opacity 160ms ease-out;
+}
+
+.verdor-ribbon-path--fading {
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.verdor-ribbon-action-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.verdor-ribbon-action-btn {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--verdor-radius-xs, 4px);
+  border: none;
+  background-color: color-mix(in oklch, var(--card) 34%, transparent);
+  color: var(--foreground);
+  padding: 0;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-ribbon-action-btn svg { stroke-width: 1.5; }
+.verdor-ribbon-action-btn:hover {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* 右侧概览标尺（Overview Ruler） */
+.verdor-diff-overview-ruler {
+  position: relative;
+  flex: none;
+  width: 12px;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid color-mix(in oklch, var(--border) 62%, transparent);
+  background-color: var(--syn-gutter-bg, var(--muted));
+  cursor: pointer;
+  user-select: none;
+}
+
+.verdor-diff-overview-viewport {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  border-radius: var(--verdor-radius-2xs, 2px);
+  background-color: color-mix(in oklch, var(--foreground) 14%, transparent);
+  border: 1px solid color-mix(in oklch, var(--foreground) 24%, transparent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verdor-ribbon-path,
+  .verdor-ribbon-path--fading,
+  .verdor-ribbon-action-btn,
+  .verdor-ribbon-diff .verdor-diff-fold-bar,
+  .verdor-ribbon-diff .verdor-diff-refold-bar,
+  .verdor-ribbon-diff .verdor-diff-refold-btn,
+  .verdor-ribbon-diff .verdor-diff-lineNumbers .cm-gutterElement {
+    transition: none;
+  }
+}

@@ -191,9 +191,9 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(
       app.page,
       `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"] [data-slot="diff-code-line"]')) || (` +
-        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"][data-diff-engine="pierre"]')) && ` +
+        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="ribbon-diff-editor"] .cm-content')) && ` +
         `!document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer-async-loading"]') && ` +
-        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"] diffs-container')?.shadowRoot?.textContent?.includes('Wave 3'))` +
+        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="ribbon-diff-editor"]')?.textContent?.includes('Wave 3'))` +
         `)`,
       '真实 Diff 载入',
     );

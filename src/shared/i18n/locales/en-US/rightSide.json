@@ -746,6 +746,12 @@
       "nextFileAria": "Next file",
       "inlineDiff": "Inline",
       "splitDiff": "Split",
+      "focusFile": "Focus diff",
+      "exitFocus": "Back to list",
+      "openThreeWayMerge": "3-way merge",
+      "closeThreeWayMerge": "Close 3-way merge",
+      "saveEdits": "Save changes",
+      "unsavedChanges": "Unsaved",
       "expandAll": "Expand all",
       "collapseAll": "Collapse all",
       "findInDiffTitle": "Find in diff (⌘/Ctrl+F)",
@@ -755,7 +761,12 @@
       "conflictCommentPrompt": "Please resolve this merge conflict: {{resolution}}.",
       "sessionFallbackNotice": "Session patch · Upgrade service for full workspace diff",
       "markResolved": "Mark Resolved",
-      "commentPlaceholder": "Write a review comment…"
+      "commentPlaceholder": "Write a review comment…",
+      "deletedHiddenNotice": "File deleted · Hidden by default",
+      "deletedHiddenNoticeWithLines": "File deleted ({{count}} lines) · Hidden by default",
+      "largeAddedHiddenNotice": "New file has {{count}} lines (over 1,000) · Hidden by default",
+      "loadDeletedContent": "Show deleted content",
+      "loadLargeAddedContent": "Load full content"
     },
     "pendingReview": {
       "locateFileFailed": "Unable to locate the file for this comment",

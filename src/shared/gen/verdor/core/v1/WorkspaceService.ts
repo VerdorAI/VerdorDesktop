@@ -10,6 +10,8 @@ import type { CreateWorktreeRequest as _verdor_core_v1_CreateWorktreeRequest, Cr
 import type { CreateWorktreeResponse as _verdor_core_v1_CreateWorktreeResponse, CreateWorktreeResponse__Output as _verdor_core_v1_CreateWorktreeResponse__Output } from '../../../verdor/core/v1/CreateWorktreeResponse';
 import type { DiscardWorkspaceFilesRequest as _verdor_core_v1_DiscardWorkspaceFilesRequest, DiscardWorkspaceFilesRequest__Output as _verdor_core_v1_DiscardWorkspaceFilesRequest__Output } from '../../../verdor/core/v1/DiscardWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesResponse as _verdor_core_v1_DiscardWorkspaceFilesResponse, DiscardWorkspaceFilesResponse__Output as _verdor_core_v1_DiscardWorkspaceFilesResponse__Output } from '../../../verdor/core/v1/DiscardWorkspaceFilesResponse';
+import type { GetFileDiffContentsRequest as _verdor_core_v1_GetFileDiffContentsRequest, GetFileDiffContentsRequest__Output as _verdor_core_v1_GetFileDiffContentsRequest__Output } from '../../../verdor/core/v1/GetFileDiffContentsRequest';
+import type { GetFileDiffContentsResponse as _verdor_core_v1_GetFileDiffContentsResponse, GetFileDiffContentsResponse__Output as _verdor_core_v1_GetFileDiffContentsResponse__Output } from '../../../verdor/core/v1/GetFileDiffContentsResponse';
 import type { GetFileDiffRequest as _verdor_core_v1_GetFileDiffRequest, GetFileDiffRequest__Output as _verdor_core_v1_GetFileDiffRequest__Output } from '../../../verdor/core/v1/GetFileDiffRequest';
 import type { GetFileDiffResponse as _verdor_core_v1_GetFileDiffResponse, GetFileDiffResponse__Output as _verdor_core_v1_GetFileDiffResponse__Output } from '../../../verdor/core/v1/GetFileDiffResponse';
 import type { GetGitCommitDetailRequest as _verdor_core_v1_GetGitCommitDetailRequest, GetGitCommitDetailRequest__Output as _verdor_core_v1_GetGitCommitDetailRequest__Output } from '../../../verdor/core/v1/GetGitCommitDetailRequest';
@@ -95,6 +97,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   getFileDiff(argument: _verdor_core_v1_GetFileDiffRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
   getFileDiff(argument: _verdor_core_v1_GetFileDiffRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
   getFileDiff(argument: _verdor_core_v1_GetFileDiffRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  
+  GetFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  GetFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  GetFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  GetFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  getFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  getFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  getFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
+  getFileDiffContents(argument: _verdor_core_v1_GetFileDiffContentsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffContentsResponse__Output>): grpc.ClientUnaryCall;
   
   GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
   GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
@@ -280,6 +291,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   GetFileDiff: grpc.handleUnaryCall<_verdor_core_v1_GetFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse>;
   
+  GetFileDiffContents: grpc.handleUnaryCall<_verdor_core_v1_GetFileDiffContentsRequest__Output, _verdor_core_v1_GetFileDiffContentsResponse>;
+  
   GetGitCommitDetail: grpc.handleUnaryCall<_verdor_core_v1_GetGitCommitDetailRequest__Output, _verdor_core_v1_GetGitCommitDetailResponse>;
   
   GetGitCommitFileDiff: grpc.handleUnaryCall<_verdor_core_v1_GetGitCommitFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse>;
@@ -326,6 +339,7 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   CreateWorktree: MethodDefinition<_verdor_core_v1_CreateWorktreeRequest, _verdor_core_v1_CreateWorktreeResponse, _verdor_core_v1_CreateWorktreeRequest__Output, _verdor_core_v1_CreateWorktreeResponse__Output>
   DiscardWorkspaceFiles: MethodDefinition<_verdor_core_v1_DiscardWorkspaceFilesRequest, _verdor_core_v1_DiscardWorkspaceFilesResponse, _verdor_core_v1_DiscardWorkspaceFilesRequest__Output, _verdor_core_v1_DiscardWorkspaceFilesResponse__Output>
   GetFileDiff: MethodDefinition<_verdor_core_v1_GetFileDiffRequest, _verdor_core_v1_GetFileDiffResponse, _verdor_core_v1_GetFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse__Output>
+  GetFileDiffContents: MethodDefinition<_verdor_core_v1_GetFileDiffContentsRequest, _verdor_core_v1_GetFileDiffContentsResponse, _verdor_core_v1_GetFileDiffContentsRequest__Output, _verdor_core_v1_GetFileDiffContentsResponse__Output>
   GetGitCommitDetail: MethodDefinition<_verdor_core_v1_GetGitCommitDetailRequest, _verdor_core_v1_GetGitCommitDetailResponse, _verdor_core_v1_GetGitCommitDetailRequest__Output, _verdor_core_v1_GetGitCommitDetailResponse__Output>
   GetGitCommitFileDiff: MethodDefinition<_verdor_core_v1_GetGitCommitFileDiffRequest, _verdor_core_v1_GetFileDiffResponse, _verdor_core_v1_GetGitCommitFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse__Output>
   GetGitStatus: MethodDefinition<_verdor_core_v1_GetGitStatusRequest, _verdor_core_v1_GetGitStatusResponse, _verdor_core_v1_GetGitStatusRequest__Output, _verdor_core_v1_GetGitStatusResponse__Output>

@@ -229,6 +229,8 @@ export const IPC_INVOKE = {
   workspaceRemoveWorktree: 'verdor:workspace:remove-worktree',
   /** WorkspaceService：直读指定文件的 Unified Diff。 */
   workspaceGetFileDiff: 'verdor:workspace:get-file-diff',
+  /** WorkspaceService：直读指定文件双侧（或未合并冲突三阶段）完整 UTF-8 原文（design/0103）。 */
+  workspaceGetFileDiffContents: 'verdor:workspace:get-file-diff-contents',
   /** WorkspaceService：分页查询指定工作区 Git 只读提交历史与可选引用候选（design/0070）。 */
   workspaceListGitCommits: 'verdor:workspace:list-git-commits',
   /** WorkspaceService：查询指定提交的完整元信息与变更文件清单（design/0070）。 */

@@ -6,13 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { highlightCodeLines } from '@/components/code-editor/highlightLines';
 import { resolveLanguageMetadataByHint } from '@/components/code-editor/languages/detect';
 import { CodeBlock } from '@/components/common/CodeBlock';
-import { DiffViewer, normalizePatchForPierre } from '@/components/common/DiffViewer';
-import { buildPierreThemeUnsafeCSS } from '@/components/common/pierreDiffConfig';
+import { DiffViewer } from '@/components/common/DiffViewer';
 import {
   computeInlineDiffRange,
   parseMergeConflictDocument,
 } from '@/components/common/diffTypes';
-import { DiffHunksRenderer, parsePatchFiles } from '@pierre/diffs';
+import { projectUnifiedPatchToModel } from '@/components/code-editor/diff/engine/patchProjector';
 
 const SAMPLE_YAML_LINES = [
   'name: Release',
@@ -27,16 +26,22 @@ const SAMPLE_YAML_LINES = [
   '      note: null',
 ];
 
-describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffViewer（@pierre/diffs 双主题适配）', () => {
-  it('package.json 锁定 @pierre/diffs 仅用于 Diff 单点收口，普通源码与代码块保持 CM6/Lezer 且语言别名收口至 detect.ts', () => {
+describe('代码高亮与 Diff 渲染统一底座：CodeBlock 与 DiffViewer（CM6/Lezer 单引擎）', () => {
+  it('package.json 与源码已彻底移除 @pierre/diffs，源码、代码块与 Diff 统一收敛至 CM6/Lezer 且语言别名收口至 detect.ts', () => {
     const pkgJson = readFileSync(resolve(__dirname, '../../../package.json'), 'utf8');
-    expect(pkgJson).toContain('"@pierre/diffs"');
+    expect(pkgJson).not.toContain('"@pierre/diffs"');
 
     const codeBlockSrc = readFileSync(
       resolve(__dirname, '../../../src/renderer/components/common/CodeBlock.tsx'),
       'utf8',
     );
     expect(codeBlockSrc).not.toContain('@pierre/diffs');
+    const diffViewerSrc = readFileSync(
+      resolve(__dirname, '../../../src/renderer/components/common/DiffViewer.tsx'),
+      'utf8',
+    );
+    expect(diffViewerSrc).not.toContain('pierreDiffConfig');
+    expect(diffViewerSrc).not.toContain('diffs-container');
     const hoverCardSrc = readFileSync(
       resolve(__dirname, '../../../src/renderer/features/link-preview/FileHoverCard.tsx'),
       'utf8',
@@ -49,32 +54,34 @@ describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffVi
     expect(resolveLanguageMetadataByHint('py')?.id).toBe('python');
   });
 
-  it('BUG 0149：@pierre/diffs 主题 CSS 零硬编码色值且完整配对 Verdor 双主题与查找高亮，多处行内修改不误标中间未改动文本', async () => {
-    for (const themeType of ['light', 'dark'] as const) {
-      const css = buildPierreThemeUnsafeCSS({
-        themeType,
-        surfaceVar: 'var(--background)',
-        codeRevision: 3,
-      });
-      // 零硬编码静态 Hex 色值
-      expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-      // 绑定随配色切换的增/删/改语义锚点（新增走 --diff-add-fg，避免无彩主色配色下新增行变灰）、行号色、词级强调、选区与查找高亮
-      expect(css).toContain(`color-scheme: ${themeType}`);
-      expect(css).toContain('--diffs-addition-color-override: var(--diff-add-fg)');
-      expect(css).toContain('--diffs-deletion-color-override: var(--destructive)');
-      expect(css).toContain('--diffs-modified-color-override: var(--diff-mod-fg, var(--verdor-lapis))');
-      expect(css).toContain('color-mix(in oklch, var(--diff-add-fg)');
-      expect(css).toContain('--diffs-fg-number-addition-override: var(--diff-add-fg)');
-      expect(css).toContain('--diffs-fg-number-deletion-override: var(--diff-del-fg)');
-      expect(css).toContain('--diffs-bg-addition-emphasis-override:');
-      expect(css).toContain('--diffs-bg-deletion-emphasis-override:');
-      expect(css).toContain('--diffs-bg-selection-override: var(--review)');
-      expect(css).toContain('::highlight(verdor-find-match)');
-      expect(css).toContain('::highlight(verdor-find-current)');
-      expect(css).toContain('[data-verdor-find-active-line="true"]');
-    }
+  it('BUG 0149：CM6 Diff 样式表零硬编码色值且完整配对四配色双主题与查找高亮，多处行内修改不误标中间未改动文本', () => {
+    const diffCss = readFileSync(
+      resolve(__dirname, '../../../src/renderer/components/code-editor/diff/diff.css'),
+      'utf8',
+    );
+    // 零硬编码静态 Hex 色值
+    expect(diffCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    // 绑定随四配色双主题切换的增/删/改/Ours/审阅语义令牌
+    expect(diffCss).toContain('var(--diff-add-bg)');
+    expect(diffCss).toContain('var(--diff-add-fg)');
+    expect(diffCss).toContain('var(--diff-del-bg)');
+    expect(diffCss).toContain('var(--diff-del-fg)');
+    expect(diffCss).toContain('var(--diff-mod-bg)');
+    expect(diffCss).toContain('var(--diff-mod-fg)');
+    expect(diffCss).toContain('var(--diff-ours-bg)');
+    expect(diffCss).toContain('var(--diff-ours-fg)');
+    expect(diffCss).toContain('var(--review)');
 
-    // 仅含 @@ 块头的局部补丁自动补齐文件头，以便 @pierre/diffs 正确解析与高亮
+    // Light DOM 下全局 CSS Custom Highlight API 直接作用于 Diff 代码行
+    const globalsCss = readFileSync(
+      resolve(__dirname, '../../../src/renderer/styles/globals.css'),
+      'utf8',
+    );
+    expect(globalsCss).toContain('::highlight(verdor-find-match)');
+    expect(globalsCss).toContain('::highlight(verdor-find-current)');
+    expect(globalsCss).toContain("[data-verdor-find-active-line='true']");
+
+    // 仅含 @@ 块头的局部补丁直接由 CM6 补丁投影器解析并输出多区间词级高亮
     const barePatch = [
       '@@ -1,2 +1,2 @@',
       ' const a = 1;',
@@ -82,34 +89,24 @@ describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffVi
       '+const bounds = [15, unchanged, 25];',
       '',
     ].join('\n');
-    const normalized = normalizePatchForPierre(barePatch, 'example.ts');
-    expect(normalized).toContain('diff --git a/example.ts b/example.ts');
-    expect(normalized).toContain('--- a/example.ts');
-    expect(normalized).toContain('+++ b/example.ts');
 
-    // 验证 BUG 0149 复现用例在 unified 与 split 两种模式下均只高亮 10/20 与 15/25，绝不误标 unchanged
-    const parsed = parsePatchFiles(normalized);
-    const fileDiff = parsed[0]?.files[0];
-    expect(fileDiff).toBeTruthy();
+    // 验证 BUG 0149 复现用例在 unified 与 ribbon 两种模式下均只高亮 10/20 与 15/25，绝不误标 unchanged
+    for (const layoutMode of ['unified', 'ribbon'] as const) {
+      const model = projectUnifiedPatchToModel(barePatch, layoutMode);
+      expect(model.hunks).toHaveLength(1);
+      const hunk = model.hunks[0]!;
+      const marks = model.inline[hunk.index];
+      expect(marks).toBeTruthy();
 
-    for (const diffStyle of ['unified', 'split'] as const) {
-      const renderer = new DiffHunksRenderer({
-        theme: 'github-dark',
-        diffStyle,
-        lineDiffType: 'word-alt',
-      });
-      const rendered = await renderer.asyncRender(fileDiff!);
-      const html = renderer.renderFullHTML(rendered);
-      const emphasisSpans = html.match(/<span[^>]*data-diff-span[^>]*>.*?<\/span>/g) ?? [];
-      expect(emphasisSpans.length).toBeGreaterThanOrEqual(4);
-      const combinedEmphasisText = emphasisSpans
-        .map((span) => span.replace(/<[^>]+>/g, ''))
-        .join('|');
-      expect(combinedEmphasisText).toContain('10');
-      expect(combinedEmphasisText).toContain('20');
-      expect(combinedEmphasisText).toContain('15');
-      expect(combinedEmphasisText).toContain('25');
-      expect(combinedEmphasisText).not.toContain('unchanged');
+      const oldLine = model.oldLines[hunk.old.start] ?? '';
+      const newLine = model.newLines[hunk.new.start] ?? '';
+      const oldTexts = (marks?.old[0] ?? []).map((s) => oldLine.slice(s.start, s.end));
+      const newTexts = (marks?.new[0] ?? []).map((s) => newLine.slice(s.start, s.end));
+      const combined = [...oldTexts, ...newTexts].join('|');
+
+      expect(oldTexts).toEqual(['10', '20']);
+      expect(newTexts).toEqual(['15', '25']);
+      expect(combined).not.toContain('unchanged');
     }
   });
 

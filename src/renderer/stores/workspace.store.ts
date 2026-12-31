@@ -8,12 +8,14 @@
  * 协调从左侧聊天时间线/文件预览一键打开右侧栏 Git Diff 或文件浏览器 Sheet。
  */
 
+import { DiffContentsQueue } from './diffContentsQueue';
 import { create } from 'zustand';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import { hasUnsentUserEntries } from '@shared/types/artifact';
 import {
   extractFileLineRangeFromPath,
   hasArtifactsV1Capability,
+  normalizeGetFileDiffContentsResponse,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeListGitCommitsResponse,
@@ -24,6 +26,8 @@ import {
   type CreateWorktreeInput,
   type DirectoryEntry__Output,
   type DiscardWorkspaceFilesResponse__Output,
+  type GetFileDiffContentsInput,
+  type GetFileDiffContentsResponse__Output,
   type GetFileDiffResponse__Output,
   type GetGitCommitDetailResponse__Output,
   type GitCommitSummary__Output,
@@ -1565,6 +1569,11 @@ export interface WorkspaceStoreState {
     nodeId?: string,
   ) => void;
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
+  /** 读取单文件双侧（或未合并冲突三阶段）完整 UTF-8 原文；旧版 Daemon `UNIMPLEMENTED` 时按节点静默返回 `null` 并缓存能力位（`design/0103`）。 */
+  loadFileDiffContents: (
+    input: GetFileDiffContentsInput,
+    signal?: AbortSignal,
+  ) => Promise<GetFileDiffContentsResponse__Output | null>;
   writeWorkspaceFile: (
     workspaceRoot: string,
     relativePath: string,
@@ -1612,6 +1621,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const gitInflight = new Map<string, Promise<void>>();
   const activeWatchedRoots = new Set<string>();
   const unsupportedWatchRoots = new Set<string>();
+  const contentsQueue = new DiffContentsQueue<GetFileDiffContentsResponse__Output>();
+  const fullDiffContentsSupportByNode = new Map<string, boolean>();
   const filteredDirectories = new Set<string>();
   const directoryLoads = new Map<string, Promise<DirectoryEntry__Output[]>>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
@@ -2031,6 +2042,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   };
 
   const invalidateDiffs = (root: string, paths?: readonly string[]) => {
+    contentsQueue.invalidate(root, paths);
     const cache = { ...get().fileDiffCache };
     const prefix = `${root}::`;
     for (const key of new Set([...Object.keys(cache), ...diffRequests.keys()])) {
@@ -4759,6 +4771,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           });
           filePreviewExpiresAt.set(key, Date.now() + FILE_PREVIEW_IDLE_TTL_MS);
           scheduleFilePreviewEviction();
+          contentsQueue.invalidate(safeRoot, [normPath]);
           get().scheduleWorkspaceGitRefresh(safeRoot, 240);
           return { ok: true, sha256: newSha };
         } catch (error) {
@@ -5280,6 +5293,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             if (u.relativePath) changedPathSet.add(u.relativePath);
           }
 
+          contentsQueue.invalidate(root, revisionGap ? undefined : [...changedPathSet]);
           if (!isActiveDiffRoot) {
             // 非激活态（用户未在看 Diff）：零 GetFileDiff 请求、零重型 Diff 渲染，仅记录轻量脏水位供切回查看时对齐。
             const existingDirty = nextDirtyByRoot[root];
@@ -5714,6 +5728,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const activeVisiblePreviewKeys = getActiveVisibleFilePreviewKeys();
       const canonicalRoots = get().canonicalRoots;
       for (const root of [changedRoot, ...aliases]) {
+        contentsQueue.invalidate(root);
         bump(readVersions, root);
         const inRoot = (key: string) => key.startsWith(`${root}::`);
         for (const key of filteredDirectories) {
@@ -5979,6 +5994,41 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
+    loadFileDiffContents: async (input, signal) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(input.workspaceRoot);
+      if (!safeRoot) return null;
+      const rel = input.commitHash
+        ? input.relativePath.replace(/^\/+/, '')
+        : tryNormalizeWorkspaceRelativePath(safeRoot, input.relativePath);
+      if (!rel) return null;
+
+      const nodeKey = get().activeNodeId || 'local';
+      if (fullDiffContentsSupportByNode.get(nodeKey) === false) {
+        return null;
+      }
+
+      const client = scopedClient();
+      if (typeof client.getFileDiffContents !== 'function') {
+        fullDiffContentsSupportByNode.set(nodeKey, false);
+        return null;
+      }
+
+      const fetchContents = client.getFileDiffContents.bind(client);
+      const key = JSON.stringify([nodeKey, safeRoot, rel, input]);
+      return contentsQueue.load(key, safeRoot, rel, async () => {
+        if (fullDiffContentsSupportByNode.get(nodeKey) === false) return null;
+        try {
+          const res = await fetchContents({ ...input, workspaceRoot: safeRoot, relativePath: rel });
+          fullDiffContentsSupportByNode.set(nodeKey, true);
+          return normalizeGetFileDiffContentsResponse(res);
+        } catch (err) {
+          if (!isUnimplemented(err)) throw err;
+          fullDiffContentsSupportByNode.set(nodeKey, false);
+          return null;
+        }
+      }, signal);
+    },
+
     writeWorkspaceFile: async (root, inputPath, textContent, expectedSha256) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(root);
       if (!safeRoot) {
@@ -5999,6 +6049,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         ...(expectedSha256 ? { expectedSha256 } : {}),
       });
       const key = workspaceCacheKey(safeRoot, path);
+      if (res.conflict) {
+        set((state) => {
+          const existingDraft = state.fileDrafts[key];
+          if (!existingDraft) return state;
+          return {
+            fileDrafts: {
+              ...state.fileDrafts,
+              [key]: {
+                ...existingDraft,
+                saveState: 'conflict',
+                inFlight: false,
+                latestRemoteContent: res.latestTextContent,
+                latestRemoteSha256: res.latestSha256,
+              },
+            },
+          };
+        });
+        const conflictErr = Object.assign(
+          new Error('文件已被外部修改，请对比差异后再决定保存方式'),
+          {
+            conflict: true,
+            latestTextContent: res.latestTextContent,
+            latestSha256: res.latestSha256,
+          },
+        );
+        throw conflictErr;
+      }
       const prev = get().filePreviewCache[key];
       const nextPreview: CachedFilePreview = {
         path,
@@ -6011,6 +6088,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         fetchedUnixMs: Date.now(),
         loadedFromStart: true,
       };
+      contentsQueue.invalidate(safeRoot, [path]);
       const unstagedDiffKey = fileDiffKey(safeRoot, path, false);
       const stagedDiffKey = fileDiffKey(safeRoot, path, true);
       const activeVisibleDiffKeys = getActiveVisibleDiffKeys();
@@ -6184,6 +6262,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       for (const key of [...unsupportedWatchRoots]) {
         if (key.startsWith(prefix)) unsupportedWatchRoots.delete(key);
       }
+      contentsQueue.invalidate();
+      fullDiffContentsSupportByNode.delete(clean);
       for (const key of [...directoryLoads.keys()]) {
         if (key.startsWith(prefix)) directoryLoads.delete(key);
       }
@@ -6230,6 +6310,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       gitInflight.clear();
       activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();
+      contentsQueue.invalidate();
+      fullDiffContentsSupportByNode.clear();
       failedWatchDirsByKey.clear();
       filteredDirectories.clear();
       directoryLoads.clear();

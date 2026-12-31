@@ -3,7 +3,7 @@
  *
  * @remarks
  * 1:1 复刻原生 `GitDiffSheet` 的 `GitDiffSection` / `GitDiffSectionBody` 双层性能架构：
- * - 离屏文件仅渲染吸顶文件头与实测记忆高度占位符，绝不挂载重型 `@pierre/diffs` Shadow DOM 或发起 `QueryPluginData` 补丁拉取；
+ * - 离屏文件仅渲染吸顶文件头与实测记忆高度占位符，绝不挂载重型 CodeMirror 6 差异实例或发起 `QueryPluginData` 补丁拉取；
  * - 仅处于活跃渲染窗口且未折叠时才挂载 {@link SduiDiffFileBody}，并经 `ResizeObserver` 持续回传真实高度防滚动跳动；
  * - 仅在存在评论、待提交草稿或正在撰写批注时延迟执行 `useMemo(parseUnifiedDiff)`，纯浏览场景零多余解析；
  * - 单文件段落附加 `contain: layout style` 隔离浏览器重排。
@@ -28,6 +28,10 @@ import {
 } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
 import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
+import {
+  normalizeDiffStatusLetter,
+  resolveDiffHiddenGate,
+} from '@/features/right-side/git/diffDisplayPolicy';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -90,7 +94,8 @@ function resolveFirstValidDiffLine(
   unifiedDiff: string | undefined,
   fileStatus: string | undefined,
 ): { readonly line: number; readonly side: SduiDiffLineSide } {
-  const fallbackSide: SduiDiffLineSide = fileStatus === 'D' ? 'deletions' : 'additions';
+  const fallbackSide: SduiDiffLineSide =
+    normalizeDiffStatusLetter(fileStatus) === 'D' ? 'deletions' : 'additions';
   if (!unifiedDiff || !unifiedDiff.trim()) {
     return { line: 1, side: fallbackSide };
   }
@@ -232,7 +237,7 @@ interface AnnotationAnchorMeta {
 
 /**
  * 仅在当前文件位于活跃挂载窗口且未折叠时才挂载的 Diff 正文子组件：
- * 严格隔离单文件补丁拉取、`ResizeObserver` 高度测量与重型 `@pierre/diffs` 实例。
+ * 严格隔离单文件补丁拉取、`ResizeObserver` 高度测量与 CodeMirror 6 差异实例。
  */
 const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   file,
@@ -295,18 +300,34 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   const [loadRetryTick, setLoadRetryTick] = React.useState(0);
   const [patchLoadError, setPatchLoadError] = React.useState(false);
 
+  // 复用 GitDiffSheet 统一整文件展示策略：全删文件与纯新增 > 1,000 行默认不自动拉取/展开，点击后再按需加载。
+  const policyHiddenGate = React.useMemo(
+    () =>
+      file.isBinary
+        ? null
+        : resolveDiffHiddenGate({
+            statusLetter: file.status,
+            fileAdded: file.additions,
+            fileRemoved: file.deletions,
+            revealed: manualLoadRequested,
+          }),
+    [file.additions, file.deletions, file.isBinary, file.status, manualLoadRequested],
+  );
+  const isDeferredByPolicy = policyHiddenGate !== null;
+  const isDeferredAny = isDeferredLarge || isDeferredByPolicy;
+
   const [lazySnap, setLazySnap] = React.useState<LazyPatchSnapshot | null>(() => {
-    if (file.unifiedDiff || isDeferredLarge || !sliceCacheKey) return null;
+    if (file.unifiedDiff || isDeferredAny || !sliceCacheKey) return null;
     const syncCached = sharedPluginDataSliceCache.get(sliceCacheKey);
     return syncCached?.payloadJson ? parseLazyPatchPayload(syncCached.payloadJson) : null;
   });
   const [patchLoading, setPatchLoading] = React.useState(false);
 
-  // 大文件未获用户主动点击前严禁自动拉取/渲染，保持差异流轻快无卡顿。
-  const awaitingManualLoad = isDeferredLarge && !manualLoadRequested;
+  // 大文件、全删文件及 >1,000 行纯新增文件未获用户主动点击前严禁自动拉取/渲染，保持差异流轻快无卡顿。
+  const awaitingManualLoad = (isDeferredLarge && !manualLoadRequested) || isDeferredByPolicy;
 
-  // 仅在文件处于活跃视窗、未内联补丁且非等待人工点击的大文件时才发起单文件切片按需拉取；
-  // refreshNonce 或 PR headSha 变化时清空旧补丁并重置大文件手动加载态。
+  // 仅在文件处于活跃视窗、未内联补丁且非等待人工点击门控文件时才发起单文件切片按需拉取；
+  // refreshNonce 或 PR headSha 变化时清空旧补丁并重置门控手动加载态。
   React.useEffect(() => {
     const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
     prevRefreshNonceRef.current = refreshNonce;
@@ -317,7 +338,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     if (mustForce) {
       setLazySnap(null);
       setPatchLoadError(false);
-      if (headChanged && isDeferredLarge) {
+      if (headChanged && (isDeferredLarge || isDeferredByPolicy)) {
         setManualLoadRequested(false);
       }
     }
@@ -326,7 +347,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
       setPatchLoading(false);
       return;
     }
-    if (isDeferredLarge && !manualLoadRequested) {
+    if (awaitingManualLoad) {
       setPatchLoading(false);
       return;
     }
@@ -377,9 +398,11 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
       cancelled = true;
     };
   }, [
+    awaitingManualLoad,
     file.isBinary,
     file.unifiedDiff,
     headSha,
+    isDeferredByPolicy,
     isDeferredLarge,
     loadRetryTick,
     manualLoadRequested,
@@ -526,44 +549,26 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     parsedDeletionLines,
   ]);
 
-  // 1:1 复刻原生 GitDiffSheet 的朱批批注行范围高亮（同时支持 additions / deletions 与跨侧选区）
-  const annotationCSS = React.useMemo(() => {
-    if (fileDrafts.length === 0) return '';
-    const lineSelectors = new Set<string>();
-    const gutterSelectors = new Set<string>();
-    const pushLineSelector = (ln: number, targetSide: SduiDiffLineSide) => {
-      if (!Number.isInteger(ln) || ln <= 0) return;
-      const isDel = targetSide === 'deletions';
-      const kind = isDel ? 'deletion' : 'addition';
-      lineSelectors.add(`[data-${kind}s] [data-line="${ln}"]`);
-      lineSelectors.add(`[data-line-type="change-${kind}"][data-line="${ln}"]`);
-      gutterSelectors.add(`[data-${kind}s] [data-column-number="${ln}"]`);
-      gutterSelectors.add(`[data-line-type="change-${kind}"][data-column-number="${ln}"]`);
-      if (!isDel) {
-        lineSelectors.add(`[data-line-type="context"][data-line="${ln}"]`);
-        gutterSelectors.add(`[data-line-type="context"][data-column-number="${ln}"]`);
-      }
-    };
+  // 1:1 复刻原生 GitDiffSheet 的朱批批注行范围高亮（透传至 CM6 原生装饰与行号槽，支持 additions / deletions 与跨侧选区）
+  const annotatedRanges = React.useMemo<readonly SelectedLineRange[] | undefined>(() => {
+    if (fileDrafts.length === 0) return undefined;
+    const out: SelectedLineRange[] = [];
     for (const item of fileDrafts) {
+      if (!Number.isInteger(item.line) || item.line <= 0) continue;
       const endSide: SduiDiffLineSide = item.side === 'deletions' ? 'deletions' : 'additions';
       const startSide: SduiDiffLineSide = item.startSide ?? endSide;
-      if (startSide !== endSide) {
-        if (item.startLine && item.startLine > 0) pushLineSelector(item.startLine, startSide);
-        pushLineSelector(item.line, endSide);
-        continue;
-      }
-      const start =
-        item.startLine && item.startLine > 0 ? Math.min(item.startLine, item.line) : item.line;
-      const end = Math.max(start, item.line);
-      for (let ln = start; ln <= Math.min(end, start + 3000); ln += 1) {
-        pushLineSelector(ln, endSide);
-      }
+      const startLine =
+        item.startLine && Number.isInteger(item.startLine) && item.startLine > 0
+          ? item.startLine
+          : item.line;
+      out.push({
+        start: startLine,
+        end: item.line,
+        side: startSide,
+        endSide,
+      });
     }
-    if (!lineSelectors.size) return '';
-    return [
-      `${[...lineSelectors, ...gutterSelectors].join(',')} { background: color-mix(in oklch, var(--review) 12%, transparent); }`,
-      `${[...gutterSelectors].join(',')} { box-shadow: inset 3px 0 0 var(--review); }`,
-    ].join('\n');
+    return out.length > 0 ? out : undefined;
   }, [fileDrafts]);
 
   const handleRenderAnnotation = React.useCallback(
@@ -614,7 +619,8 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
               }
               return;
             }
-            const fallbackSide: SduiDiffLineSide = file.status === 'D' ? 'deletions' : 'additions';
+            const fallbackSide: SduiDiffLineSide =
+              normalizeDiffStatusLetter(file.status) === 'D' ? 'deletions' : 'additions';
             const rawStartSide: SduiDiffLineSide = range.side ?? range.endSide ?? fallbackSide;
             const rawEndSide: SduiDiffLineSide = range.endSide ?? range.side ?? fallbackSide;
             let startLine = Math.trunc(range.start);
@@ -689,6 +695,31 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
           className="px-3.5 py-3 text-[12px] text-muted-foreground select-none"
         >
           {t('sdui.diff.binaryNotice')}
+        </div>
+      ) : awaitingManualLoad && !isDeferredLarge && policyHiddenGate ? (
+        <div
+          data-slot="sdui-diff-policy-gate"
+          data-gate-kind={policyHiddenGate.kind}
+          className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground select-none"
+        >
+          <span className="min-w-0 truncate">
+            {policyHiddenGate.kind === 'deleted'
+              ? policyHiddenGate.lineCount > 0
+                ? t('git.diffSheet.deletedHiddenNoticeWithLines', { count: policyHiddenGate.lineCount })
+                : t('git.diffSheet.deletedHiddenNotice')
+              : t('git.diffSheet.largeAddedHiddenNotice', { count: policyHiddenGate.lineCount })}
+          </span>
+          <button
+            type="button"
+            data-slot="sdui-diff-policy-load-btn"
+            data-sdui-load-large-diff={file.path}
+            onClick={() => setManualLoadRequested(true)}
+            className="shrink-0 rounded-md border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            {policyHiddenGate.kind === 'deleted'
+              ? t('git.diffSheet.loadDeletedContent')
+              : t('git.diffSheet.loadLargeAddedContent')}
+          </button>
         </div>
       ) : awaitingManualLoad ? (
         <div
@@ -768,8 +799,8 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
                 hideHeader
                 className="rounded-none border-0"
                 selectedLines={composing && !composing.fromHeader ? composing.range : null}
+                annotatedRanges={annotatedRanges}
                 lineAnnotations={lineAnnotations}
-                annotationCSS={annotationCSS}
                 renderAnnotation={lineAnnotations ? handleRenderAnnotation : undefined}
                 onLineSelectionEnd={handleLineSelectionEnd}
               />

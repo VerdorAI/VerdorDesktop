@@ -59,6 +59,10 @@
   --color-diff-add-fg: var(--diff-add-fg);
   --color-diff-del-bg: var(--diff-del-bg);
   --color-diff-del-fg: var(--diff-del-fg);
+  --color-diff-mod-bg: var(--diff-mod-bg);
+  --color-diff-mod-fg: var(--diff-mod-fg);
+  --color-diff-ours-bg: var(--diff-ours-bg);
+  --color-diff-ours-fg: var(--diff-ours-fg);
 
   --font-sans: var(--font-ui);
   --font-serif: "Instrument Serif", "Noto Serif SC", Georgia, "Songti SC", serif;

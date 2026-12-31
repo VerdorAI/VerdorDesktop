@@ -5,7 +5,7 @@
  * 承接 `design/0091` §工作方式.3.1 与 `spec/0005`：
  * - **100% 轻量与零重型依赖**：仅依赖 `React`、`cn` 与安全状态路径解析器，可被主工作台
  *   `SduiRenderer` 与独立窗口轻壳 `plugin-window.html` 共同直接复用，零 `@codemirror/*`/
- *   `echarts`/`@pierre/diffs`/`@xterm/xterm` 混入；
+ *   `echarts`/`@xterm/xterm` 混入；
  * - **声明式驱动能力**：支持 `(columns, rows, cellWidth, cellHeight)` 网格裁切、命名轨道帧表、
  *   `$host.activityState`（或任意状态键）的 `trackBinding` 自动切轨、`maxCycles` 自动沉降
  *   `fallbackTrack` × `durationScale`、水平拖拽 `dragOverrideTracks` 切轨、16 方向极角扇区

@@ -9,9 +9,33 @@
 
 import * as React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+  Columns2,
+  GitMerge,
+  List,
+  MessageSquarePlus,
+  MessageSquareQuote,
+  Search,
+} from 'lucide-react';
+import type { GetFileDiffContentsResponse__Output } from '@shared/types/index';
+import type {
+  DiffLayoutMode,
+  RibbonDiffEditorHandle,
+} from '@/components/code-editor/diff/types';
 import type { DiffLineAnnotation, SelectedLineRange } from '@/components/common/diffTypes';
 import { DiffViewer, extractValidDiffLineRanges } from '@/components/common/DiffViewer';
+
+const LazyRibbonDiffEditor = React.lazy(() =>
+  import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
+);
+
+const LazyThreeWayMergeEditor = React.lazy(() =>
+  import('@/components/code-editor/diff').then((m) => ({ default: m.ThreeWayMergeEditor })),
+);
 import { FloatingFindBar, useSheetFindController } from '@/components/find-bar';
 import {
   buildFileLabelDragDescriptor,
@@ -43,6 +67,11 @@ import { FileLoadError } from '../FileLoadError';
 import { useWorkspaceFile } from '../files/filePreview';
 import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitStatusLetter, isGitConflict } from './gitChanges';
+import {
+  isWholeFileSingleSideDiff,
+  resolveDiffHiddenGate,
+  type DiffHiddenGate,
+} from './diffDisplayPolicy';
 import {
   GIT_VIRTUAL_FALLBACK_RECT,
   isRealDomVirtualRuntime,
@@ -127,9 +156,18 @@ function resolveFirstDiffSelectionRange(
   root: string,
   file: EnrichedGitFile,
 ): SelectedLineRange {
-  const first =
-    section?.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[data-line]') ??
-    section?.querySelector<HTMLElement>('[data-slot="diff-code-line"][data-line]');
+  const ribbonLine = section?.querySelector<HTMLElement>(
+    '[data-slot="ribbon-diff-editor"] [data-line-number][data-diff-side]',
+  );
+  if (ribbonLine) {
+    const line = Number(ribbonLine.getAttribute('data-line-number'));
+    if (Number.isInteger(line) && line > 0) {
+      const side: 'deletions' | 'additions' =
+        ribbonLine.getAttribute('data-diff-side') === 'deletions' ? 'deletions' : 'additions';
+      return { start: line, end: line, side, endSide: side };
+    }
+  }
+  const first = section?.querySelector<HTMLElement>('[data-slot="diff-code-line"][data-line]');
   if (first) {
     const line = Number(first.getAttribute('data-line'));
     if (Number.isInteger(line) && line > 0) {
@@ -157,17 +195,24 @@ function resolveFirstDiffSelectionRange(
 
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
   if (!section) return null;
-  const shadow = section.querySelector('diffs-container')?.shadowRoot;
-  if (shadow) {
-    const query = `[data-line="${line}"]`;
-    if (side === 'deletions') {
-      return shadow.querySelector<HTMLElement>(
-        `[data-deletions] ${query}, ${query}[data-line-type="change-deletion"], [data-alt-line="${line}"]`,
-      );
+  const ribbon = section.querySelector<HTMLElement>('[data-slot="ribbon-diff-editor"]');
+  if (ribbon) {
+    const diffSide = side === 'deletions' ? 'deletions' : 'additions';
+    const marker =
+      ribbon.querySelector<HTMLElement>(
+        `[data-line-number="${line}"][data-diff-side="${diffSide}"]`,
+      ) ?? ribbon.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
+    if (marker) {
+      return marker.closest<HTMLElement>('.cm-gutterElement') ?? marker;
     }
-    return shadow.querySelector<HTMLElement>(
-      `[data-additions] ${query}, ${query}:not([data-line-type="change-deletion"])`,
-    );
+    const paneSelector =
+      diffSide === 'deletions'
+        ? '[data-slot="ribbon-diff-left-pane"]'
+        : '[data-slot="ribbon-diff-right-pane"]';
+    const selectedFallback =
+      ribbon.querySelector<HTMLElement>(`${paneSelector} .verdor-diff-selected-gutter`) ??
+      ribbon.querySelector<HTMLElement>('.verdor-diff-selected-gutter');
+    if (selectedFallback) return selectedFallback;
   }
   const query = `[data-slot="diff-code-line"][data-line="${line}"]`;
   if (side === 'deletions') {
@@ -196,7 +241,7 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
  * @returns Git Diff 连续流预览抽屉元素
  */
 export function GitDiffSheet(props: GitDiffSheetProps) {
-  const { t } = useAppTranslation('rightSide');
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   // 从其他界面跳转、或大屏内嵌直显/缓存已展开态进入大 Diff 时，先让出首帧绘制轻量骨架，再经 rAF + startTransition 异步挂载 Diff 正文。
@@ -204,21 +249,52 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   const contentReady = expandContentReady && mountReady;
   const sheet = React.useRef<HTMLDivElement>(null);
   const scroll = React.useRef<HTMLDivElement>(null);
+  const focusViewportRef = React.useRef<HTMLDivElement>(null);
   const sections = React.useRef(new Map<string, HTMLElement>());
   const measuredHeights = React.useRef(new Map<string, number>());
   const ignoreScrollUntil = React.useRef(0);
   const scrollRaf = React.useRef<number | null>(null);
   const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set());
+  const [revealedFiles, setRevealedFiles] = React.useState<Set<string>>(() => new Set());
   const [wide, setWide] = React.useState(false);
   const [selection, setSelection] = React.useState<ReviewSelection | null>(null);
+  const [focusFileId, setFocusFileId] = React.useState<string | null>(null);
+  const [mergeFileId, setMergeFileId] = React.useState<string | null>(null);
+  const [mergeContents, setMergeContents] =
+    React.useState<GetFileDiffContentsResponse__Output | null>(null);
+  const [mergeLoading, setMergeLoading] = React.useState(false);
+  const [focusLayoutMode, setFocusLayoutMode] = React.useState<DiffLayoutMode>('ribbon');
+  const [loadedFocus, setLoadedFocus] = React.useState<{
+    key: string;
+    contents: GetFileDiffContentsResponse__Output;
+  } | null>(null);
+  const [focusLoading, setFocusLoading] = React.useState(false);
+  const [focusContentSeq, setFocusContentSeq] = React.useState(0);
+  const focusRibbonRef = React.useRef<RibbonDiffEditorHandle | null>(null);
   const requestedMode = useWorkspaceStore((state) => state.diffViewMode);
   const mode = requestedMode === 'auto' ? wide ? 'split' : 'unified' : requestedMode;
   const index = files.findIndex((file) => gitFileId(file) === active);
   const anchorIndex = index >= 0 ? index : 0;
   const activeFile = files[anchorIndex];
   const activeFileId = activeFile ? gitFileId(activeFile) : '';
+  const wrapLines = useUiStore((state) => state.codeWrap);
+  const focusedFile = React.useMemo(() => {
+    if (mergeFileId) return null;
+    if (mode === 'split' && files.length === 1) return files[0] ?? null;
+    return focusFileId ? files.find((f) => gitFileId(f) === focusFileId) ?? null : null;
+  }, [files, focusFileId, mode, mergeFileId]);
+  const mergeFile = React.useMemo(
+    () => (mergeFileId ? (files.find((f) => gitFileId(f) === mergeFileId) ?? null) : null),
+    [files, mergeFileId],
+  );
+  const focusedDocKey = focusedFile ? `${root}::${focusedFile.path}` : '';
+  const focusKey = focusedFile ? `${focusedDocKey}::${focusedFile.staged}` : '';
+  const focusContents = loadedFocus?.key === focusKey ? loadedFocus.contents : null;
   const activeFileDiff = useWorkspaceStore((state) =>
     activeFile ? state.fileDiffCache[fileDiffKey(root, activeFile.path, activeFile.staged)] : undefined,
+  );
+  const focusedFileDiff = useWorkspaceStore((state) =>
+    focusedFile ? state.fileDiffCache[fileDiffKey(root, focusedFile.path, focusedFile.staged)] : undefined,
   );
   const hasBlockingModalOpen = useUiStore(
     (state) => state.settingsModalOpen || state.commandPaletteOpen || state.diagnosticsModalOpen,
@@ -296,7 +372,21 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       fileDiffCache: store.fileDiffCache,
       excludeWindow: renderWindowRef.current,
     });
+    const filesById = new Map(files.map((file) => [gitFileId(file), file]));
     for (const target of targets) {
+      const targetId = gitFileId(target);
+      const entry = filesById.get(targetId);
+      if (
+        entry &&
+        resolveDiffHiddenGate({
+          statusLetter: gitStatusLetter(entry.status),
+          fileAdded: entry.added,
+          fileRemoved: entry.removed,
+          revealed: revealedFiles.has(targetId),
+        }) !== null
+      ) {
+        continue;
+      }
       void store
         .loadFileDiff(root, target.path, target.staged, { priority: 'low' })
         .catch(() => {});
@@ -342,6 +432,19 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     moveTo && files.some((file) => gitFileId(file) === moveTo.id),
   );
 
+  React.useEffect(() => {
+    setRevealedFiles(new Set());
+  }, [root]);
+
+  const revealFile = React.useCallback((id: string) => {
+    setRevealedFiles((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
   // BUG 0175：每个 moveTo.sequence 仅消费一次；后台 Git 刷新导致 files 数组引用更新时绝不重复触发
   // setRenderWindow 与 section.scrollIntoView，杜绝静止浏览长 Diff 时被突然弹回顶部。
   React.useEffect(() => {
@@ -361,6 +464,9 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       next.delete(moveTo.id);
       return next;
     });
+    if (moveTo.comment) {
+      revealFile(moveTo.id);
+    }
     const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     ignoreScrollUntil.current = performance.now() + 450;
     if (useVirtualizedSections) {
@@ -530,7 +636,176 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     return map;
   }, [comments]);
 
-  // Diff 视图内悬浮查找：作用域严格限定在当前活跃文件的 section 内，绝不串到其他文件（BUG 0139）。
+  // 三栏合并解决模式拉取冲突三阶段（:1: base / :2: ours / :3: theirs）原文
+  React.useEffect(() => {
+    if (!mergeFile || !root) {
+      setMergeContents(null);
+      setMergeLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setMergeLoading(true);
+    void useWorkspaceStore
+      .getState()
+      .loadFileDiffContents({
+        workspaceRoot: root,
+        relativePath: mergeFile.path,
+        staged: false,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setMergeContents(res);
+          setMergeLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMergeContents(null);
+          setMergeLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mergeFile?.path, root]);
+
+  const handleApplyThreeWayResolved = React.useCallback(
+    async (resolvedContent: string, markStaged: boolean) => {
+      if (!mergeFile || !mergeContents || !root) return;
+      const ws = useWorkspaceStore.getState();
+      ws.updateFileDraft(
+        root,
+        mergeFile.path,
+        resolvedContent,
+        mergeContents.newSha256 || '',
+        mergeContents.newContent,
+      );
+      const saveRes = await ws.saveFileDraft(root, mergeFile.path, {
+        createIfMissing: Boolean(mergeContents.newMissing),
+      });
+      if (!saveRes.ok) {
+        if (saveRes.conflict) {
+          useUiStore.getState().pushToast(t('files.preview.conflictToast'), 'error');
+        } else if (saveRes.error) {
+          useUiStore.getState().pushToast(saveRes.error, 'error');
+        }
+        return;
+      }
+      if (markStaged) {
+        await ws.stageFiles(root, [mergeFile.path], false);
+        useUiStore.getState().pushToast(t('common:diff.merge.allResolved'), 'success');
+        setMergeFileId(null);
+      } else {
+        useUiStore.getState().pushToast(t('files.preview.savedToast'), 'success');
+      }
+    },
+    [mergeContents, mergeFile, root, t],
+  );
+
+  const focusPreFetchGate = React.useMemo<DiffHiddenGate | null>(() => {
+    if (!focusedFile) return null;
+    return resolveDiffHiddenGate({
+      statusLetter: gitStatusLetter(focusedFile.status),
+      fileAdded: focusedFile.added,
+      fileRemoved: focusedFile.removed,
+      diffAdditions: focusedFileDiff?.additions,
+      diffDeletions: focusedFileDiff?.deletions,
+      revealed: revealedFiles.has(gitFileId(focusedFile)),
+    });
+  }, [focusedFile, focusedFileDiff?.additions, focusedFileDiff?.deletions, revealedFiles]);
+
+  const focusHiddenGate = React.useMemo<DiffHiddenGate | null>(() => {
+    if (!focusedFile) return null;
+    return resolveDiffHiddenGate({
+      statusLetter: gitStatusLetter(focusedFile.status),
+      fileAdded: focusedFile.added,
+      fileRemoved: focusedFile.removed,
+      diffAdditions: focusedFileDiff?.additions,
+      diffDeletions: focusedFileDiff?.deletions,
+      contents: focusContents,
+      revealed: revealedFiles.has(gitFileId(focusedFile)),
+    });
+  }, [focusContents, focusedFile, focusedFileDiff?.additions, focusedFileDiff?.deletions, revealedFiles]);
+
+  const skipFocusPreFetch = focusPreFetchGate !== null;
+
+  // 专注对比模式加载单文件双侧完整原文（全删或预知 > 1000 行纯新增文件未点击展开前不发起拉取）
+  React.useEffect(() => {
+    if (!focusedFile || !root || !activeViewing || mode !== 'split' || skipFocusPreFetch) {
+      setLoadedFocus(null);
+      setFocusLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setFocusLoading(true);
+    void useWorkspaceStore
+      .getState()
+      .loadFileDiffContents({
+        workspaceRoot: root,
+        relativePath: focusedFile.path,
+        staged: focusedFile.staged,
+        oldRelativePath: focusedFile.oldPath ?? '',
+      }, controller.signal)
+      .then((res) => {
+        if (!cancelled) {
+          setLoadedFocus(res ? { key: focusKey, contents: res } : null);
+          setFocusLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoadedFocus(null);
+          setFocusLoading(false);
+        }
+      });
+    return () => {
+      controller.abort();
+      cancelled = true;
+    };
+  }, [focusKey, skipFocusPreFetch, focusedFile?.path, focusedFile?.staged, focusedFile?.oldPath, root, activeViewing, mode, focusedFileDiff?.unifiedDiff]);
+
+  // 专注对比态响应 PendingReview 跳转定位行
+  React.useEffect(() => {
+    if (!moveTo?.comment || !focusedFile || gitFileId(focusedFile) !== moveTo.id) return;
+    focusRibbonRef.current?.revealLine(
+      moveTo.comment.endLine,
+      moveTo.comment.side ?? 'additions',
+    );
+  }, [focusedFile, moveTo]);
+
+  React.useEffect(() => {
+    if (!focusedFile || !activeViewing || focusedFileDiff || !root || skipFocusPreFetch) return;
+    const { path, staged } = focusedFile;
+    void useWorkspaceStore.getState().loadFileDiff(root, path, staged, { priority: 'high' }).catch(() => undefined);
+    return () => useWorkspaceStore.getState().cancelQueuedFileDiff(root, path, staged);
+  }, [root, skipFocusPreFetch, focusedFile?.path, focusedFile?.staged, activeViewing, focusedFileDiff]);
+
+  const canRenderFocusRibbon = Boolean(
+    mode === 'split' && focusedFile &&
+      !focusHiddenGate &&
+      focusContents &&
+      !focusContents.isBinary &&
+      !focusContents.truncated &&
+      !focusContents.isConflict,
+  );
+  const focusSingleSide = Boolean(
+    focusedFile && isWholeFileSingleSideDiff(gitStatusLetter(focusedFile.status), focusContents),
+  );
+  const effectiveFocusLayout: DiffLayoutMode =
+    mode === 'unified' || focusSingleSide ? 'unified' : focusLayoutMode;
+
+  const focusedAnnotations: DiffLineAnnotation<unknown>[] = React.useMemo(() => {
+    if (!focusedFile) return [];
+    const list = commentsByFileId.get(gitFileId(focusedFile)) ?? EMPTY_DIFF_COMMENTS;
+    return list.map((item) => ({
+      lineNumber: item.endLine,
+      side: item.side ?? 'additions',
+      metadata: item,
+    }));
+  }, [commentsByFileId, focusedFile]);
+
+  // Diff 视图内悬浮查找：专注态经 CM6 内存句柄跨折叠双栏查找；连续流限定当前活跃 section（BUG 0139）。
   const getActiveDiffSectionRoot = React.useCallback(
     () => (activeFileId ? sections.current.get(activeFileId) ?? null : null),
     [activeFileId],
@@ -545,12 +820,15 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     });
   }, [activeFileId]);
   const findController = useSheetFindController({
-    mode: activeFile ? 'diff' : 'none',
+    mode: canRenderFocusRibbon ? 'source' : activeFile ? 'diff' : 'none',
     canReplace: false,
-    contentVersion: `${activeFileId}::${mode}::${activeFileDiff?.unifiedDiff.length ?? 0}::${collapsed.has(activeFileId) ? '1' : '0'}`,
+    contentVersion: canRenderFocusRibbon
+      ? `focus::${focusFileId}::${effectiveFocusLayout}::${focusContentSeq}`
+      : `${activeFileId}::${mode}::${activeFileDiff?.unifiedDiff.length ?? 0}::${collapsed.has(activeFileId) ? '1' : '0'}`,
     shortcutsEnabled: Boolean(activeViewing && contentReady && !hasBlockingModalOpen),
     sheetRef: sheet,
     getDomRoot: getActiveDiffSectionRoot,
+    codeEditorHandleRef: canRenderFocusRibbon ? focusRibbonRef : undefined,
     onBeforeOpen: ensureActiveDiffExpanded,
   });
 
@@ -565,8 +843,12 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         if (slot === 'git-review-draft' || slot === 'git-diff-comment-trigger') {
           return true;
         }
-        // 正在点击行号列重新拖选代码行时交由 DiffViewer 接管，不提前打断拖拽。
-        return node.hasAttribute('data-column-number') || node.hasAttribute('data-line-number');
+        // 正在点击行号列重新拖选代码行时交由 DiffViewer / RibbonDiffEditor 接管，不提前打断拖拽。
+        return (
+          node.hasAttribute('data-column-number') ||
+          node.hasAttribute('data-line-number') ||
+          node.classList.contains('verdor-diff-lineNumbers')
+        );
       });
       if (!keepOpen) {
         setSelection(null);
@@ -582,21 +864,70 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     <div ref={sheet} data-slot="right-git-sheet" className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border px-2 text-xs">
         <button type="button" className={iconButton} disabled={index <= 0} aria-label={t('git.diffSheet.prevFileAria')}
-          onClick={() => onNavigate(files[index - 1])}><ChevronLeft className="size-3.5" /></button>
+          onClick={() => {
+            const target = files[index - 1];
+            if (!target) return;
+            onNavigate(target);
+            if (focusFileId) setFocusFileId(gitFileId(target));
+          }}><ChevronLeft className="size-3.5" /></button>
         <span className="font-mono tabular">{files.length ? Math.max(0, index) + 1 : 0}/{files.length}</span>
         <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label={t('git.diffSheet.nextFileAria')}
-          onClick={() => onNavigate(files[index + 1])}><ChevronRight className="size-3.5" /></button>
+          onClick={() => {
+            const target = files[index + 1];
+            if (!target) return;
+            onNavigate(target);
+            if (focusFileId) setFocusFileId(gitFileId(target));
+          }}><ChevronRight className="size-3.5" /></button>
+        {files.length > 1 && <button
+          type="button"
+          title={focusedFile ? t('git.diffSheet.exitFocus') : t('git.diffSheet.focusFile')}
+          aria-label={focusedFile ? t('git.diffSheet.exitFocus') : t('git.diffSheet.focusFile')}
+          data-slot="git-diff-focus-toggle"
+          aria-pressed={Boolean(focusedFile)}
+          disabled={!activeFile}
+          className={cn(
+            iconButton,
+            'inline-flex items-center gap-1 px-1.5',
+            focusedFile && 'bg-accent text-foreground font-medium',
+          )}
+          onClick={() => {
+            if (focusedFile) {
+              setFocusFileId(null);
+            } else if (activeFile) {
+              setFocusFileId(gitFileId(activeFile));
+            }
+          }}
+        >
+          {focusedFile ? <List className="size-3.5" /> : <Columns2 className="size-3.5" />}
+        </button>}
+        {canRenderFocusRibbon && !focusSingleSide ? (
+          <button
+            type="button"
+            data-slot="git-focus-layout-toggle"
+            aria-pressed={focusLayoutMode === 'aligned'}
+            aria-label={t('common:diff.alignedView')}
+            title={focusLayoutMode === 'ribbon' ? t('common:diff.alignedView') : t('common:diff.ribbonView')}
+            className={cn(iconButton, 'px-1.5')}
+            onClick={() =>
+              setFocusLayoutMode((prev) => (prev === 'ribbon' ? 'aligned' : 'ribbon'))
+            }
+          >
+            <Columns2 className="size-3.5" />
+          </button>
+        ) : null}
         {(['unified', 'split'] as const).map((option) => (
-          <button key={option} type="button" aria-pressed={mode === option}
+          <button key={option} data-slot={`git-diff-mode-${option}`} type="button" aria-pressed={mode === option}
             className={cn(iconButton, mode === option && 'bg-accent text-foreground font-medium')}
             onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>
             {option === 'unified' ? t('git.diffSheet.inlineDiff') : t('git.diffSheet.splitDiff')}
           </button>
         ))}
-        <button type="button" className={iconButton}
-          onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
-          {allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
-        </button>
+        {!focusedFile ? (
+          <button type="button" className={iconButton}
+            onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
+            {allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
+          </button>
+        ) : null}
         <button
           type="button"
           data-slot="git-diff-find-btn"
@@ -612,7 +943,10 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} disabled={!activeFile} onClick={() => {
           if (!activeFile) return;
           toggleIfCollapsed(activeFile);
-          const fallback = sections.current.get(gitFileId(activeFile));
+          const fallback =
+            focusedFile && gitFileId(focusedFile) === gitFileId(activeFile)
+              ? focusViewportRef.current
+              : sections.current.get(gitFileId(activeFile));
           const range = resolveFirstDiffSelectionRange(fallback, root, activeFile);
           setSelection({ file: activeFile, range });
         }}>{t('git.diffSheet.comment')}</button>
@@ -624,15 +958,175 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <FloatingFindBar {...findController.findBarProps} />
         <div ref={scroll} tabIndex={-1} onScroll={handleScroll}
-          onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto outline-none select-text', comments.length && 'pb-14')}>
+          onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }}
+          className={cn(
+            focusedFile || mergeFile
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden outline-none select-none'
+              : 'min-h-0 flex-1 overflow-auto outline-none select-text',
+            !focusedFile && !mergeFile && comments.length && 'pb-14',
+          )}>
         {!contentReady ? (
           <SheetContentLoading variant="diff" label={t('loading.diff')} />
+        ) : mergeFile ? (
+          <div data-slot="git-diff-three-way-merge-viewport" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {mergeLoading && !mergeContents ? (
+              <SheetContentLoading variant="diff" label={t('loading.diff')} />
+            ) : mergeContents &&
+              mergeContents.isConflict &&
+              !mergeContents.isBinary &&
+              !mergeContents.truncated ? (
+              <React.Suspense
+                fallback={<SheetContentLoading variant="diff" label={t('common:diff.preparingView')} />}
+              >
+                <LazyThreeWayMergeEditor
+                  filePath={mergeFile.path}
+                  baseContent={mergeContents.baseContent}
+                  oursContent={mergeContents.oursContent}
+                  theirsContent={mergeContents.theirsContent}
+                  baseMissing={mergeContents.baseMissing}
+                  oursMissing={mergeContents.oursMissing}
+                  theirsMissing={mergeContents.theirsMissing}
+                  onApplyResolved={handleApplyThreeWayResolved}
+                  onClose={() => setMergeFileId(null)}
+                />
+              </React.Suspense>
+            ) : (
+              <div className="flex flex-col items-start gap-2 p-4 text-xs text-muted-foreground">
+                <p>
+                  {mergeContents?.isBinary
+                    ? t('files.preview.binaryUnsupported')
+                    : mergeContents?.truncated
+                      ? t('common:diff.largeFileFallbackNotice')
+                      : t('git.diffSheet.sessionFallbackNotice')}
+                </p>
+                <button
+                  type="button"
+                  className="rounded border border-border bg-secondary px-2.5 py-1 text-foreground tx-fast cursor-pointer hover:bg-accent"
+                  onClick={() => setMergeFileId(null)}
+                >
+                  {t('git.diffSheet.closeThreeWayMerge')}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : focusedFile ? (
+          <div ref={focusViewportRef} data-slot="git-diff-focus-viewport" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {isGitConflict(focusedFile.status) && writable ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-slot="git-focus-three-way-merge-btn"
+                    className={cn(iconButton, 'inline-flex items-center gap-1 px-2 text-foreground')}
+                    onClick={() => {
+                      setFocusFileId(null);
+                      setMergeFileId(gitFileId(focusedFile));
+                    }}
+                  >
+                    <GitMerge className="size-3.5" />
+                    <span>{t('git.diffSheet.openThreeWayMerge')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(iconButton, 'inline-flex items-center gap-1 px-2 text-amber')}
+                    onClick={() => onStage(focusedFile)}
+                  >
+                    <span>{t('git.diffSheet.markResolved')}</span>
+                  </button>
+                </div>
+              ) : null}
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {focusHiddenGate ? (
+                <DiffDeferredGateBanner
+                  gate={focusHiddenGate}
+                  onReveal={() => revealFile(gitFileId(focusedFile))}
+                />
+              ) : focusLoading && !focusContents ? (
+                <SheetContentLoading variant="diff" label={t('loading.diff')} />
+              ) : canRenderFocusRibbon && focusContents ? (
+                <React.Suspense
+                  fallback={<SheetContentLoading variant="diff" label={t('common:diff.preparingView')} />}
+                >
+                  <LazyRibbonDiffEditor
+                    ref={focusRibbonRef}
+                    filePath={focusedFile.path}
+                    oldContent={focusContents.oldContent}
+                    newContent={focusContents.newContent}
+                    embeddedInFlow={false}
+                    wrapLines={wrapLines || !wide}
+                    missingSide={
+                      focusContents.oldMissing
+                        ? 'left'
+                        : focusContents.newMissing
+                          ? 'right'
+                          : null
+                    }
+                    layoutMode={effectiveFocusLayout}
+                    editableSide="none"
+                    mirrorGutter
+                    collapseUnchanged
+                    selectedLines={
+                      selection && gitFileId(selection.file) === gitFileId(focusedFile)
+                        ? selection.range
+                        : null
+                    }
+                    lineAnnotations={focusedAnnotations}
+                    onLineSelectionEnd={(range) =>
+                      setSelection(range ? { file: focusedFile, range } : null)
+                    }
+                    renderAnnotation={({ metadata }) => {
+                      const item = metadata as PendingReviewComment;
+                      return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
+                    }}
+                    onContentVersionChange={setFocusContentSeq}
+                  />
+                </React.Suspense>
+              ) : focusContents?.isBinary || focusedFileDiff?.isBinary ? (
+                <p className="m-3 rounded bg-muted/50 p-3 text-xs">
+                  {t('files.preview.binaryUnsupported')}
+                </p>
+              ) : focusedFileDiff ? (
+                <div className="h-full overflow-auto select-text">
+                  {focusContents?.truncated ? (
+                    <p
+                      data-slot="diff-large-file-fallback-notice"
+                      className="border-b border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground select-none"
+                    >
+                      {t('common:diff.largeFileFallbackNotice')}
+                    </p>
+                  ) : null}
+                  <DiffViewer
+                    filePath={focusedFile.path}
+                    diff={focusedFileDiff.unifiedDiff}
+                    mode={mode}
+                    hideHeader
+                    selectedLines={
+                      selection && gitFileId(selection.file) === gitFileId(focusedFile)
+                        ? selection.range
+                        : null
+                    }
+                    lineAnnotations={focusedAnnotations}
+                    onLineSelectionEnd={(range) =>
+                      setSelection(range ? { file: focusedFile, range } : null)
+                    }
+                    renderAnnotation={({ metadata }) => {
+                      const item = metadata as PendingReviewComment;
+                      return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
+                    }}
+                  />
+                </div>
+              ) : (
+                <SheetContentLoading variant="diff" label={t('loading.diff')} />
+              )}
+            </div>
+          </div>
         ) : useVirtualizedSections && files.length > 0 ? (
           <GitDiffVirtualizedSections
             root={root}
             files={files}
             mode={mode}
             collapsed={collapsed}
+            revealedFiles={revealedFiles}
+            onRevealFile={revealFile}
             renderWindow={renderWindow}
             anchorIndex={anchorIndex}
             activeViewing={activeViewing}
@@ -643,6 +1137,15 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
             onMeasureBodyHeight={handleMeasureBodyHeight}
             onAttachSection={attachSection}
             onToggleSection={toggle}
+            onFocusFile={(target) => {
+              onNavigate(target);
+              setFocusFileId(gitFileId(target));
+            }}
+            onOpenThreeWayMerge={(target) => {
+              onNavigate(target);
+              setFocusFileId(null);
+              setMergeFileId(gitFileId(target));
+            }}
             onStageFile={onStage}
             writable={writable}
             commentsByFileId={commentsByFileId}
@@ -658,12 +1161,23 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
               const mountedInWindow = isIndexInDiffWindow(fileIndex, renderWindow);
               const isAnchor = fileIndex === anchorIndex;
               return <GitDiffSection key={id} id={id} index={fileIndex} root={root} file={file} mode={mode}
-                collapsed={collapsed.has(id)} mountedInWindow={mountedInWindow} isAnchor={isAnchor}
+                collapsed={collapsed.has(id)} revealed={revealedFiles.has(id)} onReveal={revealFile}
+                mountedInWindow={mountedInWindow} isAnchor={isAnchor}
                 activeViewing={activeViewing}
                 cachedBodyHeight={measuredHeights.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT}
                 onMeasureBodyHeight={handleMeasureBodyHeight}
                 onAttachSection={attachSection}
-                onToggleSection={toggle} onStageFile={onStage} writable={writable}
+                onToggleSection={toggle}
+                onFocusFile={(target) => {
+                  onNavigate(target);
+                  setFocusFileId(gitFileId(target));
+                }}
+                onOpenThreeWayMerge={(target) => {
+                  onNavigate(target);
+                  setFocusFileId(null);
+                  setMergeFileId(gitFileId(target));
+                }}
+                onStageFile={onStage} writable={writable}
                 comments={commentsByFileId.get(id) ?? EMPTY_DIFF_COMMENTS}
                 onComment={onComment} onSelect={setSelection}
                 selectedLines={selection && gitFileId(selection.file) === id ? selection.range : null} />;
@@ -673,9 +1187,13 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         </div>
       </div>
       {pendingReview && <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 [&>*]:pointer-events-auto">{pendingReview}</div>}
-      {selection && <ReviewDraft key={`${gitFileId(selection.file)}-${selection.range.start}-${selection.range.end}`}
+      {selection && <ReviewDraft key={`${gitFileId(selection.file)}-${selection.range.start}-${selection.range.end}-${selection.range.side ?? 'additions'}`}
         selection={selection} sheet={sheet} scroll={scroll}
-        findSection={() => sections.current.get(gitFileId(selection.file))}
+        findSection={() =>
+          focusedFile && gitFileId(focusedFile) === gitFileId(selection.file)
+            ? (focusViewportRef.current ?? undefined)
+            : sections.current.get(gitFileId(selection.file))
+        }
         reserve={comments.length ? 54 : 0} onClose={() => setSelection(null)} onSubmit={(comment) => {
           const { file, range } = selection;
           const normalizedSide =
@@ -707,6 +1225,8 @@ function GitDiffVirtualizedSections({
   files,
   mode,
   collapsed,
+  revealedFiles,
+  onRevealFile,
   renderWindow,
   anchorIndex,
   activeViewing,
@@ -717,6 +1237,8 @@ function GitDiffVirtualizedSections({
   onMeasureBodyHeight,
   onAttachSection,
   onToggleSection,
+  onFocusFile,
+  onOpenThreeWayMerge,
   onStageFile,
   writable,
   commentsByFileId,
@@ -728,6 +1250,8 @@ function GitDiffVirtualizedSections({
   readonly files: readonly EnrichedGitFile[];
   readonly mode: 'unified' | 'split';
   readonly collapsed: ReadonlySet<string>;
+  readonly revealedFiles: ReadonlySet<string>;
+  readonly onRevealFile: (id: string) => void;
   readonly renderWindow: DiffRenderWindow;
   readonly anchorIndex: number;
   readonly activeViewing: boolean;
@@ -738,6 +1262,8 @@ function GitDiffVirtualizedSections({
   readonly onMeasureBodyHeight: (id: string, height: number) => void;
   readonly onAttachSection: (id: string, node: HTMLElement | null) => void;
   readonly onToggleSection: (id: string) => void;
+  readonly onFocusFile: (file: EnrichedGitFile) => void;
+  readonly onOpenThreeWayMerge: (file: EnrichedGitFile) => void;
   readonly onStageFile: (file: EnrichedGitFile) => void;
   readonly writable: boolean;
   readonly commentsByFileId: ReadonlyMap<string, PendingReviewComment[]>;
@@ -846,6 +1372,8 @@ function GitDiffVirtualizedSections({
             file={file}
             mode={mode}
             collapsed={collapsed.has(id)}
+            revealed={revealedFiles.has(id)}
+            onReveal={onRevealFile}
             mountedInWindow={mountedInWindow}
             isAnchor={isAnchor}
             activeViewing={activeViewing}
@@ -854,6 +1382,8 @@ function GitDiffVirtualizedSections({
             onAttachSection={onAttachSection}
             measureElement={diffVirtualizer.measureElement}
             onToggleSection={onToggleSection}
+            onFocusFile={onFocusFile}
+            onOpenThreeWayMerge={onOpenThreeWayMerge}
             onStageFile={onStageFile}
             writable={writable}
             comments={commentsByFileId.get(id) ?? EMPTY_DIFF_COMMENTS}
@@ -884,8 +1414,11 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   root,
   file,
   mode,
+  revealed,
+  onReveal,
   isAnchor,
   activeViewing,
+  writable,
   conflict,
   onMeasureBodyHeight,
   comments,
@@ -898,8 +1431,11 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   readonly root: string;
   readonly file: EnrichedGitFile;
   readonly mode: 'unified' | 'split';
+  readonly revealed: boolean;
+  readonly onReveal: (id: string) => void;
   readonly isAnchor: boolean;
   readonly activeViewing: boolean;
+  readonly writable: boolean;
   readonly conflict: boolean;
   readonly onMeasureBodyHeight: (id: string, height: number) => void;
   readonly comments: readonly PendingReviewComment[];
@@ -930,10 +1466,57 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   const conflictText = preview && !preview.truncated && /^<<<<<<< /m.test(preview.textContent) ? preview.textContent : undefined;
   const filePath = file.path;
   const staged = file.staged;
+  const statusLetter = gitStatusLetter(file.status);
 
-  // 仅在处于激活查看态且挂载于活跃窗口时按优先级入队拉取；卸载或失活时立即取消尚在排队的请求。
+  const [full, setFull] = React.useState<GetFileDiffContentsResponse__Output | null>();
+  const wrap = useUiStore((state) => state.codeWrap);
+
+  const preFetchGate = resolveDiffHiddenGate({
+    statusLetter,
+    fileAdded: file.added,
+    fileRemoved: file.removed,
+    revealed,
+  });
+  const preContentsGate = resolveDiffHiddenGate({
+    statusLetter,
+    fileAdded: file.added,
+    fileRemoved: file.removed,
+    diffAdditions: diff?.additions,
+    diffDeletions: diff?.deletions,
+    revealed,
+  });
+  const hiddenGate = resolveDiffHiddenGate({
+    statusLetter,
+    fileAdded: file.added,
+    fileRemoved: file.removed,
+    diffAdditions: diff?.additions,
+    diffDeletions: diff?.deletions,
+    contents: full,
+    revealed,
+  });
+
+  const showSplit =
+    mode === 'split' && !conflict && !diff?.isBinary && preContentsGate === null;
   React.useEffect(() => {
-    if (!activeViewing) {
+    if (!showSplit || !diff) {
+      setFull(undefined);
+      return;
+    }
+    if (!activeViewing) return;
+    const controller = new AbortController();
+    void useWorkspaceStore.getState().loadFileDiffContents({
+      workspaceRoot: root, relativePath: filePath, staged, oldRelativePath: file.oldPath ?? '',
+    }, controller.signal).catch(() => null).then((value) => {
+      if (!controller.signal.aborted) setFull(value);
+    });
+    return () => controller.abort();
+  }, [activeViewing, showSplit, root, filePath, staged, file.oldPath, diff?.unifiedDiff, attempt]);
+
+  const skipPreFetch = preFetchGate !== null;
+
+  // 仅在处于激活查看态、挂载于活跃窗口且未被全删/超长门控拦截时入队拉取；卸载或失活时立即取消。
+  React.useEffect(() => {
+    if (!activeViewing || skipPreFetch) {
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
       return;
     }
@@ -951,7 +1534,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
       current = false;
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
     };
-  }, [activeViewing, root, filePath, staged, isAnchor, storeDiff?.source, file.diffPatch, attempt]);
+  }, [activeViewing, skipPreFetch, root, filePath, staged, isAnchor, storeDiff?.source, file.diffPatch, attempt]);
 
   // 记录已挂载正文高度，以便滚出活跃窗口卸载重型 DOM 时用精确占位高度防止滚动条跳动。
   React.useEffect(() => {
@@ -977,30 +1560,6 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
       })),
     [comments],
   );
-  const annotationCSS = React.useMemo(() => {
-    const lineSelectors = new Set<string>();
-    const gutterSelectors = new Set<string>();
-    for (const item of comments) {
-      for (let line = item.startLine; line <= Math.min(item.endLine, item.startLine + 3000); line++) {
-        if (!Number.isInteger(line)) break;
-        const side = item.side === 'deletions';
-        const kind = side ? 'deletion' : 'addition';
-        lineSelectors.add(`[data-${kind}s] [data-line="${line}"]`);
-        lineSelectors.add(`[data-line-type="change-${kind}"][data-line="${line}"]`);
-        gutterSelectors.add(`[data-${kind}s] [data-column-number="${line}"]`);
-        gutterSelectors.add(`[data-line-type="change-${kind}"][data-column-number="${line}"]`);
-        if (!side) {
-          lineSelectors.add(`[data-line-type="context"][data-line="${line}"]`);
-          gutterSelectors.add(`[data-line-type="context"][data-column-number="${line}"]`);
-        }
-      }
-    }
-    if (!lineSelectors.size) return '';
-    return [
-      `${[...lineSelectors, ...gutterSelectors].join(',')} { background: color-mix(in oklch, var(--review) 12%, transparent); }`,
-      `${[...gutterSelectors].join(',')} { box-shadow: inset 3px 0 0 var(--review); }`,
-    ].join('\n');
-  }, [comments]);
 
   const handleLineSelectionEnd = React.useCallback(
     (range: SelectedLineRange | null) =>
@@ -1010,13 +1569,29 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
 
   return (
     <div ref={bodyRef}>
-      {error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((n) => n + 1)} />
+      {hiddenGate ? (
+        <DiffDeferredGateBanner gate={hiddenGate} onReveal={() => onReveal(id)} />
+      ) : error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((n) => n + 1)} />
         : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">{t('files.preview.binaryUnsupported')}</p>
-        : diff || conflictText ? (
+        : showSplit && full === undefined && diff ? <SheetContentLoading variant="diff" label={t('loading.diff')} />
+        : showSplit && full && !full.isBinary && !full.truncated && !full.isConflict ? (
+          <React.Suspense fallback={<SheetContentLoading variant="diff" label={t('loading.diff')} />}>
+            <LazyRibbonDiffEditor filePath={filePath} embeddedInFlow layoutMode="ribbon" mirrorGutter collapseUnchanged
+              oldContent={full.oldContent} newContent={full.newContent}
+              missingSide={full.oldMissing ? 'left' : full.newMissing ? 'right' : null}
+              editableSide="none" wrapLines={wrap}
+              selectedLines={selectedLines} lineAnnotations={annotations} onLineSelectionEnd={handleLineSelectionEnd}
+              renderAnnotation={({ metadata }) => {
+                const item = metadata as PendingReviewComment;
+                return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
+              }}
+            />
+          </React.Suspense>
+        ) : diff || conflictText ? (
           <>
             <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
               conflictContent={conflictText} selectedLines={selectedLines}
-              lineAnnotations={annotations} annotationCSS={annotationCSS}
+              lineAnnotations={annotations}
               onLineSelectionEnd={handleLineSelectionEnd}
               onMergeConflictAction={({ resolution, conflict: region }) => {
                 const labels = {
@@ -1134,8 +1709,46 @@ const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
   );
 });
 
-const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
-  cachedBodyHeight, onMeasureBodyHeight, onAttachSection, measureElement, onToggleSection, onStageFile, writable,
+function DiffDeferredGateBanner({
+  gate,
+  onReveal,
+}: {
+  readonly gate: DiffHiddenGate;
+  readonly onReveal: () => void;
+}) {
+  const { t } = useAppTranslation('rightSide');
+  const notice =
+    gate.kind === 'deleted'
+      ? gate.lineCount > 0
+        ? t('git.diffSheet.deletedHiddenNoticeWithLines', { count: gate.lineCount })
+        : t('git.diffSheet.deletedHiddenNotice')
+      : t('git.diffSheet.largeAddedHiddenNotice', { count: gate.lineCount });
+  const actionLabel =
+    gate.kind === 'deleted'
+      ? t('git.diffSheet.loadDeletedContent')
+      : t('git.diffSheet.loadLargeAddedContent');
+
+  return (
+    <div
+      data-slot="git-diff-deferred-gate"
+      data-gate-kind={gate.kind}
+      className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground select-none"
+    >
+      <span className="min-w-0 truncate">{notice}</span>
+      <button
+        type="button"
+        data-slot="git-diff-deferred-load-btn"
+        onClick={onReveal}
+        className="shrink-0 rounded-md border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+      >
+        {actionLabel}
+      </button>
+    </div>
+  );
+}
+
+const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, file, mode, collapsed, revealed, onReveal, mountedInWindow, isAnchor, activeViewing,
+  cachedBodyHeight, onMeasureBodyHeight, onAttachSection, measureElement, onToggleSection, onFocusFile, onOpenThreeWayMerge, onStageFile, writable,
   comments, onComment, onSelect, selectedLines }: {
   id: string;
   index?: number;
@@ -1143,6 +1756,8 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
   file: EnrichedGitFile;
   mode: 'unified' | 'split';
   collapsed: boolean;
+  revealed: boolean;
+  onReveal: (id: string) => void;
   mountedInWindow: boolean;
   isAnchor: boolean;
   activeViewing: boolean;
@@ -1151,6 +1766,8 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
   onAttachSection: (id: string, node: HTMLElement | null) => void;
   measureElement?: (node: Element | null) => void;
   onToggleSection: (id: string) => void;
+  onFocusFile: (file: EnrichedGitFile) => void;
+  onOpenThreeWayMerge: (file: EnrichedGitFile) => void;
   onStageFile: (file: EnrichedGitFile) => void;
   writable: boolean;
   comments: readonly PendingReviewComment[];
@@ -1222,17 +1839,43 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
         </button>
         <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
         <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />
+        <button
+          type="button"
+          data-slot="git-section-focus-btn"
+          className={iconButton}
+          title={t('git.diffSheet.focusFile')}
+          aria-label={t('git.diffSheet.focusFile')}
+          onClick={() => onFocusFile(file)}
+        >
+          <Columns2 className="size-3.5" />
+        </button>
         {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title={t('git.pane.jumpToFileComment')}
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
-        {conflict && writable ? <button type="button" className={iconButton} onClick={() => onStageFile(file)}>{t('git.diffSheet.markResolved')}</button>
-          : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title={t('git.diffSheet.comment')} aria-label={t('git.diffSheet.comment')}
+        {conflict && writable ? (
+          <>
+            <button
+              type="button"
+              data-slot="git-section-three-way-merge-btn"
+              className={cn(iconButton, 'inline-flex items-center gap-1 px-1.5 text-foreground')}
+              onClick={() => onOpenThreeWayMerge(file)}
+            >
+              <GitMerge className="size-3.5" />
+              <span>{t('git.diffSheet.openThreeWayMerge')}</span>
+            </button>
+            <button type="button" className={iconButton} onClick={() => onStageFile(file)}>
+              {t('git.diffSheet.markResolved')}
+            </button>
+          </>
+        ) : (
+          <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title={t('git.diffSheet.comment')} aria-label={t('git.diffSheet.comment')}
             onClick={() => {
               if (collapsed) onToggleSection(id);
               const range = resolveFirstDiffSelectionRange(section.current, root, file);
               onSelect({ file, range });
             }}>
             <MessageSquarePlus className="size-3.5" />
-          </button>}
+          </button>
+        )}
         <LocalFileActionsMenuButton
           physicalPath={
             gitStatusLetter(file.status) === 'D'
@@ -1253,10 +1896,13 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
           />
         ) : (
           <GitDiffSectionBody
+            writable={writable}
             id={id}
             root={root}
             file={file}
             mode={mode}
+            revealed={revealed}
+            onReveal={onReveal}
             isAnchor={isAnchor}
             activeViewing={activeViewing}
             conflict={conflict}
@@ -1295,32 +1941,89 @@ function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, 
       const viewport = sheet.current?.getBoundingClientRect();
       if (!viewport) return;
       const section = findSection();
-      const row = matchingLine(section, range.end, range.endSide ?? range.side)?.getBoundingClientRect();
+      const side = range.endSide ?? range.side;
+      const startEl = matchingLine(section, start, side);
+      const endEl = matchingLine(section, end, side);
+      const startRect = startEl?.getBoundingClientRect();
+      const endRect = endEl?.getBoundingClientRect();
+      const anchorEl = endEl ?? startEl;
       const fallback = section?.getBoundingClientRect();
-      const top = (row?.top ?? pointer?.y ?? fallback?.top ?? viewport.top + 40) - viewport.top;
-      const bottom = (row?.bottom ?? pointer?.y ?? fallback?.top ?? viewport.top + 40) - viewport.top;
-      const width = Math.min(344, viewport.width - 16);
-      const height = card.current?.offsetHeight ?? 140;
+
+      const selTop =
+        (startRect && endRect
+          ? Math.min(startRect.top, endRect.top)
+          : (startRect?.top ?? endRect?.top ?? pointer?.y ?? fallback?.top ?? viewport.top + 44)) -
+        viewport.top;
+      const selBottom =
+        (startRect && endRect
+          ? Math.max(startRect.bottom, endRect.bottom)
+          : (endRect?.bottom ?? startRect?.bottom ?? pointer?.y ?? fallback?.top ?? viewport.top + 44)) -
+        viewport.top;
+
+      const paneEl = anchorEl?.closest<HTMLElement>(
+        '[data-slot="ribbon-diff-left-pane"], [data-slot="ribbon-diff-right-pane"], [data-slot="ribbon-diff-unified-pane"]',
+      );
+      const paneRect = paneEl?.getBoundingClientRect();
+      const width = paneRect
+        ? Math.min(344, Math.max(240, Math.min(paneRect.width - 16, viewport.width - 16)))
+        : Math.min(344, viewport.width - 16);
+      const height = card.current?.offsetHeight ?? 148;
+      const topMin = 44;
       const limit = viewport.height - reserve - 8;
+      const belowTop = selBottom + 8;
+      const aboveTop = selTop - height - 8;
+      let nextTop: number;
+      if (belowTop + height <= limit) {
+        nextTop = Math.max(topMin, belowTop);
+      } else if (aboveTop >= topMin) {
+        nextTop = aboveTop;
+      } else {
+        const spaceBelow = limit - selBottom;
+        const spaceAbove = selTop - topMin;
+        nextTop =
+          spaceBelow >= spaceAbove
+            ? Math.max(topMin, Math.min(limit - height, belowTop))
+            : Math.max(topMin, Math.min(limit - height, aboveTop));
+      }
+
+      let anchorLeftViewport: number;
+      if (paneEl && paneRect) {
+        const leadingGutter = paneEl.querySelector<HTMLElement>('.cm-gutters-before');
+        const gutterRight =
+          leadingGutter && leadingGutter.getBoundingClientRect().width > 0
+            ? leadingGutter.getBoundingClientRect().right + 8
+            : paneRect.left + 10;
+        anchorLeftViewport = gutterRight - viewport.left;
+      } else {
+        anchorLeftViewport =
+          (pointer?.x ?? endRect?.left ?? startRect?.left ?? viewport.left + 8) - viewport.left;
+      }
+
       setPosition({
         width,
-        top: Math.max(40, Math.min(limit - height, bottom + 8 + height > limit ? top - height - 8 : bottom + 8)),
-        left: Math.max(8, Math.min(viewport.width - width - 8, (pointer?.x ?? row?.left ?? viewport.left + 8) - viewport.left)),
+        top: nextTop,
+        left: Math.max(8, Math.min(viewport.width - width - 8, anchorLeftViewport)),
       });
     };
+    const sheetEl = sheet.current;
     const scroller = scroll.current;
+    const sectionEl = findSection();
     update();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    if (sheet.current) observer?.observe(sheet.current);
+    if (sheetEl) observer?.observe(sheetEl);
     if (card.current) observer?.observe(card.current);
+    if (sectionEl) observer?.observe(sectionEl);
     scroller?.addEventListener('scroll', update);
+    // 捕获阶段监听内嵌 CM6 .cm-scroller 滚动，专注态下滚动时评论浮卡同步跟随选中行
+    sheetEl?.addEventListener('scroll', update, true);
     window.addEventListener('resize', update);
     return () => {
       observer?.disconnect();
       scroller?.removeEventListener('scroll', update);
+      sheetEl?.removeEventListener('scroll', update, true);
       window.removeEventListener('resize', update);
     };
-  }, [sheet, scroll, findSection, range, pointer, reserve]);
+  }, [sheet, scroll, findSection, start, end, range, pointer, reserve]);
 
   return (
     <form ref={card} data-slot="git-review-draft" style={position} className="absolute z-30 rounded-xl border border-review/40 bg-card p-2.5 text-xs shadow-md"

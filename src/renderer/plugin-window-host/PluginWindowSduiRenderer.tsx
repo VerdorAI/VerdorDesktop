@@ -3,7 +3,7 @@
  *
  * @remarks
  * 承接 `design/0091` 与 `spec/0005`：
- * - 严格保持轻量化（零 `@codemirror/*`、`echarts`、`@pierre/diffs`、`@xterm/xterm`、`streamdown` 或主工作台 Store 混入），
+ * - 严格保持轻量化（零 `@codemirror/*`、`echarts`、`@xterm/xterm`、`streamdown` 或主工作台 Store 混入），
  *   复用同一套 `safeExpr` 白名单表达式求值器、`sduiStyles` 语义样式令牌与 `SduiSpriteSheetNode` 序列帧原语；
  * - 注入只读脱敏 `$host` 上下文（`$host.activityState` / `$host.pendingApprovalCount` /
  *   `$host.runningSessionCount` / `$host.reducedMotion`），支持 `panel`、`overlay` 与无头 `popover` 轻壳原生渲染。

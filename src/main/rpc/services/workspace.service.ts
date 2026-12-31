@@ -22,12 +22,15 @@ import type { WatchWorkspaceDirsRequest } from '../../../shared/gen/verdor/core/
 import type { UpdateSessionSkillsRequest } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsRequest';
 import type { UpdateSessionSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
+import type { GetFileDiffContentsRequest } from '../../../shared/gen/verdor/core/v1/GetFileDiffContentsRequest';
+import type { GetFileDiffContentsResponse__Output } from '../../../shared/gen/verdor/core/v1/GetFileDiffContentsResponse';
 import type { GetGitCommitDetailRequest } from '../../../shared/gen/verdor/core/v1/GetGitCommitDetailRequest';
 import type { GetGitCommitDetailResponse__Output } from '../../../shared/gen/verdor/core/v1/GetGitCommitDetailResponse';
 import type { GetGitCommitFileDiffRequest } from '../../../shared/gen/verdor/core/v1/GetGitCommitFileDiffRequest';
 import type { ListGitCommitsRequest } from '../../../shared/gen/verdor/core/v1/ListGitCommitsRequest';
 import type { ListGitCommitsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListGitCommitsResponse';
 import {
+  normalizeGetFileDiffContentsResponse,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeImportSkillResponse,
@@ -41,6 +44,7 @@ import {
   type CreateWorktreeInput,
   type DiscardWorkspaceFilesInput,
   type DiscardWorkspaceFilesResponse__Output,
+  type GetFileDiffContentsInput,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
   type GetGitCommitDetailInput,
@@ -290,6 +294,30 @@ export class WorkspaceRpcService {
     return this.invoke<GetFileDiffInput, GetFileDiffResponse__Output>(
       (workspace) => workspace.getFileDiff, req, nodeId,
     );
+  }
+
+  /** 读取单文件双侧（或未合并冲突三阶段）完整 UTF-8 原文与元信息（`design/0103`）。 */
+  public async getFileDiffContents(
+    req: GetFileDiffContentsInput,
+    nodeId?: string,
+  ): Promise<GetFileDiffContentsResponse__Output> {
+    const response = await this.invoke<
+      GetFileDiffContentsRequest,
+      GetFileDiffContentsResponse__Output
+    >(
+      (workspace) => workspace.getFileDiffContents,
+      {
+        workspaceRoot: req.workspaceRoot,
+        relativePath: req.relativePath,
+        staged: Boolean(req.staged),
+        commitHash: req.commitHash ?? '',
+        maxSideBytes: req.maxSideBytes ?? 0,
+        parentIndex: req.parentIndex ?? 0,
+        oldRelativePath: req.oldRelativePath ?? '',
+      },
+      nodeId,
+    );
+    return normalizeGetFileDiffContentsResponse(response);
   }
 
   /** 分页查询指定工作区的 Git 只读提交历史与可选引用候选（`design/0070`）。 */

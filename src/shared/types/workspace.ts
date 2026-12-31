@@ -10,6 +10,7 @@
 import type { CommitWorkspaceChangesResponse__Output } from '../gen/verdor/core/v1/CommitWorkspaceChangesResponse';
 import type { DirectoryEntry__Output } from '../gen/verdor/core/v1/DirectoryEntry';
 import type { DiscardWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/DiscardWorkspaceFilesResponse';
+import type { GetFileDiffContentsResponse__Output } from '../gen/verdor/core/v1/GetFileDiffContentsResponse';
 import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileDiffResponse';
 import type { GetGitCommitDetailResponse__Output } from '../gen/verdor/core/v1/GetGitCommitDetailResponse';
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
@@ -48,6 +49,7 @@ export type {
   CommitWorkspaceChangesResponse__Output,
   DirectoryEntry__Output,
   DiscardWorkspaceFilesResponse__Output,
+  GetFileDiffContentsResponse__Output,
   GetFileDiffResponse__Output,
   GetGitCommitDetailResponse__Output,
   GetGitStatusResponse__Output,
@@ -138,6 +140,24 @@ export interface GetFileDiffInput {
   readonly contextLines?: number;
   /** 最大返回字节数，上限 `524288`（512 KiB）。 */
   readonly maxBytes?: number;
+}
+
+/** 拉取单个文件双侧（或冲突三阶段）完整 UTF-8 原文的请求参数（`design/0103`）。 */
+export interface GetFileDiffContentsInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 相对工作区根的 POSIX 路径。 */
+  readonly relativePath: string;
+  /** `true` 读取已暂存差异（HEAD vs Index），`false` 读取工作树差异或冲突三阶段。 */
+  readonly staged?: boolean;
+  /** 非空时读取指定提交与其父提交的完整文件对比。 */
+  readonly commitHash?: string;
+  /** 单侧最大字节数（由服务端钳位：双栏 `<= 1.5 MiB`，三栏冲突 `<= 768 KiB`）。 */
+  readonly maxSideBytes?: number;
+  /** Merge Commit 对比时指定父提交下标（0-based）。 */
+  readonly parentIndex?: number;
+  /** 重命名/复制文件的旧路径（留空时由 Daemon 在工作区态自动回查）。 */
+  readonly oldRelativePath?: string;
 }
 
 /** 分页查询 Git 只读提交历史的请求参数（`design/0070`）。 */
@@ -746,5 +766,39 @@ export function normalizeGetFileDiffResponse(
     hunkCount: toNonNegInt(r.hunkCount ?? r.hunk_count),
     isBinary: Boolean(r.isBinary ?? r.is_binary),
     truncated: Boolean(r.truncated),
+  };
+}
+
+/**
+ * 归一化 `GetFileDiffContentsResponse`（兼容 Connect-Web Proto3 JSON 省略的空字符串与布尔零值，`design/0103`）。
+ */
+export function normalizeGetFileDiffContentsResponse(
+  raw?: Partial<GetFileDiffContentsResponse__Output> | Record<string, unknown> | null,
+): GetFileDiffContentsResponse__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pickStr = (camel: string, snake: string): string =>
+    typeof r[camel] === 'string'
+      ? (r[camel] as string)
+      : typeof r[snake] === 'string'
+        ? (r[snake] as string)
+        : '';
+  return {
+    oldContent: pickStr('oldContent', 'old_content'),
+    newContent: pickStr('newContent', 'new_content'),
+    baseContent: pickStr('baseContent', 'base_content'),
+    oursContent: pickStr('oursContent', 'ours_content'),
+    theirsContent: pickStr('theirsContent', 'theirs_content'),
+    oldMissing: Boolean(r.oldMissing ?? r.old_missing),
+    newMissing: Boolean(r.newMissing ?? r.new_missing),
+    isBinary: Boolean(r.isBinary ?? r.is_binary),
+    isConflict: Boolean(r.isConflict ?? r.is_conflict),
+    truncated: Boolean(r.truncated),
+    newSha256: pickStr('newSha256', 'new_sha256'),
+    oldLabel: pickStr('oldLabel', 'old_label'),
+    newLabel: pickStr('newLabel', 'new_label'),
+    baseMissing: Boolean(r.baseMissing ?? r.base_missing),
+    oursMissing: Boolean(r.oursMissing ?? r.ours_missing),
+    theirsMissing: Boolean(r.theirsMissing ?? r.theirs_missing),
+    conflictStatus: pickStr('conflictStatus', 'conflict_status'),
   };
 }

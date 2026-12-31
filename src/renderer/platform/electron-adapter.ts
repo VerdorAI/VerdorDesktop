@@ -39,6 +39,7 @@ import {
   normalizeAutomationRunDetail,
   normalizeAutomationSchedule,
   normalizeCreateAutomationResult,
+  normalizeGetFileDiffContentsResponse,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeImportSkillResponse,
@@ -235,6 +236,8 @@ import {
   type UpsertMarketSourceInput,
   type UpsertMcpServerInput,
   GetDiagnosticsResponse__Output,
+  GetFileDiffContentsInput,
+  GetFileDiffContentsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
   GetGitCommitDetailInput,
@@ -1312,6 +1315,17 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetFileDiff'));
     }
     return this.bridge.getFileDiff(req);
+  }
+
+  /** 拉取指定文件双侧（或未合并冲突三阶段）完整 UTF-8 原文与元信息（`design/0103`）。 */
+  async getFileDiffContents(
+    req: GetFileDiffContentsInput,
+  ): Promise<GetFileDiffContentsResponse__Output> {
+    if (typeof this.bridge.getFileDiffContents !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetFileDiffContents'));
+    }
+    const res = await this.bridge.getFileDiffContents(req);
+    return normalizeGetFileDiffContentsResponse(res);
   }
 
   /** 分页查询指定工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */

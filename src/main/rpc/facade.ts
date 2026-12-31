@@ -281,6 +281,8 @@ import type {
   CreateWorktreeInput,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
+  GetFileDiffContentsInput,
+  GetFileDiffContentsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
   GetGitCommitDetailInput,
@@ -1505,6 +1507,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 读取指定文件的 Unified Diff，详见 {@link WorkspaceRpcService.getFileDiff}。 */
   public getFileDiff(req: GetFileDiffInput, nodeId?: string): Promise<GetFileDiffResponse__Output> {
     return this.workspaceService.getFileDiff(req, nodeId);
+  }
+
+  /** 读取单文件双侧（或冲突三阶段）完整 UTF-8 原文，详见 {@link WorkspaceRpcService.getFileDiffContents}。 */
+  public getFileDiffContents(
+    req: GetFileDiffContentsInput,
+    nodeId?: string,
+  ): Promise<GetFileDiffContentsResponse__Output> {
+    return this.workspaceService.getFileDiffContents(req, nodeId);
   }
 
   /** 分页查询 Git 只读提交历史与可选引用候选，详见 {@link WorkspaceRpcService.listGitCommits}。 */

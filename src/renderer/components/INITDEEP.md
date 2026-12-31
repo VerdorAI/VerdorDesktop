@@ -12,8 +12,8 @@
 src/renderer/components/
 ├── index.ts                # 组件层聚合出口（导出 ui / common / icons；推荐按子路径按需导入）
 ├── ui/                     # 50 个 @base-ui/react 无头原语、m.* 动效基元、anchored-portal、modal-layer-context、docked-rim、headless-popover、lucide-icon-picker 与 Prompt-Kit 复合原语
-├── common/                 # 跨业务复合组件（CodeBlock / DiffViewer / pierreDiffConfig / CommandPalette / MermaidDiagram / MediaLightboxModal / QuickLookPreviewBubble / QuitGuardHud / ContextualDeviceScopePill / ScrollEdgeBlurFade / ToastViewport / VirtualList）
-├── code-editor/            # 统一代码编辑器懒加载入口（UnifiedCodeEditor / CodeSourcePreview / highlightLines + extensions/ + languages/ 18+ 语言 + renderers/）
+├── common/                 # 跨业务复合组件（CodeBlock / DiffViewer / CommandPalette / MermaidDiagram / MediaLightboxModal / QuickLookPreviewBubble / QuitGuardHud / ContextualDeviceScopePill / ScrollEdgeBlurFade / ToastViewport / VirtualList）
+├── code-editor/            # 统一代码编辑器与连接带差异/三栏合并懒加载入口（UnifiedCodeEditor / CodeSourcePreview / RibbonDiffEditor / ThreeWayMergeEditor / highlightLines + extensions/ + languages/ 18+ 语言 + renderers/）
 ├── markdown/               # 统一四层 Markdown 渲染引擎（VerdorMarkdown / frontmatter / preprocessor / streamPacer / streamBlurPlugin / profiles / streamdownConfig / MarkdownBlockReveal + blocks/）
 ├── markdown-editor/        # Tiptap v3 块级所见即所得编辑器（MarkdownWysiwygEditor / ParagraphGutter / ReviewDraftPopover / SelectionBubbleToolbar / blockModel / serializer + nodes/）
 ├── find-bar/               # 统一悬浮查找与替换引擎（FloatingFindBar / useSheetFindController / findEngine / domFindAdapter）
@@ -30,10 +30,10 @@ src/renderer/components/
 | 修改统一代码编辑器或语法高亮 | `code-editor/` (`UnifiedCodeEditor.tsx` / `languages/registry.ts` / `highlightLines.ts`) | 基于 CodeMirror 6 + Lezer，同步复用于 `CodeBlock`（`common/useHighlightedCodeLines.tsx`）与右键审阅槽 |
 | 修改四层流式 Markdown 渲染或表格/代码块 | `markdown/` (`VerdorMarkdown.tsx` + `blocks/`) | 含 `frontmatter.ts`、`preprocessor.ts`、`streamPacer.ts`、`streamBlurPlugin.ts`、`AdaptiveMarkdownTable.tsx`、`FencedCodeRouter.tsx` |
 | 修改右侧文件预览的所见即所得 Markdown 编辑器 | `markdown-editor/` (`MarkdownWysiwygEditor.tsx` + `nodes/`) | 仅允许右侧面板通过 `React.lazy()` 懒加载，严禁聊天时间线静态导入 |
-| 修改跨视图查找/替换栏 | `find-bar/` (`FloatingFindBar.tsx` / `useSheetFindController.ts`) | 同时支持 CodeMirror、渲染 DOM 与 `@pierre/diffs` 视图高亮检索 |
+| 修改跨视图查找/替换栏 | `find-bar/` (`FloatingFindBar.tsx` / `useSheetFindController.ts`) | 同时支持 CodeMirror 6 源码/差异视图与渲染 DOM 高亮检索 |
 | 新增 AI 品牌或文件/目录类型多色图标 | `icons/` (`aiBrandRegistry.ts` / `fileTypeIconRegistry.ts`) | 分 Tier 0/1/2 按需加载，全仓唯一允许导入第三方静态 SVG 资产包的收口网关 |
 | 修改物理标签拖拽或对话顶部悬浮回收坞 | `label-drag/` (`manager.ts` / `LabelTrashDropDock.tsx`) | 支持正向投放区与逆向 `discard` 可移除契约、防自吞与 4s 撤回 |
-| 修改 `⌘K` 命令面板、Diff 视图、媒体灯箱或退出胶囊 | `common/` (`CommandPalette.tsx` / `DiffViewer.tsx` / `pierreDiffConfig.tsx` / `MediaLightboxModal.tsx` / `QuitGuardHud.tsx`) | `DiffViewer` 经 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs` 并绑定双配色语义色盘 |
+| 修改 `⌘K` 命令面板、Diff 视图、媒体灯箱或退出胶囊 | `common/` (`CommandPalette.tsx` / `DiffViewer.tsx` / `MediaLightboxModal.tsx` / `QuitGuardHud.tsx`) | `DiffViewer` 统一懒加载委托 `code-editor/diff/`（CodeMirror 6 + Lezer 单引擎，零 `@pierre/diffs`） |
 
 ## 约定
 

@@ -389,7 +389,7 @@ export function isHeavyCorridorColumn(el: HTMLElement): boolean {
       return true;
     }
     if (
-      el.querySelectorAll('pre, table, diffs-container, .verdor-code-editor').length >=
+      el.querySelectorAll('pre, table, .verdor-code-editor').length >=
       HEAVY_CORRIDOR_COMPLEX_SUBTREE_THRESHOLD
     ) {
       return true;

@@ -1124,7 +1124,6 @@ function scanRuleD(allFiles) {
 const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts';
 const FILE_TYPE_ICON_REGISTRY_FILE = 'src/renderer/components/icons/fileTypeIconRegistry.ts';
 const CODE_EDITOR_DIR_PREFIX = 'src/renderer/components/code-editor/';
-const PIERRE_DIFF_CONFIG_FILE = 'src/renderer/components/common/pierreDiffConfig.tsx';
 const VERDOR_CHART_PRIMITIVE_FILE = 'src/renderer/components/ui/chart.tsx';
 
 function scanRuleE(allSrcTsFiles) {
@@ -1171,9 +1170,8 @@ function scanRuleE(allSrcTsFiles) {
           specifier.startsWith('@uiw/react-codemirror/') ||
           specifier === 'monaco-editor' ||
           specifier.startsWith('monaco-editor/');
-        const isPierreDiffsOutOfBounds =
-          (specifier === '@pierre/diffs' || specifier.startsWith('@pierre/diffs/')) &&
-          relPath !== PIERRE_DIFF_CONFIG_FILE;
+        const isForbiddenPierreDiffs =
+          specifier === '@pierre/diffs' || specifier.startsWith('@pierre/diffs/');
         const isCodeMirrorOutOfBounds =
           (specifier.startsWith('@codemirror/') || specifier.startsWith('@lezer/')) &&
           !relPath.startsWith(CODE_EDITOR_DIR_PREFIX);
@@ -1198,7 +1196,7 @@ function scanRuleE(allSrcTsFiles) {
           !isReactSymbolsUtils &&
           !isReactSymbolsOutOfBounds &&
           !isForbiddenEditorPkg &&
-          !isPierreDiffsOutOfBounds &&
+          !isForbiddenPierreDiffs &&
           !isCodeMirrorOutOfBounds &&
           !isReactI18nextOutOfBounds &&
           !isForbiddenChartPkg &&
@@ -1292,12 +1290,12 @@ function scanRuleE(allSrcTsFiles) {
           continue;
         }
 
-        if (isPierreDiffsOutOfBounds) {
+        if (isForbiddenPierreDiffs) {
           violations.push({
             rule: 'E',
             file: relPath,
             line: lineNo,
-            detail: `严禁在 ${PIERRE_DIFF_CONFIG_FILE} 之外直接导入 [${specifier}]（spec/0011 仅限 Diff 视图单点懒加载收口，源码预览与代码块统一走 CodeMirror 6）`,
+            detail: `严禁导入已退役并卸载的 [${specifier}]（违反 spec/0011 单引擎红线），请统一经 @/components/common/DiffViewer 或 @/components/code-editor/diff 使用 CodeMirror 6 + Lezer`,
             snippet,
           });
           continue;

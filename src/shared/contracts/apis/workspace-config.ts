@@ -37,6 +37,8 @@ import type {
   FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
+  GetFileDiffContentsInput,
+  GetFileDiffContentsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
   GetGitCommitDetailInput,
@@ -194,6 +196,11 @@ export interface WorkspaceDirectBridge {
 
   /** 拉取指定文件的 Unified Diff（含已暂存、未暂存及未跟踪新文件）。 */
   getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output>;
+
+  /** 拉取指定文件双侧（或未合并冲突三阶段）完整 UTF-8 原文与元信息（`design/0103`）。 */
+  getFileDiffContents?(
+    req: GetFileDiffContentsInput,
+  ): Promise<GetFileDiffContentsResponse__Output>;
 
   /** 分页查询指定工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */
   listGitCommits?(req: ListGitCommitsInput): Promise<ListGitCommitsResponse__Output>;

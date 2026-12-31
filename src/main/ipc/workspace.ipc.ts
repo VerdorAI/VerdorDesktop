@@ -11,6 +11,7 @@ import type {
   CommitWorkspaceChangesInput,
   CreateWorktreeInput,
   DiscardWorkspaceFilesInput,
+  GetFileDiffContentsInput,
   GetFileDiffInput,
   GetGitCommitDetailInput,
   GetGitCommitFileDiffInput,
@@ -99,6 +100,9 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.workspaceGetFileDiff, (bridge, [req]) =>
     bridge.getFileDiff(req as GetFileDiffInput),
   );
+  handleScoped(IPC_INVOKE.workspaceGetFileDiffContents, (bridge, [req]) =>
+    bridge.getFileDiffContents(req as GetFileDiffContentsInput),
+  );
   handleScoped(IPC_INVOKE.workspaceListGitCommits, (bridge, [req]) =>
     bridge.listGitCommits(req as ListGitCommitsInput),
   );
@@ -149,6 +153,7 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceCreateWorktree,
     IPC_INVOKE.workspaceRemoveWorktree,
     IPC_INVOKE.workspaceGetFileDiff,
+    IPC_INVOKE.workspaceGetFileDiffContents,
     IPC_INVOKE.workspaceListGitCommits,
     IPC_INVOKE.workspaceGetGitCommitDetail,
     IPC_INVOKE.workspaceGetGitCommitFileDiff,

@@ -1,17 +1,26 @@
 /**
- * `[Renderer]` 通用文本文件写盘冲突独立差异对比弹窗（`design/0055`、`design/0059`）。
+ * `[Renderer]` 通用文本文件写盘冲突独立连接带差异对比与原地合并弹窗（`design/0055`、`design/0059`、`design/0103`）。
  *
  * @remarks
- * 直接在前端基于「最新磁盘内容 ↔ 本地草稿内容」生成标准 Unified Diff 并复用 `<DiffViewer />` 展示，
- * 绝不混用或污染 Git `fileDiffCache`，因此即使目标文件无任何 Git 变更仍可清晰核对冲突差异。
+ * - 基于 JetBrains 风格双栏连接带 `RibbonDiffEditor` 对比「最新磁盘版本（左 · 只读）↔ 本地草稿（右 · 可直接编辑/按块 `»` 采纳远端）」，
+ *   绝不混用或污染 Git `fileDiffCache`，因此即使目标文件无任何 Git 变更仍可清晰核对并手工合并；
+ * - 保留 {@link buildUnifiedTextDiff} 命名导出以兼容历史单元测试与降级路径。
  */
 
 import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { X } from 'lucide-react';
-import { DiffViewer } from '@/components/common/DiffViewer';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import type {
+  DiffLayoutMode,
+  RibbonDiffEditorHandle,
+} from '@/components/code-editor/diff/types';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { cn } from '@/lib/utils';
+
+const LazyRibbonDiffEditor = React.lazy(() =>
+  import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
+);
 
 // ==============================
 // 导出 Props 接口与 Diff 生成辅助
@@ -31,14 +40,16 @@ export interface FileConflictDiffDialogProps {
   readonly remoteContent: string;
   /** 用户当前尚未落盘的本地编辑草稿内容。 */
   readonly draftContent: string;
-  /** 强制以本地草稿覆盖磁盘文件的确认回调。 */
-  readonly onForceSave: () => void;
+  /** 强制以当前草稿（含用户在弹窗内原地合并或按块采纳后的内容）覆盖磁盘文件的确认回调。 */
+  readonly onForceSave: (mergedContent?: string) => void;
   /** 放弃本地草稿并重新载入磁盘最新内容的回调。 */
   readonly onLoadRemote: () => void;
+  /** 可选：用户在弹窗右栏实时编辑草稿时的联动回调。 */
+  readonly onDraftChange?: (nextDraft: string) => void;
 }
 
 /**
- * 为两份文本生成轻量标准 Unified Diff（LCS 行级对齐，供 `<DiffViewer />` 渲染对比）。
+ * 为两份文本生成轻量标准 Unified Diff（LCS 行级对齐，供降级视图与单测使用）。
  */
 export function buildUnifiedTextDiff(
   filePath: string,
@@ -48,7 +59,6 @@ export function buildUnifiedTextDiff(
   const oldLines = oldText.replace(/\r\n/g, '\n').split('\n');
   const newLines = newText.replace(/\r\n/g, '\n').split('\n');
 
-  // 找到首尾共同前后缀以缩减动态规划规模
   let prefix = 0;
   while (
     prefix < oldLines.length &&
@@ -77,7 +87,6 @@ export function buildUnifiedTextDiff(
   }
 
   if (midOld.length * midNew.length <= 200_000) {
-    // 常规文档走精确 LCS 回溯
     const m = midOld.length;
     const n = midNew.length;
     const dp: Uint32Array[] = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
@@ -114,7 +123,6 @@ export function buildUnifiedTextDiff(
       j += 1;
     }
   } else {
-    // 超大文档退化为整块对比避免 O(MN) 内存峰值
     for (const line of midOld) ops.push({ type: '-', line });
     for (const line of midNew) ops.push({ type: '+', line });
   }
@@ -142,18 +150,15 @@ export function buildUnifiedTextDiff(
 }
 
 // ==============================
-// 导出冲突对比弹窗组件
+// 导出冲突对比与原地合并弹窗组件
 // ==============================
 
 /**
- * `[Renderer]` 通用文本文件写盘冲突独立差异对比弹窗组件。
+ * `[Renderer]` 通用文本文件写盘冲突双栏连接带对比与原地合并弹窗组件。
  *
  * @remarks
- * 基于 {@link buildUnifiedTextDiff} 将磁盘最新内容与本地草稿即时生成标准 Unified Diff 并在模态弹窗内展示，
- * 提供「加载最新版本」与「保留我的修改」两条明确决策路径（`design/0055`、`design/0059`、`spec/0007`）。
- *
- * @param props - 组件属性 {@link FileConflictDiffDialogProps}
- * @returns 基于 `@base-ui/react/dialog` 的冲突差异弹窗元素
+ * 左栏只读展示磁盘最新内容，右栏可实时编辑本地草稿或点击连接带 `»` 按块采纳远端改动；
+ * 提供「加载最新版本」与「保留我的修改」两条明确决策路径（`design/0055`、`design/0059`、`design/0103`、`spec/0007`）。
  */
 export function FileConflictDiffDialog({
   open,
@@ -163,11 +168,38 @@ export function FileConflictDiffDialog({
   draftContent,
   onForceSave,
   onLoadRemote,
+  onDraftChange,
 }: FileConflictDiffDialogProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
-  const unifiedDiff = React.useMemo(
-    () => buildUnifiedTextDiff(filePath, remoteContent, draftContent),
-    [draftContent, filePath, remoteContent],
+  const diffRef = React.useRef<RibbonDiffEditorHandle | null>(null);
+  const [mergedDraft, setMergedDraft] = React.useState(draftContent);
+  const [layoutMode, setLayoutMode] = React.useState<DiffLayoutMode>('ribbon');
+
+  React.useEffect(() => {
+    if (open) {
+      setMergedDraft(draftContent);
+    }
+  }, [draftContent, filePath, open]);
+
+  const handleRightChange = React.useCallback(
+    (_side: 'left' | 'right', next: string) => {
+      setMergedDraft(next);
+      onDraftChange?.(next);
+    },
+    [onDraftChange],
+  );
+
+  const handleConfirmSave = React.useCallback(
+    (contentOverride?: string) => {
+      onForceSave(contentOverride ?? mergedDraft);
+      onOpenChange(false);
+    },
+    [mergedDraft, onForceSave, onOpenChange],
+  );
+
+  const sideTitles = React.useMemo<readonly [string, string]>(
+    () => [t('files.conflictDialog.latestDiskLabel'), t('files.conflictDialog.localDraftLabel')],
+    [t],
   );
 
   return (
@@ -176,7 +208,7 @@ export function FileConflictDiffDialog({
         <Dialog.Backdrop className="fixed inset-0 z-[var(--z-modal)] bg-background/60 backdrop-blur-[2px]" />
         <Dialog.Popup
           data-slot="file-conflict-diff-dialog"
-          className="fixed left-1/2 top-1/2 z-[var(--z-modal)] flex max-h-[82vh] w-[min(900px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl outline-none select-none"
+          className="fixed left-1/2 top-1/2 z-[var(--z-modal)] flex h-[min(82vh,760px)] w-[min(1080px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl outline-none select-none"
         >
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
             <div className="min-w-0">
@@ -187,16 +219,89 @@ export function FileConflictDiffDialog({
                 {filePath}
               </Dialog.Description>
             </div>
-            <Dialog.Close
-              aria-label={t('files.conflictDialog.closeAria')}
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-4" />
-            </Dialog.Close>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <div
+                role="group"
+                aria-label={t('common:diff.viewModeGroup')}
+                className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    ['ribbon', t('common:diff.ribbonView')],
+                    ['aligned', t('common:diff.alignedView')],
+                    ['unified', t('common:diff.unifiedView')],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-slot={`conflict-layout-${mode}`}
+                    onClick={() => setLayoutMode(mode)}
+                    className={cn(
+                      'rounded px-2 py-0.5 tx-fast cursor-pointer',
+                      layoutMode === mode
+                        ? 'bg-background font-medium text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                title={t('common:diff.prevChange')}
+                aria-label={t('common:diff.prevChange')}
+                onClick={() => diffRef.current?.navigateHunk('prev')}
+                className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ChevronUp className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('common:diff.nextChange')}
+                aria-label={t('common:diff.nextChange')}
+                onClick={() => diffRef.current?.navigateHunk('next')}
+                className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ChevronDown className="size-3.5" />
+              </button>
+
+              <Dialog.Close
+                aria-label={t('files.conflictDialog.closeAria')}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-4" />
+              </Dialog.Close>
+            </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto select-text">
-            <DiffViewer filePath={filePath} diff={unifiedDiff} hideHeader />
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {open ? (
+              <React.Suspense
+                fallback={
+                  <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+                    {t('common:diff.preparingView')}
+                  </div>
+                }
+              >
+                <LazyRibbonDiffEditor
+                  ref={diffRef}
+                  filePath={filePath}
+                  oldContent={remoteContent}
+                  newContent={mergedDraft}
+                  sideTitles={sideTitles}
+                  layoutMode={layoutMode}
+                  editableSide="right"
+                  mirrorGutter
+                  collapseUnchanged
+                  onChange={handleRightChange}
+                  onSave={(_side, next) => handleConfirmSave(next)}
+                />
+              </React.Suspense>
+            ) : null}
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-4 py-2.5">
@@ -221,10 +326,7 @@ export function FileConflictDiffDialog({
             <button
               type="button"
               data-slot="conflict-dialog-force-save-btn"
-              onClick={() => {
-                onForceSave();
-                onOpenChange(false);
-              }}
+              onClick={() => handleConfirmSave()}
               className="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
             >
               {t('files.preview.keepMyChanges')}

@@ -44,6 +44,7 @@ export function createWorkspaceApi(
     createWorktree: (req) => invoke(IPC_INVOKE.workspaceCreateWorktree, req),
     removeWorktree: (req) => invoke(IPC_INVOKE.workspaceRemoveWorktree, req),
     getFileDiff: (req) => invoke(IPC_INVOKE.workspaceGetFileDiff, req),
+    getFileDiffContents: (req) => invoke(IPC_INVOKE.workspaceGetFileDiffContents, req),
     listGitCommits: (req) => invoke(IPC_INVOKE.workspaceListGitCommits, req),
     getGitCommitDetail: (req) => invoke(IPC_INVOKE.workspaceGetGitCommitDetail, req),
     getGitCommitFileDiff: (req) => invoke(IPC_INVOKE.workspaceGetGitCommitFileDiff, req),

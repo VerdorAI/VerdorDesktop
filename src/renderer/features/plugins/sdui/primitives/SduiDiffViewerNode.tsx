@@ -6,7 +6,7 @@
  * 与 `gitDiffWindow.ts` 的滚动视窗虚拟化性能体系：
  * - 等 Sheet 弹性展开动画落位（{@link useSheetExpandPhaseContext}）且让出首帧（{@link useDeferredMount}）后
  *   仅挂载锚点 `1` 个文件（`radius = 0`），下一帧低优先级扩至 `[anchor - 1, anchor + 1]`，同时挂载上限 `8` 个；
- * - 离屏文件自动卸载重型 `@pierre/diffs` Shadow DOM 并以实测记忆高度占位，零滚动条跳动、零并发补丁轰炸；
+ * - 离屏文件自动卸载重型 CodeMirror 6 差异视图并以实测记忆高度占位，零滚动条跳动、零并发补丁轰炸；
  * - 响应右侧 `file_tree` 的 `verdor:sdui-diff-jump` 瞬移跳窗事件（`instant` 定位），杜绝平滑滚过沿途几十文件误触懒加载；
  * - 滚动过程中以 rAF 合并回写 `state[stateKey]`（`active_file`），与右侧文件树双向实时联动。
  *

@@ -50,7 +50,7 @@
   - 提供「**月下竹影**（默认：月白 / 夜黛）」与「**琴漆朱批**（素笺 / 漆夜）」两套东方人文配色，与明暗模式正交切换；
   - 去气泡书页正文、语义左轨 `ActivityTimeline`、侧栏三状态分组（等待查阅 / 进行中 / 等待中）与 `Hover Peek` 边缘预览。
 - **右侧五大协作面板（Right Side）与上下一分二**：
-  - **变更（Git）**：基于 `@pierre/diffs` 的工作区变更审阅、提交历史树（Commit History Graph）与行级批注汇总队列（`Pending Review`）；
+  - **变更（Git）**：基于 CodeMirror 6 + SVG 连接带的双栏差异与三栏冲突合并视图、提交历史树（Commit History Graph）与行级批注汇总队列（`Pending Review`）；
   - **文件**：基于 `@headless-tree/react` 的虚拟文件树与 CodeMirror 6 统一一体化代码编辑器（支持 18+ 语言语法高亮）；
   - **实况看板**：实时聚合工作区、终端、任务与插件活动；
   - **保活终端**：`@xterm/xterm` v6 + WebGL 离屏保活，切 Tab 零丢缓冲并支持多端视口仲裁；

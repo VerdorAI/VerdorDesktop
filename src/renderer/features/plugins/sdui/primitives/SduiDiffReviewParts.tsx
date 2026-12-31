@@ -32,7 +32,7 @@ import { SduiUserAvatar } from './SduiUserAvatar';
 // 导出差异审阅数据结构契约
 // ==============================
 
-/** 差异行所属侧别（对齐 `@pierre/diffs` 与 GitHub Review API `RIGHT`/`LEFT`）。 */
+/** 差异行所属侧别（对齐 CM6 差异视图与 GitHub Review API `RIGHT`/`LEFT`）。 */
 export type SduiDiffLineSide = 'additions' | 'deletions';
 
 /**
@@ -405,20 +405,24 @@ export function findMatchingDiffLineElement(
   side: SduiDiffLineSide,
 ): HTMLElement | null {
   if (!section || line <= 0) return null;
-  const shadow = section.querySelector('diffs-container')?.shadowRoot;
-  if (shadow) {
-    const query = `[data-line="${line}"]`;
-    if (side === 'deletions') {
-      return (
-        shadow.querySelector<HTMLElement>(`[data-deletions] ${query}`) ??
-        shadow.querySelector<HTMLElement>(`${query}[data-line-type="change-deletion"]`) ??
-        shadow.querySelector<HTMLElement>(`[data-alt-line="${line}"]`)
-      );
+  const ribbon = section.querySelector<HTMLElement>('[data-slot="ribbon-diff-editor"]');
+  if (ribbon) {
+    const diffSide = side === 'deletions' ? 'deletions' : 'additions';
+    const marker =
+      ribbon.querySelector<HTMLElement>(
+        `[data-line-number="${line}"][data-diff-side="${diffSide}"]`,
+      ) ?? ribbon.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
+    if (marker) {
+      return marker.closest<HTMLElement>('.cm-gutterElement') ?? marker;
     }
-    return (
-      shadow.querySelector<HTMLElement>(`[data-additions] ${query}`) ??
-      shadow.querySelector<HTMLElement>(`${query}:not([data-line-type="change-deletion"])`)
-    );
+    const paneSelector =
+      diffSide === 'deletions'
+        ? '[data-slot="ribbon-diff-left-pane"]'
+        : '[data-slot="ribbon-diff-right-pane"]';
+    const selectedFallback =
+      ribbon.querySelector<HTMLElement>(`${paneSelector} .verdor-diff-selected-gutter`) ??
+      ribbon.querySelector<HTMLElement>('.verdor-diff-selected-gutter');
+    if (selectedFallback) return selectedFallback;
   }
   const query = `[data-slot="diff-code-line"][data-line="${line}"]`;
   if (side === 'deletions') {

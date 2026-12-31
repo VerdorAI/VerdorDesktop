@@ -15,6 +15,8 @@ import { AnimatePresence, m } from 'motion/react';
 import {
   AtSign,
   Check,
+  ChevronDown,
+  ChevronUp,
   ChevronsRight,
   ClipboardCopy,
   Copy,
@@ -37,7 +39,12 @@ import {
   hasArtifactsV1Capability,
   type CommentThreadDto,
 } from '@shared/types/artifact';
+import type { GetFileDiffContentsResponse__Output } from '@shared/types/index';
 import type { CodeEditorFindHandle } from '@/components/code-editor';
+import type {
+  DiffLayoutMode,
+  RibbonDiffEditorHandle,
+} from '@/components/code-editor/diff/types';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { SettingsNumberStepper } from '@/features/settings/components/SettingRow';
 import {
@@ -95,6 +102,10 @@ import {
   PendingReview,
   projectArtifactThreadToPendingReview,
 } from '../git/PendingReview';
+import {
+  isWholeFileSingleSideDiff,
+  resolveDiffHiddenGate,
+} from '../git/diffDisplayPolicy';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { FileConflictDiffDialog } from './FileConflictDiffDialog';
@@ -110,6 +121,11 @@ const LazyMarkdownWysiwygEditor = React.lazy(() => import('@/components/markdown
 
 /** 按需异步分包懒加载统一 CodeMirror 6 代码编辑器，确保首屏零 `@codemirror/*`/`@lezer/*` 体积渗入。 */
 const LazyUnifiedCodeEditor = React.lazy(() => import('@/components/code-editor'));
+
+/** 按需异步分包懒加载 JetBrains 风格双栏连接带代码差异编辑器（`design/0103`）。 */
+const LazyRibbonDiffEditor = React.lazy(() =>
+  import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
+);
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
 const EMPTY_UNIFIED_THREADS: readonly CommentThreadDto[] = [];
@@ -229,6 +245,13 @@ export function FilePreviewSheet({
   const [sendingReview, setSendingReview] = React.useState(false);
   const sheetRootRef = React.useRef<HTMLDivElement | null>(null);
   const codeFindHandleRef = React.useRef<CodeEditorFindHandle | null>(null);
+  const ribbonDiffHandleRef = React.useRef<RibbonDiffEditorHandle | null>(null);
+  const [diffContents, setDiffContents] = React.useState<GetFileDiffContentsResponse__Output | null>(
+    null,
+  );
+  const [diffGateRevealed, setDiffGateRevealed] = React.useState(false);
+  const [diffLayoutMode, setDiffLayoutMode] = React.useState<DiffLayoutMode>('ribbon');
+  const [ribbonContentSeq, setRibbonContentSeq] = React.useState(0);
   const [hasEditorSelection, setHasEditorSelection] = React.useState(false);
   const hasBlockingModalOpen = useUiStore(
     (state) => state.settingsModalOpen || state.commandPaletteOpen || state.diagnosticsModalOpen,
@@ -349,6 +372,28 @@ export function FilePreviewSheet({
   const canWrite = Boolean(!isExternal && isCompleteReadableFile && supportsFileWriteRpc !== false);
   const canEditMarkdownRender = isMarkdownRender && isMarkdownFile && canWrite;
   const isUnifiedSourceView = Boolean(currentMode === 'source' && preview && !preview.isBinary);
+  const previewHiddenGate = React.useMemo(
+    () =>
+      currentMode === 'diff'
+        ? resolveDiffHiddenGate({
+            diffAdditions: diff?.additions,
+            diffDeletions: diff?.deletions,
+            contents: diffContents,
+            revealed: diffGateRevealed,
+          })
+        : null,
+    [currentMode, diff?.additions, diff?.deletions, diffContents, diffGateRevealed],
+  );
+  const previewSingleSide = isWholeFileSingleSideDiff(null, diffContents);
+  const canRenderRibbonDiff = Boolean(
+    currentMode === 'diff' &&
+      !isExternal &&
+      !previewHiddenGate &&
+      diffContents &&
+      !diffContents.isBinary &&
+      !diffContents.truncated,
+  );
+  const showCodeEditBar = isUnifiedSourceView;
 
   const isDirty = Boolean(
     !isExternal &&
@@ -372,6 +417,8 @@ export function FilePreviewSheet({
     setConflictDiffOpen(false);
     setCopiedContent(false);
     setDiffError(null);
+    setDiffContents(null);
+    setDiffGateRevealed(false);
     setDiffAttempt(0);
     setActualSize(false);
     setDimensions('');
@@ -457,12 +504,20 @@ export function FilePreviewSheet({
 
   const handleDraftChange = React.useCallback(
     (nextText: string) => {
-      if (!canWrite || !preview) return;
-      const baseSha = fileDraft?.baseSha256 || preview.sha256;
-      const savedContent = fileDraft?.savedContent ?? preview.textContent;
+      if (!canWrite) return;
+      const baseSha = fileDraft?.baseSha256 || preview?.sha256 || '';
+      const savedContent = fileDraft?.savedContent ?? (preview?.textContent ?? '');
       useWorkspaceStore.getState().updateFileDraft(root, path, nextText, baseSha, savedContent);
     },
-    [canWrite, fileDraft?.baseSha256, fileDraft?.savedContent, path, preview, root],
+    [
+      canWrite,
+      fileDraft?.baseSha256,
+      fileDraft?.savedContent,
+      path,
+      preview?.sha256,
+      preview?.textContent,
+      root,
+    ],
   );
 
   const handleSaveFile = React.useCallback(
@@ -625,6 +680,35 @@ export function FilePreviewSheet({
     };
   }, [root, path, staged, isExternal, currentMode, storeDiff, diffAttempt]);
 
+  // 全量双侧原文拉取（支持 JetBrains 连接带与工作树直编；旧 Daemon UNIMPLEMENTED 静默回退 GetFileDiff）
+  React.useEffect(() => {
+    if (!root || isExternal || currentMode !== 'diff') {
+      setDiffContents(null);
+      return;
+    }
+    let cancelled = false;
+    void useWorkspaceStore
+      .getState()
+      .loadFileDiffContents({
+        workspaceRoot: root,
+        relativePath: path,
+        staged,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setDiffContents(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDiffContents(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [root, path, staged, isExternal, currentMode, diffAttempt, storeDiff?.unifiedDiff]);
+
   const matchingSourceRevealRequest = React.useMemo(() => {
     if (
       !isUnifiedSourceView ||
@@ -698,16 +782,21 @@ export function FilePreviewSheet({
     contentReady && isUnifiedSourceView && !error && preview?.truncated && !preview.isBinary,
   );
 
-  // 统一文件内悬浮查找/替换控制器（覆盖源码编辑/只读源码、Diff 与 Markdown 渲染三视图，BUG 0139）。
-  const findViewMode: SheetFindViewMode = isUnifiedSourceView
-    ? 'source'
-    : currentMode === 'diff' && Boolean(diff && !diff.isBinary)
-      ? 'diff'
-      : isMarkdownRender && Boolean(preview && !preview.isBinary)
-        ? 'render'
-        : 'none';
-  const findContentVersion =
-    findViewMode === 'source'
+  // 统一文件内悬浮查找/替换控制器（覆盖源码编辑/只读源码、连接带/补丁 Diff 与 Markdown 渲染三视图，BUG 0139）。
+  const activeFindHandleRef: React.RefObject<CodeEditorFindHandle | null> = canRenderRibbonDiff
+    ? ribbonDiffHandleRef
+    : codeFindHandleRef;
+  const findViewMode: SheetFindViewMode =
+    isUnifiedSourceView || canRenderRibbonDiff
+      ? 'source'
+      : currentMode === 'diff' && Boolean(diff && !diff.isBinary)
+        ? 'diff'
+        : isMarkdownRender && Boolean(preview && !preview.isBinary)
+          ? 'render'
+          : 'none';
+  const findContentVersion = canRenderRibbonDiff
+    ? `ribbon::${docKey}::${staged ? 's' : 'u'}::${diffLayoutMode}::${ribbonContentSeq}::${diffContents?.oldContent.length ?? 0}::${diffContents?.newContent.length ?? 0}`
+    : findViewMode === 'source'
       ? `src::${docKey}::${activeText.length}::${fileDraft?.draftRevision ?? 0}`
       : findViewMode === 'diff'
         ? `diff::${docKey}::${staged ? 's' : 'u'}::${diff?.unifiedDiff.length ?? 0}`
@@ -717,12 +806,12 @@ export function FilePreviewSheet({
   const getFindDomRoot = React.useCallback(() => scrollContainerRef.current, []);
   const findController = useSheetFindController({
     mode: findViewMode,
-    canReplace: findViewMode === 'source' && canWrite,
+    canReplace: isUnifiedSourceView && canWrite,
     contentVersion: findContentVersion,
     shortcutsEnabled: Boolean(contentReady && !hasBlockingModalOpen && !conflictDiffOpen),
     sheetRef: sheetRootRef,
     getDomRoot: getFindDomRoot,
-    codeEditorHandleRef: codeFindHandleRef,
+    codeEditorHandleRef: activeFindHandleRef,
     hasEditorSelection,
   });
 
@@ -814,7 +903,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView && canWrite && isDirty ? (
+          {showCodeEditBar && canWrite && isDirty ? (
             <ToolbarActionSlide
               key="source-dirty-badge"
               motionMode={effectiveMotionMode}
@@ -830,7 +919,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView && canWrite ? (
+          {showCodeEditBar && canWrite ? (
             <ToolbarActionSlide
               key="source-save-btn"
               motionMode={effectiveMotionMode}
@@ -855,7 +944,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView && canWrite && isDirty ? (
+          {showCodeEditBar && canWrite && isDirty ? (
             <ToolbarActionSlide
               key="source-discard-btn"
               motionMode={effectiveMotionMode}
@@ -872,6 +961,55 @@ export function FilePreviewSheet({
               >
                 <RotateCcw className="size-3.5" />
               </button>
+            </ToolbarActionSlide>
+          ) : null}
+
+          {canRenderRibbonDiff ? (
+            <ToolbarActionSlide
+              key="ribbon-diff-controls"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-slot="file-diff-prev-hunk-btn"
+                  title={t('common:diff.prevChange')}
+                  aria-label={t('common:diff.prevChange')}
+                  className={button}
+                  onClick={() => ribbonDiffHandleRef.current?.navigateHunk('prev')}
+                >
+                  <ChevronUp className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-slot="file-diff-next-hunk-btn"
+                  title={t('common:diff.nextChange')}
+                  aria-label={t('common:diff.nextChange')}
+                  className={button}
+                  onClick={() => ribbonDiffHandleRef.current?.navigateHunk('next')}
+                >
+                  <ChevronDown className="size-3.5" />
+                </button>
+                {!previewSingleSide ? (
+                  <button
+                    type="button"
+                    data-slot="file-diff-layout-toggle"
+                    className={cn(button, 'text-[11px] text-muted-foreground')}
+                    onClick={() =>
+                      setDiffLayoutMode((prev) =>
+                        prev === 'ribbon' ? 'aligned' : prev === 'aligned' ? 'unified' : 'ribbon',
+                      )
+                    }
+                  >
+                    {diffLayoutMode === 'ribbon'
+                      ? t('common:diff.ribbonView')
+                      : diffLayoutMode === 'aligned'
+                        ? t('common:diff.alignedView')
+                        : t('common:diff.unifiedView')}
+                  </button>
+                ) : null}
+              </div>
             </ToolbarActionSlide>
           ) : null}
 
@@ -894,7 +1032,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView ? (
+          {isUnifiedSourceView || canRenderRibbonDiff ? (
             <ToolbarActionSlide
               key="source-utility-btns"
               motionMode={effectiveMotionMode}
@@ -915,16 +1053,18 @@ export function FilePreviewSheet({
               >
                 <WrapText className="size-3.5" />
               </button>
-              <button
-                type="button"
-                data-slot="source-copy-btn"
-                title={t('files.preview.copyFileContent')}
-                aria-label={t('files.preview.copyFileContent')}
-                className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-emphasis')}
-                onClick={() => void handleCopySourceContent()}
-              >
-                {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
-              </button>
+              {isUnifiedSourceView ? (
+                <button
+                  type="button"
+                  data-slot="source-copy-btn"
+                  title={t('files.preview.copyFileContent')}
+                  aria-label={t('files.preview.copyFileContent')}
+                  className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-emphasis')}
+                  onClick={() => void handleCopySourceContent()}
+                >
+                  {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
+                </button>
+              ) : null}
             </ToolbarActionSlide>
           ) : null}
         </AnimatePresence>
@@ -1214,9 +1354,15 @@ export function FilePreviewSheet({
         <div
           ref={scrollContainerRef}
           tabIndex={-1}
-          data-slot={isUnifiedSourceView ? 'source-editor-viewport' : 'file-preview-viewport'}
-          className={
+          data-slot={
             isUnifiedSourceView
+              ? 'source-editor-viewport'
+              : canRenderRibbonDiff
+                ? 'ribbon-diff-viewport'
+                : 'file-preview-viewport'
+          }
+          className={
+            isUnifiedSourceView || canRenderRibbonDiff
               ? 'flex min-h-0 flex-1 flex-col overflow-hidden outline-none select-none'
               : (currentMode === 'diff' ? Boolean(diffError !== null && !diff) : Boolean(error && !error.append)) ||
                   (image && currentMode === 'render')
@@ -1230,7 +1376,56 @@ export function FilePreviewSheet({
             label={currentMode === 'diff' ? t('loading.diff') : t('loading.code')}
           />
         ) : currentMode === 'diff' ? (
-          diffError !== null && !diff ? (
+          previewHiddenGate ? (
+            <div
+              data-slot="git-diff-deferred-gate"
+              data-gate-kind={previewHiddenGate.kind}
+              className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground select-none"
+            >
+              <span className="min-w-0 truncate">
+                {previewHiddenGate.kind === 'deleted'
+                  ? previewHiddenGate.lineCount > 0
+                    ? t('git.diffSheet.deletedHiddenNoticeWithLines', { count: previewHiddenGate.lineCount })
+                    : t('git.diffSheet.deletedHiddenNotice')
+                  : t('git.diffSheet.largeAddedHiddenNotice', { count: previewHiddenGate.lineCount })}
+              </span>
+              <button
+                type="button"
+                data-slot="git-diff-deferred-load-btn"
+                onClick={() => setDiffGateRevealed(true)}
+                className="shrink-0 rounded-md border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+              >
+                {previewHiddenGate.kind === 'deleted'
+                  ? t('git.diffSheet.loadDeletedContent')
+                  : t('git.diffSheet.loadLargeAddedContent')}
+              </button>
+            </div>
+          ) : canRenderRibbonDiff && diffContents ? (
+            <React.Suspense
+              fallback={<SheetContentLoading variant="diff" label={t('common:diff.preparingView')} />}
+            >
+              <LazyRibbonDiffEditor
+                ref={ribbonDiffHandleRef}
+                filePath={path}
+                oldContent={diffContents.oldContent}
+                newContent={diffContents.newContent}
+                embeddedInFlow={false}
+                missingSide={
+                  diffContents.oldMissing
+                    ? 'left'
+                    : diffContents.newMissing
+                      ? 'right'
+                      : null
+                }
+                layoutMode={diffLayoutMode}
+                editableSide="none"
+                wrapLines={globalCodeWrap}
+                mirrorGutter
+                collapseUnchanged
+                onContentVersionChange={setRibbonContentSeq}
+              />
+            </React.Suspense>
+          ) : diffError !== null && !diff ? (
             <FileLoadError
               centered
               operation="diff"
@@ -1239,10 +1434,18 @@ export function FilePreviewSheet({
             />
           ) : !diff ? (
             <SheetContentLoading variant="diff" label={t('loading.diff')} />
-          ) : diff.isBinary ? (
+          ) : diff.isBinary || diffContents?.isBinary ? (
             <p className="p-3 text-sm">{t('files.preview.binaryUnsupported')}</p>
           ) : (
             <>
+              {diffContents?.truncated ? (
+                <p
+                  data-slot="diff-large-file-fallback-notice"
+                  className="border-b border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground select-none"
+                >
+                  {t('common:diff.largeFileFallbackNotice')}
+                </p>
+              ) : null}
               <DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
               {diff.truncated && <p className="p-3 text-xs text-muted-foreground">{t('files.preview.diffTruncated')}</p>}
             </>
@@ -1473,7 +1676,12 @@ export function FilePreviewSheet({
           filePath={path}
           remoteContent={fileDraft.latestRemoteContent ?? preview?.textContent ?? ''}
           draftContent={fileDraft.draftContent}
-          onForceSave={() => void handleSaveFile({ forceOverwrite: true })}
+          onForceSave={(mergedContent) => {
+            if (typeof mergedContent === 'string' && mergedContent !== fileDraft.draftContent) {
+              handleDraftChange(mergedContent);
+            }
+            void handleSaveFile({ forceOverwrite: true });
+          }}
           onLoadRemote={handleLoadRemoteFile}
         />
       ) : null}

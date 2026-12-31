@@ -50,7 +50,7 @@
   - Orthogonal palette × theme system featuring **Moonlit Grove** (default light/dark) and **Lacquer & Seal** (light/dark);
   - Bubble-free editorial responses, semantic-track `ActivityTimeline`, tri-state session sidebar (Needs Attention / Running / Idle), and edge `Hover Peek`.
 - **Five Collaborative Right-Side Modules with Vertical Split**:
-  - **Git**: Workspace diff review powered by `@pierre/diffs`, read-only Commit History Graph, and batched inline `Pending Review` annotations;
+  - **Git**: Workspace diff review and three-way merge powered by CodeMirror 6 with Bezier ribbons, read-only Commit History Graph, and batched inline `Pending Review` annotations;
   - **Files**: Virtual file tree (`@headless-tree/react`) paired with a unified CodeMirror 6 code editor (18+ syntax families);
   - **Live Board**: Real-time summary of workspaces, active terminals, tasks, and plugin statuses;
   - **Keep-Alive Terminal**: `@xterm/xterm` v6 with WebGL acceleration, offscreen tab persistence, and multi-client viewport arbitration;

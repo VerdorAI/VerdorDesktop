@@ -198,4 +198,182 @@ describe('SduiDiffFileSection 大文件差异延迟占位与人工点击加载',
     bodyHarness.unmount();
     sectionHarness.unmount();
   });
+
+  it('全删文件（D / removed）与纯新增超 1,000 行默认走 diffDisplayPolicy 门控不自动拉取，点击后按需加载', async () => {
+    const queryMock = vi.fn().mockResolvedValue({
+      notModified: false,
+      etag: 'etag-del-diff',
+      staleAfterMs: 30_000,
+      payloadJson: JSON.stringify({
+        path: 'legacy/old.ts',
+        unifiedDiff: 'diff --git a/legacy/old.ts b/legacy/old.ts\n@@ -1,2 +0,0 @@\n-old1\n-old2\n',
+      }),
+    });
+    setVerdorClientForTests({ queryPluginData: queryMock } as unknown as VerdorClient);
+
+    const node: PluginViewNodeDto = {
+      id: 'pr-diff-viewer',
+      kind: 'diff_viewer',
+      propsJson: JSON.stringify({
+        files: [
+          {
+            path: 'legacy/old.ts',
+            status: 'removed',
+            additions: 0,
+            deletions: 88,
+            patchDataKey: 'pr:demo#1:diff:legacy/old.ts',
+          },
+          {
+            path: 'generated/huge.ts',
+            status: 'added',
+            additions: 1205,
+            deletions: 0,
+            patchDataKey: 'pr:demo#1:diff:generated/huge.ts',
+          },
+        ],
+      }),
+      children: [],
+    };
+    const html = renderToStaticMarkup(
+      <SduiHostContext.Provider value={makeHostCtx()}>
+        <SduiDiffViewerNode
+          node={node}
+          props={JSON.parse(node.propsJson!)}
+          state={{}}
+          onStateChange={vi.fn()}
+          onAction={vi.fn()}
+        />
+      </SduiHostContext.Provider>,
+    );
+    expect(html).toContain('data-slot="sdui-diff-policy-gate"');
+    expect(html).toContain('data-gate-kind="deleted"');
+    expect(html).toContain('data-gate-kind="large-added"');
+    expect(html).toContain('data-sdui-load-large-diff="legacy/old.ts"');
+    expect(html).toContain('data-sdui-load-large-diff="generated/huge.ts"');
+
+    // 挂载全删文件段：点击加载前零请求，点击后按需拉取补丁
+    const sectionHarness = mountHookHarness(hookBridge, SduiDiffFileSection, {
+      file: {
+        path: 'legacy/old.ts',
+        status: 'removed',
+        additions: 0,
+        deletions: 88,
+        patchDataKey: 'pr:demo#1:diff:legacy/old.ts',
+        comments: [],
+      },
+      mode: 'split',
+      collapsed: false,
+      mountedInWindow: true,
+      cachedBodyHeight: 240,
+      pluginId: 'verdor-github',
+      daemonKey: 'local',
+      workspaceRoot: '/tmp/ws',
+      sessionId: 'sess-diff-1',
+      mountId: '',
+      allowInlineComment: false,
+      fileDrafts: [],
+      composing: null,
+      onAttachSection: vi.fn(),
+      onMeasureBodyHeight: vi.fn(),
+      onToggleCollapse: vi.fn(),
+      onStartCompose: vi.fn(),
+      onAddDraft: vi.fn(),
+      onRemoveDraft: vi.fn(),
+      onCancelCompose: vi.fn(),
+      onAction: vi.fn(),
+    });
+    const bodyEl = findElement(
+      sectionHarness.getTree(),
+      (el) =>
+        typeof el.type === 'object' &&
+        el.type !== null &&
+        typeof (el.type as { type?: unknown }).type === 'function' &&
+        'sectionElRef' in (el.props ?? {}),
+    );
+    const bodyHarness = mountHookHarness(
+      hookBridge,
+      bodyEl!.type as React.ComponentType<Record<string, unknown>>,
+      bodyEl!.props,
+    );
+    expect(queryMock).not.toHaveBeenCalled();
+
+    const loadBtn = findElement(
+      bodyHarness.getTree(),
+      (el) => (el.props as Record<string, unknown>)['data-sdui-load-large-diff'] === 'legacy/old.ts',
+    );
+    expect(loadBtn).toBeTruthy();
+    (loadBtn!.props as { onClick: () => void }).onClick();
+    bodyHarness.rerender();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.objectContaining({ dataKey: 'pr:demo#1:diff:legacy/old.ts' }),
+    );
+    bodyHarness.unmount();
+    sectionHarness.unmount();
+  });
+
+  it('SduiDiffFileSection 将待发草稿区间以 CM6 annotatedRanges 透传，且无废弃 annotationCSS 与外层滚动截断', () => {
+    const sectionHarness = mountHookHarness(hookBridge, SduiDiffFileSection, {
+      file: {
+        path: 'src/demo.ts',
+        status: 'M',
+        additions: 2,
+        deletions: 1,
+        unifiedDiff: '@@ -1,2 +1,3 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n+const c = 4;\n',
+        comments: [],
+      },
+      mode: 'split',
+      collapsed: false,
+      mountedInWindow: true,
+      cachedBodyHeight: 240,
+      pluginId: 'verdor-github',
+      daemonKey: 'local',
+      workspaceRoot: '/tmp/ws',
+      sessionId: 'sess-diff-1',
+      mountId: '',
+      allowInlineComment: true,
+      fileDrafts: [
+        { id: 'd1', path: 'src/demo.ts', startLine: 2, line: 3, side: 'additions', startSide: 'additions', body: '检查边界' },
+      ],
+      composing: null,
+      onAttachSection: vi.fn(),
+      onMeasureBodyHeight: vi.fn(),
+      onToggleCollapse: vi.fn(),
+      onStartCompose: vi.fn(),
+      onAddDraft: vi.fn(),
+      onRemoveDraft: vi.fn(),
+      onCancelCompose: vi.fn(),
+      onAction: vi.fn(),
+    });
+    const bodyEl = findElement(
+      sectionHarness.getTree(),
+      (el) =>
+        typeof el.type === 'object' &&
+        el.type !== null &&
+        typeof (el.type as { type?: unknown }).type === 'function' &&
+        'sectionElRef' in (el.props ?? {}),
+    );
+    const bodyHarness = mountHookHarness(
+      hookBridge,
+      bodyEl!.type as React.ComponentType<Record<string, unknown>>,
+      bodyEl!.props,
+    );
+    const diffViewerEl = findElement(
+      bodyHarness.getTree(),
+      (el) => (el.props as Record<string, unknown>)?.filePath === 'src/demo.ts' && 'diff' in (el.props ?? {}),
+    );
+    expect(diffViewerEl).toBeTruthy();
+    const dvProps = diffViewerEl!.props as Record<string, unknown>;
+    expect(dvProps.annotatedRanges).toEqual([
+      { start: 2, end: 3, side: 'additions', endSide: 'additions' },
+    ]);
+    expect(dvProps.annotationCSS).toBeUndefined();
+    expect(dvProps.maxHeight).toBeUndefined();
+
+    bodyHarness.unmount();
+    sectionHarness.unmount();
+  });
 });

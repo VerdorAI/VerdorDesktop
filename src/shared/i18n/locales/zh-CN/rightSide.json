@@ -746,6 +746,12 @@
       "nextFileAria": "下一个文件",
       "inlineDiff": "行内对比",
       "splitDiff": "双栏对比",
+      "focusFile": "专注对比",
+      "exitFocus": "返回列表",
+      "openThreeWayMerge": "三栏合并解决",
+      "closeThreeWayMerge": "关闭三栏合并",
+      "saveEdits": "保存修改",
+      "unsavedChanges": "未保存",
       "expandAll": "全部展开",
       "collapseAll": "全部折叠",
       "findInDiffTitle": "在当前文件 Diff 中查找 (⌘/Ctrl+F)",
@@ -755,7 +761,12 @@
       "conflictCommentPrompt": "请解决这段合并冲突，{{resolution}}。",
       "sessionFallbackNotice": "会话补丁 · 升级服务可读取工作区完整差异",
       "markResolved": "标记已解决",
-      "commentPlaceholder": "写下审阅意见…"
+      "commentPlaceholder": "写下审阅意见…",
+      "deletedHiddenNotice": "文件已删除，默认不展开",
+      "deletedHiddenNoticeWithLines": "文件已删除（共 {{count}} 行），默认不展开",
+      "largeAddedHiddenNotice": "新增文件共 {{count}} 行（超过 1,000 行），默认不展开",
+      "loadDeletedContent": "显示已删除内容",
+      "loadLargeAddedContent": "加载完整内容"
     },
     "pendingReview": {
       "locateFileFailed": "无法定位该批注对应的文件",

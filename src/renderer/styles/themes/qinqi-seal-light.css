@@ -64,7 +64,11 @@ html[data-theme="light"],
   --diff-add-fg: #14652e;
   --diff-del-bg: rgba(163, 48, 63, 0.08);
   --diff-del-fg: #93293a;
+  --diff-mod-bg: rgba(133, 87, 18, 0.09);
   --diff-mod-fg: var(--verdor-amber);
+  /* 三栏合并当前分支（Ours）：独立黛蓝色阶，避免在琴漆朱批下与朱批红/朱砂红冲突撞色（design/0103） */
+  --diff-ours-bg: rgba(60, 97, 148, 0.10);
+  --diff-ours-fg: #36598b;
 
   /* 行内代码（反引号）：与正文拉开冷暖 / 色相差，底色取同色系淡染以适配画布、卡片与悬停面（黛） */
   --md-inline-code-fg: #36598b;

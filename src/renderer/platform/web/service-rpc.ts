@@ -45,6 +45,7 @@ import {
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeGetContinuationResponse,
+  normalizeGetFileDiffContentsResponse,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeGetSessionCommandResultResponse,
@@ -163,6 +164,8 @@ import {
   type GetContinuationInput,
   type GetContinuationResponse__Output,
   type GetDiagnosticsResponse__Output,
+  type GetFileDiffContentsInput,
+  type GetFileDiffContentsResponse__Output,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
   type GetGitCommitDetailInput,
@@ -2101,6 +2104,28 @@ export async function getFileDiffViaConnect(
     'GetFileDiff',
     req,
   );
+}
+
+/** 获取单文件双侧（或未合并冲突三阶段）完整 UTF-8 原文与元信息（`design/0103`）。 @internal */
+export async function getFileDiffContentsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetFileDiffContentsInput,
+): Promise<GetFileDiffContentsResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'GetFileDiffContents',
+    {
+      workspaceRoot: req.workspaceRoot,
+      relativePath: req.relativePath,
+      staged: Boolean(req.staged),
+      commitHash: req.commitHash ?? '',
+      maxSideBytes: req.maxSideBytes ?? 0,
+      parentIndex: req.parentIndex ?? 0,
+      oldRelativePath: req.oldRelativePath ?? '',
+    },
+  );
+  return normalizeGetFileDiffContentsResponse(res);
 }
 
 /** 分页查询远端工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 @internal */

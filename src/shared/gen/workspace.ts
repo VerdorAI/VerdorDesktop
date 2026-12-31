@@ -22,6 +22,8 @@ export interface ProtoGrpcType {
         DirectoryEntry: MessageTypeDefinition
         DiscardWorkspaceFilesRequest: MessageTypeDefinition
         DiscardWorkspaceFilesResponse: MessageTypeDefinition
+        GetFileDiffContentsRequest: MessageTypeDefinition
+        GetFileDiffContentsResponse: MessageTypeDefinition
         GetFileDiffRequest: MessageTypeDefinition
         GetFileDiffResponse: MessageTypeDefinition
         GetGitCommitDetailRequest: MessageTypeDefinition

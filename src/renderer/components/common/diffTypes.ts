@@ -3,7 +3,7 @@
  *
  * @remarks
  * 将 `SelectedLineRange` / `LineAnnotation` / `DiffLineAnnotation` / `MergeConflictActionPayload`
- * 解耦为纯前端契约，避免业务模块（如 `GitDiffSheet`、`CodeBlock`）越界直接导入 `@pierre/diffs`（受 `spec/0011` 单点收口约束）。
+ * 解耦为纯前端契约，供 `RibbonDiffEditor`、`DiffViewer`、`GitDiffSheet` 与 `CodeBlock` 共享复用。
  */
 
 // ==============================

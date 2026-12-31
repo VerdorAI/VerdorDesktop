@@ -172,6 +172,8 @@ import type {
   UpsertMarketSourceInput,
   UpsertMcpServerInput,
   GetDiagnosticsResponse__Output,
+  GetFileDiffContentsInput,
+  GetFileDiffContentsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
   GetGitCommitDetailInput,
@@ -1357,6 +1359,13 @@ export class WebConnectAdapter implements VerdorClient {
   /** 拉取指定文件的 Unified Diff。 */
   getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output> {
     return serviceRpc.getFileDiffViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 拉取指定文件双侧（或未合并冲突三阶段）完整 UTF-8 原文与元信息（`design/0103`）。 */
+  getFileDiffContents(
+    req: GetFileDiffContentsInput,
+  ): Promise<GetFileDiffContentsResponse__Output> {
+    return serviceRpc.getFileDiffContentsViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 分页查询远端工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */

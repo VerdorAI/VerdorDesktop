@@ -4,9 +4,9 @@
  * @remarks
  * - **渲染视图**：按块级语义边界拼接真实可见文本，跳过 `aria-hidden`、隐藏元素、批注按钮、工具栏及隐藏标记，
  *   支持跨 `<strong>`/`<code>`/`<a>` 的连续正文匹配，绝不把隐藏 Markdown 标记或 UI 控件当成可见命中；
- * - **Diff 视图**：优先穿透 `@pierre/diffs`（`diffs-container`）Shadow DOM 扫描 `[data-content] [data-line]`
- *   代码行，并在降级表格视图下扫描 `[data-slot="diff-line-content"]`（覆盖左侧删除行、右侧新增行与上下文行，
- *   天然排除行号列、分隔条与批注插槽），定位时滚至正确行与侧，不串到其他文件；
+ * - **Diff 视图**：优先扫描 CodeMirror 6 差异视图（`.verdor-ribbon-diff .cm-content .cm-line`）中的代码行，
+ *   并在静态降级视图下扫描 `[data-slot="diff-line-content"]`（覆盖左侧删除行、右侧新增行与上下文行，
+ *   天然排除行号列、展开/收起占位条与批注插槽），定位时滚至正确行与侧，不串到其他文件；
  * - 使用原生 CSS Custom Highlight API（`CSS.highlights`）零 DOM 破坏高亮，并区分普通命中与当前命中。
  */
 
@@ -257,29 +257,19 @@ export function scanDiffDomMatches(
 ): DomFindScanResult {
   if (!container || !query) return { matches: [], error: null };
 
-  // 1. 优先扫描 @pierre/diffs Shadow DOM 中的代码内容行（覆盖 Unified 与 Split 两侧增删与上下文，跳过行号与分隔条）
-  const pierreHosts = container.querySelectorAll<HTMLElement>('diffs-container');
-  if (pierreHosts.length > 0) {
+  // 1. 优先扫描 CodeMirror 6 差异视图的 Light DOM 代码行（覆盖 Unified 与 Ribbon Split 两侧增删与上下文，跳过行号、折叠条与批注插槽）
+  const cm6DiffLines = container.querySelectorAll<HTMLElement>('.verdor-ribbon-diff .cm-content .cm-line');
+  if (cm6DiffLines.length > 0) {
     const matches: DomFindMatch[] = [];
-    let foundShadowLines = false;
-    for (const host of Array.from(pierreHosts)) {
-      const shadow = host.shadowRoot;
-      if (!shadow) continue;
-      const lineEls = shadow.querySelectorAll<HTMLElement>('[data-content] [data-line]');
-      if (lineEls.length === 0) continue;
-      foundShadowLines = true;
-      for (const lineEl of Array.from(lineEls)) {
-        const res = scanVisibleTree(lineEl, query, options, () => lineEl);
-        if (res.error) return { matches: [], error: res.error };
-        matches.push(...res.matches);
-      }
+    for (const lineEl of Array.from(cm6DiffLines)) {
+      const res = scanVisibleTree(lineEl, query, options, () => lineEl);
+      if (res.error) return { matches: [], error: res.error };
+      matches.push(...res.matches);
     }
-    if (foundShadowLines) {
-      return { matches, error: null };
-    }
+    return { matches, error: null };
   }
 
-  // 2. 降级标准 DOM Diff 视图代码单元格（覆盖 Unified 与 Split 两侧增删与上下文，天然跳过行号列与分隔按钮）
+  // 2. 静态降级 DOM Diff 视图代码单元格（覆盖 Unified 与 Split 两侧增删与上下文，天然跳过行号列与分隔按钮）
   const diffCells = container.querySelectorAll<HTMLElement>('[data-slot="diff-line-content"]');
   if (diffCells.length > 0) {
     const matches: DomFindMatch[] = [];
@@ -367,7 +357,7 @@ export function clearDomFindHighlights(
   applyDomFindHighlights([], -1, prevActiveAnchorRef);
 }
 
-/** 将当前 DOM 命中滚入可视区域中心（支持 Shadow DOM 内元素）。 */
+/** 将当前 DOM 命中滚入可视区域中心。 */
 export function scrollDomFindMatchIntoView(match: DomFindMatch | null | undefined): void {
   if (!match) return;
   const el = match.anchorEl ?? match.range.startContainer.parentElement;
