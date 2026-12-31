@@ -267,18 +267,18 @@ export function createMergeSideDecorationsExtension(): Extension {
         if (slot.kind === 'equal') continue;
         const lineRange = payload.side === 'ours' ? slot.ours : slot.theirs;
         if (lineRange.start >= lineRange.end) continue;
-        let decSet: ReturnType<typeof makeMergeLineSet>;
+        let lineDec: Decoration;
         if (slot.kind === 'conflict' && !payload.resolvedIds.has(slot.id)) {
-          decSet = RESULT_LINE_CONFLICT;
+          lineDec = RESULT_LINE_CONFLICT;
         } else if (payload.side === 'ours') {
-          decSet = RESULT_LINE_OURS;
+          lineDec = RESULT_LINE_OURS;
         } else {
-          decSet = RESULT_LINE_THEIRS;
+          lineDec = RESULT_LINE_THEIRS;
         }
         for (let ln0 = lineRange.start; ln0 < lineRange.end; ln0 += 1) {
           const lineNo = ln0 + 1;
           if (lineNo < 1 || lineNo > doc.lines) continue;
-          ranges.push(pickEdgeDec(decSet, ln0, lineRange).range(doc.line(lineNo).from));
+          ranges.push(lineDec.range(doc.line(lineNo).from));
         }
       }
       return Decoration.set(ranges, true);

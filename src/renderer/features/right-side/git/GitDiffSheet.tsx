@@ -1569,7 +1569,17 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, fil
         >
           {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
           <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium">{getFileBasename(file.path)}</span>
-          <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
+          {file.oldPath && file.oldPath !== file.path ? (
+            <span
+              data-slot="git-diff-section-rename"
+              className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground"
+              title={`${file.oldPath} → ${file.path}`}
+            >
+              {file.oldPath} → {file.path}
+            </span>
+          ) : (
+            <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
+          )}
         </button>
         <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
         <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />

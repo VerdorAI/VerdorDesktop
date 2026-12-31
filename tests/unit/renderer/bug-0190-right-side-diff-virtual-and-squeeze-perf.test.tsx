@@ -110,33 +110,15 @@ describe('BUG 0190 · RightSide 大批量 Diff 虚拟化、动画门控与挤压
     );
   });
 
-  it('单仓与多仓拍平纯计算精确产出分组坐标、拖放区间与 O(1) 索引表', () => {
-    const files = makeFiles(500, 120);
+  it('单仓与多仓拍平纯计算精确产出统一分组坐标与 O(1) 索引表', () => {
+    const files = makeFiles(500, 0);
     const single = flattenSingleRepoGitList({
       files,
       rowHeight: 28,
-      filter: 'all',
-      writable: true,
     });
-    expect(single.items).toHaveLength(502);
-    expect(single.totalHeight).toBe(2 * GIT_SINGLE_GROUP_HEADER_HEIGHT_PX + 500 * 28);
-    expect(single.dropZones).toEqual([
-      {
-        groupId: 'staged',
-        title: expect.any(String),
-        top: 0,
-        height: GIT_SINGLE_GROUP_HEADER_HEIGHT_PX + 120 * 28,
-        disabled: false,
-      },
-      {
-        groupId: 'unstaged',
-        title: expect.any(String),
-        top: GIT_SINGLE_GROUP_HEADER_HEIGHT_PX + 120 * 28,
-        height: GIT_SINGLE_GROUP_HEADER_HEIGHT_PX + 380 * 28,
-        disabled: false,
-      },
-    ]);
-    expect(single.indexByFileId.get(gitFileId(files[499]!))).toBe(501);
+    expect(single.items).toHaveLength(501);
+    expect(single.totalHeight).toBe(GIT_SINGLE_GROUP_HEADER_HEIGHT_PX + 500 * 28);
+    expect(single.indexByFileId.get(gitFileId(files[499]!))).toBe(500);
 
     const multi = flattenMultiMountGitList({
       entries: [
@@ -156,11 +138,11 @@ describe('BUG 0190 · RightSide 大批量 Diff 虚拟化、动画门控与挤压
       collapsedMountIds: new Set(['m2']),
       rowHeight: 28,
     });
-    expect(multi.items).toHaveLength(1 + 2 + 200 + 1);
+    expect(multi.items).toHaveLength(1 + 1 + 200 + 1);
     expect(multi.totalHeight).toBe(
-      2 * GIT_MULTI_REPO_HEADER_HEIGHT_PX + 2 * GIT_MULTI_GROUP_HEADER_HEIGHT_PX + 200 * 28,
+      2 * GIT_MULTI_REPO_HEADER_HEIGHT_PX + GIT_MULTI_GROUP_HEADER_HEIGHT_PX + 200 * 28,
     );
-    expect(multi.indexByRootAndFileId.get(`/repo-a::${gitFileId(files[199]!)}`)).toBe(202);
+    expect(multi.indexByRootAndFileId.get(`/repo-a::${gitFileId(files[199]!)}`)).toBe(201);
     expect(multi.indexByRootAndFileId.has(`/repo-b::${gitFileId(files[200]!)}`)).toBe(false);
   });
 
@@ -274,10 +256,9 @@ describe('BUG 0190 · RightSide 大批量 Diff 虚拟化、动画门控与挤压
     expect(listHtml).toContain('data-slot="git-virtual-list"');
     expect(listHtml).toContain('data-virtualized="true"');
     const mountedRows = (listHtml.match(/data-slot="git-file-row"/g) ?? []).length;
-    const dropZones = (listHtml.match(/data-slot="git-stage-drop-section"/g) ?? []).length;
     expect(mountedRows).toBeGreaterThan(10);
     expect(mountedRows).toBeLessThanOrEqual(45);
-    expect(dropZones).toBe(2);
+    expect(listHtml).not.toContain('data-slot="git-stage-drop-section"');
 
     // GitDiffSheet 在浏览器虚拟运行时同样受虚拟切片约束（挂载段数 << 500）
     const sheetHtml = withBrowserVirtualGlobals(() =>

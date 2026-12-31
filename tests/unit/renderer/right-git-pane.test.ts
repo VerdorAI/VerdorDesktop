@@ -156,7 +156,7 @@ describe('Right Git workspace contracts', () => {
     expect(ws().formatPendingReviewForComposer()).toBe('');
   });
 
-  it('按冲突、暂存、未暂存排序，将新增未跟踪文件统一展示为无边框正方形 A 标签，并透传服务端 numstat 行数统计', () => {
+  it('按冲突置顶与统一变更排序，归并双侧变更、展示重命名来源与无边框正方形状态徽标', () => {
     const changes = splitGitChanges([
       { ...change('z/new.txt', '??'), additions: 12, deletions: 0, hasStats: true },
       {
@@ -168,26 +168,60 @@ describe('Right Git workspace contracts', () => {
         stagedDeletions: 2,
         hasStagedStats: true,
       },
+      {
+        ...change('pkg/new/controller.ts', 'R', false),
+        oldPath: 'pkg/old/handler.ts',
+        additions: 4,
+        deletions: 1,
+        hasStats: true,
+      },
       change('a/conflict.txt', 'UU', true),
     ]);
-    const sorted = orderedGitFiles(changes, 'all');
-    expect(sorted.map(({ status, staged }) => [gitStatusLetter(status), staged])).toEqual([
-      ['C', false], ['M', true], ['M', false], ['A', false],
+    const sorted = orderedGitFiles(changes);
+    expect(sorted.map(({ path: p, status, staged }) => [p, gitStatusLetter(status), staged])).toEqual([
+      ['a/conflict.txt', 'C', false],
+      ['pkg/new/controller.ts', 'R', false],
+      [path, 'M', false],
+      ['z/new.txt', 'A', false],
     ]);
-    // 双向变更（MM）拆行后分别精准保留暂存侧与工作区侧 numstat 统计
-    expect(changes.find((item) => item.path === path && item.staged)?.additions).toBe(5);
-    expect(changes.find((item) => item.path === path && !item.staged)?.additions).toBe(3);
+    // 双向变更（MM）归并为单条统一变更并合并两侧统计；未跟踪新增与重命名原路径完整保留
+    expect(changes.filter((item) => item.path === path)).toHaveLength(1);
+    expect(changes.find((item) => item.path === path)?.additions).toBe(8);
     expect(changes.find((item) => item.path === 'z/new.txt')?.additions).toBe(12);
+    expect(changes.find((item) => item.path === 'pkg/new/controller.ts')?.oldPath).toBe('pkg/old/handler.ts');
 
     const html = renderToStaticMarkup(React.createElement(React.Fragment, null, ...sorted.map((file) =>
       React.createElement(GitChangeRow, { key: `${file.path}:${file.staged}`, file, active: false, onSelect: () => {} }),
     )));
-    expect(html.match(/data-slot="git-file-status"[^>]*>([CMA])</g)?.map((tag) => tag.slice(-2, -1))).toEqual(['C', 'M', 'M', 'A']);
+    expect(html.match(/data-slot="git-file-status"[^>]*>([CRMA])</g)?.map((tag) => tag.slice(-2, -1))).toEqual(['C', 'R', 'M', 'A']);
+    expect(html).toContain('data-slot="git-file-rename-from"');
+    expect(html).toContain('handler.ts');
+    expect(html).toContain('title="pkg/old/handler.ts → pkg/new/controller.ts"');
     expect(html).toContain('size-[18px]');
     expect(html).not.toContain('>src/source.ts<');
     expect(html.match(/data-slot="git-file-row"[^>]*>/g)?.every((tag) => !tag.includes('border'))).toBe(true);
     expect(html.match(/data-slot="git-file-status"[^>]*>/g)?.every((tag) => !tag.includes('border'))).toBe(true);
     expect(renderToStaticMarkup(React.createElement(GitChangesEmptyState, { status: 'non-repo' }))).toContain('当前目录不是 Git 仓库');
+
+    // Diff 详情段头完整展示 oldPath → path
+    const renameSheetHtml = renderToStaticMarkup(
+      React.createElement(GitDiffSheet, {
+        root,
+        files: [{ path: 'pkg/new/controller.ts', oldPath: 'pkg/old/handler.ts', status: 'R', staged: false, added: 4, removed: 1 }],
+        active: 'unstaged::pkg/new/controller.ts',
+        comments: [],
+        moveTo: null,
+        onActive: () => {},
+        onNavigate: () => {},
+        onComment: () => {},
+        onClose: () => {},
+        onStage: () => {},
+        writable: true,
+        pendingReview: null,
+      }),
+    );
+    expect(renameSheetHtml).toContain('data-slot="git-diff-section-rename"');
+    expect(renameSheetHtml).toContain('pkg/old/handler.ts → pkg/new/controller.ts');
   });
 
   it('BUG 0020: 并发调度器限流至 2 路、支持高优目标抢占、滚离取消与 LRU 淘汰上限', async () => {

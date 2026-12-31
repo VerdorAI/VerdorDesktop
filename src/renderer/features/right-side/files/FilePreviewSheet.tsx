@@ -196,6 +196,11 @@ export function FilePreviewSheet({
   const storeDiff = useWorkspaceStore((state) =>
     diffCacheKey ? state.fileDiffCache[diffCacheKey] : undefined,
   );
+  const gitChangeOldPath = useWorkspaceStore((state) => {
+    if (!root || isExternal) return '';
+    const status = state.gitStatusByRoot[root] ?? (state.gitStatusRoot === root ? state.gitStatus : null);
+    return status?.changes?.find((entry) => entry.path === path)?.oldPath ?? '';
+  });
   const [diffAttempt, setDiffAttempt] = React.useState(0);
   const [diffError, setDiffError] = React.useState<string | null>(null);
   // BUG 0175：同文件 Diff 视图在后台重拉期间保留最近一次有效 diff，杜绝单帧 undefined 卸载与滚动重置。
@@ -693,6 +698,7 @@ export function FilePreviewSheet({
         workspaceRoot: root,
         relativePath: path,
         staged,
+        oldRelativePath: gitChangeOldPath,
       })
       .then((res) => {
         if (!cancelled) {
@@ -707,7 +713,7 @@ export function FilePreviewSheet({
     return () => {
       cancelled = true;
     };
-  }, [root, path, staged, isExternal, currentMode, diffAttempt, storeDiff?.unifiedDiff]);
+  }, [root, path, staged, gitChangeOldPath, isExternal, currentMode, diffAttempt, storeDiff?.unifiedDiff]);
 
   const matchingSourceRevealRequest = React.useMemo(() => {
     if (

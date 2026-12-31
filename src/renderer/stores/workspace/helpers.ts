@@ -296,53 +296,66 @@ interface GitChange {
   stagedIsBinary?: boolean;
 }
 
-/** Porcelain v2 的 XY 分别描述索引区与工作区，两列都修改时都应可审阅，并分别保留对应侧行数统计。 */
+/**
+ * 将 Daemon 返回的 Git 变更列表归一化为去重的统一 `HEAD ↔ Worktree` 单条目视图（`staged: false`）。
+ *
+ * @remarks
+ * 新版 Daemon 直接通过隔离虚拟索引返回统一 `HEAD ↔ Worktree` 净差异（含未暂存跨目录重命名 `R`）；
+ * 连接旧版 Daemon 返回双字符 Porcelain XY（如 `MM`、`M.`、`AM`）时，同样在此归一为单条记录并合并可用统计，
+ * 避免界面再次拆分为「已暂存 / 未暂存」双行。
+ */
 export function splitGitChanges(changes: readonly GitChange[] = []): GitChange[] {
-  return (changes ?? []).flatMap((change) => {
-    const status = change.status ?? '';
-    if (isGitConflict(status)) return [{ ...change, status, staged: false }];
-    if (!/^[.MADRCT]{2}$/.test(status) || status === '..') return [{ ...change, status }];
-    const [index, working] = status;
-    const hasBothSides = index !== '.' && working !== '.';
-    const stagedItem: GitChange[] =
-      index === '.'
-        ? []
-        : [
-            {
-              ...change,
-              staged: true,
-              status: index,
-              // 双侧均修改（如 MM）时严禁把工作区统计回退抄给暂存侧，防止在「全部」视图下双算同一份工作区变更（BUG 0136）。
-              additions: change.hasStagedStats
-                ? change.stagedAdditions
-                : hasBothSides
-                  ? undefined
-                  : change.additions,
-              deletions: change.hasStagedStats
-                ? change.stagedDeletions
-                : hasBothSides
-                  ? undefined
-                  : change.deletions,
-              hasStats: hasBothSides
-                ? Boolean(change.hasStagedStats)
-                : (change.hasStagedStats ?? change.hasStats),
-              isBinary: change.hasStagedStats
-                ? change.stagedIsBinary
-                : hasBothSides
-                  ? undefined
-                  : change.isBinary,
-            },
-          ];
-    const workingItem: GitChange[] =
-      working === '.'
-        ? []
-        : [
-            {
-              ...change,
-              staged: false,
-              status: working,
-            },
-          ];
-    return [...stagedItem, ...workingItem];
-  });
+  const byPath = new Map<string, GitChange>();
+  for (const change of changes ?? []) {
+    const rawStatus = change.status ?? '';
+    let normalized: GitChange;
+    if (isGitConflict(rawStatus)) {
+      normalized = { ...change, status: rawStatus, staged: false };
+    } else if (/^[.MADRCT]{2}$/.test(rawStatus) && rawStatus !== '..') {
+      const [index, working] = rawStatus;
+      const hasBothSides = index !== '.' && working !== '.';
+      const unifiedStatus = working === 'D' ? 'D' : index !== '.' ? index : working;
+      let additions = change.additions;
+      let deletions = change.deletions;
+      let hasStats = change.hasStats;
+      let isBinary = change.isBinary;
+      if (hasBothSides) {
+        const hasWorking = Boolean(change.hasStats);
+        const hasStaged = Boolean(change.hasStagedStats);
+        if (hasWorking && hasStaged) {
+          isBinary = Boolean(change.isBinary || change.stagedIsBinary);
+          additions = isBinary ? 0 : (change.additions ?? 0) + (change.stagedAdditions ?? 0);
+          deletions = isBinary ? 0 : (change.deletions ?? 0) + (change.stagedDeletions ?? 0);
+          hasStats = true;
+        } else if (hasStaged) {
+          additions = change.stagedAdditions;
+          deletions = change.stagedDeletions;
+          isBinary = change.stagedIsBinary;
+          hasStats = true;
+        }
+      } else if (index !== '.' && change.hasStagedStats) {
+        additions = change.stagedAdditions;
+        deletions = change.stagedDeletions;
+        isBinary = change.stagedIsBinary;
+        hasStats = true;
+      }
+      normalized = {
+        ...change,
+        staged: false,
+        status: unifiedStatus,
+        additions,
+        deletions,
+        hasStats,
+        isBinary,
+      };
+    } else {
+      normalized = { ...change, status: rawStatus, staged: false };
+    }
+
+    const existing = byPath.get(normalized.path);
+    if (!existing || isGitConflict(normalized.status)) {
+      byPath.set(normalized.path, normalized);
+    }
+  }
+  return [...byPath.values()];
 }

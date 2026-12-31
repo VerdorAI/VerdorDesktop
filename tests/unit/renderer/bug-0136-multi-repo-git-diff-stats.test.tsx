@@ -244,9 +244,9 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
     expect(loadFileDiffSpy).not.toHaveBeenCalled();
   });
 
-  it('跨仓同路径、同文件 MM 两侧不同统计与全部/已暂存/未暂存筛选切换均准确无串算', () => {
+  it('跨仓同路径与旧版双侧 MM 归并后单组统计准确无串算且不拆分暂存区', () => {
     const repoAChanges = [
-      // 双侧修改 MM：暂存侧 +11 -2，工作区侧 +5 -3
+      // 旧版双侧修改 MM：归并单条后合计 +16 -5
       makeChange({
         path: 'src/index.ts',
         status: 'MM',
@@ -257,7 +257,7 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
         stagedDeletions: 2,
         hasStagedStats: true,
       }),
-      // 双侧修改 MM 但暂存侧无统计：严禁把工作区 +4 抄给暂存侧双算
+      // 双侧修改 MM 且仅工作区侧有统计：归并单条保留 +4 -0，不重复双算
       makeChange({
         path: 'src/partial-mm.ts',
         status: 'MM',
@@ -271,7 +271,7 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
       // 与仓 A 同路径，但属于仓 B 的独立统计 +100 -10
       makeChange({
         path: 'src/index.ts',
-        status: '.M',
+        status: 'M',
         additions: 100,
         deletions: 10,
         hasStats: true,
@@ -282,39 +282,21 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
       [REPO_B]: makeGitStatus(repoBChanges),
     };
 
-    // 1. 筛选「全部」：
-    // 顶栏 = (11+5+4+100)=+120, -(2+3+0+10)=-15
-    // 仓 A = +20 -5（暂存组 +11 -2，未暂存组 +9 -3）；仓 B = +100 -10（未暂存组 +100 -10）
-    setupTwoMountSession(statusMap, { diffFilter: 'all' });
-    const allHtml = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
-    expect(extractAggregateAriaLabels(allHtml)).toEqual([
+    // 顶栏 = (16+4+100)=+120, -(5+0+10)=-15
+    // 仓 A = +20 -5（统一变更组 +20 -5）；仓 B = +100 -10（统一变更组 +100 -10）
+    setupTwoMountSession(statusMap);
+    const html = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
+    expect(extractAggregateAriaLabels(html)).toEqual([
       '新增 120 行，删除 15 行',
       '新增 20 行，删除 5 行',
-      '新增 11 行，删除 2 行',
-      '新增 9 行，删除 3 行',
+      '新增 20 行，删除 5 行',
       '新增 100 行，删除 10 行',
       '新增 100 行，删除 10 行',
     ]);
-
-    // 2. 筛选「已暂存」：仅仓 A 的暂存侧 +11 -2（partial-mm 暂存侧无统计不双算）
-    useWorkspaceStore.setState({ diffFilter: 'staged' });
-    const stagedHtml = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
-    expect(extractAggregateAriaLabels(stagedHtml)).toEqual([
-      '新增 11 行，删除 2 行',
-      '新增 11 行，删除 2 行',
-      '新增 11 行，删除 2 行',
-    ]);
-
-    // 3. 筛选「未暂存」：顶栏 +109 -13，仓 A +9 -3，仓 B +100 -10
-    useWorkspaceStore.setState({ diffFilter: 'unstaged' });
-    const unstagedHtml = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
-    expect(extractAggregateAriaLabels(unstagedHtml)).toEqual([
-      '新增 109 行，删除 13 行',
-      '新增 9 行，删除 3 行',
-      '新增 9 行，删除 3 行',
-      '新增 100 行，删除 10 行',
-      '新增 100 行，删除 10 行',
-    ]);
+    // 界面不再出现暂存区筛选栏或手工提交表单
+    expect(html).not.toContain('已暂存变更');
+    expect(html).not.toContain('未暂存与未跟踪');
+    expect(html).not.toContain('提交已暂存变更');
   });
 
   it('区分未跟踪文本、二进制、无可用统计与真实零行变更，且多仓绝不借用会话工具记录跨仓补数', () => {

@@ -5475,8 +5475,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       return mutateGit(
         workspaceRoot,
         () => client.commitWorkspaceChanges({ workspaceRoot, message: message.trim(), amend }),
-        amend || !prior ? undefined : splitGitChanges(prior.changes).filter((item) => item.staged)
-          .flatMap((item) => [item.path, item.oldPath].filter(Boolean)),
+        amend || !prior
+          ? undefined
+          : prior.changes.flatMap((item) => [item.path, item.oldPath].filter(Boolean)),
       );
     },
 

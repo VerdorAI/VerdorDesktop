@@ -547,7 +547,7 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
       staged: false,
     });
 
-    // gitStatus 就绪且为纯已暂存新增（A.）时，精确传 staged=true
+    // gitStatus 就绪且为纯已暂存新增（A.）时，统一 HEAD ↔ Worktree 视图归并传 staged=false
     useWorkspaceStore.setState((prev) => ({
       ...prev,
       gitStatusByRoot: {
@@ -577,7 +577,7 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
       path: 'staged-only.ts',
       mode: 'diff',
       hasDiff: true,
-      staged: true,
+      staged: false,
     });
   });
 

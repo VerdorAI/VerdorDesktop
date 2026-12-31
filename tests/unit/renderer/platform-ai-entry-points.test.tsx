@@ -317,92 +317,25 @@ describe('EditSessionModal 平台高阶能力入口（生成标题 + 智能建�
   });
 });
 
-describe('RightGitPane 内置提交信息建议与旧版 Daemon 插件回退', () => {
-  it('无插件仅启用内置 commit_assist 时展示按钮并调用 suggestCommitMessage，手改草稿时保护不覆盖', async () => {
+describe('RightGitPane 弱化暂存区与移除手工提交表单回归', () => {
+  it('统一变更视图下不再渲染底部手工提交表单、提交草稿按钮与暂存区筛选栏', () => {
     configurePlatformAI({ commit_assist: true });
-    setupGitRepo();
-    usePluginStore.setState({ plugins: [] });
-
-    const deferred = createDeferred<{
-      ok: boolean; source: string; providerLabel: string; subject: string; body: string; errorMessage: string;
-    }>();
-    const suggestCommitMessage = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true, source: 'builtin', providerLabel: 'DeepSeek · deepseek-flash',
-        subject: 'feat(desktop): 接入内置提交说明草稿', body: '- 支持无插件直接生成提交草稿', errorMessage: '',
-      })
-      .mockImplementationOnce(() => deferred.promise);
-    const commitWorkspaceChanges = vi.fn();
-    setVerdorClientForTests({
-      suggestCommitMessage, commitWorkspaceChanges,
-      getGitStatus: vi.fn(async () => useWorkspaceStore.getState().gitStatus),
-      watchWorkspaceDirs: vi.fn(async () => ({ watchedDirs: [], truncated: false })),
-    } as unknown as VerdorClient);
-
-    const harness = mountHookHarness(hookBridge, RightGitPane, { paneIdx: 0, pane: DEFAULT_PANE });
-    (findElement(harness.getTree(), (el) => el.type === 'button' && el.props['aria-expanded'] === false)!.props.onClick as () => void)();
-    harness.rerender();
-
-    // 未开启 commit_assist 且无插件时隐藏按钮；开启后展示
-    configurePlatformAI({ commit_assist: false });
-    harness.rerender();
-    expect(findElement(harness.getTree(), (el) => el.props['data-slot'] === 'git-suggest-commit-btn')).toBeNull();
-    configurePlatformAI({ commit_assist: true });
-    harness.rerender();
-    const suggestBtn = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'git-suggest-commit-btn');
-    expect(suggestBtn).not.toBeNull();
-    (suggestBtn!.props.onClick as () => void)();
-    await flushAsync();
-    harness.rerender();
-
-    expect(suggestCommitMessage).toHaveBeenCalledWith({
-      workspaceRoot: '/work/verdor', projectId: 'proj-1', mountId: 'mount-1', locale: 'zh-CN', preferSource: 'auto',
-    });
-    expect(commitWorkspaceChanges).not.toHaveBeenCalled();
-    const textarea = findElement(harness.getTree(), (el) => el.type === 'textarea' && el.props['aria-label'] === '提交说明');
-    expect(textarea?.props.value).toBe('feat(desktop): 接入内置提交说明草稿\n\n- 支持无插件直接生成提交草稿');
-
-    // 在途期间用户手改提交说明时保护手稿不被覆盖
-    (findElement(harness.getTree(), (el) => el.props['data-slot'] === 'git-suggest-commit-btn')!.props.onClick as () => void)();
-    (textarea!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '我的手写提交说明' } });
-    harness.rerender();
-    deferred.resolve({ ok: true, source: 'builtin', providerLabel: 'DeepSeek', subject: '不应覆盖', body: '', errorMessage: '' });
-    await flushAsync();
-    harness.rerender();
-    expect(findElement(harness.getTree(), (el) => el.type === 'textarea')?.props.value).toBe('我的手写提交说明');
-    harness.unmount();
-  });
-
-  it('旧版 Daemon 返回 UNIMPLEMENTED 且存在受信任提交插件时，自动静默回退 suggestPluginCommitMessage', async () => {
-    configurePlatformAI({ commit_assist: false }, false);
     setupGitRepo();
     usePluginStore.setState({
       plugins: [{ pluginId: 'git-commit-helper', name: 'Git Commit Helper', enabled: true, trusted: true, supportsCommitMessage: true } as never],
     });
-    const suggestCommitMessage = vi.fn(async () => { throw new Error('UNIMPLEMENTED: WorkspaceService.SuggestCommitMessage'); });
-    const suggestPluginCommitMessage = vi.fn(async () => ({
-      ok: true, pluginId: 'git-commit-helper', subject: 'chore: 来自旧版插件回退的提交说明', body: '', errorMessage: '',
-    }));
     setVerdorClientForTests({
-      suggestCommitMessage, suggestPluginCommitMessage,
       getGitStatus: vi.fn(async () => useWorkspaceStore.getState().gitStatus),
       watchWorkspaceDirs: vi.fn(async () => ({ watchedDirs: [], truncated: false })),
     } as unknown as VerdorClient);
 
     const harness = mountHookHarness(hookBridge, RightGitPane, { paneIdx: 0, pane: DEFAULT_PANE });
-    (findElement(harness.getTree(), (el) => el.type === 'button' && el.props['aria-expanded'] === false)!.props.onClick as () => void)();
-    harness.rerender();
-
-    const suggestBtn = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'git-suggest-commit-btn');
-    expect(suggestBtn).not.toBeNull();
-    (suggestBtn!.props.onClick as () => void)();
-    await flushAsync();
-    harness.rerender();
-
-    expect(suggestCommitMessage).toHaveBeenCalledTimes(1);
-    expect(suggestPluginCommitMessage).toHaveBeenCalledTimes(1);
-    expect(findElement(harness.getTree(), (el) => el.type === 'textarea')?.props.value).toBe('chore: 来自旧版插件回退的提交说明');
+    const tree = harness.getTree();
+    expect(findElement(tree, (el) => el.props['data-slot'] === 'git-change-group-section')).not.toBeNull();
+    expect(findElement(tree, (el) => el.props['data-slot'] === 'git-suggest-commit-btn')).toBeNull();
+    expect(findElement(tree, (el) => el.props['data-slot'] === 'git-stage-drop-section')).toBeNull();
+    expect(findElement(tree, (el) => el.type === 'form')).toBeNull();
+    expect(findElement(tree, (el) => el.type === 'textarea' && el.props['aria-label'] === '提交说明')).toBeNull();
     harness.unmount();
   });
 });

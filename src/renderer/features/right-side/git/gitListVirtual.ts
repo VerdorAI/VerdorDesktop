@@ -8,7 +8,6 @@
  */
 
 import type { GetGitStatusResponse__Output } from '@shared/types/index';
-import type { GitDiffFilter } from '@/stores/workspace.store';
 import type { EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitGroup, gitGroups, type GitGroup } from './gitChanges';
 
@@ -71,19 +70,9 @@ export type FlatSingleGitVirtualItem =
       readonly height: number;
     };
 
-/** 单仓分组在虚拟画布内的垂直拖放命中区范围（供 `GitStageDropSection` 精确覆盖）。 */
-export interface SingleGitDropZoneRange {
-  readonly groupId: GitGroup;
-  readonly title: string;
-  readonly top: number;
-  readonly height: number;
-  readonly disabled: boolean;
-}
-
 /** 单仓拍平结果。 */
 export interface FlattenedSingleGitList {
   readonly items: readonly FlatSingleGitVirtualItem[];
-  readonly dropZones: readonly SingleGitDropZoneRange[];
   readonly indexByFileId: ReadonlyMap<string, number>;
   readonly totalHeight: number;
 }
@@ -180,24 +169,20 @@ export function observeGitVirtualElementRect(
 }
 
 /**
- * 将单仓有序 Git 变更列表拍平为恒高虚拟项序列与分组拖放区间。
+ * 将单仓有序 Git 变更列表拍平为恒高虚拟项序列。
  */
 export function flattenSingleRepoGitList(params: {
   readonly files: readonly EnrichedGitFile[];
   readonly rowHeight: number;
-  readonly filter: GitDiffFilter;
-  readonly writable: boolean;
 }): FlattenedSingleGitList {
-  const { files, rowHeight, filter, writable } = params;
+  const { files, rowHeight } = params;
   const safeRowHeight = Math.max(20, Math.round(rowHeight));
   const items: FlatSingleGitVirtualItem[] = [];
-  const dropZones: SingleGitDropZoneRange[] = [];
   const indexByFileId = new Map<string, number>();
 
   const grouped: Record<GitGroup, EnrichedGitFile[]> = {
     conflicts: [],
-    staged: [],
-    unstaged: [],
+    changes: [],
   };
   for (const file of files) {
     grouped[gitGroup(file)].push(file);
@@ -206,12 +191,10 @@ export function flattenSingleRepoGitList(params: {
   let cursorY = 0;
   for (const { id, title } of gitGroups) {
     const group = grouped[id];
-    const conflict = id === 'conflicts';
-    if (!group.length && (conflict || !writable || !files.length || filter !== 'all')) {
+    if (!group.length) {
       continue;
     }
 
-    const groupTop = cursorY;
     items.push({
       kind: 'group-header',
       key: `group:${id}`,
@@ -237,19 +220,10 @@ export function flattenSingleRepoGitList(params: {
       });
       cursorY += safeRowHeight;
     }
-
-    dropZones.push({
-      groupId: id,
-      title,
-      top: groupTop,
-      height: cursorY - groupTop,
-      disabled: !writable || conflict,
-    });
   }
 
   return {
     items,
-    dropZones,
     indexByFileId,
     totalHeight: cursorY,
   };
@@ -328,8 +302,7 @@ export function flattenMultiMountGitList(params: {
 
     const grouped: Record<GitGroup, EnrichedGitFile[]> = {
       conflicts: [],
-      staged: [],
-      unstaged: [],
+      changes: [],
     };
     for (const file of visible) {
       grouped[gitGroup(file)].push(file);

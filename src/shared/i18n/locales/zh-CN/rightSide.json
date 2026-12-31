@@ -663,6 +663,7 @@
     },
     "groups": {
       "conflicts": "合并冲突",
+      "changes": "变更",
       "staged": "已暂存变更",
       "unstaged": "未暂存与未跟踪"
     },

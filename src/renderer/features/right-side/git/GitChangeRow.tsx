@@ -60,10 +60,19 @@ export const GitChangeRow = React.memo(function GitChangeRow({
   const statusTone = statusCode
     ? FILE_GIT_STATUS_META[statusCode].badgeClassName
     : "bg-muted/60 text-muted-foreground";
+  const hasRenameOrigin = Boolean(file.oldPath && file.oldPath !== file.path);
+  const renameHint = React.useMemo(() => {
+    if (!hasRenameOrigin || !file.oldPath) return null;
+    const oldBase = getFileBasename(file.oldPath);
+    const newBase = getFileBasename(file.path);
+    if (oldBase !== newBase) return oldBase;
+    const slashIdx = file.oldPath.lastIndexOf("/");
+    return slashIdx >= 0 ? file.oldPath.slice(0, slashIdx + 1) : file.oldPath;
+  }, [file.oldPath, file.path, hasRenameOrigin]);
   return (
     <div
       {...props}
-      title={file.path}
+      title={hasRenameOrigin ? `${file.oldPath} → ${file.path}` : file.path}
       data-slot="git-file-row"
       data-active={active ? "true" : undefined}
       style={{ height: rowHeight, ...style }}
@@ -97,6 +106,14 @@ export const GitChangeRow = React.memo(function GitChangeRow({
         >
           {getFileBasename(file.path)}
         </span>
+        {renameHint ? (
+          <span
+            data-slot="git-file-rename-from"
+            className="whitespace-nowrap font-mono text-[10.5px] text-muted-foreground"
+          >
+            ← {renameHint}
+          </span>
+        ) : null}
       </button>
       <div
         data-slot="git-file-right-rail"
