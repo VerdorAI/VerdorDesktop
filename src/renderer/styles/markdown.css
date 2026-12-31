@@ -881,8 +881,9 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   background: color-mix(in srgb, var(--muted) 32%, transparent);
 }
 
-/* 模式 B · 长文本建筑账本分块表（开放宣纸上下框线 + 01/02/03 序槽 + 单根垂直中轴 + 块间 2px 粗横线） */
+/* 模式 B · 长文本建筑账本分块表（开放宣纸上下框线 + 01/02/03 序槽 + 自适应单根垂直中轴 + 块间 2px 粗横线） */
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] [data-slot="markdown-table-card"] {
+  container: verdor-stacked-table / inline-size;
   overflow-x: visible;
   border: 0;
   border-radius: 0;
@@ -905,7 +906,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody tr {
   display: block;
   counter-increment: verdor-ledger-rec;
-  padding: 0.62rem 0;
+  padding: 0.62em 0;
   border-bottom: 2px solid color-mix(in srgb, var(--border) 88%, var(--muted-foreground) 22%);
 }
 
@@ -920,7 +921,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td {
   position: relative;
   display: grid;
-  grid-template-columns: 10.5rem minmax(0, 1fr);
+  grid-template-columns: var(--verdor-table-label-col, clamp(6.2em, 10.5em, 48cqi)) minmax(0, 1fr);
   align-items: stretch;
   font-size: 1em;
   border-bottom: 0;
@@ -930,15 +931,19 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
   content: attr(data-label);
-  padding: 0.2rem 0.9rem 0.2rem 2rem;
+  box-sizing: border-box;
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  /* 补偿自身 font-size: 0.88em，使内边距严格与正文 em 坐标系及求解器 1:1 对齐 */
+  padding: calc(0.2em / 0.88) calc(var(--verdor-table-label-pad-end, 0.9em) / 0.88) calc(0.2em / 0.88)
+    calc(var(--verdor-table-index-pad, 2em) / 0.88);
   font-size: 0.88em;
   font-weight: 500;
   line-height: 1.62;
   letter-spacing: 0.01em;
   color: var(--muted-foreground);
   border-inline-end: 1px solid var(--border);
-  display: flex;
-  align-items: baseline;
   background: transparent;
 }
 
@@ -946,8 +951,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:first-child::after {
   content: counter(verdor-ledger-rec, decimal-leading-zero);
   position: absolute;
-  inset-inline-start: 0.05rem;
-  top: 0.22rem;
+  inset-inline-start: calc(0.05em / 0.85);
+  top: calc(0.22em / 0.85);
   font-family: var(--font-mono);
   font-size: 0.85em;
   font-weight: 500;
@@ -959,12 +964,12 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:last-child::before {
-  padding-bottom: 0.08rem;
+  padding-bottom: calc(0.08em / 0.88);
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
   display: block;
-  padding: 0.16rem 0.2rem 0.26rem 1.15rem;
+  padding: 0.16em 0.2em 0.26em var(--verdor-table-body-pad-start, 1.15em);
   font-size: 1em;
   line-height: 1.65;
   color: var(--foreground);
@@ -985,8 +990,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:first-child > .verdor-table-cell-body {
-  padding-top: 0.12rem;
-  padding-bottom: 0.3rem;
+  padding-top: 0.12em;
+  padding-bottom: 0.3em;
   font-size: 1em;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -1001,15 +1006,17 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   padding-bottom: 0;
 }
 
-@media (max-width: 640px) {
+/* 窄容器（侧栏预览、悬停浮卡或窄窗口）兜底收紧内边距：以表格自身容器宽度而非视口宽度判定 */
+@container verdor-stacked-table (max-width: 36em) {
   .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td {
-    grid-template-columns: 7.75rem minmax(0, 1fr);
+    grid-template-columns: var(--verdor-table-label-col, clamp(5.8em, 8.2em, 44cqi)) minmax(0, 1fr);
   }
   .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
-    padding-inline: 1.85rem 0.7rem;
+    padding-inline: calc(var(--verdor-table-index-pad, 1.85em) / 0.88)
+      calc(var(--verdor-table-label-pad-end, 0.7em) / 0.88);
   }
   .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
-    padding-inline-start: 0.95rem;
+    padding-inline-start: var(--verdor-table-body-pad-start, 0.95em);
   }
 }
 

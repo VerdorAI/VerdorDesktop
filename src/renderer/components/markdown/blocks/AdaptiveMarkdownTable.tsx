@@ -4,7 +4,9 @@
  * @remarks
  * - **短文本精简表（`compact`）**：直接以 `<thead>` 起头的清爽横表，零表头上方双层横幅；
  * - **长文本建筑账本分块表（`stacked`）**：开放式上下书脊框线、左缘 `01/02/03` 等宽序槽与重复对齐列标题、
- *   块内仅单根垂直中轴（字段间零横线）、大块间清晰粗横线分隔，彻底解决长文本表格横滚挤成一团的问题；
+ *   块内仅单根垂直中轴（字段间零横线）、大块间清晰粗横线分隔；竖线位置由二维排版代价最优化算法
+ *   （{@link solveStackedLabelWidth}）联合列标题宽度、单元格正文长度与容器实宽动态求解，彻底消除
+ *   固定左栏导致的标题反复折行与右侧大片空洞；
  * - 表框外右上角轻浮透明微控条提供 `精简表 / 长文分块` 一键切换、复制 Markdown、导出 CSV 与全屏预览。
  */
 
@@ -13,6 +15,12 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Check, Copy, Download, Maximize2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  buildStackedTableStyleVars,
+  measureHeaderWidthsEmInBrowser,
+  solveStackedLabelWidth,
+  type BrowserHeaderMeasurement,
+} from './stackedTableLayout';
 
 // ==============================
 // 导出类型定义与自动模式判定辅助
@@ -249,6 +257,176 @@ function triggerCsvDownload(csv: string): void {
   }
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+interface AdaptiveTableCardProps {
+  readonly mode: MarkdownTableDisplayMode;
+  readonly headers: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+  readonly children: React.ReactNode;
+}
+
+interface MeasuredCardGeometry {
+  readonly containerWidthPx: number;
+  readonly fontSizePx: number;
+  readonly headerWidthsEm: readonly number[];
+}
+
+/**
+ * 承载单份表格实例的容器壳体：在 `stacked` 模式下独立监听自身容器宽度与当前字体，
+ * 使内嵌卡片与全屏弹窗分别按各自真实可用空间求解最优竖线位置。
+ */
+function AdaptiveTableCard({ mode, headers, rows, children }: AdaptiveTableCardProps) {
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
+  const [geometry, setGeometry] = React.useState<MeasuredCardGeometry | null>(null);
+  const prevStableRef = React.useRef<{
+    headersKey: string;
+    containerBucket: number;
+    labelColEm: number;
+  } | null>(null);
+
+  const isStacked = mode === 'stacked' && headers.length > 0;
+  const headersKey = React.useMemo(() => headers.join('\u0000'), [headers]);
+  const fontSignature = useUiStore(
+    (s) =>
+      `${s.markdownScale}:${s.fontPreferences.proseFontSizePx}:${s.fontPreferences.prose}:${s.fontPreferences.ui}`,
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!isStacked) {
+      setGeometry(null);
+      return;
+    }
+
+    const cardEl = cardRef.current;
+    if (!cardEl) return;
+
+    let disposed = false;
+    let rafId: number | null = null;
+
+    const measureAndSync = () => {
+      if (disposed) return;
+      const widthPx = cardEl.clientWidth;
+      if (!Number.isFinite(widthPx) || widthPx <= 0) {
+        return;
+      }
+      const fontMeasurement: BrowserHeaderMeasurement | null = measureHeaderWidthsEmInBrowser(
+        cardEl,
+        headers,
+      );
+      const fontSizePx = fontMeasurement?.fontSizePx ?? 15;
+      const headerWidthsEm = fontMeasurement?.headerWidthsEm ?? [];
+
+      setGeometry((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.containerWidthPx - widthPx) < 2 &&
+          Math.abs(prev.fontSizePx - fontSizePx) < 0.25 &&
+          prev.headerWidthsEm.length === headerWidthsEm.length &&
+          prev.headerWidthsEm.every((v, idx) => Math.abs(v - headerWidthsEm[idx]!) < 0.05)
+        ) {
+          return prev;
+        }
+        return {
+          containerWidthPx: widthPx,
+          fontSizePx,
+          headerWidthsEm,
+        };
+      });
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          measureAndSync();
+        });
+      } else {
+        measureAndSync();
+      }
+    };
+
+    // 首帧在浏览器绘制前同步测量，消除从默认估算值跳变到实测值的视觉闪动
+    measureAndSync();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => {
+        scheduleMeasure();
+      });
+      observer.observe(cardEl);
+    }
+
+    // 若自定义 WebFont 仍在异步加载中，加载完成后补测一次以实现像素级贴合
+    if (typeof document !== 'undefined' && document.fonts?.status === 'loading') {
+      void document.fonts.ready.then(() => {
+        scheduleMeasure();
+      });
+    }
+
+    return () => {
+      disposed = true;
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      observer?.disconnect();
+    };
+  }, [isStacked, headersKey, fontSignature, headers]);
+
+  const containerWidthEm =
+    geometry && geometry.fontSizePx > 0
+      ? geometry.containerWidthPx / geometry.fontSizePx
+      : undefined;
+  const containerBucket = containerWidthEm !== undefined ? Math.round(containerWidthEm) : -1;
+
+  const stackedLayout = React.useMemo(() => {
+    if (!isStacked) return null;
+    const prev = prevStableRef.current;
+    const previousLabelColEm =
+      prev &&
+      prev.headersKey === headersKey &&
+      Math.abs(prev.containerBucket - containerBucket) <= 1
+        ? prev.labelColEm
+        : undefined;
+
+    return solveStackedLabelWidth({
+      headers,
+      rows,
+      containerWidthEm,
+      measuredHeaderWidthsEm: geometry?.headerWidthsEm,
+      previousLabelColEm,
+    });
+  }, [isStacked, headers, rows, headersKey, containerWidthEm, containerBucket, geometry]);
+
+  React.useEffect(() => {
+    if (!stackedLayout) {
+      prevStableRef.current = null;
+      return;
+    }
+    prevStableRef.current = {
+      headersKey,
+      containerBucket,
+      labelColEm: stackedLayout.labelColEm,
+    };
+  }, [stackedLayout, headersKey, containerBucket]);
+
+  const cardStyle = React.useMemo(
+    () =>
+      stackedLayout
+        ? buildStackedTableStyleVars(stackedLayout, containerWidthEm !== undefined)
+        : undefined,
+    [stackedLayout, containerWidthEm],
+  );
+
+  return (
+    <div ref={cardRef} data-slot="markdown-table-card" style={cardStyle}>
+      {children}
+    </div>
+  );
+}
+
 // ==============================
 // 导出双模式自适应表格组件
 // ==============================
@@ -401,7 +579,13 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
         </div>
       ) : null}
 
-      <div data-slot="markdown-table-card">{tableElement}</div>
+      <AdaptiveTableCard
+        mode={effectiveMode}
+        headers={analyzed.headers}
+        rows={analyzed.rows}
+      >
+        {tableElement}
+      </AdaptiveTableCard>
 
       <Dialog.Root open={fullscreenOpen} onOpenChange={handleFullscreenChange}>
         <Dialog.Portal>
@@ -454,7 +638,13 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
             </div>
             <div className="verdor-markdown min-h-0 flex-1 overflow-auto p-6">
               <div data-slot="markdown-table" data-table-mode={effectiveMode}>
-                <div data-slot="markdown-table-card">{tableElement}</div>
+                <AdaptiveTableCard
+                  mode={effectiveMode}
+                  headers={analyzed.headers}
+                  rows={analyzed.rows}
+                >
+                  {tableElement}
+                </AdaptiveTableCard>
               </div>
             </div>
           </Dialog.Popup>

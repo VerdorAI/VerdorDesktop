@@ -89,6 +89,22 @@ export {
   type AdaptiveMarkdownTableProps,
   type MarkdownTableDisplayMode,
 } from './blocks/AdaptiveMarkdownTable';
+export {
+  DEFAULT_STACKED_CONTAINER_WIDTH_EM,
+  STACKED_LABEL_ABSOLUTE_MAX_EM,
+  STACKED_LABEL_FONT_SCALE,
+  STACKED_LABEL_MAX_RATIO_COMPACT,
+  STACKED_LABEL_MAX_RATIO_REGULAR,
+  buildStackedTableStyleVars,
+  estimateStackedHeaderWidthEm,
+  estimateStackedTextWidthEm,
+  estimateStackedWrappedLines,
+  measureHeaderWidthsEmInBrowser,
+  solveStackedLabelWidth,
+  type BrowserHeaderMeasurement,
+  type StackedTableLayoutInput,
+  type StackedTableLayoutResult,
+} from './blocks/stackedTableLayout';
 export { AlertBlock, type AlertBlockProps } from './blocks/AlertBlock';
 export { DocumentTocPopover, type DocumentTocPopoverProps } from './blocks/DocumentTocPopover';
 export {
