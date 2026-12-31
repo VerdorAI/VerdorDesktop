@@ -584,6 +584,13 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       logSizeBytes: '0',
       finishedUnixMs: '0',
       statusReason: '',
+      workingDir: '',
+      quickShellSource: 'QUICK_SHELL_SOURCE_UNSPECIFIED',
+      transcriptAvailable: false,
+      transcriptSizeBytes: '0',
+      transcriptTotalLines: 0,
+      sourceMessageId: '',
+      sourceBlockIndex: 0,
     };
   }, [claimedOwnerClientId, displayName, ptyTaskId, stage, t]);
 

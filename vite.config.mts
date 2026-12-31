@@ -147,6 +147,9 @@ export default defineConfig({
   },
   base: './',
   root: rootDir,
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: path.resolve(rootDir, 'dist/renderer'),
     emptyOutDir: true,

@@ -54,6 +54,7 @@ import { SduiCheckListNode } from '@/features/plugins/sdui/primitives/SduiDomain
 import { SduiCheckLogViewer } from '@/features/plugins/sdui/primitives/SduiCheckLogViewer';
 import { SduiCheckPipelineGraph } from '@/features/plugins/sdui/primitives/SduiCheckPipelineGraph';
 import {
+  assignLogBlocksToSteps,
   buildWorkflowMermaidSource,
   computePipelineDagLayout,
   normalizeCheckWorkbenchData,
@@ -220,6 +221,17 @@ describe('sduiCheckTypes: DAG 布局、Mermaid 生成与 Actions 日志解析', 
 
     const segs = parseAnsiSegments('\x1b[32mOK\x1b[0m \x1b[33mWARN\x1b[0m');
     expect(segs.map((s) => s.tone)).toEqual(['success', 'default', 'amber']);
+
+    const assigned = assignLogBlocksToSteps(
+      [
+        { number: 1, name: 'Checkout', bucket: 'pass', status: 'completed', conclusion: 'success' },
+        { number: 2, name: 'go test', bucket: 'fail', status: 'completed', conclusion: 'failure' },
+      ],
+      doc.blocks,
+    );
+    expect(assigned.hasAssignedLogs).toBe(true);
+    expect(assigned.byStepNumber.get(2)?.errorCount).toBe(2);
+    expect(assigned.byStepNumber.get(2)?.lineCount).toBe(5);
   });
 });
 
@@ -246,9 +258,10 @@ function seedSlice(dataKey: string, payload: unknown, staleAfterMs = 30_000): vo
 }
 
 describe('SduiCheckListNode 工作台与实时日志组件交互', () => {
-  it('在 sheet 槽位渲染上栏执行路径流程图 + 下栏日志查看器，且点击节点联动 active_check', () => {
+  it('在 sheet 槽位支持上下/左右排布切换、点击流程图节点联动 active_check 与 Mermaid 视图切换', () => {
     const normalized = normalizeCheckWorkbenchData(SAMPLE_CHECKS_PAYLOAD);
     const onSelectCheck = vi.fn();
+    const onLayoutChange = vi.fn();
     const harness = mountHookHarness(hookBridge, SduiCheckPipelineGraph, {
       workflows: normalized.workflows,
       hasActiveChecks: true,
@@ -257,7 +270,17 @@ describe('SduiCheckListNode 工作台与实时日志组件交互', () => {
       repo: 'VerdorAI/VerdorDaemon',
       rerunActionId: 'rerun_workflow_run',
       onAction: vi.fn(),
+      layout: 'stacked',
+      onLayoutChange,
     });
+
+    const splitBtn = findElement(
+      harness.getTree(),
+      (el) => (el.props as Record<string, unknown>)['data-slot'] === 'sdui-check-layout-split',
+    );
+    expect(splitBtn).toBeTruthy();
+    (splitBtn!.props as { onClick: () => void }).onClick();
+    expect(onLayoutChange).toHaveBeenCalledWith('split');
 
     const buildNodeBtn = findElement(
       harness.getTree(),
@@ -333,14 +356,18 @@ describe('SduiCheckListNode 工作台与实时日志组件交互', () => {
     );
 
     expect(html).toContain('data-sdui-variant="workbench"');
+    expect(html).toContain('data-workbench-layout="stacked"');
+    expect(html).toContain('data-slot="sdui-check-workbench-resize-handle"');
     expect(html).toContain('data-slot="sdui-check-pipeline-graph"');
     expect(html).toContain('data-slot="sdui-check-log-viewer"');
     expect(html).toContain('data-check-id="9002"');
     expect(html).toContain('main_test.go:42');
-    expect(html).toContain('assertion failed');
     expect(html).toContain('data-sdui-check-step="2"');
+    expect(html).toContain('data-step-expanded="true"');
+    expect(html).toContain('data-slot="sdui-check-step-details"');
+    expect(html).toContain('assertion failed');
 
-    // 运行中 pending_live 任务展示实时同步横幅
+    // 运行中 pending_live 任务不再渲染步骤上方冗余的“进行中”提示小卡，保留步骤进度状态
     seedSlice(
       'pr:VerdorAI/VerdorDaemon#77:check_log:9003',
       {
@@ -365,7 +392,7 @@ describe('SduiCheckListNode 工作台与实时日志组件交互', () => {
       </SduiHostContext.Provider>,
     );
     expect(liveHtml).toContain('data-log-status="pending_live"');
-    expect(liveHtml).toContain('data-slot="sdui-check-log-banner"');
+    expect(liveHtml).not.toContain('data-slot="sdui-check-log-banner"');
     expect(liveHtml).toContain('Compile');
   });
 });

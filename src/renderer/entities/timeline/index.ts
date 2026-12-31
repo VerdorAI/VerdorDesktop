@@ -82,6 +82,7 @@ export {
   type ActivityVerbKind,
   type ActivityVerbLabel,
   type ApprovalResolvedBannerItem,
+  type QuickShellTimelineItem,
   type ContextBreakdownMode,
   type ContextBreakdownSubItemSummary,
   type ContextCategoryBreakdownSummary,

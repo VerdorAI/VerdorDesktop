@@ -8,9 +8,11 @@
  */
 
 import * as React from 'react';
-import { Layers, Loader2 } from 'lucide-react';
+import { ArrowUpRight, Layers, Loader2, SquareTerminal } from 'lucide-react';
 import type { ToolInvocationMeta__Output } from '@shared/types/index';
 import type { ToolCallTimelineItem } from '@/entities/timeline/index';
+import { emitJumpToQuickShellTask } from '@/features/composer/quickShellBridge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   ArtifactSessionCard,
   extractArtifactSessionCardData,
@@ -80,7 +82,90 @@ export const NativeToolStepCard: React.FC<NativeToolStepCardProps> = React.memo(
     sessionId,
     className,
   }) {
+    const { t } = useAppTranslation('chat');
     switch (meta.detail) {
+      case 'quickShellRead': {
+        const detail = meta.quickShellRead;
+        const isRunning = isNativeToolStepRunning(tool, meta.phase);
+        const waitingApproval =
+          isWaitingApproval || meta.phase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL';
+        const icon = isRunning ? (
+          <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
+        ) : (
+          <SquareTerminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+        );
+        const commandSummary = detail?.commandSummary?.trim() || '';
+        const grepQuery = detail?.grepQuery?.trim() || '';
+        const hasLineRange =
+          detail !== null &&
+          detail !== undefined &&
+          detail.startLine > 0 &&
+          detail.endLine >= detail.startLine;
+        const targetTaskId = detail?.taskId?.trim() || '';
+
+        return (
+          <NativeStepFrame
+            railMode={railMode}
+            showConnector={showConnector}
+            icon={icon}
+            stepVerb="quick_shell_read"
+            nativeDomain={meta.nativeDomain}
+            nativeDetail={meta.detail}
+            className={className}
+          >
+            <div
+              data-slot="quick-shell-read-tool-card"
+              data-step-running={isRunning ? 'true' : undefined}
+              className="flex min-w-0 flex-wrap items-center gap-1.5 py-0.5 text-[12.5px]"
+            >
+              <span className="font-medium text-foreground/90">
+                {t('nativeTools.quickShell.readToolTitle')}
+              </span>
+              {commandSummary ? (
+                <>
+                  <span className="text-muted-foreground/60" aria-hidden="true">·</span>
+                  <code className="max-w-[260px] truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground/85 select-text">
+                    {commandSummary}
+                  </code>
+                </>
+              ) : null}
+              {grepQuery ? (
+                <>
+                  <span className="text-muted-foreground/60" aria-hidden="true">·</span>
+                  <span className="text-muted-foreground">
+                    {t('nativeTools.quickShell.readToolGrep', { query: grepQuery })}
+                  </span>
+                </>
+              ) : hasLineRange && detail ? (
+                <>
+                  <span className="text-muted-foreground/60" aria-hidden="true">·</span>
+                  <span className="text-muted-foreground tabular">
+                    {t('nativeTools.quickShell.readToolLineRange', {
+                      start: detail.startLine,
+                      end: detail.endLine,
+                    })}
+                  </span>
+                </>
+              ) : null}
+              {targetTaskId ? (
+                <button
+                  type="button"
+                  data-slot="quick-shell-read-locate-btn"
+                  onClick={() => emitJumpToQuickShellTask(targetTaskId)}
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10"
+                >
+                  <span>{t('nativeTools.quickShell.locateSourceCard')}</span>
+                  <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : null}
+              {waitingApproval ? <NativeApprovalWaitingTag /> : null}
+              {tool.approvalGranted ? <NativeApprovalGrantedTag /> : null}
+              <NativeStepDuration isRunning={isRunning} durationMs={tool.durationMs} />
+            </div>
+          </NativeStepFrame>
+        );
+      }
+
       case 'browser':
         if (meta.browser) {
           return (

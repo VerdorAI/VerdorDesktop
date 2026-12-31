@@ -204,6 +204,10 @@ export const IPC_INVOKE = {
   backgroundGetHistory: 'verdor:background:getHistory',
   /** BackgroundService：删除指定已结束后台任务的历史持久化记录与本地日志。 */
   backgroundDeleteHistory: 'verdor:background:deleteHistory',
+  /** BackgroundService：在指定会话或工作区目录启动单命令 PTY 快捷终端（design/0104）。 */
+  backgroundRunQuickShell: 'verdor:background:run-quick-shell',
+  /** BackgroundService：分页或按关键字检索快捷终端洁净命令输出文本（design/0104）。 */
+  backgroundGetQuickShellTranscript: 'verdor:background:get-quick-shell-transcript',
 
   /** WorkspaceService：在指定工作区内检索并补全 `@` 文件/目录引用候选。 */
   workspaceCompleteMention: 'verdor:workspace:complete-mention',

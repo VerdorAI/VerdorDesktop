@@ -15,6 +15,13 @@ import {
   type ResolvedEntityRefHoverInfo,
   type ResolvedEntityUserHoverInfo,
 } from '@/components/markdown';
+import {
+  doPluginEntityIdentitiesMatch,
+  extractPluginEntityIdentity,
+  isBoardCiRatioText,
+  normalizeLiveEntityState,
+  subscribeLivePluginEntitySnapshots,
+} from '@/features/link-preview/pluginEntitySync';
 import { usePluginStore } from '@/stores/plugin.store';
 import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import { useActivePluginDaemonKey, useSduiHostContext, type SduiActionHandler } from './context';
@@ -39,6 +46,121 @@ const entityHoverCache = new Map<string, CacheBox<ResolvedEntityRefHoverInfo>>()
 const inFlightUserHover = new Map<string, Promise<ResolvedEntityUserHoverInfo | null>>();
 const inFlightEntityHover = new Map<string, Promise<ResolvedEntityRefHoverInfo | null>>();
 
+let entityHoverCacheVersion = 0;
+const entityHoverCacheListeners = new Set<() => void>();
+
+function notifyEntityHoverCacheListeners(): void {
+  entityHoverCacheVersion += 1;
+  for (const listener of Array.from(entityHoverCacheListeners)) {
+    try {
+      listener();
+    } catch {
+      // 隔离单个监听者异常，确保其余讨论正文实体芯片正常刷新
+    }
+  }
+}
+
+/** 订阅 SDUI 实体引用悬停缓存版本变更（供 `MarkdownEntityLabelChip` 细粒度响应式刷新）。 */
+export function subscribeSduiEntityRefCache(listener: () => void): () => void {
+  entityHoverCacheListeners.add(listener);
+  return () => {
+    entityHoverCacheListeners.delete(listener);
+  };
+}
+
+/** 读取当前 SDUI 实体引用悬停缓存版本号。 */
+export function getSduiEntityRefCacheVersion(): number {
+  return entityHoverCacheVersion;
+}
+
+subscribeLivePluginEntitySnapshots(({ snapshots }) => {
+  if (entityHoverCache.size === 0 || snapshots.length === 0) return;
+
+  const indexed = snapshots
+    .map((snapshot) => ({
+      snapshot,
+      normalized: normalizeLiveEntityState(snapshot),
+      identity: extractPluginEntityIdentity({
+        canonicalUrl: snapshot.canonicalUrl,
+        openViewId: snapshot.openViewId,
+      }),
+    }))
+    .filter((item) => item.normalized && (item.normalized.kind === 'pr' || item.normalized.kind === 'issue'));
+
+  if (indexed.length === 0) return;
+
+  let anyPatched = false;
+  for (const [cacheKey, box] of Array.from(entityHoverCache.entries())) {
+    const info = box.value;
+    if (!info) continue;
+
+    const infoIdentity = extractPluginEntityIdentity({
+      canonicalUrl: info.webUrl,
+      openViewId:
+        info.openViewId ||
+        `${info.entityKind === 'pr' ? 'pr' : 'issue'}-${info.repo}#${info.number}`,
+    });
+
+    for (const candidate of indexed) {
+      if (!doPluginEntityIdentitiesMatch(infoIdentity, candidate.identity)) {
+        continue;
+      }
+      const norm = candidate.normalized!;
+      const nextKind: 'pr' | 'issue' = norm.kind === 'pr' ? 'pr' : 'issue';
+      const nextState: ResolvedEntityRefHoverInfo['state'] =
+        norm.state === 'merged' || norm.state === 'closed' || norm.state === 'draft'
+          ? norm.state
+          : 'open';
+      const nextReason = norm.stateReason ?? (nextState === 'open' ? undefined : info.stateReason);
+      const rawLabel = (candidate.snapshot.stateLabel ?? '').trim();
+      const nextStateLabel =
+        rawLabel && !isBoardCiRatioText(rawLabel)
+          ? rawLabel
+          : nextState !== info.state || nextReason !== info.stateReason
+            ? /[\u4e00-\u9fff]/.test(info.stateLabel ?? '')
+              ? norm.defaultTextZh
+              : norm.defaultTextEn
+            : info.stateLabel;
+      const nextTitle = (candidate.snapshot.title ?? '').trim() || info.title;
+      const nextWebUrl =
+        candidate.snapshot.canonicalUrl && /^https?:\/\//i.test(candidate.snapshot.canonicalUrl)
+          ? candidate.snapshot.canonicalUrl
+          : info.webUrl;
+      const nextOpenViewId = (candidate.snapshot.openViewId ?? '').trim() || info.openViewId;
+
+      if (
+        info.entityKind !== nextKind ||
+        info.state !== nextState ||
+        info.stateReason !== nextReason ||
+        info.stateLabel !== nextStateLabel ||
+        info.title !== nextTitle ||
+        info.webUrl !== nextWebUrl ||
+        info.openViewId !== nextOpenViewId
+      ) {
+        entityHoverCache.set(cacheKey, {
+          value: {
+            ...info,
+            entityKind: nextKind,
+            state: nextState,
+            ...(nextReason ? { stateReason: nextReason } : { stateReason: undefined }),
+            ...(nextStateLabel ? { stateLabel: nextStateLabel } : {}),
+            title: nextTitle,
+            ...(nextWebUrl ? { webUrl: nextWebUrl } : {}),
+            ...(nextOpenViewId ? { openViewId: nextOpenViewId } : {}),
+          },
+          expiresAt: Math.max(box.expiresAt, Date.now() + ENTITY_TTL_MS),
+        });
+        anyPatched = true;
+      }
+      break;
+    }
+  }
+
+  if (anyPatched) {
+    notifyEntityHoverCacheListeners();
+  }
+});
+
 function getLru<T>(map: Map<string, CacheBox<T>>, key: string): { hit: boolean; value: T | null } {
   const ent = map.get(key);
   if (!ent) return { hit: false, value: null };
@@ -61,8 +183,19 @@ function putLru<T>(map: Map<string, CacheBox<T>>, key: string, value: T | null, 
   }
 }
 
-/** 清理 SDUI `@user` 与 `#xxx` 悬停浮卡缓存（切换账号/刷新失败重试/断连时调用）。 */
-export function clearSduiEntityRefCaches(opts?: { readonly failuresOnly?: boolean }): void {
+/** 清理 SDUI `@user` 与 `#xxx` 悬停浮卡缓存（切换账号/刷新失败重试/状态变更/断连时调用）。 */
+export function clearSduiEntityRefCaches(opts?: {
+  readonly failuresOnly?: boolean;
+  readonly entityOnly?: boolean;
+}): void {
+  if (opts?.entityOnly) {
+    if (entityHoverCache.size > 0 || inFlightEntityHover.size > 0) {
+      entityHoverCache.clear();
+      inFlightEntityHover.clear();
+    }
+    notifyEntityHoverCacheListeners();
+    return;
+  }
   if (opts?.failuresOnly) {
     for (const [k, v] of Array.from(userHoverCache.entries())) {
       if (!v.value) userHoverCache.delete(k);
@@ -70,12 +203,14 @@ export function clearSduiEntityRefCaches(opts?: { readonly failuresOnly?: boolea
     for (const [k, v] of Array.from(entityHoverCache.entries())) {
       if (!v.value) entityHoverCache.delete(k);
     }
+    notifyEntityHoverCacheListeners();
     return;
   }
   userHoverCache.clear();
   entityHoverCache.clear();
   inFlightUserHover.clear();
   inFlightEntityHover.clear();
+  notifyEntityHoverCacheListeners();
 }
 
 /** 仅供单元测试清空浮卡解析缓存。 */
@@ -325,6 +460,8 @@ export const SduiEntityRefProvider: React.FC<SduiEntityRefProviderProps> = ({
         const cached = getLru(entityHoverCache, cacheKey);
         return cached.hit ? cached.value : null;
       },
+      subscribeEntityCache: subscribeSduiEntityRefCache,
+      getEntityCacheVersion: getSduiEntityRefCacheVersion,
       resolveEntity:
         pluginId && cleanEntityKey
           ? async (repo: string, number: number) => {

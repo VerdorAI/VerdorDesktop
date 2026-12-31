@@ -85,6 +85,13 @@ const makeScheduleTask = (overrides: Partial<BackgroundTaskSummary__Output> = {}
   logSizeBytes: '0',
   finishedUnixMs: '0',
   statusReason: '',
+  workingDir: '',
+  quickShellSource: 'QUICK_SHELL_SOURCE_UNSPECIFIED',
+  transcriptAvailable: false,
+  transcriptSizeBytes: '0',
+  transcriptTotalLines: 0,
+  sourceMessageId: '',
+  sourceBlockIndex: 0,
   scheduleMeta: {
     kind: 'timer', expression: '30s', timezone: 'UTC', promptSummary: 'check status',
     recurring: false, durable: false, nextFireUnixMs: '1031000', fireCount: 0, maxIterations: 1, automationId: '',

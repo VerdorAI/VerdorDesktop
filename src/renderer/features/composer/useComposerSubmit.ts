@@ -42,6 +42,7 @@ import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   filterComposerQuotesForSession,
@@ -219,6 +220,20 @@ export interface UseComposerSubmitOptions {
 }
 
 /**
+ * 终端直跑（`!` / `！`）独立提交流程的输入载荷（`design/0104` · P0-15）。
+ */
+export interface QuickShellSubmitInput {
+  /** 待执行原始命令正文（非空）。 */
+  readonly command: string;
+  /** 可选目标工作目录绝对路径。 */
+  readonly workingDir?: string;
+  /** 可选所属顶层工作区根目录绝对路径。 */
+  readonly workspaceRoot?: string;
+  /** 命令自然退出后是否自动交由助手继续回答（默认 `true`）。 */
+  readonly autoContinueAi: boolean;
+}
+
+/**
  * {@link useComposerSubmit} Hook 的返回状态与操作句柄。
  */
 export interface UseComposerSubmitResult {
@@ -238,12 +253,16 @@ export interface UseComposerSubmitResult {
   readonly interrupting: boolean;
   /** 是否有指令正在发送提交中（来自 `useSessionStore`）。 */
   readonly sendingCommand: boolean;
+  /** 是否正在提交终端直跑命令。 */
+  readonly submittingQuickShell: boolean;
   /** 切换运行态提交模式（不支持时通过全局 Toast 诚实提示）。 */
   readonly handleToggleRunningMode: () => void;
   /** 中断当前正在执行的轮次（含防连点互斥）。 */
   readonly handleInterrupt: () => Promise<void>;
   /** 统一提交处理入口：返回 `'sent' | 'queued' | 'skipped' | 'failed'`。 */
   readonly handleSubmit: (intent?: 'alternate') => Promise<ComposerSubmitOutcome>;
+  /** 终端直跑专用提交流程（支持会话内命令与欢迎页零唤醒/仅本地运行快通道）。 */
+  readonly submitQuickShell: (input: QuickShellSubmitInput) => Promise<ComposerSubmitOutcome>;
 }
 
 const AUTH_REQUIRED_ERR_PATTERN =
@@ -413,6 +432,7 @@ export function useComposerSubmit({
   const setRunningSendModePref = useUiStore((s) => s.setRunningSendMode);
 
   const [interrupting, setInterrupting] = React.useState(false);
+  const [submittingQuickShell, setSubmittingQuickShell] = React.useState(false);
 
   // H06 & H08 同步 Ref 守卫：防止并发重复按 Enter 清稿及切会话后旧失败回滚覆写新会话。
   const activeSessionIdRef = React.useRef<string | null>(effectiveSessionId ?? null);
@@ -1577,6 +1597,235 @@ export function useComposerSubmit({
     clearStableClientCmdId,
   ]);
 
+  const submitQuickShell = React.useCallback(
+    async (input: QuickShellSubmitInput): Promise<ComposerSubmitOutcome> => {
+      const trimmedCommand = input.command.trim();
+      if (!trimmedCommand || submittingLockRef.current) {
+        return 'skipped';
+      }
+
+      const submitSessionId = effectiveSessionId ?? null;
+      submittingLockRef.current = true;
+      setSubmittingQuickShell(true);
+      closePopovers();
+
+      const cleanWorkingDir =
+        (input.workingDir ?? '').trim() || effectiveWorkspaceRoot || fallbackWorkspaceRoot || '';
+      const cleanWorkspaceRoot =
+        (input.workspaceRoot ?? '').trim() ||
+        effectiveWorkspaceRoot ||
+        fallbackWorkspaceRoot ||
+        cleanWorkingDir;
+
+      try {
+        // 1. 已有会话：直派 RunQuickShellCommand（附带期望段号；仅本地运行自动绕过 modelUnavailable）。
+        if (effectiveSessionId) {
+          if (input.autoContinueAi) {
+            if (pendingModelSwitch && !isTurnRunning) {
+              try {
+                await pendingModelSwitch;
+              } catch {
+                pushToast(tComposer('submit.modelSwitchFailed'), 'error');
+                return 'failed';
+              }
+              if (activeSessionIdRef.current !== submitSessionId) return 'skipped';
+            } else if (modelUnavailable && !isTurnRunning) {
+              pushToast(tComposer('submit.modelUnavailable'), 'error');
+              return 'failed';
+            }
+          }
+
+          const liveSession = useSessionStore.getState().view.session;
+          const rawSegmentId =
+            liveSession?.sessionId === effectiveSessionId ? liveSession.activeSegmentId : undefined;
+          const expectedSegmentId =
+            rawSegmentId !== undefined &&
+            rawSegmentId !== null &&
+            String(rawSegmentId).trim() !== '' &&
+            String(rawSegmentId).trim() !== '0'
+              ? rawSegmentId
+              : undefined;
+
+          const ack = await sendCommand(
+            {
+              sessionId: effectiveSessionId,
+              clientCmdId: generateClientCmdId(),
+              ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+              runQuickShell: {
+                command: trimmedCommand,
+                ...(cleanWorkingDir ? { workingDir: cleanWorkingDir } : {}),
+                ...(cleanWorkspaceRoot ? { workspaceRoot: cleanWorkspaceRoot } : {}),
+                source: 'QUICK_SHELL_SOURCE_BANG_COMPOSER',
+                autoContinueAi: input.autoContinueAi,
+              },
+            },
+            effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined,
+          );
+          if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+            throw new Error(ack.message || tComposer('submit.sendFailed'));
+          }
+          return 'sent';
+        }
+
+        // 2. 欢迎态 · 仅本地运行（autoContinueAi === false）：
+        //    绕过 modelUnavailable，不创建空会话，直接走 BackgroundService.RunQuickShell 并展开右侧终端。
+        if (!input.autoContinueAi) {
+          const baseClient = getVerdorClient();
+          const client =
+            effectiveTargetNodeId && typeof baseClient.forNode === 'function'
+              ? baseClient.forNode(effectiveTargetNodeId)
+              : baseClient;
+          if (typeof client.runQuickShell !== 'function') {
+            pushToast(tComposer('submit.sendFailed'), 'warning');
+            return 'failed';
+          }
+          const res = await client.runQuickShell({
+            ...(cleanWorkspaceRoot ? { workspaceRoot: cleanWorkspaceRoot } : {}),
+            ...(cleanWorkingDir ? { workingDir: cleanWorkingDir } : {}),
+            command: trimmedCommand,
+            source: 'QUICK_SHELL_SOURCE_BANG_COMPOSER',
+          });
+          const termStore = useTerminalStore.getState();
+          if (cleanWorkspaceRoot) {
+            void termStore
+              .refreshTasks({
+                workspaceRoot: cleanWorkspaceRoot,
+                scope: 'TASK_SCOPE_WORKSPACE',
+                includeHistorical: false,
+              })
+              .catch(() => {});
+          }
+          const ui = useUiStore.getState();
+          ui.openModuleInPane(0, 'terminal');
+          if (res?.task?.taskId) {
+            termStore.setActiveTask(res.task.taskId);
+            ui.selectItemForSheet(0, res.task.taskId);
+          }
+          return 'sent';
+        }
+
+        // 3. 欢迎态 · 运行后自动续答（autoContinueAi === true）：
+        //    以 deferHarnessOpen: true 创建轻量会话（零引擎冷启动、零幽灵 <FirstMessage> 气泡），立即派发 RunQuickShellCommand。
+        if (modelUnavailable) {
+          pushToast(tComposer('submit.modelUnavailable'), 'error');
+          return 'failed';
+        }
+        const projectState = useProjectStore.getState();
+        const legacyDaemonMode = projectState.isNodeUnsupported(effectiveTargetNodeId);
+        if (!legacyDaemonMode && projectState.draftSelectionWarning) {
+          pushToast(projectState.draftSelectionWarning, 'warning');
+          return 'skipped';
+        }
+        if (legacyDaemonMode && !cleanWorkspaceRoot) {
+          pushToast(tComposer('submit.legacyWorkspaceRequired'), 'warning');
+          return 'skipped';
+        }
+
+        const hasHarnessOptions =
+          Boolean(selectedHarnessOptions) && Object.keys(selectedHarnessOptions ?? {}).length > 0;
+        const draftTagIds = useSessionStore.getState().draftTagIds;
+        const targetBucket =
+          effectiveTargetNodeId && effectiveTargetNodeId !== projectState.activeNodeId
+            ? projectState.byNode[effectiveTargetNodeId]
+            : undefined;
+        const draftRepoIdsForTarget = targetBucket?.draftRepoIds ?? projectState.draftRepoIds;
+
+        const created = await createSession(
+          {
+            workspaceRoot: legacyDaemonMode ? cleanWorkspaceRoot : '',
+            ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIdsForTarget] }),
+            ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
+            harnessKind: effectiveHarnessKind,
+            ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+            ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
+            ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+            ...(selectedModelId ? { modelId: selectedModelId } : {}),
+            ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
+            title: `$ ${trimmedCommand.slice(0, 44)}`,
+            titleIsPreview: true,
+            deferHarnessOpen: true,
+          },
+          undefined,
+          effectiveTargetNodeId,
+          { entranceMode: 'none' },
+        );
+        if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
+        if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
+
+        const connState = useConnectionStore.getState();
+        const createdNodeId =
+          effectiveTargetNodeId ||
+          connState.focusedNodeId ||
+          connState.activeNodeId ||
+          undefined;
+        if (router && createdNodeId) {
+          void router.navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId' as never,
+            params: { nodeId: createdNodeId, sessionId: created.sessionId } as never,
+          });
+        }
+
+        await applyDraftSkillSelection(
+          created.sessionId,
+          selectedSkillNames,
+          availableSkillNames,
+          createdNodeId,
+        );
+
+        const ack = await sendCommand(
+          {
+            sessionId: created.sessionId,
+            clientCmdId: generateClientCmdId(),
+            runQuickShell: {
+              command: trimmedCommand,
+              ...(cleanWorkingDir ? { workingDir: cleanWorkingDir } : {}),
+              ...(cleanWorkspaceRoot ? { workspaceRoot: cleanWorkspaceRoot } : {}),
+              source: 'QUICK_SHELL_SOURCE_BANG_COMPOSER',
+              autoContinueAi: true,
+            },
+          },
+          createdNodeId ? { nodeId: createdNodeId } : undefined,
+        );
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          throw new Error(ack.message || tComposer('submit.sendFailed'));
+        }
+        return 'sent';
+      } catch (err) {
+        if (isAuthRequiredError(err)) {
+          onAuthRequired?.(err);
+        }
+        pushToast(presentError(err, tComposer('submit.sendFailed')).message, 'error');
+        return 'failed';
+      } finally {
+        submittingLockRef.current = false;
+        setSubmittingQuickShell(false);
+      }
+    },
+    [
+      availableSkillNames,
+      closePopovers,
+      createSession,
+      effectiveAccountId,
+      effectiveHarnessKind,
+      effectiveProviderId,
+      effectiveSessionId,
+      effectiveTargetNodeId,
+      effectiveWorkspaceRoot,
+      fallbackWorkspaceRoot,
+      isTurnRunning,
+      modelUnavailable,
+      onAuthRequired,
+      pendingModelSwitch,
+      pushToast,
+      router,
+      selectedHarnessOptions,
+      selectedModelId,
+      selectedModelProvider,
+      selectedSkillNames,
+      sendCommand,
+    ],
+  );
+
   const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();
   const isAuthoritativeSlashDraft = React.useMemo(() => {
     if (!plainTrimmed.startsWith('/')) return false;
@@ -1624,9 +1873,11 @@ export function useComposerSubmit({
     canSendRunning,
     interrupting,
     sendingCommand,
+    submittingQuickShell,
     handleToggleRunningMode,
     handleInterrupt,
     handleSubmit,
+    submitQuickShell,
   };
 }
 

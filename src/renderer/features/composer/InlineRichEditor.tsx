@@ -35,15 +35,18 @@ import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
   bindPlainAtMentionsToMarkup,
+  bindPlainSkillRefsToMarkup,
   buildInlineRefToken,
   detectTrigger,
   parseMarkupSegments,
   resolveAtMentionTarget,
   resolveInlineChipPresentation,
+  resolveSlashSkillTarget,
   type ActiveTrigger,
   type PluginMentionItem,
 } from './composerTriggers';
 import { highlightDraftMarkdown, visitDraftContent } from './draftMarkdown';
+import { isQuickShellBangChar } from './quickShellState';
 import './composer-editor.css';
 
 // ==============================
@@ -162,10 +165,16 @@ export interface InlineRichEditorProps {
     targetKey: string,
     customLabel?: string,
   ) => InlineLabelPresentation;
+  /** 可选已知技能名称集合（小写），用于在输入空格、粘贴或回填草稿时将 `/skill-name` 自动转为技能芯片。 */
+  knownSkillNames?: ReadonlySet<string>;
   /** 所属输入舱投放区唯一标识（用于拖拽拎出芯片时标记 `originContainerId`，豁免自源重投，`design/0084`）。 */
   dropZoneId?: string;
   /** 从顶部回收坞点击「撤回」恢复被移除芯片前的草稿标记时的可选同步回调。 */
   onRestoreMarkupFromUndo?: (previousMarkup: string) => void;
+  /** 是否允许在编辑器空态键入 `!` 或中文全角 `！` 时切入终端直跑模式（`design/0104`）。 */
+  canEnterQuickShell?: boolean;
+  /** 在编辑器空态交互式键入 `!` / `！`（非粘贴、非 IME 中间态）时回调请求切入终端直跑模式。 */
+  onRequestEnterQuickShellMode?: () => void;
   /** 追加至 `contentEditable` 元素的自定义样式类名。 */
   className?: string;
 }
@@ -207,6 +216,8 @@ const CHIP_SVG_MAP: Readonly<Record<string, string>> = Object.freeze({
   diff: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg>',
   image: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
   session: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  'square-terminal': '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>',
+  shell: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>',
   pr: PR_OPEN_SVG,
   'pr-open': PR_OPEN_SVG,
   'git-pull-request': PR_OPEN_SVG,
@@ -241,6 +252,8 @@ const CHIP_SVG_MAP: Readonly<Record<string, string>> = Object.freeze({
   'issue-not-planned': ISSUE_NOT_PLANNED_SVG,
   'circle-slash': ISSUE_NOT_PLANNED_SVG,
   layers: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>',
+  sparkles: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>',
+  skill: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>',
   puzzle: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>',
   globe: '<svg viewBox="0 0 24 24" class="size-3 shrink-0 opacity-85" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
   'arrow-up-right': '<svg viewBox="0 0 24 24" class="size-3 shrink-0 opacity-65" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
@@ -261,6 +274,8 @@ function toneToClassName(tone: InlineLabelTone): string {
       return 'label-plugin';
     case 'plugin-indigo':
       return 'label-plugin-indigo';
+    case 'skill':
+      return 'label-skill';
     case 'link':
     default:
       return 'label-link';
@@ -330,7 +345,7 @@ export function createInlineChipElement(
       : null;
 
   const nameSpan = doc.createElement('span');
-  nameSpan.className = 'composer-chip-name truncate max-w-[180px]';
+  nameSpan.className = 'composer-chip-name';
   nameSpan.textContent = pluginRefSplit ? pluginRefSplit.base : presentation.displayName;
   textGroup.appendChild(nameSpan);
 
@@ -353,7 +368,7 @@ export function createInlineChipElement(
 
   if (presentation.trailing && presentation.trailing.kind === 'icon') {
     const trailSpan = doc.createElement('span');
-    trailSpan.className = 'inline-flex items-center shrink-0';
+    trailSpan.className = 'composer-chip-trailing inline-flex items-center justify-center leading-none shrink-0';
     trailSpan.dataset.chipTrailing = presentation.trailing.kind;
     trailSpan.innerHTML =
       CHIP_SVG_MAP[presentation.trailing.icon] ?? CHIP_SVG_MAP['external-link'];
@@ -370,12 +385,16 @@ export function renderMarkupIntoEditor(
   editorEl: HTMLElement,
   markup: string,
   resolveMeta: (key: string, label?: string) => InlineLabelPresentation = resolveInlineChipPresentation,
+  knownSkillNames?: ReadonlySet<string>,
 ): void {
   const doc = editorEl.ownerDocument;
   editorEl.innerHTML = '';
   if (!markup) return;
 
-  const normalizedMarkup = markup.includes('@') ? bindPlainAtMentionsToMarkup(markup) : markup;
+  let normalizedMarkup = markup.includes('@') ? bindPlainAtMentionsToMarkup(markup) : markup;
+  if (normalizedMarkup.includes('/')) {
+    normalizedMarkup = bindPlainSkillRefsToMarkup(normalizedMarkup, { knownSkillNames });
+  }
 
   for (const segment of parseMarkupSegments(normalizedMarkup)) {
     if (segment.type === 'newline') {
@@ -621,8 +640,11 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       onChipHoverChange,
       onExternalFiles,
       resolveChipMeta = resolveInlineChipPresentation,
+      knownSkillNames,
       dropZoneId,
       onRestoreMarkupFromUndo,
+      canEnterQuickShell = false,
+      onRequestEnterQuickShellMode,
       className,
     },
     ref,
@@ -632,12 +654,21 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     const editorRef = React.useRef<HTMLDivElement | null>(null);
     const savedRangeRef = React.useRef<Range | null>(null);
     const isComposingRef = React.useRef(false);
+    const wasEmptyAtCompositionStartRef = React.useRef(false);
+    const isPastingRef = React.useRef(false);
     const blurTimerRef = React.useRef<number | null>(null);
     const draftMarkupRef = React.useRef(draftMarkup);
     draftMarkupRef.current = draftMarkup;
 
+    const canEnterQuickShellRef = React.useRef(canEnterQuickShell);
+    canEnterQuickShellRef.current = canEnterQuickShell;
+    const onRequestEnterQuickShellModeRef = React.useRef(onRequestEnterQuickShellMode);
+    onRequestEnterQuickShellModeRef.current = onRequestEnterQuickShellMode;
+
     const resolveMetaRef = React.useRef(resolveChipMeta);
     resolveMetaRef.current = resolveChipMeta;
+    const knownSkillNamesRef = React.useRef<ReadonlySet<string> | undefined>(knownSkillNames);
+    knownSkillNamesRef.current = knownSkillNames;
 
     const resetTriggerRef = React.useRef(onTriggerChange);
     resetTriggerRef.current = onTriggerChange;
@@ -655,7 +686,12 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       if (!el) return;
       isComposingRef.current = false;
       onComposingChangeRef.current?.(false);
-      renderMarkupIntoEditor(el, draftMarkupRef.current, resolveMetaRef.current);
+      renderMarkupIntoEditor(
+        el,
+        draftMarkupRef.current,
+        resolveMetaRef.current,
+        knownSkillNamesRef.current,
+      );
       refreshHighlights(el);
       savedRangeRef.current = null;
       resetTriggerRef.current?.(null);
@@ -903,7 +939,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       (text: string) => {
         const el = editorRef.current;
         if (!el || disabled) return;
-        renderMarkupIntoEditor(el, text, resolveMetaRef.current);
+        renderMarkupIntoEditor(el, text, resolveMetaRef.current, knownSkillNamesRef.current);
         refreshHighlights(el);
         el.focus();
         if (typeof document !== 'undefined' && typeof window !== 'undefined') {
@@ -1019,13 +1055,123 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       return true;
     }, [disabled]);
 
-    const handleInput = React.useCallback((event?: React.FormEvent<HTMLDivElement>) => {
-      if (isComposingRef.current || (event?.nativeEvent as InputEvent | undefined)?.isComposing) return;
-      tryConvertCompletedAtMentionAtCaret();
-      saveCurrentCaret();
-      syncMarkupFromEditor();
-      detectTriggerAtCaret();
-    }, [detectTriggerAtCaret, saveCurrentCaret, syncMarkupFromEditor, tryConvertCompletedAtMentionAtCaret]);
+    const tryConvertCompletedSkillAtCaret = React.useCallback((): boolean => {
+      const el = editorRef.current;
+      if (!el || disabled || typeof window === 'undefined') return false;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return false;
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+        return false;
+      }
+      const textNode = range.startContainer as Text;
+      const offset = range.startOffset;
+      const before = (textNode.textContent || '').slice(0, offset);
+      // 仅在键入空白结束明确 `/skill-name` 或 `/skill:<name>` 时原地转换为原子 Skill 芯片，不打断补全检索。
+      const match =
+        /(?:^|[\s(（[【「『《，。；：！？、])\/([A-Za-z0-9][A-Za-z0-9._:-]{0,79})([ \u00A0])$/.exec(
+          before,
+        );
+      if (!match) return false;
+
+      const rawToken = match[1]!;
+      const trailingSpace = match[2]!;
+      const stripped = rawToken.replace(/[.,;:!?]+$/, '');
+      const trailingPunct = rawToken.slice(stripped.length);
+      const resolved = resolveSlashSkillTarget(stripped, knownSkillNamesRef.current);
+      if (!resolved) return false;
+
+      const tokenStart = offset - rawToken.length - trailingSpace.length - 1;
+      const tokenEnd = offset;
+      const replaceRange = document.createRange();
+      replaceRange.setStart(textNode, Math.max(0, tokenStart));
+      replaceRange.setEnd(textNode, tokenEnd);
+      replaceRange.deleteContents();
+
+      const presentation = resolveMetaRef.current(resolved.targetKey, resolved.displayName);
+      const chipEl = createInlineChipElement(el.ownerDocument, presentation);
+      chipEl.dataset.draftToken = buildInlineRefToken(resolved.targetKey, resolved.displayName);
+      replaceRange.insertNode(chipEl);
+
+      const afterNode = document.createTextNode(`${trailingPunct}${trailingSpace}`);
+      const afterRange = document.createRange();
+      afterRange.setStartAfter(chipEl);
+      afterRange.collapse(true);
+      afterRange.insertNode(afterNode);
+
+      const finalRange = document.createRange();
+      finalRange.setStart(afterNode, afterNode.textContent?.length ?? 0);
+      finalRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(finalRange);
+      savedRangeRef.current = finalRange.cloneRange();
+      return true;
+    }, [disabled]);
+
+    const handleInput = React.useCallback(
+      (
+        event?: React.FormEvent<HTMLDivElement>,
+        meta?: { readonly fromCompositionEnd?: boolean; readonly compositionData?: string },
+      ) => {
+        const nativeInput = event?.nativeEvent as InputEvent | undefined;
+        if (isComposingRef.current || nativeInput?.isComposing) return;
+
+        // design/0104：空态交互式键入 `!` 或中文全角 `！`（U+FF01）时切入独立「终端直跑」态；
+        // 严格排除粘贴（isPastingRef / insertFromPaste）、拖入与删除回退，防止粘贴 "!important" 误触。
+        const inputType = nativeInput?.inputType ?? '';
+        const isPasteOrDropOrDelete =
+          isPastingRef.current ||
+          inputType === 'insertFromPaste' ||
+          inputType === 'insertFromPasteAsQuotation' ||
+          inputType === 'insertFromDrop' ||
+          inputType.startsWith('delete');
+        if (
+          !disabled &&
+          !isPasteOrDropOrDelete &&
+          canEnterQuickShellRef.current &&
+          onRequestEnterQuickShellModeRef.current
+        ) {
+          const el = editorRef.current;
+          const wasEmpty = meta?.fromCompositionEnd
+            ? wasEmptyAtCompositionStartRef.current
+            : draftMarkupRef.current.length === 0;
+          const hasChips = Boolean(el?.querySelector('[data-ref-key]'));
+          const candidateText = el
+            ? serializeEditorToMarkup(el)
+            : (meta?.compositionData ?? '');
+          if (wasEmpty && !hasChips && isQuickShellBangChar(candidateText)) {
+            if (el) {
+              el.innerHTML = '';
+            }
+            clearHighlights.current?.();
+            clearHighlights.current = null;
+            savedRangeRef.current = null;
+            draftMarkupRef.current = '';
+            onTriggerChange?.(null);
+            onDraftMarkupChange('');
+            onRequestEnterQuickShellModeRef.current();
+            return;
+          }
+        }
+
+        if (!tryConvertCompletedAtMentionAtCaret()) {
+          tryConvertCompletedSkillAtCaret();
+        }
+        saveCurrentCaret();
+        syncMarkupFromEditor();
+        detectTriggerAtCaret();
+      },
+      [
+        detectTriggerAtCaret,
+        disabled,
+        onDraftMarkupChange,
+        onTriggerChange,
+        saveCurrentCaret,
+        syncMarkupFromEditor,
+        tryConvertCompletedAtMentionAtCaret,
+        tryConvertCompletedSkillAtCaret,
+      ],
+    );
 
     const handleKeyDown = React.useCallback(
       (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1112,7 +1258,12 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     const insertSanitizedPlainTextIntoRange = React.useCallback(
       (el: HTMLDivElement, range: Range, plain: string) => {
         if (!plain) return;
-        const boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
+        let boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
+        if (boundMarkup.includes('/')) {
+          boundMarkup = bindPlainSkillRefsToMarkup(boundMarkup, {
+            knownSkillNames: knownSkillNamesRef.current,
+          });
+        }
         const sel = window.getSelection();
         let lastNode: Node | null = null;
         for (const segment of parseMarkupSegments(boundMarkup)) {
@@ -1170,19 +1321,29 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         event.preventDefault();
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         if (plain) {
-          const boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
-          if (boundMarkup !== plain && editorRef.current) {
-            const el = editorRef.current;
-            el.focus();
-            const range = resolveTargetRange(el, null);
-            insertSanitizedPlainTextIntoRange(el, range, plain);
-            return;
-          }
-          // 优先使用原生编辑事务，粘贴替换选区后仍可一步撤销。
-          const doc = event.currentTarget.ownerDocument;
-          if (!doc.execCommand?.('insertText', false, plain)) {
-            saveCurrentCaret();
-            insertTextAtCaret(plain);
+          isPastingRef.current = true;
+          try {
+            let boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
+            if (boundMarkup.includes('/')) {
+              boundMarkup = bindPlainSkillRefsToMarkup(boundMarkup, {
+                knownSkillNames: knownSkillNamesRef.current,
+              });
+            }
+            if (boundMarkup !== plain && editorRef.current) {
+              const el = editorRef.current;
+              el.focus();
+              const range = resolveTargetRange(el, null);
+              insertSanitizedPlainTextIntoRange(el, range, plain);
+              return;
+            }
+            // 优先使用原生编辑事务，粘贴替换选区后仍可一步撤销。
+            const doc = event.currentTarget.ownerDocument;
+            if (!doc.execCommand?.('insertText', false, plain)) {
+              saveCurrentCaret();
+              insertTextAtCaret(plain);
+            }
+          } finally {
+            isPastingRef.current = false;
           }
         }
       },
@@ -1260,7 +1421,12 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           }
           const currentEl = editorRef.current;
           if (!currentEl) return;
-          renderMarkupIntoEditor(currentEl, snapshotBefore, resolveMetaRef.current);
+          renderMarkupIntoEditor(
+            currentEl,
+            snapshotBefore,
+            resolveMetaRef.current,
+            knownSkillNamesRef.current,
+          );
           refreshHighlights(currentEl);
           syncMarkupFromEditor();
         };
@@ -1349,7 +1515,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           targetElement: chip,
           presentation,
           chipPayload,
-          compact: true,
+          compact: false,
           discard: {
             kind: 'composer-chip',
             originContainerId: dropZoneId,
@@ -1447,14 +1613,21 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           }
         }}
         onCompositionStart={() => {
+          wasEmptyAtCompositionStartRef.current =
+            draftMarkupRef.current.length === 0 &&
+            !(editorRef.current?.querySelector('[data-ref-key]'));
           isComposingRef.current = true;
           onComposingChangeRef.current?.(true);
           onTriggerChange?.(null);
         }}
-        onCompositionEnd={() => {
+        onCompositionEnd={(event) => {
           isComposingRef.current = false;
           onComposingChangeRef.current?.(false);
-          handleInput();
+          handleInput(undefined, {
+            fromCompositionEnd: true,
+            compositionData: event.data,
+          });
+          wasEmptyAtCompositionStartRef.current = false;
         }}
         onBlur={() => {
           saveCurrentCaret();

@@ -26,7 +26,9 @@ type WebglSlotAddon = Pick<WebglAddon, 'dispose' | 'onContextLoss'> & {
   clearTextureAtlas?: () => void;
 };
 
-let webglSlot: { taskId: string; release: () => void; clearAtlas: () => void } | undefined;
+let webglSlot:
+  | { taskId: string; release: () => void; clearAtlas: () => void; onPreempted?: () => void }
+  | undefined;
 
 // ==============================
 // 导出视口适配、WebGL 调度与链接动作
@@ -44,8 +46,13 @@ export function acquireTerminalWebgl<T extends WebglSlotAddon>(
   taskId: string,
   create: () => T,
   load: (addon: T) => void | (() => void),
+  onPreempted?: () => void,
 ): () => void {
-  webglSlot?.release();
+  const prevSlot = webglSlot;
+  if (prevSlot) {
+    prevSlot.release();
+    prevSlot.onPreempted?.();
+  }
   let addon: T | undefined;
   let releaseContext: void | (() => void);
   let contextLoss: ReturnType<WebglSlotAddon['onContextLoss']> | undefined;
@@ -56,7 +63,7 @@ export function acquireTerminalWebgl<T extends WebglSlotAddon>(
       // 上下文丢失或尚未完成初始化时静默忽略图集清理异常。
     }
   };
-  const slot = { taskId, release, clearAtlas };
+  const slot = { taskId, release, clearAtlas, onPreempted };
   function release() {
     if (webglSlot !== slot) return;
     webglSlot = undefined;

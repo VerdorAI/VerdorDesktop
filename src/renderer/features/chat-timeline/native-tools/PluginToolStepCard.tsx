@@ -417,8 +417,10 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
       shouldShimmer && isSemanticRail ? 'verdor-step-running-icon' : 'text-muted-foreground';
 
     const iconEl = <IconComponent className={cn('size-3.5 shrink-0', iconColorClass)} strokeWidth={1.75} />;
+    const shouldSpinRail =
+      isRunning && !isTerminal && (typeof liveProgress?.spinning === 'boolean' ? liveProgress.spinning : true);
     const leadingIcon =
-      isRunning && !isSemanticRail && !isWaitingState ? (
+      shouldSpinRail && !isSemanticRail && !isWaitingState ? (
         <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
       ) : (
         iconEl
@@ -635,6 +637,7 @@ export const PluginToolStepCard: React.FC<PluginToolStepCardProps> = React.memo(
           data-plugin-id={pluginId || undefined}
           data-phase={meta.phase}
           data-live-progress={liveProgress ? 'true' : undefined}
+          data-rail-spinning={isRunning && !isTerminal ? String(shouldSpinRail) : undefined}
           data-step-running={isRunning ? 'true' : undefined}
           className="flex w-[calc(100%+0.375rem)] flex-col rounded-md pl-1.5 pr-1 -ml-1.5 text-[13px]"
         >

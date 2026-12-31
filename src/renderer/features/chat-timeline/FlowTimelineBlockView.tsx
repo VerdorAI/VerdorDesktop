@@ -39,12 +39,18 @@ import { cn } from '@/lib/utils';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 import {
+  selectPluginToolProgress,
+  usePluginToolProgressStore,
+} from '@/stores/plugin-tool-progress.store';
+import { useSessionStore } from '@/stores/session.store';
+import {
   resolveAggregatableEditDiffStats,
   type ActivityTimelineNode,
 } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { DiffFlipCounter } from './DiffFlipCounter';
+import { QuickShellTimelineCard } from './QuickShellTimelineCard';
 import { TimelineErrorCard } from './TimelineErrorCard';
 import { GitTimelineItem } from './GitTimelineItem';
 import { BrowserSequenceGroup } from './native-tools';
@@ -167,6 +173,161 @@ function TurnFailedNoticeBlockView({
   );
 }
 
+/**
+ * 仅为处于活跃运行期的开放插件步骤订阅瞬时进度 `tone` + `spinning`，实时更新左侧语义轨道圆点与转圈态；
+ * 非插件或已终态节点直接短路返回原 `rail`，零额外重渲染开销。
+ */
+const LivePluginRailStep: React.FC<{
+  readonly node: ActivityTimelineNode;
+  readonly isThinkingActive: boolean;
+  readonly pendingApprovalToolIds?: ReadonlySet<string>;
+  readonly baseRail: SemanticRailMeta;
+  readonly isChainEnd: boolean;
+  readonly animateCausal: boolean;
+  readonly children: React.ReactNode;
+}> = React.memo(function LivePluginRailStep({
+  node,
+  isThinkingActive,
+  pendingApprovalToolIds,
+  baseRail,
+  isChainEnd,
+  animateCausal,
+  children,
+}) {
+  const isActivePluginTool =
+    node.kind === 'tool_call' &&
+    node.toolMeta?.detail === 'plugin' &&
+    (node.status === 'running' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_PREPARING' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_RUNNING' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN');
+
+  const nodeId = useSessionStore((s) => (isActivePluginTool ? s.activeSessionKey?.nodeId ?? '' : ''));
+  const sessionId = useSessionStore((s) =>
+    isActivePluginTool ? s.view.session?.sessionId ?? s.activeSessionId ?? '' : '',
+  );
+  const executionId = isActivePluginTool ? (node.toolMeta?.nativeExecutionId || '').trim() : '';
+  const toolCallId = isActivePluginTool ? (node.toolCallId || '').trim() : '';
+
+  const liveEntry = usePluginToolProgressStore((s) =>
+    isActivePluginTool
+      ? selectPluginToolProgress(s, {
+          nodeId: nodeId || 'default',
+          sessionId,
+          executionId,
+          toolCallId,
+        })
+      : null,
+  );
+
+  const effectiveRail = React.useMemo<SemanticRailMeta>(() => {
+    if (!isActivePluginTool || !liveEntry?.progress) return baseRail;
+    const next = classifyActivityNodeRail(node, {
+      isThinkingActive,
+      pendingApprovalToolIds,
+      livePluginProgress: liveEntry.progress,
+    });
+    if (next.dotKind === baseRail.dotKind && next.tone === baseRail.fromTone) {
+      return baseRail;
+    }
+    return {
+      ...baseRail,
+      dotKind: next.dotKind,
+      fromTone: next.tone,
+    };
+  }, [baseRail, isActivePluginTool, isThinkingActive, liveEntry?.progress, node, pendingApprovalToolIds]);
+
+  return (
+    <SemanticRailItem
+      rail={effectiveRail}
+      isChainEnd={isChainEnd}
+      animateCausal={animateCausal}
+      itemGapPx={6}
+      dataSlot="activity-step-rail"
+    >
+      {children}
+    </SemanticRailItem>
+  );
+});
+
+const LivePluginSubStep: React.FC<{
+  readonly node: ActivityTimelineNode;
+  readonly isThinkingActive: boolean;
+  readonly pendingApprovalToolIds?: ReadonlySet<string>;
+  readonly baseDotKind: SemanticRailMeta['dotKind'];
+  readonly prevTone: SemanticRailMeta['fromTone'];
+  readonly baseFromTone: SemanticRailMeta['fromTone'];
+  readonly nextTone: SemanticRailMeta['toTone'];
+  readonly isFirstStep: boolean;
+  readonly isLastStep: boolean;
+  readonly groupHasFollowingNode: boolean;
+  readonly children: React.ReactNode;
+}> = React.memo(function LivePluginSubStep({
+  node,
+  isThinkingActive,
+  pendingApprovalToolIds,
+  baseDotKind,
+  prevTone,
+  baseFromTone,
+  nextTone,
+  isFirstStep,
+  isLastStep,
+  groupHasFollowingNode,
+  children,
+}) {
+  const isActivePluginTool =
+    node.kind === 'tool_call' &&
+    node.toolMeta?.detail === 'plugin' &&
+    (node.status === 'running' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_PREPARING' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_RUNNING' ||
+      node.toolMeta.phase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN');
+
+  const nodeId = useSessionStore((s) => (isActivePluginTool ? s.activeSessionKey?.nodeId ?? '' : ''));
+  const sessionId = useSessionStore((s) =>
+    isActivePluginTool ? s.view.session?.sessionId ?? s.activeSessionId ?? '' : '',
+  );
+  const executionId = isActivePluginTool ? (node.toolMeta?.nativeExecutionId || '').trim() : '';
+  const toolCallId = isActivePluginTool ? (node.toolCallId || '').trim() : '';
+
+  const liveEntry = usePluginToolProgressStore((s) =>
+    isActivePluginTool
+      ? selectPluginToolProgress(s, {
+          nodeId: nodeId || 'default',
+          sessionId,
+          executionId,
+          toolCallId,
+        })
+      : null,
+  );
+
+  let dotKind = baseDotKind;
+  let fromTone = baseFromTone;
+  if (isActivePluginTool && liveEntry?.progress) {
+    const next = classifyActivityNodeRail(node, {
+      isThinkingActive,
+      pendingApprovalToolIds,
+      livePluginProgress: liveEntry.progress,
+    });
+    dotKind = next.dotKind;
+    fromTone = next.tone;
+  }
+
+  return (
+    <SemanticSubStepItem
+      dotKind={dotKind}
+      prevTone={prevTone}
+      fromTone={fromTone}
+      nextTone={nextTone}
+      isFirstStep={isFirstStep}
+      isLastStep={isLastStep}
+      groupHasFollowingNode={groupHasFollowingNode}
+    >
+      {children}
+    </SemanticSubStepItem>
+  );
+});
+
 function SystemNoticeText({
   code,
   params,
@@ -212,6 +373,8 @@ export interface FlowTimelineBlockViewProps {
   readonly isStreamingTail?: boolean;
   /** 是否来源于历史快照或虚拟窗口回收重挂载（为 `true` 时严格 0 动画重播）。 */
   readonly isHydrated?: boolean;
+  /** 快照水合同步代次（与 `isHydrated` 配合供 `VerdorMarkdown` 静默落定快照补齐的已有正文，不重播高斯模糊）。 */
+  readonly hydratedSyncEpoch?: number;
   /** 当前等待用户在输入舱 `DockedRim` 审批的 `toolCallId` 集合。 */
   readonly pendingApprovalToolIds?: ReadonlySet<string>;
   /** 本轮步骤详情展开状态集合（跨虚拟窗口回收持久留存）。 */
@@ -263,6 +426,14 @@ export interface FlowTimelineBlockViewProps {
   readonly insideRecentConveyor?: boolean;
   /** 供外层在块级标注轮次边界（`isTurnStart` 块挂载 `data-turn-id` 便于锚点定位）。 */
   readonly markTurnAnchor?: boolean;
+  /** 正在高亮的快捷终端任务 ID（用于引用芯片跳转回源卡片）。 */
+  readonly highlightedQuickShellTaskId?: string | null;
+  /** 当前会话 ID（供快捷终端卡片续答与插入芯片使用）。 */
+  readonly activeSessionId?: string | null;
+  /** 当前目标设备节点 ID。 */
+  readonly activeNodeId?: string;
+  /** 当前会话是否允许写入操作。 */
+  readonly isSessionWritable?: boolean;
   /**
    * 仅作用于 `turn_failed_notice` 块的呈现模式：
    * - `'expanded'`（默认）：完整展示为核心错误卡片；
@@ -446,6 +617,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     isActiveTurn = false,
     isStreamingTail = false,
     isHydrated = true,
+    hydratedSyncEpoch,
     pendingApprovalToolIds,
     expandedDetails,
     onToggleSegment,
@@ -469,6 +641,10 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     onOpenCheckpoints,
     insideRecentConveyor = false,
     markTurnAnchor = false,
+    highlightedQuickShellTaskId,
+    activeSessionId,
+    activeNodeId,
+    isSessionWritable = true,
     errorPresentationMode = 'expanded',
   }) {
     const { t } = useAppTranslation('chat');
@@ -527,6 +703,23 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       );
     }
 
+    if (block.kind === 'quick_shell_card') {
+      return wrapTurnAnchor(
+        <QuickShellTimelineCard
+          item={block.item}
+          sessionId={activeSessionId ?? undefined}
+          nodeId={activeNodeId}
+          isSessionWritable={isSessionWritable}
+          highlighted={Boolean(
+            highlightedQuickShellTaskId &&
+              block.item.block.taskId === highlightedQuickShellTaskId,
+          )}
+          onLayoutSettled={onBlockSettled}
+        />,
+        'py-2',
+      );
+    }
+
     if (block.kind === 'ask_reply') {
       const deltaPrefix = parseContextDeltaPrefix(block.item.text);
       const receipt = (
@@ -569,7 +762,15 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           data-slot={isFinalProse ? 'final-prose' : 'interim-prose'}
           data-chained={effectiveRail.chained ? 'true' : 'false'}
         >
-          <AssistantProse text={block.cleanedText} isStreaming={isStreamingTail} />
+          <AssistantProse
+            text={block.cleanedText}
+            isStreaming={isStreamingTail}
+            skipInitialStreamingMotion={isHydrated}
+            hydratedSyncEpoch={hydratedSyncEpoch}
+            scopeDocKey={`${block.turnId}:${block.item.id}`}
+            sourceMessageId={block.item.id}
+            onBlockLayoutSettled={onBlockSettled}
+          />
         </div>
       );
       const rendered = (
@@ -625,6 +826,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           data-segment-id={block.segmentId}
           data-display-mode={mode}
           data-live={isLiveCollapsed ? 'true' : 'false'}
+          data-timeline-hover-row={!hasInlineHidden && segExpanded ? undefined : 'true'}
           aria-expanded={segExpanded}
           aria-label={showFoldedTools ? `${primaryTitle}，${countLabel}${agg.summary ? `，${agg.summary}` : ''}` : undefined}
           onClick={handleClick}
@@ -735,18 +937,21 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
                 );
 
                 return (
-                  <SemanticSubStepItem
+                  <LivePluginSubStep
                     key={child.id}
-                    dotKind={childRail.dotKind}
+                    node={child}
+                    isThinkingActive={isThinkingActive}
+                    pendingApprovalToolIds={pendingApprovalToolIds}
+                    baseDotKind={childRail.dotKind}
                     prevTone={prevTone}
-                    fromTone={childRail.tone}
+                    baseFromTone={childRail.tone}
                     nextTone={nextTone}
                     isFirstStep={idx === 0}
                     isLastStep={idx === inlineHiddenNodes.length - 1}
                     groupHasFollowingNode={hasFollowingChainNode}
                   >
                     {stepBody}
-                  </SemanticSubStepItem>
+                  </LivePluginSubStep>
                 );
               })}
             </div>
@@ -855,18 +1060,21 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
                 );
 
                 return (
-                  <SemanticSubStepItem
+                  <LivePluginSubStep
                     key={child.id}
-                    dotKind={childRail.dotKind}
+                    node={child}
+                    isThinkingActive={isThinkingActive}
+                    pendingApprovalToolIds={pendingApprovalToolIds}
+                    baseDotKind={childRail.dotKind}
                     prevTone={prevTone}
-                    fromTone={childRail.tone}
+                    baseFromTone={childRail.tone}
                     nextTone={nextTone}
                     isFirstStep={idx === 0}
                     isLastStep={idx === group.nodes.length - 1}
                     groupHasFollowingNode={block.rail.toTone !== null}
                   >
                     {stepBody}
-                  </SemanticSubStepItem>
+                  </LivePluginSubStep>
                 );
               })}
           </SemanticCollapsibleGroup>
@@ -907,6 +1115,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           type="button"
           data-slot="timeline-tool-group-toggle"
           aria-expanded="true"
+          data-timeline-hover-row={sticky ? undefined : 'true'}
           onClick={({ currentTarget }) => {
             onToggleToolGroup?.(block.turnId, group.id, currentTarget);
           }}
@@ -967,15 +1176,16 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       );
 
       const rendered = (
-        <SemanticRailItem
-          rail={block.rail}
+        <LivePluginRailStep
+          node={block.node}
+          isThinkingActive={block.isThinkingActive}
+          pendingApprovalToolIds={pendingApprovalToolIds}
+          baseRail={block.rail}
           isChainEnd={block.rail.toTone === null}
           animateCausal={animateLive && isStreamingTail}
-          itemGapPx={6}
-          dataSlot="activity-step-rail"
         >
           {stepEl}
-        </SemanticRailItem>
+        </LivePluginRailStep>
       );
 
       return wrapTurnAnchor(rendered);

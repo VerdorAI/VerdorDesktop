@@ -310,6 +310,164 @@ const KNOWN_EXTENSIONLESS_FILENAMES = new Set([
 ]);
 
 const TRAILING_MENTION_PUNCTUATION_REGEX = /[.,;:!?，。；：！？、)）\]】》>'"`]+$/;
+const EXPLICIT_SKILL_NAMESPACE_REGEX = /^skill:([A-Za-z0-9][A-Za-z0-9._:-]{0,79})$/i;
+const VALID_SKILL_TOKEN_REGEX = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+
+/**
+ * 规范化技能名称并构造行内芯片目标键（如 `git-commit` → `skill:git-commit`；
+ * Pi 引擎原生命名空间命令 `skill:git-commit` → `skill:skill:git-commit`，保证提交还原时无损保留精确调用串）。
+ */
+export function buildSkillRefTargetKey(commandName: string): string {
+  const clean = commandName.trim().replace(/^\/+/, '');
+  if (!clean) return '';
+  return `skill:${clean}`;
+}
+
+/**
+ * 解析 `skill:...` 芯片目标键，拆出「发往后端/引擎的精确调用命令」与「面向 UI 展示的纯净技能名」。
+ *
+ * @remarks
+ * - `'skill:git-commit'` → `{ invokeCommand: 'git-commit', skillName: 'git-commit' }`；
+ * - `'skill:skill:git-commit'`（Pi 原生命名空间）→ `{ invokeCommand: 'skill:git-commit', skillName: 'git-commit' }`；
+ * - UI 胶囊统一展示纯净 `skillName`（如 `git-commit`），避免暴露命令前缀；
+ * - 提交时 {@link markupToPlainPrompt} 无损还原为 `/${invokeCommand}`（如 `/git-commit` 或 `/skill:git-commit`）。
+ */
+export function parseSkillRefTargetKey(targetKey: string): {
+  readonly invokeCommand: string;
+  readonly skillName: string;
+} {
+  const trimmed = targetKey.trim();
+  const body = (trimmed.toLowerCase().startsWith('skill:') ? trimmed.slice(6) : trimmed)
+    .trim()
+    .replace(/^\/+/, '');
+  if (!body) {
+    return { invokeCommand: '', skillName: '' };
+  }
+  const nsMatch = EXPLICIT_SKILL_NAMESPACE_REGEX.exec(body);
+  if (nsMatch) {
+    return {
+      invokeCommand: body,
+      skillName: nsMatch[1]!,
+    };
+  }
+  return {
+    invokeCommand: body,
+    skillName: body,
+  };
+}
+
+/**
+ * 汇聚当前工作区技能目录与引擎动态斜杠命令中的全部已知技能名称（归一化为小写纯名称集合）。
+ */
+export function collectKnownSkillNames(
+  skills?: readonly { readonly name?: string }[] | null,
+  slashCommands?: readonly {
+    readonly name?: string;
+    readonly source?: string;
+    readonly sourceGroup?: string;
+  }[] | null,
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const addName = (raw: string | undefined) => {
+    const clean = (raw ?? '').trim().replace(/^\/+/, '');
+    if (!clean) return;
+    const nsMatch = EXPLICIT_SKILL_NAMESPACE_REGEX.exec(clean);
+    const shortName = nsMatch ? nsMatch[1]! : clean;
+    if (shortName && !shortName.includes('/') && !shortName.includes('\\')) {
+      names.add(shortName.toLowerCase());
+    }
+  };
+
+  for (const skill of skills ?? []) {
+    addName(skill?.name);
+  }
+  for (const cmd of slashCommands ?? []) {
+    const src = (cmd?.sourceGroup ?? cmd?.source ?? '').trim().toLowerCase();
+    if (src === 'skill') {
+      addName(cmd?.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * 判断不含前导 `/` 的候选词元是否为合法的 Skill 引用，返回规范芯片键与纯净展示名。
+ *
+ * @remarks
+ * - 显式 `/skill:<name>` 命名空间始终可识别（兼容列表加载中与历史回放）；
+ * - 常规 `/<name>` 仅当命中 `knownSkillNames` 时识别，严禁误伤 `/compact`、`/undo` 等系统命令或路径。
+ */
+export function resolveSlashSkillTarget(
+  rawToken: string,
+  knownSkillNames?: ReadonlySet<string>,
+): {
+  readonly targetKey: string;
+  readonly displayName: string;
+  readonly invokeCommand: string;
+} | null {
+  const candidate = rawToken.trim().replace(/^\/+/, '');
+  if (!candidate || candidate.length > 96 || /[\s/\\]/.test(candidate)) {
+    return null;
+  }
+  const nsMatch = EXPLICIT_SKILL_NAMESPACE_REGEX.exec(candidate);
+  if (nsMatch) {
+    const skillName = nsMatch[1]!;
+    return {
+      targetKey: buildSkillRefTargetKey(candidate),
+      displayName: skillName,
+      invokeCommand: candidate,
+    };
+  }
+  if (!VALID_SKILL_TOKEN_REGEX.test(candidate)) {
+    return null;
+  }
+  if (!knownSkillNames || knownSkillNames.size === 0) {
+    return null;
+  }
+  if (!knownSkillNames.has(candidate.toLowerCase())) {
+    return null;
+  }
+  return {
+    targetKey: buildSkillRefTargetKey(candidate),
+    displayName: candidate,
+    invokeCommand: candidate,
+  };
+}
+
+/**
+ * 将纯文本中独立出现的已知 `/skill-name` 或显式 `/skill:<name>` 原地绑定为 `{{ref:skill:...}}` 行内芯片标记。
+ *
+ * @remarks
+ * 自动跳过围栏代码块、行内反引号、已有 `{{ref:...}}` 标记、Markdown 链接/图片、HTML 标签及裸 URL，
+ * 并校验前后边界避免误伤文件路径（如 `/plan/0107`、`src/git-commit`、`//comment`）。
+ */
+export function bindPlainSkillRefsToMarkup(
+  text: string,
+  options: { readonly knownSkillNames?: ReadonlySet<string> } = {},
+): string {
+  if (!text || !text.includes('/')) return text;
+
+  const knownSkillNames = options.knownSkillNames;
+  const protectedRe =
+    /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|\{\{ref:[^}]+\}\}|!?\[[^\]\n]*\]\([^)\n]*\)|<[^>]+>|https?:\/\/[^\s<>)\]]+)/g;
+
+  const parts = text.split(protectedRe);
+  return parts
+    .map((part, idx) => {
+      if (!part || idx % 2 === 1 || !part.includes('/')) return part;
+      return part.replace(
+        /(^|[\s(（[【「『《，。；：！？、])\/([A-Za-z0-9][A-Za-z0-9._:-]{0,79})(?![A-Za-z0-9._:/\\-])/g,
+        (fullMatch, prefix: string, rawToken: string) => {
+          const stripped = rawToken.replace(/[.,;:!?]+$/, '');
+          const trailingPunct = rawToken.slice(stripped.length);
+          const resolved = resolveSlashSkillTarget(stripped, knownSkillNames);
+          if (!resolved) return fullMatch;
+          return `${prefix}${buildInlineRefToken(resolved.targetKey, resolved.displayName)}${trailingPunct}`;
+        },
+      );
+    })
+    .join('');
+}
 
 /**
  * 判断不含前导 `@` 的候选路径是否明确指向工作区文件、目录、图片或历史会话，
@@ -584,6 +742,33 @@ export function resolveInlineChipPresentation(
     };
   }
 
+  if (key.startsWith('shell:')) {
+    const taskId = key.slice(6).trim();
+    return {
+      kind: 'shell',
+      leadingIcon: 'square-terminal',
+      displayName: customLabel?.trim() || tComposer('quickShell.shellRefChipLabel') || taskId,
+      trailing: null,
+      tone: 'session',
+      targetKey: key,
+    };
+  }
+
+  if (key.startsWith('skill:')) {
+    const parsedSkill = parseSkillRefTargetKey(key);
+    const cleanedCustomLabel = customLabel
+      ? parseSkillRefTargetKey(customLabel.trim().replace(/^\/+/, '')).skillName
+      : '';
+    return {
+      kind: 'skill',
+      leadingIcon: 'sparkles',
+      displayName: cleanedCustomLabel || parsedSkill.skillName || key,
+      trailing: null,
+      tone: 'skill',
+      targetKey: key,
+    };
+  }
+
   const isStructuredPluginEntityKey =
     key.startsWith('pr:') ||
     key.startsWith('issue:') ||
@@ -672,9 +857,15 @@ export function resolveInlineChipPresentation(
  */
 export function markupToPlainPrompt(markup: string): string {
   if (!markup) return '';
-  return markup.replace(INLINE_REF_TOKEN_REGEX, (_, rawKey: string, rawLabel?: string) => {
+  return markup.replace(INLINE_REF_TOKEN_REGEX, (fullMatch, rawKey: string, rawLabel?: string) => {
     const key = rawKey.trim();
     const label = rawLabel?.trim();
+    // P0-15：保留 `{{ref:shell:<task_id>|<label>}}` 原样透传至 Daemon，绝不改写为 `@shell:...` 污染文件引用。
+    if (key.startsWith('shell:')) return fullMatch;
+    if (key.startsWith('skill:')) {
+      const parsedSkill = parseSkillRefTargetKey(key);
+      return parsedSkill.invokeCommand ? `/${parsedSkill.invokeCommand}` : fullMatch;
+    }
     if (key.startsWith('folder:')) return `@${key.slice(7)}`;
     if (key.startsWith('dir:')) return `@${key.slice(4)}`;
     if (key.startsWith('file:')) return `@${key.slice(5)}`;
@@ -734,10 +925,19 @@ export function extractMentionsFromMarkup(markup: string): string[] {
       if (p) found.add(p);
     } else if (key.startsWith('session:')) {
       found.add(key);
+    } else if (key.startsWith('shell:') || key.startsWith('skill:')) {
+      // 快捷终端输出引用与技能指令芯片均不计入工作区文件 mentions。
+      continue;
     }
   }
 
-  for (const plainMention of extractMentionsFromPrompt(markupToPlainPrompt(markup))) {
+  // 剥离 `{{ref:shell:...}}` 再扫描纯文本 `@mention`，避免命令标签中的 `git@github.com` / `@scope/pkg` 误入 mentions。
+  const plainPromptWithoutShellRefs = markupToPlainPrompt(markup).replace(
+    /\{\{ref:shell:[^}]+\}\}/g,
+    ' ',
+  );
+  for (const plainMention of extractMentionsFromPrompt(plainPromptWithoutShellRefs)) {
+    if (plainMention.startsWith('shell:')) continue;
     found.add(plainMention);
   }
 

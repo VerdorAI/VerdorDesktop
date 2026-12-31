@@ -42,8 +42,10 @@ export {
   isPreviewablePublicWebUrl,
   matchBuiltinEntityHref,
   matchPluginLinkRules,
+  openShellTaskLink,
   parseLocalFileHref,
   parseLocalFolderHref,
+  parseShellTaskHref,
   stripUrlFragment,
   type BuiltinLinkTarget,
   type ClassifiedLinkTarget,
@@ -52,7 +54,20 @@ export {
   type FolderLinkTarget,
   type LinkRouteKind,
   type PluginLinkMatch,
+  type ShellLinkTarget,
 } from './linkRouter';
+
+export {
+  ShellRefHoverCard,
+  type ShellRefHoverCardProps,
+} from './ShellRefHoverCard';
+
+export {
+  SkillRefHoverCard,
+  resolveSkillChipInfo,
+  type ResolvedSkillChipInfo,
+  type SkillRefHoverCardProps,
+} from './SkillRefHoverCard';
 
 export {
   clusterClientRectsByLine,
@@ -66,6 +81,8 @@ export {
 export {
   LINK_PREVIEW_CACHE_CAPACITY,
   MOBILE_HOVER_BREAKPOINT_PX,
+  PLUGIN_LINK_PREVIEW_HOVER_TTL_MS,
+  PLUGIN_LINK_PREVIEW_SOFT_TTL_MS,
   LinkPreviewCache,
   buildLinkPreviewCacheKey,
   isCoarsePointerDevice,
@@ -82,6 +99,23 @@ export {
   type PreviewLinkFetcher,
   type UseLinkPreviewPrefetchOptions,
 } from './useLinkPreviewCache';
+
+export {
+  buildLiveSnapshotsFromBoardItems,
+  doPluginEntityIdentitiesMatch,
+  doesSyncHostMatch,
+  emitLivePluginEntitySnapshots,
+  extractPluginEntityIdentity,
+  isBoardCiRatioText,
+  normalizeLiveEntityState,
+  patchLinkCardWithLiveSnapshot,
+  subscribeLivePluginEntitySnapshots,
+  type LivePluginEntitySnapshot,
+  type LivePluginEntitySyncEvent,
+  type LivePluginEntitySyncListener,
+  type NormalizedLiveEntityState,
+  type PluginEntityIdentity,
+} from './pluginEntitySync';
 
 export {
   CUSTOM_CANVAS_IFRAME_TIMEOUT_MS,

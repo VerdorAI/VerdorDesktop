@@ -30,6 +30,8 @@ import type {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  GetQuickShellTranscriptInput,
+  GetQuickShellTranscriptResponse__Output,
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
@@ -54,6 +56,8 @@ import type {
   RegenerateSessionTitleResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
+  RunQuickShellInput,
+  RunQuickShellResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundTaskHistory,
@@ -491,4 +495,20 @@ export interface BackgroundDesktopApi {
    * @returns 控制操作结果及最新任务摘要
    */
   killBackgroundTask(taskId: string, force?: boolean): Promise<ControlBackgroundResponse__Output>;
+
+  /**
+   * 在指定会话或工作区目录启动单命令 PTY 快捷终端（`design/0104`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundRunQuickShell}；兼容旧版预加载缺省场景。
+   */
+  runQuickShell?(req: RunQuickShellInput): Promise<RunQuickShellResponse__Output>;
+
+  /**
+   * 分页或按关键字检索快捷终端清洗后的完整输出文本（`design/0104`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundGetQuickShellTranscript}；兼容旧版预加载缺省场景。
+   */
+  getQuickShellTranscript?(
+    req: GetQuickShellTranscriptInput,
+  ): Promise<GetQuickShellTranscriptResponse__Output>;
 }

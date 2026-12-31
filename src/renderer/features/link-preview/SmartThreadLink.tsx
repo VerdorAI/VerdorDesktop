@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { toPluginTabId, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
@@ -33,13 +34,14 @@ import {
   buildPluginLinkRulesFromPlugins,
   resolvePluginLinkOpenTarget,
 } from './linkPatterns';
-import { classifyLinkTarget } from './linkRouter';
+import { classifyLinkTarget, openShellTaskLink } from './linkRouter';
 import {
   isBareUrlLabelText,
   resolveLabelPresentation,
   shouldRenderExternalLinkBaseline,
 } from './resolveLabelPresentation';
 import {
+  PLUGIN_LINK_PREVIEW_HOVER_TTL_MS,
   isPrefetchableRouteKind,
   linkPreviewCache,
   useLinkPreviewEntry,
@@ -194,6 +196,13 @@ function buildDraggableChipPayload(params: {
     };
   }
 
+  if (route.kind === 'shell') {
+    return {
+      targetKey: `shell:${route.shell.taskId}`,
+      displayName: presentation.displayName,
+    };
+  }
+
   if (route.kind === 'file') {
     const basePath = (rawFilePath || route.file.filePath).trim();
     const withLine =
@@ -322,11 +331,13 @@ export function ResolvedSmartThreadLink({
   const shouldFetchCard =
     isPrefetchableRouteKind(route.kind) &&
     !(route.kind === 'web_og' && !webPreviewEnabled);
+  const routePluginId = route.kind === 'plugin' ? route.plugin.pluginId : undefined;
 
   useLinkPreviewPrefetch(triggerRef, {
     url: route.normalizedUrl,
     routeKind: route.kind,
     hostId,
+    pluginId: routePluginId,
     workspaceId: workspaceRoot || undefined,
     enabled: shouldFetchCard,
     cache,
@@ -387,13 +398,29 @@ export function ResolvedSmartThreadLink({
     if (!shouldFetchCard) return;
     if (cache.isHostUnimplemented(hostId)) return;
     const existing = cache.get(hostId, route.normalizedUrl);
-    if (existing && existing.status !== 'idle') return;
+    const isPluginBacked = Boolean(
+      route.kind === 'plugin' ||
+        resolvedPluginId ||
+        existing?.pluginId ||
+        existing?.result?.source === 'plugin',
+    );
+    const isHoverStale = Boolean(
+      existing &&
+        (existing.stale ||
+          (isPluginBacked &&
+            existing.status === 'ready' &&
+            Date.now() - existing.updatedAt >= PLUGIN_LINK_PREVIEW_HOVER_TTL_MS)),
+    );
+    if (existing && existing.status !== 'idle' && !isHoverStale) return;
     void cache.fetch({
       hostId,
       url: route.normalizedUrl,
       workspaceId: workspaceRoot || undefined,
       routeKind: route.kind,
+      pluginId: resolvedPluginId,
       allowWebPreview: webPreviewEnabled,
+      force: isHoverStale,
+      staleWhileRevalidate: Boolean(existing?.status === 'ready' && existing.result?.ok),
       fetcher,
     });
   }, [
@@ -402,12 +429,20 @@ export function ResolvedSmartThreadLink({
     hostId,
     route.normalizedUrl,
     route.kind,
+    resolvedPluginId,
     workspaceRoot,
     webPreviewEnabled,
     fetcher,
   ]);
 
   const handleOpenInRightSide = React.useCallback(() => {
+    if (route.kind === 'shell') {
+      useTerminalStore.getState().setActiveTask(route.shell.taskId);
+      const ui = useUiStore.getState();
+      ui.openModuleInPane(0, 'terminal');
+      ui.selectItemForSheet(0, route.shell.taskId);
+      return;
+    }
     if (route.kind === 'folder') {
       useWorkspaceStore.getState().openRightSideForFolder(rawFilePath ?? route.folder.folderPath, 0, {
         baseDir,
@@ -516,7 +551,10 @@ export function ResolvedSmartThreadLink({
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
       if (e.defaultPrevented) return;
-      if (route.kind === 'folder') {
+      if (route.kind === 'shell') {
+        e.preventDefault();
+        openShellTaskLink(route.shell.taskId);
+      } else if (route.kind === 'folder') {
         e.preventDefault();
         useWorkspaceStore.getState().openRightSideForFolder(rawFilePath ?? route.folder.folderPath, 0, {
           baseDir,

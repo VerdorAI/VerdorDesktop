@@ -8,6 +8,28 @@
  */
 
 import { normalizeToolInvocationMeta } from './native-tool';
+import { normalizeQuickShellSource, normalizeTaskStatus } from './background';
+import type {
+  ContinueQuickShellCommand,
+  ContinueQuickShellCommand__Output,
+} from '../gen/verdor/core/v1/ContinueQuickShellCommand';
+import type {
+  QuickShellContentBlock,
+  QuickShellContentBlock__Output,
+} from '../gen/verdor/core/v1/QuickShellContentBlock';
+import type {
+  QuickShellContinuationState,
+  QuickShellContinuationState__Output,
+} from '../gen/verdor/core/v1/QuickShellContinuationState';
+import type { QuickShellSource } from '../gen/verdor/core/v1/QuickShellSource';
+import type {
+  QuickShellUpdatedEvent,
+  QuickShellUpdatedEvent__Output,
+} from '../gen/verdor/core/v1/QuickShellUpdatedEvent';
+import type {
+  RunQuickShellCommand,
+  RunQuickShellCommand__Output,
+} from '../gen/verdor/core/v1/RunQuickShellCommand';
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
 import type { ApprovalExecution, ApprovalExecution__Output } from '../gen/verdor/core/v1/ApprovalExecution';
 import type { ApprovalExecutionChangedEvent, ApprovalExecutionChangedEvent__Output } from '../gen/verdor/core/v1/ApprovalExecutionChangedEvent';
@@ -322,6 +344,16 @@ export type {
   PrepareContinuationResponse__Output,
   QueueUpdatedEvent,
   QueueUpdatedEvent__Output,
+  ContinueQuickShellCommand,
+  ContinueQuickShellCommand__Output,
+  QuickShellContentBlock,
+  QuickShellContentBlock__Output,
+  QuickShellContinuationState,
+  QuickShellContinuationState__Output,
+  QuickShellUpdatedEvent,
+  QuickShellUpdatedEvent__Output,
+  RunQuickShellCommand,
+  RunQuickShellCommand__Output,
   ReadContinuationPreviewRequest,
   ReadContinuationPreviewRequest__Output,
   ReadContinuationPreviewResponse,
@@ -754,6 +786,27 @@ export interface SendSessionCommandInput {
   };
   /** 撤销已预约的本轮结束后自动归档承诺（`design/0042`）。 */
   cancelPendingArchive?: Record<string, never>;
+  /** 在对话中运行一条单命令 PTY 快捷终端（`design/0104`）。 */
+  runQuickShell?: {
+    command: string;
+    workingDir?: string;
+    shellHint?: string;
+    source?: QuickShellSource;
+    autoContinueAi?: boolean;
+    sourceMessageId?: string;
+    sourceBlockIndex?: number;
+    cols?: number;
+    rows?: number;
+    workspaceRoot?: string;
+  };
+  /** 显式将某次快捷终端执行结果交回助手继续回答（`design/0104`）。 */
+  continueQuickShell?: {
+    taskId: string;
+    userNote?: string;
+    detachIfRunning?: boolean;
+    modelProvider?: string;
+    modelId?: string;
+  };
 }
 
 /**
@@ -1933,6 +1986,89 @@ export function normalizeContinuationErrorCode(raw: unknown): ContinuationErrorC
   return CONTINUATION_ERROR_CODE_MAP[key] ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED';
 }
 
+const QUICK_SHELL_CONTINUATION_STATE_BY_NUM: readonly QuickShellContinuationState__Output[] = [
+  'QUICK_SHELL_CONTINUATION_STATE_UNSPECIFIED',
+  'QUICK_SHELL_CONTINUATION_STATE_NONE',
+  'QUICK_SHELL_CONTINUATION_STATE_PENDING_EXIT',
+  'QUICK_SHELL_CONTINUATION_STATE_QUEUED',
+  'QUICK_SHELL_CONTINUATION_STATE_CONTINUED',
+  'QUICK_SHELL_CONTINUATION_STATE_CANCELLED',
+];
+
+/** 归一化 `QuickShellContinuationState` 枚举（兼容 Electron 字符串枚举与 Connect-Web 数字枚举）。 */
+export function normalizeQuickShellContinuationState(
+  raw: unknown,
+): QuickShellContinuationState__Output {
+  if (
+    typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= 0 &&
+    raw < QUICK_SHELL_CONTINUATION_STATE_BY_NUM.length
+  ) {
+    return QUICK_SHELL_CONTINUATION_STATE_BY_NUM[raw] ?? 'QUICK_SHELL_CONTINUATION_STATE_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    QUICK_SHELL_CONTINUATION_STATE_BY_NUM.includes(raw as QuickShellContinuationState__Output)
+  ) {
+    return raw as QuickShellContinuationState__Output;
+  }
+  return 'QUICK_SHELL_CONTINUATION_STATE_UNSPECIFIED';
+}
+
+/**
+ * 归一化单条 `QuickShellContentBlock__Output`（显式补齐 Connect-Web ProtoJSON 省略的零值字段
+ * 如 `exitCode: 0`、`durationMs: '0'`、`totalBytes: '0'` 及数字枚举，`design/0104`）。
+ */
+export function normalizeQuickShellContentBlock(
+  raw: unknown,
+): QuickShellContentBlock__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawExit = rec.exitCode ?? rec.exit_code;
+  const exitCode =
+    typeof rawExit === 'number' && Number.isFinite(rawExit)
+      ? Math.trunc(rawExit)
+      : Number.isFinite(Number(rawExit))
+        ? Math.trunc(Number(rawExit))
+        : 0;
+  return {
+    taskId: String(rec.taskId ?? rec.task_id ?? ''),
+    command: String(rec.command ?? ''),
+    workingDir: String(rec.workingDir ?? rec.working_dir ?? ''),
+    shellHint: String(rec.shellHint ?? rec.shell_hint ?? ''),
+    source: normalizeQuickShellSource(rec.source),
+    status: normalizeTaskStatus(rec.status),
+    exitCode,
+    hasExitCode: Boolean(rec.hasExitCode ?? rec.has_exit_code),
+    durationMs: String(rec.durationMs ?? rec.duration_ms ?? '0'),
+    outputPreview: String(rec.outputPreview ?? rec.output_preview ?? ''),
+    outputTruncated: Boolean(rec.outputTruncated ?? rec.output_truncated),
+    totalLines: Number(rec.totalLines ?? rec.total_lines ?? 0) || 0,
+    totalBytes: String(rec.totalBytes ?? rec.total_bytes ?? '0'),
+    rawLogRolled: Boolean(rec.rawLogRolled ?? rec.raw_log_rolled),
+    binaryOmitted: Boolean(rec.binaryOmitted ?? rec.binary_omitted),
+    transcriptAvailable: Boolean(rec.transcriptAvailable ?? rec.transcript_available),
+    detectedLocalUrl: String(rec.detectedLocalUrl ?? rec.detected_local_url ?? ''),
+    detachedToBackground: Boolean(rec.detachedToBackground ?? rec.detached_to_background),
+    continuationState: normalizeQuickShellContinuationState(
+      rec.continuationState ?? rec.continuation_state,
+    ),
+    continuationTurnId: String(rec.continuationTurnId ?? rec.continuation_turn_id ?? ''),
+    userNote: String(rec.userNote ?? rec.user_note ?? ''),
+  };
+}
+
+/** 归一化 `QuickShellUpdatedEvent__Output` 实时帧载荷（兼容 camelCase 与 snake_case）。 */
+export function normalizeQuickShellUpdatedEvent(raw: unknown): QuickShellUpdatedEvent__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawBlock = rec.block;
+  return {
+    messageId: String(rec.messageId ?? rec.message_id ?? ''),
+    block:
+      rawBlock && typeof rawBlock === 'object' ? normalizeQuickShellContentBlock(rawBlock) : null,
+  };
+}
+
 /** 归一化单条 `StoredMessage`（补齐 `blocks ?? []` 与段归属字段，防 Connect-Web 缺省值）。 */
 export function normalizeStoredMessage(
   raw: Partial<StoredMessage> | Partial<StoredMessage__Output> | Record<string, unknown> | null | undefined,
@@ -1950,6 +2086,7 @@ export function normalizeStoredMessage(
           }
           const tu = (blk.toolUse ?? blk.tool_use) as Record<string, unknown> | null | undefined;
           const tr = (blk.toolResult ?? blk.tool_result) as Record<string, unknown> | null | undefined;
+          const qs = (blk.quickShell ?? blk.quick_shell) as Record<string, unknown> | null | undefined;
           if (tu && typeof tu === 'object') {
             return {
               ...blk,
@@ -1973,6 +2110,35 @@ export function normalizeStoredMessage(
                 isError: Boolean(tr.isError ?? tr.is_error),
                 toolMeta: normalizeToolInvocationMeta(tr.toolMeta ?? tr.tool_meta) ?? null,
               },
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          if (qs && typeof qs === 'object') {
+            return {
+              ...blk,
+              block: blk.block ?? 'quickShell',
+              quickShell: normalizeQuickShellContentBlock(qs),
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          if (blk.text && typeof blk.text === 'object') {
+            const tb = blk.text as Record<string, unknown>;
+            return {
+              ...blk,
+              block: blk.block ?? 'text',
+              text: { text: String(tb.text ?? '') },
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          if (blk.thinking && typeof blk.thinking === 'object') {
+            const th = blk.thinking as Record<string, unknown>;
+            return {
+              ...blk,
+              block: blk.block ?? 'thinking',
+              thinking: { thinking: String(th.thinking ?? '') },
+            } as unknown as StoredMessage__Output['blocks'][number];
+          }
+          if (blk.attachment && typeof blk.attachment === 'object') {
+            return {
+              ...blk,
+              block: blk.block ?? 'attachment',
             } as unknown as StoredMessage__Output['blocks'][number];
           }
           return blk as unknown as StoredMessage__Output['blocks'][number];

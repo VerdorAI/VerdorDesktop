@@ -13,6 +13,7 @@ import type { AutomationToolDetail as _verdor_core_v1_AutomationToolDetail, Auto
 import type { SkillToolDetail as _verdor_core_v1_SkillToolDetail, SkillToolDetail__Output as _verdor_core_v1_SkillToolDetail__Output } from '../../../verdor/core/v1/SkillToolDetail';
 import type { SessionMetaToolDetail as _verdor_core_v1_SessionMetaToolDetail, SessionMetaToolDetail__Output as _verdor_core_v1_SessionMetaToolDetail__Output } from '../../../verdor/core/v1/SessionMetaToolDetail';
 import type { PluginToolDetail as _verdor_core_v1_PluginToolDetail, PluginToolDetail__Output as _verdor_core_v1_PluginToolDetail__Output } from '../../../verdor/core/v1/PluginToolDetail';
+import type { QuickShellReadToolDetail as _verdor_core_v1_QuickShellReadToolDetail, QuickShellReadToolDetail__Output as _verdor_core_v1_QuickShellReadToolDetail__Output } from '../../../verdor/core/v1/QuickShellReadToolDetail';
 
 export interface ToolInvocationMeta {
   'origin'?: (_verdor_core_v1_ToolOrigin);
@@ -33,7 +34,8 @@ export interface ToolInvocationMeta {
   'skill'?: (_verdor_core_v1_SkillToolDetail | null);
   'sessionMeta'?: (_verdor_core_v1_SessionMetaToolDetail | null);
   'plugin'?: (_verdor_core_v1_PluginToolDetail | null);
-  'detail'?: "browser"|"artifact"|"comment"|"computer"|"subsession"|"workspaceMount"|"automation"|"skill"|"sessionMeta"|"plugin";
+  'quickShellRead'?: (_verdor_core_v1_QuickShellReadToolDetail | null);
+  'detail'?: "browser"|"artifact"|"comment"|"computer"|"subsession"|"workspaceMount"|"automation"|"skill"|"sessionMeta"|"plugin"|"quickShellRead";
 }
 
 export interface ToolInvocationMeta__Output {
@@ -55,5 +57,6 @@ export interface ToolInvocationMeta__Output {
   'skill'?: (_verdor_core_v1_SkillToolDetail__Output | null);
   'sessionMeta'?: (_verdor_core_v1_SessionMetaToolDetail__Output | null);
   'plugin'?: (_verdor_core_v1_PluginToolDetail__Output | null);
-  'detail'?: "browser"|"artifact"|"comment"|"computer"|"subsession"|"workspaceMount"|"automation"|"skill"|"sessionMeta"|"plugin";
+  'quickShellRead'?: (_verdor_core_v1_QuickShellReadToolDetail__Output | null);
+  'detail'?: "browser"|"artifact"|"comment"|"computer"|"subsession"|"workspaceMount"|"automation"|"skill"|"sessionMeta"|"plugin"|"quickShellRead";
 }

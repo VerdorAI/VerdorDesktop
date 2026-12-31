@@ -36,6 +36,7 @@ import {
   type SduiHostContextValue,
 } from './sdui/primitives/context';
 import { useEffectivePluginScope } from './sdui/primitives/effectivePluginScope';
+import { useSduiBlurTransition } from './sdui/primitives/SduiBlurTransition';
 import {
   isMatchingJumpView,
   peekPendingSduiThreadJump,
@@ -83,6 +84,18 @@ export interface PluginPaneContentProps {
   onOpenPluginDetail?: (pluginId: string) => void;
   /** 当前插件槽位是否处于真实可见态（用于 Keep-Alive 切回超期 SWR 与轮询暂停门控，缺省 `true`）。 */
   isSlotVisible?: boolean;
+  /** 可选由宿主注入至紧凑视图首行 `toolbar` 右侧的尾部控件（如收起态「主视图 / 标签页」切换按钮组）。 */
+  toolbarTrailing?: React.ReactNode;
+  /** 可选由宿主注入替代紧凑视图首行 `toolbar` 下方主体的覆盖内容。 */
+  compactBodyOverlay?: React.ReactNode;
+  /** 与 `compactBodyOverlay` 搭配的过渡键值。 */
+  compactBodyModeKey?: string;
+  /** 仅渲染 `:rail` 顶部持久导航头（供镜像双栏 `git_graph` 复用于右栏顶部）。 */
+  railHeaderOnly?: boolean;
+  /** 镜像双栏 `git_graph` 统一接管整卡时的右栏宽度（px）。 */
+  mirroredSplitRightWidthPx?: number;
+  /** 镜像双栏 `git_graph` 统一接管整卡时注入右栏顶部的 `:rail` 导航头。 */
+  mirroredSplitRightHeader?: React.ReactNode;
 }
 
 // ==============================
@@ -165,6 +178,12 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   onFallbackToMainChange,
   onOpenPluginDetail,
   isSlotVisible = true,
+  toolbarTrailing,
+  compactBodyOverlay,
+  compactBodyModeKey,
+  railHeaderOnly = false,
+  mirroredSplitRightWidthPx,
+  mirroredSplitRightHeader,
 }) => {
   const { t, i18n } = useAppTranslation(['errors', 'market']);
   let router: ReturnType<typeof useRouter> | null = null;
@@ -714,24 +733,57 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       isRefreshing: isRevalidating || isManualRefreshing,
       isInlineEditing: inlineEditCount > 0,
       reportInlineEditing,
+      ...(toolbarTrailing !== undefined ? { toolbarTrailing } : {}),
+      ...(compactBodyOverlay !== undefined ? { compactBodyOverlay } : {}),
+      ...(compactBodyModeKey !== undefined ? { compactBodyModeKey } : {}),
+      ...(railHeaderOnly ? { railHeaderOnly: true } : {}),
+      ...(mirroredSplitRightWidthPx !== undefined ? { mirroredSplitRightWidthPx } : {}),
+      ...(mirroredSplitRightHeader !== undefined ? { mirroredSplitRightHeader } : {}),
     }),
     [
       activeSessionId,
       activeSharedSheetId,
+      compactBodyModeKey,
+      compactBodyOverlay,
       edgeChrome,
       effectiveViewId,
       inlineEditCount,
       isManualRefreshing,
       isRevalidating,
       isSlotVisible,
+      mirroredSplitRightHeader,
+      mirroredSplitRightWidthPx,
       paneIdx,
       pluginId,
+      railHeaderOnly,
       repoIds,
       reportInlineEditing,
       slot,
+      toolbarTrailing,
       workspaceRoot,
     ],
   );
+
+  // 仅当本槽位此前呈现过乐观骨架/加载占位，随后水合为正式 SDUI 文档，或在同实例内切换文档蓝图（如绑仓/切仓）时播放高斯柔焦过渡。
+  const sawPlaceholderBeforeViewRef = React.useRef(!deferredCachedView);
+  const viewHostTransitionKey = deferredCachedView
+    ? `${deferredCachedView.viewId}::${deferredCachedView.document.layoutHash}`
+    : '__placeholder__';
+  const viewHostBlurRef = useSduiBlurTransition<HTMLDivElement>(viewHostTransitionKey, {
+    enabled: Boolean(deferredCachedView) && !railHeaderOnly,
+    animateOnMount: sawPlaceholderBeforeViewRef.current,
+    radiusPx: 2.4,
+    yPx: 3,
+    fromOpacity: 0.36,
+    durationMs: 200,
+  });
+  React.useEffect(() => {
+    if (!deferredCachedView) {
+      sawPlaceholderBeforeViewRef.current = true;
+    } else {
+      sawPlaceholderBeforeViewRef.current = false;
+    }
+  }, [deferredCachedView]);
 
   if (!plugin) {
     return (
@@ -773,10 +825,11 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       ? { ...deferredCachedView.state, ...(sharedSheetView?.state ?? {}) }
       : deferredCachedView.state;
     const showRevalidatingPulse =
-      isRevalidating || Boolean(deferredCachedView.document.revalidatingHint);
+      !railHeaderOnly && (isRevalidating || Boolean(deferredCachedView.document.revalidatingHint));
 
     return (
       <div
+        ref={viewHostBlurRef}
         data-slot="plugin-pane-view-host"
         data-revalidating={showRevalidatingPulse ? 'true' : undefined}
         className={cn(

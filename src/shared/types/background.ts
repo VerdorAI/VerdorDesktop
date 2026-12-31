@@ -12,7 +12,27 @@ import type { BackgroundTaskSummary__Output } from '../gen/verdor/core/v1/Backgr
 import type { ControlBackgroundResponse__Output } from '../gen/verdor/core/v1/ControlBackgroundResponse';
 import type { DeleteBackgroundTaskHistoryResponse__Output } from '../gen/verdor/core/v1/DeleteBackgroundTaskHistoryResponse';
 import type { GetBackgroundTaskHistoryResponse__Output } from '../gen/verdor/core/v1/GetBackgroundTaskHistoryResponse';
+import type {
+  GetQuickShellTranscriptRequest,
+  GetQuickShellTranscriptRequest__Output,
+} from '../gen/verdor/core/v1/GetQuickShellTranscriptRequest';
+import type {
+  GetQuickShellTranscriptResponse,
+  GetQuickShellTranscriptResponse__Output,
+} from '../gen/verdor/core/v1/GetQuickShellTranscriptResponse';
 import type { PtyResizedEvent__Output } from '../gen/verdor/core/v1/PtyResizedEvent';
+import type {
+  QuickShellSource,
+  QuickShellSource__Output,
+} from '../gen/verdor/core/v1/QuickShellSource';
+import type {
+  RunQuickShellRequest,
+  RunQuickShellRequest__Output,
+} from '../gen/verdor/core/v1/RunQuickShellRequest';
+import type {
+  RunQuickShellResponse,
+  RunQuickShellResponse__Output,
+} from '../gen/verdor/core/v1/RunQuickShellResponse';
 import type { TaskCapabilities__Output } from '../gen/verdor/core/v1/TaskCapabilities';
 import type { TaskCategory, TaskCategory__Output } from '../gen/verdor/core/v1/TaskCategory';
 import type { TaskLogFormat, TaskLogFormat__Output } from '../gen/verdor/core/v1/TaskLogFormat';
@@ -33,7 +53,17 @@ export type {
   ControlBackgroundResponse__Output,
   DeleteBackgroundTaskHistoryResponse__Output,
   GetBackgroundTaskHistoryResponse__Output,
+  GetQuickShellTranscriptRequest,
+  GetQuickShellTranscriptRequest__Output,
+  GetQuickShellTranscriptResponse,
+  GetQuickShellTranscriptResponse__Output,
   PtyResizedEvent__Output,
+  QuickShellSource,
+  QuickShellSource__Output,
+  RunQuickShellRequest,
+  RunQuickShellRequest__Output,
+  RunQuickShellResponse,
+  RunQuickShellResponse__Output,
   TaskCapabilities__Output,
   TaskCategory,
   TaskCategory__Output,
@@ -107,6 +137,47 @@ export interface BackgroundTaskHistoryQuery {
 }
 
 /**
+ * 守护进程在 `HandshakeResponse.capabilities` 中宣告支持快捷终端执行契约的能力标识（`design/0104`）。
+ */
+export const CAPABILITY_QUICK_SHELL_V1 = 'quick_shell.v1';
+
+/**
+ * 判断目标节点握手返回的能力集合是否支持快捷终端执行（`quick_shell.v1`）。
+ */
+export function supportsQuickShellCapability(
+  capabilities: readonly string[] | null | undefined,
+): boolean {
+  return Array.isArray(capabilities) && capabilities.includes(CAPABILITY_QUICK_SHELL_V1);
+}
+
+/**
+ * 发起单命令 PTY 快捷终端执行的跨进程请求载荷（`BackgroundService.RunQuickShell`）。
+ */
+export interface RunQuickShellInput {
+  sessionId?: string;
+  workspaceRoot?: string;
+  workingDir?: string;
+  command: string;
+  shellHint?: string;
+  source?: QuickShellSource;
+  sourceMessageId?: string;
+  sourceBlockIndex?: number;
+  cols?: number;
+  rows?: number;
+}
+
+/**
+ * 分页或按关键字检索快捷终端洁净输出的请求载荷（`BackgroundService.GetQuickShellTranscript`）。
+ */
+export interface GetQuickShellTranscriptInput {
+  taskId: string;
+  startLine?: number;
+  lineCount?: number;
+  grep?: string;
+  maxBytes?: number;
+}
+
+/**
  * 经拷贝隔离后的后台任务历史日志与结构化事件响应。
  */
 export interface SerializedBackgroundTaskHistory {
@@ -143,6 +214,15 @@ const TASK_CATEGORY_BY_NUM: Record<number, TaskCategory__Output> = {
   3: 'TASK_CATEGORY_ACP_HOSTED_TERMINAL',
   4: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND',
   5: 'TASK_CATEGORY_SCHEDULE_OR_TIMER',
+  6: 'TASK_CATEGORY_USER_QUICK_SHELL',
+};
+
+const QUICK_SHELL_SOURCE_BY_NUM: Record<number, QuickShellSource__Output> = {
+  0: 'QUICK_SHELL_SOURCE_UNSPECIFIED',
+  1: 'QUICK_SHELL_SOURCE_CODE_BLOCK',
+  2: 'QUICK_SHELL_SOURCE_BANG_COMPOSER',
+  3: 'QUICK_SHELL_SOURCE_CLI',
+  4: 'QUICK_SHELL_SOURCE_MOBILE',
 };
 
 const TASK_LOG_FORMAT_BY_NUM: Record<number, TaskLogFormat__Output> = {
@@ -188,6 +268,19 @@ export function normalizeTaskCategory(raw: unknown): TaskCategory__Output {
     return TASK_CATEGORY_BY_NUM[raw];
   }
   return 'TASK_CATEGORY_UNSPECIFIED';
+}
+
+/**
+ * 将 Proto 线缆字符串或数值枚举归一化为规范 {@link QuickShellSource__Output}。
+ */
+export function normalizeQuickShellSource(raw: unknown): QuickShellSource__Output {
+  if (typeof raw === 'string' && raw.startsWith('QUICK_SHELL_SOURCE_')) {
+    return raw as QuickShellSource__Output;
+  }
+  if (typeof raw === 'number' && QUICK_SHELL_SOURCE_BY_NUM[raw]) {
+    return QUICK_SHELL_SOURCE_BY_NUM[raw];
+  }
+  return 'QUICK_SHELL_SOURCE_UNSPECIFIED';
 }
 
 /**
@@ -255,6 +348,9 @@ export function inferTaskCategory(
   if (task.category && task.category !== 'TASK_CATEGORY_UNSPECIFIED') {
     return task.category;
   }
+  if (task.kind === 'user_quick_shell') {
+    return 'TASK_CATEGORY_USER_QUICK_SHELL';
+  }
   if (task.kind === 'user_pty') {
     return 'TASK_CATEGORY_USER_PTY';
   }
@@ -280,8 +376,8 @@ export function inferTaskCategory(
  * - `TASK_CATEGORY_ACP_HOSTED_TERMINAL` 通过非交互 `os.Pipe()` 合并采集 stdout/stderr；
  * - `TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND` 来自外部引擎工具输出（常含裸 `\n` 或 `\n`/`\r\n` 混用）；
  * - `TASK_CATEGORY_SCHEDULE_OR_TIMER` 同样不依托交互式伪终端。
- * 真实交互式伪终端（`TASK_CATEGORY_USER_PTY` / `TASK_CATEGORY_AGENT_PTY`）由底层 PTY 负责行尾语义，
- * 返回 `false` 以避免破坏全屏 TUI 应用的裸 `LF` 光标定位语义。
+ * 真实交互式伪终端（`TASK_CATEGORY_USER_PTY` / `TASK_CATEGORY_AGENT_PTY` / `TASK_CATEGORY_USER_QUICK_SHELL`）由底层 PTY 负责行尾语义，
+ * 返回 `false` 以避免破坏全屏 TUI 应用与 `\r` 进度条的光标定位语义。
  */
 export function isNonPtyTaskCategory(
   category: TaskCategory__Output | string | undefined | null,
@@ -434,5 +530,12 @@ export function normalizeBackgroundTaskSummary(
     logSizeBytes: String(raw.logSizeBytes ?? raw.log_size_bytes ?? '0'),
     finishedUnixMs: String(raw.finishedUnixMs ?? raw.finished_unix_ms ?? '0'),
     statusReason: String(raw.statusReason ?? raw.status_reason ?? ''),
+    workingDir: String(raw.workingDir ?? raw.working_dir ?? ''),
+    quickShellSource: normalizeQuickShellSource(raw.quickShellSource ?? raw.quick_shell_source),
+    transcriptAvailable: Boolean(raw.transcriptAvailable ?? raw.transcript_available),
+    transcriptSizeBytes: String(raw.transcriptSizeBytes ?? raw.transcript_size_bytes ?? '0'),
+    transcriptTotalLines: Number(raw.transcriptTotalLines ?? raw.transcript_total_lines ?? 0) || 0,
+    sourceMessageId: String(raw.sourceMessageId ?? raw.source_message_id ?? ''),
+    sourceBlockIndex: Number(raw.sourceBlockIndex ?? raw.source_block_index ?? 0) || 0,
   };
 }

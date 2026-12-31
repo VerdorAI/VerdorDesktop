@@ -160,6 +160,8 @@ import {
   type RedoSessionResponse__Output,
   type RollbackSessionInput,
   type RollbackSessionResponse__Output,
+  type RunQuickShellInput,
+  type RunQuickShellResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetContinuationInput,
   type GetContinuationResponse__Output,
@@ -174,6 +176,8 @@ import {
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
   type GetProviderUsageDetailInput,
+  type GetQuickShellTranscriptInput,
+  type GetQuickShellTranscriptResponse__Output,
   type GetSessionCommandResultInput,
   type GetSessionCommandResultResponse__Output,
   type GetSessionSnapshotResponse__Output,
@@ -1278,6 +1282,31 @@ export async function sendSessionCommandViaConnect(
   if (req.cancelPendingArchive) {
     payload.cancelPendingArchive = {};
   }
+  if (req.runQuickShell) {
+    payload.runQuickShell = {
+      command: req.runQuickShell.command,
+      ...(req.runQuickShell.workingDir ? { workingDir: req.runQuickShell.workingDir } : {}),
+      ...(req.runQuickShell.shellHint ? { shellHint: req.runQuickShell.shellHint } : {}),
+      ...(req.runQuickShell.source ? { source: req.runQuickShell.source } : {}),
+      autoContinueAi: Boolean(req.runQuickShell.autoContinueAi),
+      ...(req.runQuickShell.cols !== undefined ? { cols: req.runQuickShell.cols } : {}),
+      ...(req.runQuickShell.rows !== undefined ? { rows: req.runQuickShell.rows } : {}),
+      ...(req.runQuickShell.workspaceRoot
+        ? { workspaceRoot: req.runQuickShell.workspaceRoot }
+        : {}),
+    };
+  }
+  if (req.continueQuickShell) {
+    payload.continueQuickShell = {
+      taskId: req.continueQuickShell.taskId,
+      ...(req.continueQuickShell.userNote ? { userNote: req.continueQuickShell.userNote } : {}),
+      detachIfRunning: Boolean(req.continueQuickShell.detachIfRunning),
+      ...(req.continueQuickShell.modelProvider
+        ? { modelProvider: req.continueQuickShell.modelProvider }
+        : {}),
+      ...(req.continueQuickShell.modelId ? { modelId: req.continueQuickShell.modelId } : {}),
+    };
+  }
   const res = await invokeConnectUnary<typeof payload, Partial<SendSessionCommandResponse__Output>>(
     endpoint,
     'verdor.core.v1.SessionService',
@@ -1825,6 +1854,69 @@ export async function deleteBackgroundTaskHistoryViaConnect(
   return {
     deleted: Boolean(res.deleted),
     taskId: String(res.taskId ?? res.task_id ?? taskId),
+  };
+}
+
+/** 在远端会话或工作区目录中启动单命令 PTY 快捷终端（`design/0104`）。 @internal */
+export async function runQuickShellViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RunQuickShellInput,
+): Promise<RunQuickShellResponse__Output> {
+  const body: Record<string, unknown> = {
+    command: req.command,
+    ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+    ...(req.workspaceRoot ? { workspaceRoot: req.workspaceRoot } : {}),
+    ...(req.workingDir ? { workingDir: req.workingDir } : {}),
+    ...(req.shellHint ? { shellHint: req.shellHint } : {}),
+    ...(req.source ? { source: req.source } : {}),
+    ...(req.sourceMessageId ? { sourceMessageId: req.sourceMessageId } : {}),
+    ...(req.sourceBlockIndex !== undefined ? { sourceBlockIndex: req.sourceBlockIndex } : {}),
+    ...(req.cols !== undefined ? { cols: req.cols } : {}),
+    ...(req.rows !== undefined ? { rows: req.rows } : {}),
+  };
+  const res = await invokeConnectUnary<Record<string, unknown>, { task?: unknown }>(
+    endpoint,
+    'verdor.core.v1.BackgroundService',
+    'RunQuickShell',
+    body,
+  );
+  return {
+    task: res.task ? normalizeBackgroundTaskSummary(res.task) : null,
+  };
+}
+
+/** 按行窗或关键字读取远端快捷终端清洗后的完整输出文本（`design/0104`）。 @internal */
+export async function getQuickShellTranscriptViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetQuickShellTranscriptInput,
+): Promise<GetQuickShellTranscriptResponse__Output> {
+  const hasStart = req.startLine !== undefined && req.startLine > 0;
+  const hasLineCount = req.lineCount !== undefined && req.lineCount > 0;
+  const body: Record<string, unknown> = {
+    taskId: req.taskId,
+    ...(hasStart ? { startLine: req.startLine } : {}),
+    ...(hasStart && hasLineCount ? { endLine: req.startLine! + req.lineCount! - 1 } : {}),
+    ...(!hasStart && hasLineCount ? { tailLines: req.lineCount } : {}),
+    ...(req.grep ? { grep: req.grep } : {}),
+    ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
+  };
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.BackgroundService',
+    'GetQuickShellTranscript',
+    body,
+  );
+  return {
+    taskId: String(res.taskId ?? res.task_id ?? req.taskId),
+    content: String(res.content ?? ''),
+    startLine: Number(res.startLine ?? res.start_line ?? 0) || 0,
+    endLine: Number(res.endLine ?? res.end_line ?? 0) || 0,
+    totalLines: Number(res.totalLines ?? res.total_lines ?? 0) || 0,
+    totalBytes: String(res.totalBytes ?? res.total_bytes ?? '0'),
+    truncated: Boolean(res.truncated),
+    rawLogRolled: Boolean(res.rawLogRolled ?? res.raw_log_rolled),
+    binaryOmitted: Boolean(res.binaryOmitted ?? res.binary_omitted),
+    transcriptDisplayPath: String(res.transcriptDisplayPath ?? res.transcript_display_path ?? ''),
   };
 }
 

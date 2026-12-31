@@ -76,6 +76,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const { locale } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const snapshotHydrationEpoch = useSessionStore((s) => s.snapshotHydrationEpoch);
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
@@ -138,41 +139,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     !isNodeAlert,
   );
 
-  // 切入一个正在运行中的会话时，将首帧快照中已存在的活跃轮次条目 ID 锁存为「已水合」并同步预填至 animatedStepIds，
-  // 防止切会话入场时正文先出、前面工具/思考步骤却额外延迟 460ms 播因果动画或被预算 Hook 晚一帧拉黑；
-  // 之后实时流式新到达的条目 ID 不在此集合中，仍完整保留原有因果入链与滑入动效。
-  const hydratedSnapshotRef = React.useRef<{
-    sessionId: string | null;
-    captured: boolean;
-    ids: Set<string>;
-  }>({
-    sessionId: activeSessionId,
-    captured: false,
-    ids: new Set(),
-  });
-  if (hydratedSnapshotRef.current.sessionId !== activeSessionId) {
-    hydratedSnapshotRef.current = {
-      sessionId: activeSessionId,
-      captured: false,
-      ids: new Set(),
-    };
-  }
-  if (!loadingSnapshot && !hydratedSnapshotRef.current.captured) {
-    hydratedSnapshotRef.current.captured = true;
-    if (activeTurn && activeTurn.items.length > 0) {
-      for (const item of activeTurn.items) {
-        if (!item.id) continue;
-        hydratedSnapshotRef.current.ids.add(item.id);
-        if (item.kind === 'user' && item.clientCmdId?.trim()) {
-          hydratedSnapshotRef.current.ids.add(`cmd:${item.clientCmdId.trim()}`);
-        }
-        if (item.kind === 'thinking' || item.kind === 'tool_call') {
-          animatedStepIds.add(item.id);
-        }
-      }
-    }
-  }
-  const hydratedItemIds = hydratedSnapshotRef.current.ids;
   const liveSnapshot = React.useMemo(
     () =>
       deriveLiveActivitySnapshot({
@@ -214,6 +180,69 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     ],
   );
 
+  // 节点保活异常态（reconnecting / disconnected）最高优先无条件放行展示，绝不被 isQuietAsyncBackground 或发送动画门控吞掉（design/0094）；
+  // 新轮次发送时等待魔术发送（Genie）飞行播送完毕再浮现底部实时状态行，避免消息尚在飞行中途底栏提前抢跑；
+  // 节点在线且主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时仍按原静默收口规则处理。
+  const isNodeConnectionPhase =
+    liveSnapshot.phase === 'reconnecting' || liveSnapshot.phase === 'disconnected';
+  const isQuietAsyncBackground =
+    !isNodeConnectionPhase &&
+    Boolean(liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning);
+
+  // 基于权威 snapshotHydrationEpoch（与后台静默恢复）追踪所有源自快照或早已静态上屏的活跃轮次条目 ID：
+  // 1) 冷加载切会话、热缓存命中后远端快照回填、断流重连 applySnapshotRefresh 均会推进 snapshotHydrationEpoch，
+  //    彻底杜绝“首帧命中空热缓存提前锁死 captured=true 导致后续快照已有条目全量误播高斯模糊”的竞态；
+  // 2) 当 isQuietAsyncBackground 由 true 恢复为 false 时，同样将已静态显示的条目纳入水合集，防整轮旧文字/旧步骤重播模糊；
+  // 3) 切入后实时流式新到达的条目 ID 不在此集合中，仍完整保留实时因果入链与流式高斯模糊输出。
+  const hydratedSnapshotRef = React.useRef<{
+    sessionId: string | null;
+    capturedInitial: boolean;
+    lastCapturedEpoch: number;
+    wasQuietAsync: boolean;
+    ids: Set<string>;
+  }>({
+    sessionId: activeSessionId,
+    capturedInitial: false,
+    lastCapturedEpoch: -1,
+    wasQuietAsync: false,
+    ids: new Set(),
+  });
+  if (hydratedSnapshotRef.current.sessionId !== activeSessionId) {
+    hydratedSnapshotRef.current = {
+      sessionId: activeSessionId,
+      capturedInitial: false,
+      lastCapturedEpoch: -1,
+      wasQuietAsync: isQuietAsyncBackground,
+      ids: new Set(),
+    };
+  }
+  const shouldCaptureHydratedSnapshot =
+    !loadingSnapshot &&
+    (!hydratedSnapshotRef.current.capturedInitial ||
+      hydratedSnapshotRef.current.lastCapturedEpoch !== snapshotHydrationEpoch);
+  const resumedFromQuietAsync =
+    hydratedSnapshotRef.current.wasQuietAsync && !isQuietAsyncBackground;
+  if (shouldCaptureHydratedSnapshot || resumedFromQuietAsync) {
+    if (shouldCaptureHydratedSnapshot) {
+      hydratedSnapshotRef.current.capturedInitial = true;
+      hydratedSnapshotRef.current.lastCapturedEpoch = snapshotHydrationEpoch;
+    }
+    if (activeTurn && activeTurn.items.length > 0) {
+      for (const item of activeTurn.items) {
+        if (!item.id) continue;
+        hydratedSnapshotRef.current.ids.add(item.id);
+        if (item.kind === 'user' && item.clientCmdId?.trim()) {
+          hydratedSnapshotRef.current.ids.add(`cmd:${item.clientCmdId.trim()}`);
+        }
+        if (item.kind === 'thinking' || item.kind === 'tool_call') {
+          animatedStepIds.add(item.id);
+        }
+      }
+    }
+  }
+  hydratedSnapshotRef.current.wasQuietAsync = isQuietAsyncBackground;
+  const hydratedItemIds = hydratedSnapshotRef.current.ids;
+
   // 追踪最近一次观测到的活跃轮次稳定身份（乐观发送 → ACK 真实 turnId 升级沿用同一 clientCmdId，不重复触发强制置底）与轮次内用户消息数。
   const prevTurnIdentityRef = React.useRef<string | null>(null);
   const prevUserItemCountRef = React.useRef(0);
@@ -242,14 +271,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     gatedTurnIdentityRef.current = currentTurnIdentity;
   }
 
-  // 节点保活异常态（reconnecting / disconnected）最高优先无条件放行展示，绝不被 isQuietAsyncBackground 或发送动画门控吞掉（design/0094）；
-  // 新轮次发送时等待魔术发送（Genie）飞行播送完毕再浮现底部实时状态行，避免消息尚在飞行中途底栏提前抢跑；
-  // 节点在线且主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时仍按原静默收口规则处理。
-  const isNodeConnectionPhase =
-    liveSnapshot.phase === 'reconnecting' || liveSnapshot.phase === 'disconnected';
-  const isQuietAsyncBackground =
-    !isNodeConnectionPhase &&
-    Boolean(liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning);
   const showLiveIndicator = Boolean(
     activeTurn &&
       (isNodeConnectionPhase || (isRunning && !isQuietAsyncBackground && !isMagicSendAnimating)),
@@ -298,6 +319,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         isLatestTurn
         isHydrated={false}
         hydratedItemIds={hydratedItemIds}
+        hydratedSyncEpoch={snapshotHydrationEpoch}
         leadingChainTone={leadingChainTone}
         precededByAssistantProse={precededByAssistantProse}
         animatedStepIds={animatedStepIds}

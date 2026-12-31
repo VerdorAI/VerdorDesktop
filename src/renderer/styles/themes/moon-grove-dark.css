@@ -85,6 +85,7 @@ html[data-palette="moon"].dark,
   --label-link: #b4c6e4;
   --label-plugin: #e095bc;
   --label-plugin-indigo: #d29ce6;
+  --label-skill: #6bc4b0;
 
   /* 8 档设备语义色板（夜黛 · 月魄夜色色阶，design/0082） */
   --device-tone-bamboo: #6bc4b0;

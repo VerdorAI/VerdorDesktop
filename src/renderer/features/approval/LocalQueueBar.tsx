@@ -31,9 +31,18 @@ import {
   type LocalQueueItem,
 } from './sessionQueue';
 import { DockedRim, QueueStackLayers } from '@/components/ui/docked-rim';
+import {
+  bindPlainSkillRefsToMarkup,
+  collectKnownSkillNames,
+  parseMarkupSegments,
+  resolveInlineChipPresentation,
+} from '@/features/composer/composerTriggers';
+import { InlineLabel } from '@/features/link-preview';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
 // 导出本机待发队列展示组件属性与 Hook 契约
@@ -572,6 +581,47 @@ export function useSessionLocalQueue({
 // ==============================
 
 /**
+ * 将本机/远端待发队列的原始摘要文本中的 `{{ref:...}}` 标记与已知 `/skill` 渲染为紧凑行内 Label 片段。
+ */
+export function renderQueuedSummaryContent(
+  rawSource: string,
+  knownSkillNames: ReadonlySet<string>,
+): React.ReactNode {
+  if (!rawSource) return <span>{rawSource}</span>;
+  const bound = rawSource.includes('/')
+    ? bindPlainSkillRefsToMarkup(rawSource, { knownSkillNames })
+    : rawSource;
+  if (!bound.includes('{{ref:')) {
+    return <span>{rawSource}</span>;
+  }
+  const segments = parseMarkupSegments(bound);
+  return (
+    <span>
+      {segments.map((segment, index) => {
+        if (segment.type === 'newline') {
+          return <React.Fragment key={`nl-${index}`}> </React.Fragment>;
+        }
+        if (segment.type === 'text') {
+          return <React.Fragment key={`txt-${index}`}>{segment.text}</React.Fragment>;
+        }
+        const presentation = resolveInlineChipPresentation(
+          segment.targetKey,
+          segment.displayName,
+        );
+        return (
+          <InlineLabel
+            key={`chip-${index}-${segment.targetKey}`}
+            presentation={presentation}
+            compact
+            className="mx-0.5 py-0 text-[11px]"
+          />
+        );
+      })}
+    </span>
+  );
+}
+
+/**
  * `[Renderer]` 紧贴输入舱正上方的诚实本机待发暂存队列条（`design/0019 §5.6`）。
  *
  * @remarks
@@ -597,6 +647,17 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   className,
 }: LocalQueueBarProps) {
   const { t } = useAppTranslation('chat');
+  const workspaceSkills = useWorkspaceStore((s) => s.skills);
+  const workspaceSlashCommands = useWorkspaceStore((s) => s.slashCommands);
+  const sessionAvailableCommands = useSessionStore((s) => s.view.availableCommands);
+  const knownSkillNames = React.useMemo(
+    () =>
+      collectKnownSkillNames(workspaceSkills, [
+        ...workspaceSlashCommands,
+        ...(sessionAvailableCommands ?? []),
+      ]),
+    [sessionAvailableCommands, workspaceSkills, workspaceSlashCommands],
+  );
   const [expanded, setExpanded] = React.useState(defaultExpanded);
 
   React.useEffect(() => {
@@ -640,7 +701,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             : t('approval.localQueue.filesCount', { count: item.attachments.length })} · {item.attachments[0].name} · {t('approval.localQueue.windowOnlyNote')} · {' '}
         </span>
       ) : null}
-      <span>{item.plainText || item.markup}</span>
+      {renderQueuedSummaryContent(item.markup || item.plainText, knownSkillNames)}
     </span>
   );
 

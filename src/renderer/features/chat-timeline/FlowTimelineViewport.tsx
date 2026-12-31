@@ -16,6 +16,7 @@ import * as React from 'react';
 import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isBrowserAsyncRenderRuntime, useProgressiveTailStart } from '@/lib/asyncRender';
+import { TIMELINE_SMOOTH_SCROLL_DATA_ATTR } from '@/lib/autoScroll';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -25,6 +26,7 @@ import {
   type TimelineRange,
 } from './timelineHeightIndex';
 import { FLOW_VIRTUAL_THRESHOLD } from './timelineBlocks';
+import { TimelineHoverPlateHost } from './TimelineHoverPlateHost';
 
 // ==============================
 // 导出单层文档流视口 Handle、伪占位常量与属性契约
@@ -547,7 +549,9 @@ export function FlowTimelineViewport<T>({
         }
       } else if (delta !== 0 && scrollEl.dataset.timelinePositioning !== 'true') {
         if (atBottomNow) {
-          scrollEl.scrollTop = scrollEl.scrollHeight;
+          if (scrollEl.dataset[TIMELINE_SMOOTH_SCROLL_DATA_ATTR] !== 'true') {
+            scrollEl.scrollTop = scrollEl.scrollHeight;
+          }
         } else {
           scrollEl.scrollTop += delta;
         }
@@ -893,7 +897,14 @@ export function FlowTimelineViewport<T>({
       return;
     }
     if (isVirtualized) {
-      syncRange();
+      // 吸底流式平滑追底期间历史末尾块已完整挂载，跳过逐帧 syncRange 的双 getBoundingClientRect() 强制重排；
+      // 用户一旦上滑打断，smooth 标记立即清除并即时恢复跟手区间同步。
+      const skipRangeSync =
+        el.dataset[TIMELINE_SMOOTH_SCROLL_DATA_ATTR] === 'true' &&
+        Boolean(isAtBottomRef?.current);
+      if (!skipRangeSync) {
+        syncRange();
+      }
     }
     onScroll?.(el);
   }, [isVirtualized, onScroll, syncRange]);
@@ -1095,14 +1106,16 @@ export function FlowTimelineViewport<T>({
         style={columnStyle}
         className={cn('mx-auto flex w-full flex-col', columnClassName)}
       >
-        <div
-          ref={listHostRef}
-          data-slot="flow-timeline-list"
-          className="flex w-full flex-col"
-        >
-          {renderedBlocks}
-        </div>
-        {footer}
+        <TimelineHoverPlateHost className="flex w-full flex-col">
+          <div
+            ref={listHostRef}
+            data-slot="flow-timeline-list"
+            className="flex w-full flex-col"
+          >
+            {renderedBlocks}
+          </div>
+          {footer}
+        </TimelineHoverPlateHost>
       </CorridorColumn>
     </div>
   );

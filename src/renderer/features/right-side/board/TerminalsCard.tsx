@@ -54,7 +54,7 @@ function resolveReasonLabel(statusReason: string | undefined, t: TranslateFn): s
 }
 
 function renderTerminalIcon(item: LiveTerminalItem, category: TaskCategory__Output) {
-  if (category === 'TASK_CATEGORY_USER_PTY') {
+  if (category === 'TASK_CATEGORY_USER_PTY' || category === 'TASK_CATEGORY_USER_QUICK_SHELL') {
     return <SquareTerminal size={15} />;
   }
   if (category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER') {
@@ -82,6 +82,17 @@ function formatTerminalSubtitle(
 
   if (category === 'TASK_CATEGORY_USER_PTY') {
     const base = t('board.terminals.localTerminal');
+    if (exitText) {
+      return t('board.terminals.sourceWithDetail', { source: base, detail: exitText });
+    }
+    if (reasonText) {
+      return t('board.terminals.sourceWithDetail', { source: base, detail: reasonText });
+    }
+    return base;
+  }
+
+  if (category === 'TASK_CATEGORY_USER_QUICK_SHELL') {
+    const base = item.sourceLabel || t('sdui.quickShell.sourceBadge');
     if (exitText) {
       return t('board.terminals.sourceWithDetail', { source: base, detail: exitText });
     }

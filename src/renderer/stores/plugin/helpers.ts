@@ -128,6 +128,7 @@ export function dispatchPluginNoticeFrame(
     ) => Promise<PluginBoardStatusItemDto[]>;
     markBoardSessionDirty?: (nodeId: string, sessionId: string) => void;
     markPluginDirty?: (nodeId: string, workspaceRoot: string, pluginId: string) => void;
+    onPluginDataInvalidated?: (nodeId: string, pluginId: string) => void;
     updateState: (
       updater: (prev: PluginStoreState) => Partial<PluginStoreState>,
     ) => void;
@@ -307,6 +308,7 @@ export function dispatchPluginNoticeFrame(
           ...(deps.daemonId ? { nodeKey: deps.daemonId } : {}),
           ...(effect.workspaceRoot ? { workspaceScope: effect.workspaceRoot } : {}),
         });
+        deps.onPluginDataInvalidated?.(noticeNodeId ?? 'default', pluginId);
         if (effectSessionId && activeSessionId && effectSessionId !== activeSessionId) {
           deps.markPluginDirty?.(deps.daemonId ?? noticeNodeId ?? 'default', effect.workspaceRoot, pluginId);
         } else {

@@ -6,16 +6,19 @@
  */
 
 import * as React from 'react';
-import type {
-  DeviceRecord,
-  HarnessCapabilities__Output,
-  HarnessInfo__Output,
-  HarnessKind,
-  MentionCandidate__Output,
-  PluginMentionCandidateDto,
-  SessionConfigOption__Output as ProtoSessionConfigOption__Output,
-  SlashCommandInfo__Output,
-  TurnAttachmentInput,
+import { Popover } from '@base-ui/react/popover';
+import { AnimatePresence } from 'motion/react';
+import {
+  supportsQuickShellCapability,
+  type DeviceRecord,
+  type HarnessCapabilities__Output,
+  type HarnessInfo__Output,
+  type HarnessKind,
+  type MentionCandidate__Output,
+  type PluginMentionCandidateDto,
+  type SessionConfigOption__Output as ProtoSessionConfigOption__Output,
+  type SlashCommandInfo__Output,
+  type TurnAttachmentInput,
 } from '@shared/types/index';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
@@ -27,7 +30,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { DEFAULT_BROWSER_SESSION_ID, useBrowserStore } from '@/stores/browser.store';
 import { useComputerStore } from '@/stores/computer.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import { resolveNodeHomeDir, useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
   resolveActiveMountForSession,
@@ -57,6 +60,11 @@ import {
   buildPluginLinkRulesFromPlugins,
   matchPluginLinkRules,
 } from '@/features/link-preview/linkPatterns';
+import { ShellRefHoverCard } from '@/features/link-preview/ShellRefHoverCard';
+import {
+  SkillRefHoverCard,
+  resolveSkillChipInfo,
+} from '@/features/link-preview/SkillRefHoverCard';
 import {
   parseGitHubEntityUrlWithAnchor,
   scheduleSduiThreadJump,
@@ -101,7 +109,10 @@ import {
   type ModelSwitchRimState,
 } from './ModelSwitchRimContent';
 import {
+  buildSkillRefTargetKey,
+  collectKnownSkillNames,
   markupToPlainPrompt,
+  parseSkillRefTargetKey,
   queryPluginMentionItems,
   resolveInlineChipPresentation,
   type PluginMentionItem,
@@ -172,6 +183,22 @@ import {
   type ComposerSubmitOutcome,
   type LocalQueueEnqueuePayload,
 } from './useComposerSubmit';
+import { QuickShellComposerPane } from './QuickShellComposerPane';
+import {
+  emitJumpToQuickShellTask,
+  subscribeInsertShellRef,
+} from './quickShellBridge';
+import {
+  clearQuickShellDraft,
+  getQuickShellAutoContinue,
+  getQuickShellDraft,
+  getQuickShellHistory,
+  pushQuickShellHistory,
+  resolveQuickShellPlaceholderShellName,
+  setQuickShellAutoContinue,
+  setQuickShellDraft,
+  type QuickShellCwdOption,
+} from './quickShellState';
 import './composer-editor.css';
 
 // ==============================
@@ -566,6 +593,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const storeHandshake = useConnectionStore((s) => s.connection.handshake);
   const storeConnectionStatus = useConnectionStore((s) => s.connection.status);
   const storeConnectionReconnecting = useConnectionStore((s) => Boolean(s.connection.reconnecting));
   const storeConnectionMode = useConnectionStore((s) => s.connection.mode);
@@ -663,6 +691,15 @@ const DraftComposer = React.memo(function DraftComposer({
         '';
 
   const targetDevice = effectiveTargetNodeId ? (devicesById[effectiveTargetNodeId] ?? null) : null;
+  const activeNodeHandshake = targetDevice?.handshake ?? storeHandshake;
+  const supportsQuickShell = supportsQuickShellCapability(activeNodeHandshake?.capabilities);
+  const nodeHomeDir = useConnectionStore((s) =>
+    resolveNodeHomeDir(s, effectiveTargetNodeId || undefined),
+  );
+  const quickShellPlaceholderName = React.useMemo(
+    () => resolveQuickShellPlaceholderShellName(activeNodeHandshake?.daemonOs),
+    [activeNodeHandshake?.daemonOs],
+  );
   const harnesses = targetDevice ? targetDevice.harnesses : storeHarnesses;
   const connectionStatus = targetDevice ? targetDevice.status : storeConnectionStatus;
   const nodeReconnecting = targetDevice
@@ -1963,6 +2000,12 @@ const DraftComposer = React.memo(function DraftComposer({
     ],
   );
 
+  // 汇聚当前工作区与会话可用技能名（小写），供输入舱在手打空格、粘贴与草稿还原时自动转为 Skill 原子芯片。
+  const knownSkillNames = React.useMemo(
+    () => collectKnownSkillNames(workspaceSkills, mergedSlashCommands),
+    [mergedSlashCommands, workspaceSkills],
+  );
+
   const handleChangeConfigOption = React.useCallback(
     async (patch: PartialSessionConfigPatch) => {
       const resolveRimTargetMeta = (
@@ -2851,8 +2894,10 @@ const DraftComposer = React.memo(function DraftComposer({
     canSendRunning,
     interrupting,
     sendingCommand,
+    submittingQuickShell,
     handleInterrupt,
     handleSubmit,
+    submitQuickShell,
   } = useComposerSubmit({
     draftMarkup,
     setDraftWithSync,
@@ -3141,6 +3186,22 @@ const DraftComposer = React.memo(function DraftComposer({
         return;
       }
 
+      // Skill 条目以三段式原子行内 Label 芯片插入输入框（而非纯文本 `/skill` 指令），提交时再无损还原为权威斜杠串。
+      if (command.sourceGroup === 'skill') {
+        const targetKey = buildSkillRefTargetKey(command.name);
+        const { skillName } = parseSkillRefTargetKey(targetKey);
+        if (targetKey && skillName) {
+          editorRef.current?.insertChipAtCaret(
+            {
+              targetKey,
+              displayName: skillName,
+            },
+            replaceTarget,
+          );
+          return;
+        }
+      }
+
       editorRef.current?.insertTextAtCaret(`/${command.name} `, replaceTarget);
     },
     [
@@ -3243,6 +3304,21 @@ const DraftComposer = React.memo(function DraftComposer({
         } else {
           openRightSideForFile(rawPath);
         }
+      } else if (targetKey.startsWith('shell:')) {
+        const taskId = targetKey.slice(6).trim();
+        if (taskId) {
+          emitJumpToQuickShellTask(taskId);
+        }
+      } else if (targetKey.startsWith('skill:')) {
+        const info = resolveSkillChipInfo(
+          targetKey,
+          workspaceSkills,
+          effectiveRemoteSlashCommands,
+          viewAvailableCommands,
+        );
+        if (info.path) {
+          openRightSideForFile(info.path);
+        }
       } else if (/^https?:\/\//i.test(targetKey)) {
         const pluginState = usePluginStore.getState();
         const rules = buildPluginLinkRulesFromPlugins(
@@ -3273,7 +3349,14 @@ const DraftComposer = React.memo(function DraftComposer({
         useBrowserStore.getState().openUrlInRightBrowser(targetKey);
       }
     },
-    [effectiveWorkspaceRoot, openRightSideForFile, openRightSideForFolder],
+    [
+      effectiveRemoteSlashCommands,
+      effectiveWorkspaceRoot,
+      openRightSideForFile,
+      openRightSideForFolder,
+      viewAvailableCommands,
+      workspaceSkills,
+    ],
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
@@ -3379,11 +3462,291 @@ const DraftComposer = React.memo(function DraftComposer({
         (q.kind === 'plugin_mention' && q.status === 'ready') ||
         isReviewCommentsQuote(q),
     );
-  const isBusySubmitting = sendingCommand || externalSubmitting;
+  const isBusySubmitting = sendingCommand || externalSubmitting || submittingQuickShell;
   const isStartupLocked = externalSubmitting;
   const isEditorDisabled = isDisconnected || isContinuationSending || isStartupLocked;
   const isEditorDisabledRef = React.useRef(isEditorDisabled);
   isEditorDisabledRef.current = isEditorDisabled;
+
+  // 快捷终端（! / ！）多仓工作目录候选清单与统一准入门禁（design/0104 · P0-14）。
+  const quickShellCwdOptions = React.useMemo<readonly QuickShellCwdOption[]>(() => {
+    const out: QuickShellCwdOption[] = [];
+    const seen = new Set<string>();
+    const pushOption = (opt: QuickShellCwdOption) => {
+      const cleanPath = opt.path.trim();
+      if (!cleanPath || seen.has(cleanPath)) return;
+      seen.add(cleanPath);
+      out.push(opt);
+    };
+
+    for (const target of mentionWorkspaceTargets) {
+      const cleanRoot = target.root.trim();
+      if (!cleanRoot) continue;
+      const baseLabel =
+        target.mountAlias?.trim() ||
+        cleanRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ||
+        cleanRoot;
+      pushOption({
+        id: target.mountId || cleanRoot,
+        label: baseLabel,
+        path: cleanRoot,
+        workspaceRoot: cleanRoot,
+      });
+    }
+
+    if (out.length === 0 && effectiveWorkspaceRoot) {
+      const baseLabel =
+        effectiveWorkspaceRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ||
+        effectiveWorkspaceRoot;
+      pushOption({
+        id: effectiveWorkspaceRoot,
+        label: baseLabel,
+        path: effectiveWorkspaceRoot,
+        workspaceRoot: effectiveWorkspaceRoot,
+      });
+    }
+
+    if (out.length === 0 && nodeHomeDir) {
+      pushOption({
+        id: '__home__',
+        label: '~',
+        path: nodeHomeDir,
+        workspaceRoot: nodeHomeDir,
+        isHome: true,
+      });
+    }
+
+    return out;
+  }, [effectiveWorkspaceRoot, mentionWorkspaceTargets, nodeHomeDir]);
+
+  const [selectedQuickShellCwdId, setSelectedQuickShellCwdId] = React.useState<string>('');
+  const activeQuickShellCwd = React.useMemo<QuickShellCwdOption | null>(
+    () =>
+      quickShellCwdOptions.find((opt) => opt.id === selectedQuickShellCwdId) ??
+      quickShellCwdOptions[0] ??
+      null,
+    [quickShellCwdOptions, selectedQuickShellCwdId],
+  );
+
+  const isSessionWritableForQuickShell =
+    resolvedMode === 'welcome'
+      ? quickShellCwdOptions.length > 0
+      : Boolean(
+          effectiveSessionId &&
+            !(sessionSummary?.archivedUnixMs && Number(sessionSummary.archivedUnixMs) !== 0) &&
+            sessionSummary?.controlMode !== 'SESSION_CONTROL_MODE_AI_MANAGED',
+        );
+
+  const canEnterQuickShell = Boolean(
+    supportsQuickShell &&
+      !isDisconnected &&
+      !nodeReconnecting &&
+      !isStartupLocked &&
+      !isContinuationSending &&
+      isSessionWritableForQuickShell &&
+      !continuationDockProps &&
+      !hasPendingContinuation &&
+      externalFiles.length === 0 &&
+      visibleComposerQuotes.length === 0,
+  );
+
+  const [composerMode, setComposerMode] = React.useState<'chat' | 'quick-shell'>('chat');
+  const composerModeRef = React.useRef(composerMode);
+  composerModeRef.current = composerMode;
+  const [quickShellCommand, setQuickShellCommandState] = React.useState<string>(() =>
+    getQuickShellDraft(draftKey),
+  );
+  const [quickShellAutoContinue, setQuickShellAutoContinueState] = React.useState<boolean>(() =>
+    getQuickShellAutoContinue(draftKey),
+  );
+  const [quickShellHistoryVersion, setQuickShellHistoryVersion] = React.useState(0);
+  const quickShellHistory = React.useMemo(
+    () => getQuickShellHistory(draftKey),
+    [draftKey, quickShellHistoryVersion],
+  );
+
+  const pendingShellRefInsertRef = React.useRef<{
+    readonly targetKey: string;
+    readonly displayName: string;
+  } | null>(null);
+  const [pendingShellRefTick, setPendingShellRefTick] = React.useState(0);
+
+  const [hoveredShellChip, setHoveredShellChip] = React.useState<{
+    readonly taskId: string;
+    readonly displayName: string;
+    readonly element: HTMLElement;
+  } | null>(null);
+  const [hoveredSkillChip, setHoveredSkillChip] = React.useState<{
+    readonly targetKey: string;
+    readonly displayName: string;
+    readonly element: HTMLElement;
+  } | null>(null);
+  const shellHoverCloseTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearShellHoverCloseTimer = React.useCallback(() => {
+    if (shellHoverCloseTimerRef.current !== null) {
+      clearTimeout(shellHoverCloseTimerRef.current);
+      shellHoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => clearShellHoverCloseTimer(), [clearShellHoverCloseTimer]);
+
+  React.useEffect(() => {
+    if (!hoveredShellChip && !hoveredSkillChip) return;
+    useUiStore.getState().setPopoverOpen(true);
+    return () => {
+      useUiStore.getState().setPopoverOpen(false);
+    };
+  }, [hoveredShellChip, hoveredSkillChip]);
+
+  const handleChipHoverChange = React.useCallback(
+    (
+      hovered: {
+        readonly targetKey: string;
+        readonly displayName: string;
+        readonly element: HTMLElement;
+      } | null,
+    ) => {
+      clearShellHoverCloseTimer();
+      if (hovered && hovered.targetKey.startsWith('shell:')) {
+        const taskId = hovered.targetKey.slice(6).trim();
+        if (taskId) {
+          setHoveredSkillChip(null);
+          setHoveredShellChip({
+            taskId,
+            displayName: hovered.displayName,
+            element: hovered.element,
+          });
+          return;
+        }
+      }
+      if (hovered && hovered.targetKey.startsWith('skill:')) {
+        setHoveredShellChip(null);
+        setHoveredSkillChip({
+          targetKey: hovered.targetKey,
+          displayName: hovered.displayName,
+          element: hovered.element,
+        });
+        return;
+      }
+      shellHoverCloseTimerRef.current = setTimeout(() => {
+        shellHoverCloseTimerRef.current = null;
+        setHoveredShellChip(null);
+        setHoveredSkillChip(null);
+      }, 180);
+    },
+    [clearShellHoverCloseTimer],
+  );
+
+  // 当准入门禁不再满足（如断连、归档、进入续接确认坞）时，自动安全退回对话态。
+  React.useEffect(() => {
+    if (composerMode === 'quick-shell' && !canEnterQuickShell) {
+      setComposerMode('chat');
+    }
+  }, [canEnterQuickShell, composerMode]);
+
+  const handleEnterQuickShellMode = React.useCallback(() => {
+    if (!canEnterQuickShell) return;
+    closePopovers();
+    clearShellHoverCloseTimer();
+    setHoveredShellChip(null);
+    setComposerMode('quick-shell');
+  }, [canEnterQuickShell, clearShellHoverCloseTimer, closePopovers]);
+
+  const handleExitQuickShellMode = React.useCallback(() => {
+    setComposerMode('chat');
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        editorRef.current?.focus();
+      });
+    } else {
+      editorRef.current?.focus();
+    }
+  }, []);
+
+  const handleQuickShellCommandChange = React.useCallback(
+    (nextCommand: string) => {
+      // P0-14：仅写内存 Map，严禁触发 updateDraft / upsertComposerDraft 落盘 session_drafts。
+      setQuickShellDraft(draftKey, nextCommand);
+      setQuickShellCommandState(nextCommand);
+    },
+    [draftKey],
+  );
+
+  const handleToggleQuickShellAutoContinue = React.useCallback(() => {
+    setQuickShellAutoContinueState((prev) => {
+      const next = !prev;
+      setQuickShellAutoContinue(draftKey, next);
+      return next;
+    });
+  }, [draftKey]);
+
+  const handleSubmitQuickShellCommand = React.useCallback(
+    (rawCommand: string) => {
+      const trimmed = rawCommand.trim();
+      if (!trimmed) return;
+      const cwd = activeQuickShellCwd;
+      void submitQuickShell({
+        command: trimmed,
+        ...(cwd?.path ? { workingDir: cwd.path } : {}),
+        ...(cwd?.workspaceRoot ? { workspaceRoot: cwd.workspaceRoot } : {}),
+        autoContinueAi: quickShellAutoContinue,
+      }).then((outcome) => {
+        if (outcome === 'sent') {
+          pushQuickShellHistory(draftKey, trimmed);
+          setQuickShellHistoryVersion((v) => v + 1);
+          clearQuickShellDraft(draftKey);
+          setQuickShellCommandState('');
+          setComposerMode('chat');
+          if (!effectiveSessionId && quickShellAutoContinue) {
+            setDraftSkillNames([]);
+          }
+        }
+      });
+    },
+    [
+      activeQuickShellCwd,
+      draftKey,
+      effectiveSessionId,
+      quickShellAutoContinue,
+      setDraftSkillNames,
+      submitQuickShell,
+    ],
+  );
+
+  // 订阅快捷终端抽屉/卡片/右侧终端发起的「附带说明追问」芯片插入请求（design/0104）。
+  React.useEffect(() => {
+    return subscribeInsertShellRef((payload) => {
+      const taskId = payload.taskId.trim();
+      if (!taskId) return;
+      const targetSid = payload.sessionId.trim();
+      const currentSid = (effectiveSessionId ?? '').trim();
+      if (targetSid && targetSid !== currentSid) return;
+      const label = payload.label.trim() || t('quickShell.shellRefChipLabel');
+      const chipPayload = {
+        targetKey: `shell:${taskId}`,
+        displayName: label,
+      };
+      if (composerModeRef.current === 'chat' && editorRef.current && !isEditorDisabledRef.current) {
+        editorRef.current.insertChipAtCaret(chipPayload);
+        editorRef.current.focus();
+        return;
+      }
+      pendingShellRefInsertRef.current = chipPayload;
+      setPendingShellRefTick((v) => v + 1);
+      setComposerMode('chat');
+    });
+  }, [effectiveSessionId, t]);
+
+  React.useLayoutEffect(() => {
+    if (composerMode !== 'chat' || !pendingShellRefInsertRef.current) return;
+    if (!editorRef.current || isEditorDisabledRef.current) return;
+    const pending = pendingShellRefInsertRef.current;
+    pendingShellRefInsertRef.current = null;
+    editorRef.current.insertChipAtCaret(pending);
+    editorRef.current.focus();
+  }, [composerMode, pendingShellRefTick]);
 
   // 注册当前草稿槽位的实时光标插入器，供右侧文件树/预览/产物卡等 `@引用` 直插行内芯片至光标之后（BUG 0174 纠偏）。
   React.useLayoutEffect(() => {
@@ -3975,12 +4338,13 @@ const DraftComposer = React.memo(function DraftComposer({
             <div
               ref={floatingCardRef}
             data-slot="composer-floating-card"
+            data-quick-shell-mode={composerMode === 'quick-shell' ? 'true' : undefined}
             data-disabled={isDisconnected ? 'true' : undefined}
             data-locked={isStartupLocked ? 'true' : undefined}
             data-label-drop-ready={isLabelDragReady ? 'true' : undefined}
             data-label-drop-hover={isLabelDropHovered ? 'true' : undefined}
             onClick={(e) => {
-              if (!isStartupLocked && e.target === e.currentTarget) {
+              if (!isStartupLocked && e.target === e.currentTarget && composerMode === 'chat') {
                 editorRef.current?.focus();
               }
             }}
@@ -3993,7 +4357,8 @@ const DraftComposer = React.memo(function DraftComposer({
                 : { boxShadow: 'var(--shadow-float-composer)' }
             }
             className={cn(
-              'relative z-[5] rounded-xl border border-border/90 bg-card transition-[background-color,border-color,opacity] duration-200 ease-out',
+              'relative z-[5] rounded-xl border bg-card transition-[background-color,border-color,opacity] duration-200 ease-out',
+              composerMode === 'quick-shell' ? 'border-emphasis/55' : 'border-border/90',
               isStartupLocked && 'cursor-wait',
               isDisconnected && 'opacity-70',
             )}
@@ -4063,6 +4428,128 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
+            {/* 输入舱内 `shell:<task_id>` 芯片悬浮预览卡片（@base-ui/react 无头浮层） */}
+            <Popover.Root
+              open={Boolean(hoveredShellChip)}
+              onOpenChange={(nextOpen) => {
+                if (!nextOpen) {
+                  clearShellHoverCloseTimer();
+                  setHoveredShellChip(null);
+                }
+              }}
+            >
+              <Popover.Portal>
+                <Popover.Positioner
+                  anchor={hoveredShellChip?.element ?? null}
+                  positionMethod="fixed"
+                  side={resolvedMode === 'welcome' ? 'bottom' : 'top'}
+                  align="start"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  className="z-[var(--z-popover)] outline-none"
+                >
+                  <Popover.Popup
+                    data-slot="composer-shell-chip-hover-popup"
+                    onMouseEnter={clearShellHoverCloseTimer}
+                    onMouseLeave={() => {
+                      clearShellHoverCloseTimer();
+                      shellHoverCloseTimerRef.current = setTimeout(() => {
+                        shellHoverCloseTimerRef.current = null;
+                        setHoveredShellChip(null);
+                      }, 140);
+                    }}
+                    className="composer-baseui-popup outline-none"
+                  >
+                    {hoveredShellChip ? (
+                      <ShellRefHoverCard
+                        taskId={hoveredShellChip.taskId}
+                        label={hoveredShellChip.displayName}
+                        targetNodeId={effectiveTargetNodeId || undefined}
+                        onOpenInTerminal={() => {
+                          const targetTaskId = hoveredShellChip.taskId;
+                          clearShellHoverCloseTimer();
+                          setHoveredShellChip(null);
+                          useTerminalStore.getState().setActiveTask(targetTaskId);
+                          const ui = useUiStore.getState();
+                          ui.openModuleInPane(0, 'terminal');
+                          ui.selectItemForSheet(0, targetTaskId);
+                        }}
+                      />
+                    ) : null}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+
+            {/* 输入舱内 `skill:<name>` 芯片悬浮预览卡片（@base-ui/react 无头浮层） */}
+            <Popover.Root
+              open={Boolean(hoveredSkillChip)}
+              onOpenChange={(nextOpen) => {
+                if (!nextOpen) {
+                  clearShellHoverCloseTimer();
+                  setHoveredSkillChip(null);
+                }
+              }}
+            >
+              <Popover.Portal>
+                <Popover.Positioner
+                  anchor={hoveredSkillChip?.element ?? null}
+                  positionMethod="fixed"
+                  side={resolvedMode === 'welcome' ? 'bottom' : 'top'}
+                  align="start"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  className="z-[var(--z-popover)] outline-none"
+                >
+                  <Popover.Popup
+                    data-slot="composer-skill-chip-hover-popup"
+                    onMouseEnter={clearShellHoverCloseTimer}
+                    onMouseLeave={() => {
+                      clearShellHoverCloseTimer();
+                      shellHoverCloseTimerRef.current = setTimeout(() => {
+                        shellHoverCloseTimerRef.current = null;
+                        setHoveredSkillChip(null);
+                      }, 140);
+                    }}
+                    className="composer-baseui-popup outline-none"
+                  >
+                    {hoveredSkillChip ? (
+                      <SkillRefHoverCard
+                        targetKey={hoveredSkillChip.targetKey}
+                        label={hoveredSkillChip.displayName}
+                        onOpenSkillDoc={(skillPath) => {
+                          clearShellHoverCloseTimer();
+                          setHoveredSkillChip(null);
+                          openRightSideForFile(skillPath);
+                        }}
+                      />
+                    ) : null}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+
+            {composerMode === 'quick-shell' ? (
+              <AnimatePresence mode="wait" initial={false}>
+                <QuickShellComposerPane
+                  mode={resolvedMode}
+                  command={quickShellCommand}
+                  onCommandChange={handleQuickShellCommandChange}
+                  commandHistory={quickShellHistory}
+                  cwdOptions={quickShellCwdOptions}
+                  selectedCwd={activeQuickShellCwd}
+                  onSelectCwd={(opt) => setSelectedQuickShellCwdId(opt.id)}
+                  shellName={quickShellPlaceholderName}
+                  autoContinueAi={quickShellAutoContinue}
+                  onToggleAutoContinue={handleToggleQuickShellAutoContinue}
+                  disabled={isEditorDisabled || isNodeUnavailable}
+                  submitting={submittingQuickShell}
+                  onExitMode={handleExitQuickShellMode}
+                  onSubmitCommand={handleSubmitQuickShellCommand}
+                />
+              </AnimatePresence>
+            ) : (
+              <>
             {/* 顶栏彻底废弃：外部图片/文件、审阅意见、GitHub/扩展实体引用与代码摘录统一收口至右侧堆叠区 */}
             <div
               data-slot="composer-writing-area"
@@ -4100,6 +4587,8 @@ const DraftComposer = React.memo(function DraftComposer({
                   placeholder={showGhostSuggestion ? '' : computedPlaceholder}
                   disabled={isEditorDisabled}
                   autoFocus={autoFocus && !isStartupLocked}
+                  canEnterQuickShell={canEnterQuickShell}
+                  onRequestEnterQuickShellMode={handleEnterQuickShellMode}
                   onDraftMarkupChange={(next) => {
                     if (isStartupLocked) return;
                     setDraftMarkupOnly(next);
@@ -4122,8 +4611,10 @@ const DraftComposer = React.memo(function DraftComposer({
                         : undefined
                   }
                   onChipClick={handleChipClick}
+                  onChipHoverChange={handleChipHoverChange}
                   onExternalFiles={handleAddExternalFiles}
                   resolveChipMeta={resolveChipMeta}
+                  knownSkillNames={knownSkillNames}
                   dropZoneId={composerDropZoneId}
                   onRestoreMarkupFromUndo={(prevMarkup) => setDraftWithSync(prevMarkup)}
                 />
@@ -4231,7 +4722,11 @@ const DraftComposer = React.memo(function DraftComposer({
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
               onSubmit={() => handleSubmitWithDraftReset()}
+              canEnterQuickShell={canEnterQuickShell}
+              onEnterQuickShellMode={handleEnterQuickShellMode}
             />
+              </>
+            )}
           </div>
           </div>
         </div>

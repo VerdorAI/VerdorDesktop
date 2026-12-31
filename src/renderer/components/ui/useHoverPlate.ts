@@ -14,6 +14,7 @@
  */
 
 import * as React from 'react';
+import { TIMELINE_SMOOTH_SCROLL_DATA_ATTR } from '@/lib/autoScroll';
 
 // ==============================
 // 导出行间滑板 Hook 配置、返回契约与实现
@@ -35,6 +36,11 @@ export interface UseHoverPlateOptions {
    * @defaultValue true
    */
   readonly pauseOnScroll?: boolean;
+  /**
+   * 滚动停稳或物理移动指针解除静默后，按实时命中元素回查目标行的 CSS 选择器。
+   * 默认 `'[data-hover-session-id]'`（兼容侧栏会话树）。
+   */
+  readonly rowSelector?: string;
 }
 
 /**
@@ -82,6 +88,7 @@ const POINTER_WAKE_DISTANCE_PX = 6;
 export function useHoverPlate({
   coalesce = false,
   pauseOnScroll = true,
+  rowSelector = '[data-hover-session-id]',
 }: UseHoverPlateOptions = {}): HoverPlateHandle {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const plateRef = React.useRef<HTMLDivElement | null>(null);
@@ -100,6 +107,8 @@ export function useHoverPlate({
   const lastPointerRef = React.useRef<{ x: number; y: number } | null>(null);
   const pauseOnScrollRef = React.useRef(pauseOnScroll);
   pauseOnScrollRef.current = pauseOnScroll;
+  const rowSelectorRef = React.useRef(rowSelector);
+  rowSelectorRef.current = rowSelector;
   const boundDocRef = React.useRef<Document | null>(null);
   const scrollCleanupRef = React.useRef<(() => void) | null>(null);
 
@@ -274,9 +283,22 @@ export function useHoverPlate({
     const onScroll = (event: Event) => {
       const currentContainer = containerRef.current;
       if (!currentContainer || !pauseOnScrollRef.current) return;
-      const target = event.target as (Node & { contains?: (other: Node | null) => boolean }) | null;
+      const target = event.target as (Node & {
+        contains?: (other: Node | null) => boolean;
+        dataset?: DOMStringMap;
+      }) | null;
       if (!target || typeof target.contains !== 'function') return;
       if (target !== currentContainer && !target.contains(currentContainer)) return;
+
+      // 程序流式平滑追底在途且当前滑板本就未显示时直接早退，
+      // 避免每帧改写 dataset.scrolling 触发样式失效及 140ms 后调用 elementFromPoint 强制命中重排。
+      if (
+        target.dataset?.[TIMELINE_SMOOTH_SCROLL_DATA_ATTR] === 'true' &&
+        !visibleRef.current &&
+        !pending.current
+      ) {
+        return;
+      }
 
       setContainerScrolling(true);
       if (visibleRef.current || pending.current) {
@@ -317,9 +339,10 @@ export function useHoverPlate({
           return;
         }
         // 小幅滚动后指针仍停留在同一行时不会产生新 mouseenter，停稳后按实时命中恢复底板以与详情卡对齐（P2-03）。
+        const selector = rowSelectorRef.current;
         const hitRow =
-          hit instanceof Element
-            ? hit.closest<HTMLElement>('[data-hover-session-id]')
+          selector && hit instanceof Element
+            ? hit.closest<HTMLElement>(selector)
             : null;
         if (hitRow && activeContainer.contains(hitRow)) {
           position(hitRow);
@@ -368,7 +391,8 @@ export function useHoverPlate({
         event.target instanceof Element &&
         activeContainer.contains(event.target)
       ) {
-        const hitRow = event.target.closest<HTMLElement>('[data-hover-session-id]');
+        const selector = rowSelectorRef.current;
+        const hitRow = selector ? event.target.closest<HTMLElement>(selector) : null;
         if (hitRow && activeContainer.contains(hitRow)) {
           position(hitRow);
         }

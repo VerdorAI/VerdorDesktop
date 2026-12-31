@@ -89,6 +89,8 @@ import type {
   GetPluginViewInput,
   GetPluginViewResult,
   GetProviderUsageDetailInput,
+  GetQuickShellTranscriptInput,
+  GetQuickShellTranscriptResponse__Output,
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
@@ -220,6 +222,8 @@ import type {
   RotateAutomationWebhookSecretResultDto,
   RunAutomationInputDto,
   RunAutomationResultDto,
+  RunQuickShellInput,
+  RunQuickShellResponse__Output,
   RuntimeMonitorSnapshotDto,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
@@ -1424,6 +1428,22 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
     return this.backgroundService.deleteBackgroundTaskHistory(taskId, nodeId);
+  }
+
+  /** 启动单命令 PTY 快捷终端，详见 {@link BackgroundRpcService.runQuickShell}。 */
+  public runQuickShell(
+    req: RunQuickShellInput,
+    nodeId?: string,
+  ): Promise<RunQuickShellResponse__Output> {
+    return this.backgroundService.runQuickShell(req, nodeId);
+  }
+
+  /** 按行窗或关键字读取快捷终端清洗后的输出文本，详见 {@link BackgroundRpcService.getQuickShellTranscript}。 */
+  public getQuickShellTranscript(
+    req: GetQuickShellTranscriptInput,
+    nodeId?: string,
+  ): Promise<GetQuickShellTranscriptResponse__Output> {
+    return this.backgroundService.getQuickShellTranscript(req, nodeId);
   }
 
   /** 订阅指定后台任务输出流（`afterOffset` 默认 `0`），详见 {@link RpcStreamHub.watchBackground}。 */

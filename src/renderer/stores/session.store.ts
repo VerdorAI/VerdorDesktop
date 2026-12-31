@@ -1410,7 +1410,24 @@ function isSameTimelineItemShapeForCacheReuse(a: TimelineItem, b: TimelineItem):
       (a.reason?.length ?? 0) === (b.reason?.length ?? 0)
     );
   }
-  if (a.kind !== 'tool_call' && a.kind !== 'approval_resolved' && b.kind !== 'tool_call' && b.kind !== 'approval_resolved') {
+  if (a.kind === 'quick_shell' && b.kind === 'quick_shell') {
+    return (
+      a.block.taskId === b.block.taskId &&
+      a.block.status === b.block.status &&
+      a.block.exitCode === b.block.exitCode &&
+      a.block.continuationState === b.block.continuationState &&
+      a.block.detachedToBackground === b.block.detachedToBackground &&
+      a.block.outputPreview.length === b.block.outputPreview.length
+    );
+  }
+  if (
+    a.kind !== 'tool_call' &&
+    a.kind !== 'approval_resolved' &&
+    a.kind !== 'quick_shell' &&
+    b.kind !== 'tool_call' &&
+    b.kind !== 'approval_resolved' &&
+    b.kind !== 'quick_shell'
+  ) {
     return (
       a.text.length === b.text.length &&
       Boolean(a.isError) === Boolean(b.isError)
@@ -2196,6 +2213,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   remoteSearchLoading: false,
   remoteSearchSessionsByNode: {},
   loadingSnapshot: false,
+  snapshotHydrationEpoch: 0,
   loadingOlderMessages: false,
   olderMessagesError: null,
   sendingCommand: false,
@@ -3861,6 +3879,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
           : {}),
         loadingSnapshot: !cachedTargetView,
+        ...(cachedTargetView
+          ? { snapshotHydrationEpoch: prev.snapshotHydrationEpoch + 1 }
+          : {}),
         loadingOlderMessages: false,
         olderMessagesError: null,
         sendingCommand: (prev.inFlightCommandsBySession[sessionId] ?? 0) > 0,
@@ -4062,6 +4083,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             committedTurns: finalHydrated.committedTurns,
             activeTurn: finalHydrated.activeTurn,
             loadingSnapshot: false,
+            snapshotHydrationEpoch: prev.snapshotHydrationEpoch + 1,
             pendingApprovalIdsBySession: nextIdsMap,
             pendingApprovalBySession: nextPending,
             pendingDecisionBySession: nextDecisionMap,
@@ -6857,6 +6879,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         view: mergedView,
         committedTurns: mergedView.committedTurns,
         activeTurn: mergedView.activeTurn,
+        snapshotHydrationEpoch: prev.snapshotHydrationEpoch + 1,
         loadingOlderMessages: false,
         olderMessagesError: null,
         streamGapNotice: {
@@ -7679,6 +7702,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                         view: finalView,
                         committedTurns: finalView.committedTurns,
                         activeTurn: finalView.activeTurn,
+                        snapshotHydrationEpoch: prev.snapshotHydrationEpoch + 1,
                         pendingDecisionBySession: setSessionPendingDecision(
                           prev.pendingDecisionBySession,
                           targetSid,
@@ -8363,6 +8387,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       remoteSearchLoading: false,
       remoteSearchSessionsByNode: {},
       loadingSnapshot: false,
+      snapshotHydrationEpoch: 0,
       loadingOlderMessages: false,
       olderMessagesError: null,
       sendingCommand: false,

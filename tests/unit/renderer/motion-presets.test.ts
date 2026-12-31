@@ -3,8 +3,14 @@ import {
   MAX_TRANSIENT_BLUR_MS,
   MAX_TRANSIENT_BLUR_PX,
   REDUCED_FADE_MAX_MS,
+  SESSION_RECAP_ENTER_Y_PX,
+  SESSION_RECAP_EXIT_BLUR_PX,
+  SESSION_RECAP_EXIT_REDUCED_SETTLE_MS,
+  SESSION_RECAP_EXIT_SETTLE_MS,
+  SESSION_RECAP_EXIT_X_PX,
   SPRING_PANEL,
   SPRING_VELVET_CARD,
+  SPRING_VELVET_DISMISS,
   TRANSITION_FLOAT_ENTER,
   TRANSITION_INSTANT,
   clampTransientBlurPx,
@@ -12,6 +18,7 @@ import {
   clearInlineMotionFilter,
   createDiffFlipPreset,
   createOverlayMotionPreset,
+  createSessionRecapMotionPreset,
   createToastMotionPreset,
   createTransientBlurPreset,
   resolveEffectiveMotionMode,
@@ -257,6 +264,49 @@ describe('Wave 2 · motion/react 统一动效预算与预设', () => {
       clearInlineMotionFilter(fakeElement);
       expect(fakeElement.style.filter).toBe('');
       expect(fakeElement.style.willChange).toBe('');
+    });
+  });
+
+  describe('createSessionRecapMotionPreset 生成入场与向左轻拂退场三档契约', () => {
+    it('full 档自下而上轻浮入场、向左轻拂柔焦退场（绝不沿纵向向下反冲）并复用唯一丝绒弹簧', () => {
+      const preset = createSessionRecapMotionPreset('full');
+      expect(preset.enabled).toBe(true);
+      expect(preset.effectiveMode).toBe('full');
+      expect(preset.enterInitial).toEqual({ opacity: 0, y: SESSION_RECAP_ENTER_Y_PX });
+      expect(preset.enterAnimate).toMatchObject({ opacity: 1, x: 0, y: 0, filter: 'none' });
+      expect(preset.enterTransition).toEqual(SPRING_VELVET_CARD);
+      expect(preset.exitAnimate).toEqual({
+        opacity: 0,
+        x: SESSION_RECAP_EXIT_X_PX,
+        y: 0,
+        filter: `blur(${SESSION_RECAP_EXIT_BLUR_PX}px)`,
+      });
+      expect(SESSION_RECAP_EXIT_X_PX).toBeLessThan(0);
+      expect(preset.exitHeightTransition).toEqual(SPRING_VELVET_DISMISS);
+      expect(preset.exitSettleMs).toBe(SESSION_RECAP_EXIT_SETTLE_MS);
+
+      const suppressed = createSessionRecapMotionPreset('full', { suppressEnter: true });
+      expect(suppressed.enterInitial).toBe(false);
+      expect(suppressed.enterTransition).toEqual(TRANSITION_INSTANT);
+    });
+
+    it('reduced 档收敛为 <= 120ms 纯透明度淡入淡出（零位移零模糊），off 档与离屏零耗时直出', () => {
+      const reduced = createSessionRecapMotionPreset('reduced');
+      expect(reduced.enabled).toBe(true);
+      expect(reduced.enterInitial).toEqual({ opacity: 0 });
+      expect(reduced.exitAnimate).toEqual({ opacity: 0 });
+      expect(reduced.exitSettleMs).toBeLessThanOrEqual(REDUCED_FADE_MAX_MS);
+      expect(reduced.exitSettleMs).toBe(SESSION_RECAP_EXIT_REDUCED_SETTLE_MS);
+
+      const off = createSessionRecapMotionPreset('off');
+      expect(off.enabled).toBe(false);
+      expect(off.enterInitial).toBe(false);
+      expect(off.exitSettleMs).toBe(0);
+
+      const hidden = createSessionRecapMotionPreset('full', { isWindowVisible: false });
+      expect(hidden.enabled).toBe(false);
+      expect(hidden.effectiveMode).toBe('off');
+      expect(hidden.exitSettleMs).toBe(0);
     });
   });
 });

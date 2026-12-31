@@ -1470,6 +1470,42 @@
     },
     "externalMcp": {
       "sourceBadge": "External tool · {{server}}"
+    },
+    "quickShell": {
+      "running": "Running",
+      "exitedOk": "Completed",
+      "exitedWithCode": "Exit {{code}}",
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "detached": "Running in background",
+      "continueWithAssistant": "Continue with assistant",
+      "askWithNote": "Ask with note",
+      "keepInBackgroundAndContinue": "Keep running in background & continue",
+      "openInTerminal": "Open in terminal",
+      "waitingForExit": "Will hand off to the assistant when finished",
+      "queuedForAssistant": "Queued until the assistant finishes the current reply",
+      "continuedByAssistant": "Sent to assistant",
+      "localOnlyDone": "Ran locally without sending to assistant",
+      "truncatedHint": "Output was long; head and tail excerpts were sent to the assistant, and full logs remain searchable",
+      "binaryOmittedHint": "Binary output detected; preview omitted",
+      "longRunningHint": "Command is still running. You can move it to the background and let the assistant continue with current output.",
+      "confirmRunTitle": "Run this command?",
+      "confirmRunDesc": "This will run directly in the current working directory. Review the command before continuing.",
+      "confirmDangerTitle": "Confirm potentially destructive command",
+      "confirmDangerDesc": "This command may delete files, change permissions, or alter your system. Review carefully before running.",
+      "confirmBidiDesc": "Hidden bidirectional control characters were detected. Review the raw command text before running.",
+      "confirmConsoleDesc": "Extracted commands are ready below. Edit if needed before running.",
+      "confirmProceed": "Run command",
+      "confirmCancel": "Cancel",
+      "readToolTitle": "Read command output",
+      "readToolLineRange": "Lines {{start}}–{{end}}",
+      "readToolGrep": "Filter \"{{query}}\"",
+      "locateSourceCard": "Jump to command",
+      "copyOutput": "Copy output",
+      "outputCopied": "Output copied",
+      "noOutputYet": "Waiting for output…",
+      "emptyOutput": "No output",
+      "readOnlyDisabled": "This conversation is read-only and cannot run commands"
     }
   }
 }

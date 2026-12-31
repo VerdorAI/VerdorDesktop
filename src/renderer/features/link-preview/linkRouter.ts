@@ -6,6 +6,7 @@
  */
 
 import type { PluginLinkPatternRule } from '@shared/types/index';
+import { emitJumpToQuickShellTask } from '@/features/composer/quickShellBridge';
 import {
   compilePluginPattern,
   isIncompleteStreamdownHref,
@@ -40,10 +41,19 @@ export type LinkRouteKind =
   | 'incomplete'
   | 'file'
   | 'folder'
+  | 'shell'
   | 'plugin'
   | 'builtin'
   | 'web_og'
   | 'fallback_tooltip';
+
+/**
+ * 解析后的快捷终端任务引用目标（`shell:<task_id>` 或 `verdor://shell/<task_id>`，`design/0104`）。
+ */
+export interface ShellLinkTarget {
+  /** 关联快捷终端任务 ID。 */
+  readonly taskId: string;
+}
 
 /**
  * 解析后的本地工作区文件链接目标（支持单行或起止行范围）。
@@ -124,6 +134,18 @@ export type ClassifiedLinkTarget =
       readonly folder: FolderLinkTarget;
     }
   | {
+      /** 路由分支判别标识：快捷终端输出引用分支（`shell:<task_id>`）。 */
+      readonly kind: 'shell';
+      /** 裁剪空白后的原始 `href` 字符串。 */
+      readonly href: string;
+      /** 归一化后的 `shell:<task_id>` 标识。 */
+      readonly normalizedUrl: string;
+      /** 展示用任务 ID。 */
+      readonly displayHost: string;
+      /** 解析后的结构化快捷终端目标 {@link ShellLinkTarget}。 */
+      readonly shell: ShellLinkTarget;
+    }
+  | {
       /** 路由分支判别标识：插件模式匹配分支。 */
       readonly kind: 'plugin';
       /** 裁剪空白后的原始 `href` 字符串。 */
@@ -199,6 +221,7 @@ const KNOWN_NON_FILE_SCHEMES = new Set([
   'ftp',
   'sftp',
   'ssh',
+  'shell',
   'verdor',
   'streamdown',
 ]);
@@ -398,6 +421,40 @@ export function parseLocalFolderHref(href: string): FolderLinkTarget | null {
 }
 
 /**
+ * `[Renderer]` 解析快捷终端输出引用目标（支持 `shell:<task_id>` 与 `verdor://shell/<task_id>`）。
+ *
+ * @param href - 原始链接或引用键字符串
+ * @returns 解析成功的 {@link ShellLinkTarget}；非快捷终端引用时返回 `null`
+ */
+export function parseShellTaskHref(href: string): ShellLinkTarget | null {
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+
+  const shortMatch = trimmed.match(/^shell:([^/?#\s]+)$/i);
+  if (shortMatch) {
+    const taskId = safeDecodeUriComponent(shortMatch[1]).trim();
+    return taskId ? { taskId } : null;
+  }
+
+  const uriMatch = trimmed.match(/^verdor:\/\/shell\/([^/?#\s]+)/i);
+  if (uriMatch) {
+    const taskId = safeDecodeUriComponent(uriMatch[1]).trim();
+    return taskId ? { taskId } : null;
+  }
+
+  return null;
+}
+
+/**
+ * `[Renderer]` 处理快捷终端引用链接点击事件：通过零耦合事件桥通知对话时间线定位至对应命令卡片。
+ */
+export function openShellTaskLink(taskId: string): void {
+  const cleanId = taskId.trim();
+  if (!cleanId) return;
+  emitJumpToQuickShellTask(cleanId);
+}
+
+/**
  * `[Renderer]` 识别应用内部协议实体链接（`verdor://session/{id}` 与 `verdor://artifact/{id}`）。
  *
  * @remarks
@@ -457,6 +514,18 @@ export function classifyLinkTarget(
   }
 
   const trimmed = href!.trim();
+
+  // 路由 0：快捷终端输出引用（shell:<task_id> 或 verdor://shell/<task_id>）
+  const shellTarget = parseShellTaskHref(trimmed);
+  if (shellTarget) {
+    return {
+      kind: 'shell',
+      href: trimmed,
+      normalizedUrl: `shell:${shellTarget.taskId}`,
+      displayHost: shellTarget.taskId,
+      shell: shellTarget,
+    };
+  }
 
   // 路由 1：本地工作区文件或文件夹引用
   const localCandidate = parseLocalPathCandidate(trimmed);

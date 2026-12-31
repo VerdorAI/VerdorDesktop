@@ -46,6 +46,7 @@ import {
   type SduiActionHandler,
 } from './context';
 import { parseSduiPollingConfig } from './pollingScheduler';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import { extractInlineAvatarMap } from './SduiUserAvatar';
 import {
   SduiDiffFileSection,
@@ -660,6 +661,22 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
     () => (composingTarget ? sectionsRef.current.get(composingTarget.path) : undefined),
     [composingTarget],
   );
+
+  const diffViewportPhase =
+    !contentReady && files.length > 0
+      ? 'preparing'
+      : files.length === 0
+        ? sliceLoading
+          ? 'loading'
+          : 'empty'
+        : 'ready';
+  useSduiBlurTransition<HTMLDivElement>(`${mode}::${diffViewportPhase}`, {
+    externalRef: scrollRef,
+    radiusPx: 2.4,
+    yPx: 2,
+    fromOpacity: 0.36,
+    durationMs: 190,
+  });
 
   return (
     <div

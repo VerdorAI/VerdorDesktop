@@ -10,6 +10,14 @@ import type { PreviewLinkInput, PreviewLinkResult } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { stripUrlFragment, type LinkRouteKind } from './linkRouter';
+import {
+  doPluginEntityIdentitiesMatch,
+  doesSyncHostMatch,
+  extractPluginEntityIdentity,
+  patchLinkCardWithLiveSnapshot,
+  subscribeLivePluginEntitySnapshots,
+  type LivePluginEntitySnapshot,
+} from './pluginEntitySync';
 
 // ==============================
 // 导出缓存常量、环境探测与键工具
@@ -20,6 +28,15 @@ export const LINK_PREVIEW_CACHE_CAPACITY = 250;
 
 /** 移动端视口禁显 HoverCard 的宽度断点（像素，`< 768px` 禁显）。 */
 export const MOBILE_HOVER_BREAKPOINT_PX = 768;
+
+/** 插件链接预览卡片软新鲜度窗口（毫秒）；超期后再访问走后台 SWR 无感刷新。 */
+export const PLUGIN_LINK_PREVIEW_SOFT_TTL_MS = 60_000;
+
+/** 插件链接悬停触发后台 SWR 复验的最小间隔（毫秒）。 */
+export const PLUGIN_LINK_PREVIEW_HOVER_TTL_MS = 15_000;
+
+/** 批量失效后后台 SWR 复验的最大并发请求数，防止会话含大量链接时瞬间打爆 RPC。 */
+const MAX_CONCURRENT_REVALIDATIONS = 4;
 
 /** 链接预览缓存条目所处的请求生命周期状态。 */
 export type LinkPreviewEntryStatus = 'idle' | 'loading' | 'ready' | 'error' | 'unimplemented';
@@ -34,6 +51,10 @@ export interface LinkPreviewEntry {
   readonly result: PreviewLinkResult | null;
   /** 最近一次状态写入的 Unix 毫秒时间戳。 */
   readonly updatedAt: number;
+  /** 是否已被外部写操作/刷新标记为陈旧（保留旧卡片展示并在适当时机走后台 SWR 复验）。 */
+  readonly stale?: boolean;
+  /** 归属插件标识（用于按插件精准失效与实时状态同步匹配）。 */
+  readonly pluginId?: string;
 }
 
 /** 链接预览数据拉取器函数签名（默认调用当前运行时 `getVerdorClient().previewLink`）。 */
@@ -49,6 +70,8 @@ export interface UseLinkPreviewPrefetchOptions {
   readonly routeKind: LinkRouteKind;
   /** 当前连接节点标识（用于隔离多节点缓存键及 `UNIMPLEMENTED` 降级集合）。 */
   readonly hostId: string;
+  /** 可选归属插件标识（便于在首次响应到达前就登记插件归属）。 */
+  readonly pluginId?: string;
   /** 可选工作区路径标识，透传至后端插件匹配上下文。 */
   readonly workspaceId?: string;
   /** 可选语言区域偏好标识。 */
@@ -58,6 +81,17 @@ export interface UseLinkPreviewPrefetchOptions {
   /** 覆盖全局默认缓存实例。 @defaultValue {@link linkPreviewCache} */
   readonly cache?: LinkPreviewCache;
   /** 可选自定义预取器，常用于单元测试注入 Mock 响应。 */
+  readonly fetcher?: PreviewLinkFetcher;
+}
+
+interface StoredLinkPreviewFetchParams {
+  readonly hostId: string;
+  readonly url: string;
+  readonly workspaceId?: string;
+  readonly locale?: string;
+  readonly routeKind?: LinkRouteKind;
+  readonly allowWebPreview?: boolean;
+  readonly pluginId?: string;
   readonly fetcher?: PreviewLinkFetcher;
 }
 
@@ -231,6 +265,7 @@ function createWebPreviewDisabledResult(): PreviewLinkResult {
 export class LinkPreviewCache {
   private readonly capacity: number;
   private readonly entries = new Map<string, LinkPreviewEntry>();
+  private readonly lastFetchParams = new Map<string, StoredLinkPreviewFetchParams>();
   private readonly inFlight = new Map<string, Promise<PreviewLinkResult>>();
   private readonly unimplementedHosts = new Set<string>();
   private readonly listeners = new Map<string, Set<() => void>>();
@@ -322,6 +357,7 @@ export class LinkPreviewCache {
       const oldestKey = this.entries.keys().next().value;
       if (oldestKey === undefined) break;
       this.entries.delete(oldestKey);
+      this.lastFetchParams.delete(oldestKey);
     }
     this.emit(key);
   }
@@ -340,7 +376,13 @@ export class LinkPreviewCache {
     for (const key of Array.from(this.entries.keys())) {
       if (key.startsWith(prefix)) {
         this.entries.delete(key);
+        this.lastFetchParams.delete(key);
         this.emit(key);
+      }
+    }
+    for (const key of Array.from(this.lastFetchParams.keys())) {
+      if (key.startsWith(prefix)) {
+        this.lastFetchParams.delete(key);
       }
     }
   }
@@ -349,6 +391,7 @@ export class LinkPreviewCache {
   public clear(): void {
     const keys = Array.from(this.entries.keys());
     this.entries.clear();
+    this.lastFetchParams.clear();
     this.inFlight.clear();
     this.unimplementedHosts.clear();
     for (const key of keys) {
@@ -357,12 +400,172 @@ export class LinkPreviewCache {
   }
 
   /**
-   * 获取或发起一次链接预览解析请求，内置缓存复用、并发去重、`webPreviewEnabled` 门控及失败/未实现降级。
+   * 使用实时实体状态快照 0ms 原位修补缓存中的插件链接卡片，并精准通知受影响的行内标签订阅者。
+   *
+   * @param hostIds - 目标节点标识（单节点、等价节点数组或 `'*'`）
+   * @param snapshots - 最新实体状态快照列表
+   * @returns 实际发生内容变更并派发重渲的缓存条目数
+   */
+  public applyEntitySnapshots(
+    hostIds: string | readonly string[],
+    snapshots: readonly LivePluginEntitySnapshot[],
+  ): number {
+    if (!snapshots || snapshots.length === 0 || this.entries.size === 0) {
+      return 0;
+    }
+    const normalizedHosts = (typeof hostIds === 'string' ? [hostIds] : hostIds)
+      .map((h) => (h || '').trim())
+      .filter(Boolean);
+    const effectiveHosts = normalizedHosts.length > 0 ? normalizedHosts : ['default'];
+
+    const indexedSnapshots = snapshots.map((snapshot) => ({
+      snapshot,
+      pluginId: (snapshot.pluginId ?? '').trim(),
+      identity: extractPluginEntityIdentity({
+        canonicalUrl: snapshot.canonicalUrl,
+        openViewId: snapshot.openViewId,
+      }),
+    }));
+
+    let patchedCount = 0;
+    for (const [key, entry] of Array.from(this.entries.entries())) {
+      const sepIdx = key.indexOf('\n');
+      if (sepIdx <= 0) continue;
+      const entryHost = key.slice(0, sepIdx);
+      if (!doesSyncHostMatch(entryHost, effectiveHosts)) continue;
+      if (entry.status !== 'ready' || !entry.result?.ok || !entry.result.card) continue;
+
+      const entryUrl = key.slice(sepIdx + 1);
+      const card = entry.result.card;
+      const entryPluginId = (entry.pluginId || entry.result.pluginId || '').trim();
+      const cardIdentity = extractPluginEntityIdentity({
+        canonicalUrl: card.canonicalUrl || entryUrl,
+        openViewId: card.openViewId,
+      });
+      const requestIdentity = extractPluginEntityIdentity({
+        canonicalUrl: entryUrl,
+      });
+
+      let matchedSnapshot: LivePluginEntitySnapshot | null = null;
+      for (const candidate of indexedSnapshots) {
+        if (candidate.pluginId && entryPluginId && candidate.pluginId !== entryPluginId) {
+          continue;
+        }
+        if (
+          doPluginEntityIdentitiesMatch(cardIdentity, candidate.identity) ||
+          doPluginEntityIdentitiesMatch(requestIdentity, candidate.identity)
+        ) {
+          matchedSnapshot = candidate.snapshot;
+          break;
+        }
+      }
+      if (!matchedSnapshot) continue;
+
+      const patched = patchLinkCardWithLiveSnapshot(card, matchedSnapshot);
+      if (!patched.changed) continue;
+
+      this.writeEntry(key, {
+        ...entry,
+        status: 'ready',
+        stale: false,
+        result: {
+          ...entry.result,
+          card: patched.card,
+        },
+        updatedAt: Date.now(),
+      });
+      patchedCount += 1;
+    }
+
+    return patchedCount;
+  }
+
+  /**
+   * 标记指定插件下已缓存链接预览为陈旧，并可按需仅对当前屏幕上活跃订阅中的条目执行有限并发后台 SWR 复验。
+   *
+   * @remarks
+   * - 严禁直接删除已有 `ready` 卡片，避免对话区已渲染的胶囊闪回灰色占位；
+   * - 非活跃条目仅置 `stale: true`，待用户下次悬停或重新挂载时再按需复验。
+   */
+  public invalidatePlugin(
+    hostIds: string | readonly string[],
+    pluginId: string,
+    options?: { readonly revalidateActive?: boolean },
+  ): number {
+    const cleanPluginId = (pluginId ?? '').trim();
+    if (!cleanPluginId) return 0;
+
+    const normalizedHosts = (typeof hostIds === 'string' ? [hostIds] : hostIds)
+      .map((h) => (h || '').trim())
+      .filter(Boolean);
+    const effectiveHosts = normalizedHosts.length > 0 ? normalizedHosts : ['default'];
+
+    let markedCount = 0;
+    const activeToRevalidate: StoredLinkPreviewFetchParams[] = [];
+
+    for (const [key, entry] of Array.from(this.entries.entries())) {
+      const sepIdx = key.indexOf('\n');
+      if (sepIdx <= 0) continue;
+      const entryHost = key.slice(0, sepIdx);
+      if (!doesSyncHostMatch(entryHost, effectiveHosts)) continue;
+
+      const storedFetch = this.lastFetchParams.get(key);
+      const entryPluginId = (
+        entry.pluginId ||
+        entry.result?.pluginId ||
+        storedFetch?.pluginId ||
+        ''
+      ).trim();
+      if (entryPluginId !== cleanPluginId) continue;
+
+      if (entry.status !== 'loading' && !entry.stale) {
+        this.writeEntry(key, {
+          ...entry,
+          stale: true,
+        });
+      }
+      markedCount += 1;
+
+      if (
+        options?.revalidateActive &&
+        (this.listeners.get(key)?.size ?? 0) > 0 &&
+        storedFetch &&
+        !this.unimplementedHosts.has(entryHost)
+      ) {
+        activeToRevalidate.push(storedFetch);
+      }
+    }
+
+    if (activeToRevalidate.length > 0) {
+      let cursor = 0;
+      const concurrency = Math.min(MAX_CONCURRENT_REVALIDATIONS, activeToRevalidate.length);
+      for (let i = 0; i < concurrency; i += 1) {
+        void (async () => {
+          while (cursor < activeToRevalidate.length) {
+            const next = activeToRevalidate[cursor]!;
+            cursor += 1;
+            await this.fetch({
+              ...next,
+              force: true,
+              staleWhileRevalidate: true,
+            });
+          }
+        })();
+      }
+    }
+
+    return markedCount;
+  }
+
+  /**
+   * 获取或发起一次链接预览解析请求，内置缓存复用、软 TTL SWR、并发去重、`webPreviewEnabled` 门控及失败/未实现降级。
    *
    * @remarks
    * - 当 `allowWebPreview` 省略时，默认读取 `useUiStore.getState().webPreviewEnabled`；
    * - 当 `routeKind === 'web_og'` 且 `allowWebPreview === false` 时，直接跳过网络抓取返回降级结果；
-   * - 该方法永不向外 reject；异常时写入 `'error'` 状态并返回 `{ ok: false, failureReason }`。
+   * - 当命中已 `ready` 卡片且需要 SWR 复验（`staleWhileRevalidate` / `stale` / 软 TTL 过期）时，
+   *   在途期间保留旧卡片不回退 `'loading'`，瞬态失败亦保留旧卡片不闪烁；
+   * - 该方法永不向外 reject；冷请求异常时写入 `'error'` 状态并返回 `{ ok: false, failureReason }`。
    */
   public async fetch(params: {
     hostId: string;
@@ -371,6 +574,9 @@ export class LinkPreviewCache {
     locale?: string;
     routeKind?: LinkRouteKind;
     allowWebPreview?: boolean;
+    pluginId?: string;
+    force?: boolean;
+    staleWhileRevalidate?: boolean;
     fetcher?: PreviewLinkFetcher;
   }): Promise<PreviewLinkResult> {
     const normalizedHost = (params.hostId || 'default').trim() || 'default';
@@ -397,7 +603,41 @@ export class LinkPreviewCache {
     }
 
     const cached = this.get(normalizedHost, normalizedUrl);
-    if (cached && cached.status !== 'loading' && cached.status !== 'idle' && cached.result) {
+    const effectivePluginId =
+      params.pluginId?.trim() || cached?.pluginId || cached?.result?.pluginId || undefined;
+
+    this.lastFetchParams.set(key, {
+      hostId: normalizedHost,
+      url: normalizedUrl,
+      ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
+      ...(params.locale ? { locale: params.locale } : {}),
+      ...(params.routeKind ? { routeKind: params.routeKind } : {}),
+      allowWebPreview,
+      ...(effectivePluginId ? { pluginId: effectivePluginId } : {}),
+      ...(params.fetcher ? { fetcher: params.fetcher } : {}),
+    });
+
+    const isPluginBacked = Boolean(
+      params.routeKind === 'plugin' ||
+        effectivePluginId ||
+        cached?.result?.source === 'plugin',
+    );
+    const isSoftExpired = Boolean(
+      cached &&
+        isPluginBacked &&
+        cached.status === 'ready' &&
+        Date.now() - cached.updatedAt >= PLUGIN_LINK_PREVIEW_SOFT_TTL_MS,
+    );
+
+    if (
+      !params.force &&
+      cached &&
+      cached.status !== 'loading' &&
+      cached.status !== 'idle' &&
+      cached.result &&
+      !cached.stale &&
+      !isSoftExpired
+    ) {
       return cached.result;
     }
 
@@ -420,11 +660,22 @@ export class LinkPreviewCache {
         return client.previewLink(req);
       });
 
-    this.writeEntry(key, {
-      status: 'loading',
-      result: cached?.result ?? null,
-      updatedAt: Date.now(),
-    });
+    const keepPreviousReadyCard = Boolean(
+      cached &&
+        cached.status === 'ready' &&
+        cached.result?.ok &&
+        cached.result.card &&
+        (params.staleWhileRevalidate || cached.stale || isSoftExpired),
+    );
+
+    if (!keepPreviousReadyCard) {
+      this.writeEntry(key, {
+        status: 'loading',
+        result: cached?.result ?? null,
+        updatedAt: Date.now(),
+        ...(effectivePluginId ? { pluginId: effectivePluginId } : {}),
+      });
+    }
 
     const promise = (async (): Promise<PreviewLinkResult> => {
       try {
@@ -445,11 +696,42 @@ export class LinkPreviewCache {
           return res;
         }
 
-        const status: LinkPreviewEntryStatus = res.ok && res.card ? 'ready' : 'error';
+        const resolvedPluginId =
+          res.pluginId?.trim() || effectivePluginId || undefined;
+        if (resolvedPluginId) {
+          const prevParams = this.lastFetchParams.get(key);
+          if (prevParams && prevParams.pluginId !== resolvedPluginId) {
+            this.lastFetchParams.set(key, { ...prevParams, pluginId: resolvedPluginId });
+          }
+        }
+
+        if (res.ok && res.card) {
+          this.writeEntry(key, {
+            status: 'ready',
+            result: res,
+            updatedAt: Date.now(),
+            stale: false,
+            ...(resolvedPluginId ? { pluginId: resolvedPluginId } : {}),
+          });
+          return res;
+        }
+
+        if (keepPreviousReadyCard && cached?.result) {
+          // 后台 SWR 复验遇到瞬态失败时保留旧卡片不闪烁，仅维持 stale 标记供下次悬停重试
+          this.writeEntry(key, {
+            ...cached,
+            stale: true,
+            ...(resolvedPluginId ? { pluginId: resolvedPluginId } : {}),
+          });
+          return cached.result;
+        }
+
         this.writeEntry(key, {
-          status,
+          status: 'error',
           result: res,
           updatedAt: Date.now(),
+          stale: false,
+          ...(resolvedPluginId ? { pluginId: resolvedPluginId } : {}),
         });
         return res;
       } catch (err) {
@@ -459,10 +741,20 @@ export class LinkPreviewCache {
           card: null,
           failureReason: err instanceof Error ? err.message : String(err),
         };
+        if (keepPreviousReadyCard && cached?.result) {
+          this.writeEntry(key, {
+            ...cached,
+            stale: true,
+            ...(effectivePluginId ? { pluginId: effectivePluginId } : {}),
+          });
+          return cached.result;
+        }
         this.writeEntry(key, {
           status: 'error',
           result: fallback,
           updatedAt: Date.now(),
+          stale: false,
+          ...(effectivePluginId ? { pluginId: effectivePluginId } : {}),
         });
         return fallback;
       } finally {
@@ -477,6 +769,10 @@ export class LinkPreviewCache {
 
 /** 全局共享的 250 容量链接预览缓存单例。 */
 export const linkPreviewCache = new LinkPreviewCache(LINK_PREVIEW_CACHE_CAPACITY);
+
+subscribeLivePluginEntitySnapshots(({ hostIds, snapshots }) => {
+  linkPreviewCache.applyEntitySnapshots(hostIds, snapshots);
+});
 
 // ==============================
 // 导出 React 订阅与视口懒预取 Hooks
@@ -515,6 +811,7 @@ export function useLinkPreviewPrefetch(
     url,
     routeKind,
     hostId,
+    pluginId,
     workspaceId,
     locale,
     enabled = true,
@@ -547,6 +844,7 @@ export function useLinkPreviewPrefetch(
       void cache.fetch({
         hostId,
         url,
+        pluginId,
         workspaceId,
         locale,
         routeKind,
@@ -572,5 +870,5 @@ export function useLinkPreviewPrefetch(
     return () => {
       observer.disconnect();
     };
-  }, [ref, url, routeKind, hostId, workspaceId, locale, enabled, cache, fetcher, webPreviewEnabled]);
+  }, [ref, url, routeKind, hostId, pluginId, workspaceId, locale, enabled, cache, fetcher, webPreviewEnabled]);
 }

@@ -39,6 +39,7 @@ import {
   type ParsedThreadUrlAnchor,
 } from '@/features/plugins/sdui/primitives/threadJumpCoordinator';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatLocalizedDateString } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -95,6 +96,10 @@ export interface MarkdownEntityRefContextValue {
   readonly resolveUser?: (login: string) => Promise<ResolvedEntityUserHoverInfo | null>;
   readonly peekEntity?: (repo: string, number: number) => ResolvedEntityRefHoverInfo | null;
   readonly resolveEntity?: (repo: string, number: number) => Promise<ResolvedEntityRefHoverInfo | null>;
+  /** 订阅实体引用悬停缓存的版本变化（用于实时同步 PR/Issue 状态与失效后 SWR 重拉）。 */
+  readonly subscribeEntityCache?: (onStoreChange: () => void) => () => void;
+  /** 读取实体引用悬停缓存当前版本号。 */
+  readonly getEntityCacheVersion?: () => number;
   readonly onOpenEntity?: (info: {
     readonly repo: string;
     readonly number: number;
@@ -230,6 +235,7 @@ function buildEntityLinkCardData(
   canonicalUrl: string,
   iconState: { readonly leadingIcon: string; readonly leadingIconTone?: InlineLabelIconTone },
   _labelsFieldTitle: string,
+  locale: string,
 ): LinkCardData {
   const badges: LinkCardData['badges'][number][] = [
     {
@@ -260,7 +266,7 @@ function buildEntityLinkCardData(
   return {
     template: 'reference',
     label: `${info.repo} · #${info.number}`,
-    end: info.createdAt ?? '',
+    end: info.createdAt ? formatLocalizedDateString(info.createdAt, locale) : '',
     title: info.title,
     subtitle: '',
     body: '',
@@ -512,9 +518,22 @@ const MarkdownEntityLabelChip = React.memo(function MarkdownEntityLabelChip({
   readonly label: string;
 }) {
   const ctx = React.useContext(MarkdownEntityRefContext);
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const triggerRef = React.useRef<HTMLAnchorElement | null>(null);
   const requestedIdentityRef = React.useRef<string>('');
+  const [entityCacheVersion, setEntityCacheVersion] = React.useState<number>(
+    () => ctx?.getEntityCacheVersion?.() ?? 0,
+  );
+  const prevCacheVersionRef = React.useRef(entityCacheVersion);
+
+  React.useEffect(() => {
+    const subscribe = ctx?.subscribeEntityCache;
+    if (!subscribe) return;
+    return subscribe(() => {
+      setEntityCacheVersion((v) => ctx?.getEntityCacheVersion?.() ?? v + 1);
+    });
+  }, [ctx]);
 
   const parsedEntity = React.useMemo(
     () => parseEntityTarget(target, ctx?.defaultRepo),
@@ -535,37 +554,71 @@ const MarkdownEntityLabelChip = React.memo(function MarkdownEntityLabelChip({
 
   const displayEntity = React.useMemo(() => {
     if (!parsedEntity || !parsedEntity.repo) return null;
+    const warm = ctx?.peekEntity?.(parsedEntity.repo, parsedEntity.number) ?? null;
+    if (warm) {
+      return warm;
+    }
     if (resolvedState.key === refKey && resolvedState.info) {
       return resolvedState.info;
     }
-    return ctx?.peekEntity?.(parsedEntity.repo, parsedEntity.number) ?? null;
-  }, [ctx, parsedEntity, refKey, resolvedState]);
+    return null;
+  }, [ctx, entityCacheVersion, parsedEntity, refKey, resolvedState]);
 
-  const ensureResolvedEntity = React.useCallback(() => {
-    if (!parsedEntity || !parsedEntity.repo || !ctx?.resolveEntity) return;
-    const warm = ctx.peekEntity?.(parsedEntity.repo, parsedEntity.number) ?? null;
+  const ensureResolvedEntity = React.useCallback(
+    (forceRevalidate = false) => {
+      if (!parsedEntity || !parsedEntity.repo || !ctx?.resolveEntity) return;
+      const warm = ctx.peekEntity?.(parsedEntity.repo, parsedEntity.number) ?? null;
+      if (warm) {
+        setResolvedState((prev) =>
+          prev.key === refKey && prev.info === warm ? prev : { key: refKey, info: warm },
+        );
+        return;
+      }
+      if (!forceRevalidate && requestedIdentityRef.current === refKey) return;
+      requestedIdentityRef.current = refKey;
+      const currentKey = refKey;
+      void ctx
+        .resolveEntity(parsedEntity.repo, parsedEntity.number)
+        .then((res) => {
+          if (res) {
+            setResolvedState({ key: currentKey, info: res });
+          }
+        })
+        .catch(() => {
+          if (requestedIdentityRef.current === currentKey) {
+            requestedIdentityRef.current = '';
+          }
+        });
+    },
+    [ctx, parsedEntity, refKey],
+  );
+
+  // 缓存原位修补或刷新失效时：若有热值则 0ms 同步，若已失效清空则对曾解析过的可见芯片静默 SWR 重拉（不闪灰）
+  React.useEffect(() => {
+    if (prevCacheVersionRef.current === entityCacheVersion) return;
+    prevCacheVersionRef.current = entityCacheVersion;
+    if (!parsedEntity || !parsedEntity.repo || !refKey) return;
+
+    const warm = ctx?.peekEntity?.(parsedEntity.repo, parsedEntity.number) ?? null;
     if (warm) {
       setResolvedState((prev) =>
         prev.key === refKey && prev.info === warm ? prev : { key: refKey, info: warm },
       );
       return;
     }
-    if (requestedIdentityRef.current === refKey) return;
-    requestedIdentityRef.current = refKey;
-    const currentKey = refKey;
-    void ctx
-      .resolveEntity(parsedEntity.repo, parsedEntity.number)
-      .then((res) => {
-        if (res) {
-          setResolvedState({ key: currentKey, info: res });
-        }
-      })
-      .catch(() => {
-        if (requestedIdentityRef.current === currentKey) {
-          requestedIdentityRef.current = '';
-        }
-      });
-  }, [ctx, parsedEntity, refKey]);
+
+    if (requestedIdentityRef.current === refKey || (resolvedState.key === refKey && resolvedState.info)) {
+      ensureResolvedEntity(true);
+    }
+  }, [
+    ctx,
+    ensureResolvedEntity,
+    entityCacheVersion,
+    parsedEntity,
+    refKey,
+    resolvedState.info,
+    resolvedState.key,
+  ]);
 
   // 视口进入即自动解析语义状态图标（与对话区 BareRepoRefChip / SmartThreadLink 对齐，零离屏请求浪费）
   React.useEffect(() => {
@@ -666,8 +719,14 @@ const MarkdownEntityLabelChip = React.memo(function MarkdownEntityLabelChip({
   const labelsFieldTitle = t('sdui.sidebar.labels');
   const card = React.useMemo<LinkCardData | null>(() => {
     if (!displayEntity || !canonicalUrl) return null;
-    return buildEntityLinkCardData(displayEntity, canonicalUrl, iconState, labelsFieldTitle);
-  }, [canonicalUrl, displayEntity, iconState, labelsFieldTitle]);
+    return buildEntityLinkCardData(
+      displayEntity,
+      canonicalUrl,
+      iconState,
+      labelsFieldTitle,
+      activeLocale,
+    );
+  }, [activeLocale, canonicalUrl, displayEntity, iconState, labelsFieldTitle]);
 
   const draggablePayload = React.useMemo<DraggableLabelChipPayload | null>(() => {
     if (!presentation || !canonicalUrl) return null;
@@ -755,7 +814,7 @@ const MarkdownEntityLabelChip = React.memo(function MarkdownEntityLabelChip({
       triggerRef={triggerRef}
       bareTrigger
       disableNativeDrag
-      onHoverStart={ensureResolvedEntity}
+      onHoverStart={() => ensureResolvedEntity(true)}
       onLinkClick={handleLinkClick}
       onOpenPlugin={ctx?.onOpenEntity ? openTargetEntity : undefined}
     >

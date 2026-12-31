@@ -10,23 +10,10 @@ import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import {
   ArrowLeft,
-  CheckCircle2,
   ChevronsRight,
-  CircleCheck,
-  CircleDot,
-  CircleSlash,
-  Clock,
   ExternalLink,
-  GitCommitHorizontal,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-  Layers,
   PanelRightClose,
-  Play,
   X,
-  XCircle,
 } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
@@ -82,6 +69,7 @@ import {
 import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
+import { PluginViewTabIcon } from './RightPluginViewTabList';
 import { useRightTabDragContext } from './RightTabDragContext';
 import { useTransientLocalBlur } from './files/filePreview';
 import { splitSheetItemPath } from './rightSideHelpers';
@@ -460,6 +448,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const showDesktopPluginViewTabsBar =
     !activeTabInactive &&
     !isMobileViewport &&
+    (isOverlaySheet || inlineDetail) &&
     Boolean(activePluginSlot && allowPluginDetail && visiblePluginViewTabs.length > 0);
   const pluginTabsBarRef = React.useRef<HTMLDivElement | null>(null);
   const pluginViewTabDropZoneId = `plugin-view-tab-list-pane-${paneIdx}`;
@@ -1299,15 +1288,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         </span>
                       ) : null}
                       {displayTitle ? (
-                        <span
-                          data-slot="plugin-open-tab-title"
-                          className={cn(
-                            'truncate text-[11.5px]',
-                            isActive ? 'font-medium' : 'font-normal',
-                          )}
-                        >
-                          {displayTitle}
-                        </span>
+                        <PluginOpenTabTitle
+                          title={displayTitle}
+                          isActive={isActive}
+                        />
                       ) : !refLabel ? (
                         <span
                           data-slot="plugin-open-tab-title"
@@ -1458,158 +1442,29 @@ function FileOpenTabName({ filePath, fileName, pinned }: FileOpenTabNameProps) {
   );
 }
 
-// ==============================
-// 私有插件多视图标签语义状态图标
-// ==============================
+function PluginOpenTabTitle({
+  title,
+  isActive,
+}: {
+  readonly title: string;
+  readonly isActive: boolean;
+}) {
+  const blurRef = useTransientLocalBlur<HTMLSpanElement>(title, {
+    radiusPx: 2,
+    durationMs: 180,
+    fromOpacity: 0.36,
+  });
 
-interface PluginViewTabIconProps {
-  readonly kind: PluginViewTabEntityKind;
-  readonly state?: string;
-  readonly fallbackIcon?: string;
-}
-
-function PluginViewTabIcon({ kind, state, fallbackIcon }: PluginViewTabIconProps) {
-  const normState = (state ?? '').trim().toLowerCase();
-  const iconCls = 'size-3.5 shrink-0';
-
-  if (kind === 'pr') {
-    if (normState === 'merged') {
-      return (
-        <GitMerge
-          className={iconCls}
-          style={{ color: 'var(--label-plugin-indigo, var(--verdor-plum))' }}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    if (normState === 'closed') {
-      return (
-        <GitPullRequestClosed
-          className={iconCls}
-          style={{ color: 'var(--destructive)' }}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    if (normState === 'draft') {
-      return (
-        <GitPullRequestDraft
-          className={cn(iconCls, 'text-muted-foreground')}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    return (
-      <GitPullRequest
-        className={iconCls}
-        style={{ color: 'var(--verdor-done)' }}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
-
-  if (kind === 'issue') {
-    if (normState === 'not_planned') {
-      return (
-        <CircleSlash
-          className={cn(iconCls, 'text-muted-foreground')}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    if (normState === 'closed' || normState === 'completed') {
-      return (
-        <CircleCheck
-          className={iconCls}
-          style={{ color: 'var(--label-plugin-indigo, var(--verdor-plum))' }}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    return (
-      <CircleDot
-        className={iconCls}
-        style={{ color: 'var(--verdor-done)' }}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
-
-  if (kind === 'commit') {
-    return (
-      <GitCommitHorizontal
-        className={cn(iconCls, 'text-muted-foreground')}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
-
-  if (kind === 'run') {
-    if (normState === 'success' || normState === 'completed') {
-      return (
-        <CheckCircle2
-          className={iconCls}
-          style={{ color: 'var(--verdor-done)' }}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    if (
-      normState === 'failure' ||
-      normState === 'failed' ||
-      normState === 'timed_out' ||
-      normState === 'cancelled'
-    ) {
-      return (
-        <XCircle
-          className={iconCls}
-          style={{ color: 'var(--destructive)' }}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    if (
-      normState === 'in_progress' ||
-      normState === 'queued' ||
-      normState === 'pending' ||
-      normState === 'waiting'
-    ) {
-      return (
-        <Clock
-          className={cn(iconCls, 'text-amber')}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      );
-    }
-    return (
-      <Play
-        className={cn(iconCls, 'text-muted-foreground')}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
-
-  if (kind === 'stack') {
-    return (
-      <Layers
-        className={cn(iconCls, 'text-muted-foreground')}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
-
-  return <RightPluginIcon icon={fallbackIcon} className={cn(iconCls, 'text-muted-foreground')} />;
+  return (
+    <span
+      ref={blurRef}
+      data-slot="plugin-open-tab-title"
+      className={cn(
+        'truncate text-[11.5px]',
+        isActive ? 'font-medium' : 'font-normal',
+      )}
+    >
+      {title}
+    </span>
+  );
 }

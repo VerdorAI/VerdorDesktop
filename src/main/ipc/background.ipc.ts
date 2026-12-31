@@ -7,7 +7,12 @@
 
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { BackgroundTaskHistoryQuery, TaskScope } from '../../shared/types';
+import type {
+  BackgroundTaskHistoryQuery,
+  GetQuickShellTranscriptInput,
+  RunQuickShellInput,
+  TaskScope,
+} from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
@@ -83,6 +88,12 @@ export function registerBackgroundIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.backgroundKill, (bridge, [taskId, force], nodeId) =>
     bridge.killBackgroundTask(taskId as string, Boolean(force), nodeId),
   );
+  handleScoped(IPC_INVOKE.backgroundRunQuickShell, (bridge, [req], nodeId) =>
+    bridge.runQuickShell(req as RunQuickShellInput, nodeId),
+  );
+  handleScoped(IPC_INVOKE.backgroundGetQuickShellTranscript, (bridge, [req], nodeId) =>
+    bridge.getQuickShellTranscript(req as GetQuickShellTranscriptInput, nodeId),
+  );
 
   return [
     IPC_INVOKE.backgroundCreateTerminal,
@@ -95,5 +106,7 @@ export function registerBackgroundIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.backgroundResize,
     IPC_INVOKE.backgroundClaimViewport,
     IPC_INVOKE.backgroundKill,
+    IPC_INVOKE.backgroundRunQuickShell,
+    IPC_INVOKE.backgroundGetQuickShellTranscript,
   ];
 }

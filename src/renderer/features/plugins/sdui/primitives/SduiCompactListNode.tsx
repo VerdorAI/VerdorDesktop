@@ -49,11 +49,16 @@ import {
   resolvePluginLeadingIconState,
 } from '@/features/link-preview/resolveLabelPresentation';
 import {
+  emitLivePluginEntitySnapshots,
+  type LivePluginEntitySnapshot,
+} from '@/features/link-preview/pluginEntitySync';
+import {
   linkPreviewCache,
   useLinkPreviewEntry,
 } from '@/features/link-preview/useLinkPreviewCache';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatLocalizedDateString } from '@/lib/formatIntl';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -62,6 +67,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -335,6 +341,7 @@ interface SduiCompactListRowProps {
   readonly onAction: SduiActionHandler;
   readonly onRowMouseEnter: (el: HTMLElement) => void;
   readonly onDragActivate: () => void;
+  readonly locale: string;
 }
 
 const SduiCompactListRow: React.FC<SduiCompactListRowProps> = React.memo(function SduiCompactListRow({
@@ -355,6 +362,7 @@ const SduiCompactListRow: React.FC<SduiCompactListRowProps> = React.memo(functio
   onAction,
   onRowMouseEnter,
   onDragActivate,
+  locale,
 }) {
   const title = String(item.title ?? item.subject ?? item.label ?? itemId);
   const rawSubtitle = item.subtitle ? String(item.subtitle) : '';
@@ -369,13 +377,20 @@ const SduiCompactListRow: React.FC<SduiCompactListRowProps> = React.memo(functio
         ? `#${String(item.number)}`
         : '';
   // 标题行已展示 `#编号` / `@短哈希` 时，去除副标题开头重复的前缀，避免上下两行重复展示同一编号
-  const subtitle =
+  const baseSubtitle =
     numberText && rawSubtitle.startsWith(numberText)
       ? rawSubtitle
           .slice(numberText.length)
           .replace(/^\s*·\s*/, '')
           .trim()
       : rawSubtitle;
+  const rawUpdatedAt = typeof item.updatedAt === 'string' ? item.updatedAt.trim() : '';
+  const localizedUpdatedAt = rawUpdatedAt ? formatLocalizedDateString(rawUpdatedAt, locale) : '';
+  const subtitle = localizedUpdatedAt
+    ? baseSubtitle
+      ? `${baseSubtitle} · ${localizedUpdatedAt}`
+      : localizedUpdatedAt
+    : baseSubtitle;
   const iconKind = String(item.icon ?? item.statusIcon ?? item.state ?? '');
   const additions = typeof item.additions === 'number' ? item.additions : undefined;
   const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
@@ -612,6 +627,7 @@ const SduiCompactListRow: React.FC<SduiCompactListRowProps> = React.memo(functio
           void linkPreviewCache.fetch({
             hostId,
             url: canonicalUrl,
+            pluginId: entity?.pluginId || pluginId || undefined,
             workspaceId: workspaceRoot || undefined,
             routeKind: 'plugin',
           });
@@ -727,6 +743,47 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     return Array.isArray(props.items) ? (props.items as Record<string, unknown>[]) : [];
   }, [node.stateKey, props.items, sliceData, state]);
 
+  // 当右侧插件列表（如 PR/Issue/Actions 列表）水合最新状态时，0ms 同步回写对话内联链接缓存与胶囊图标
+  React.useEffect(() => {
+    if (!pluginId || allItems.length === 0) return;
+    const snapshots: LivePluginEntitySnapshot[] = [];
+    for (const item of allItems) {
+      const optSheet = resolveRowOptimisticSheet(node, item);
+      const entity = parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId);
+      const canonicalUrl = entity?.canonicalUrl?.trim() ?? '';
+      const openViewId = entity?.openViewId?.trim() || optSheet?.viewId?.trim() || '';
+      if (!canonicalUrl && !openViewId) continue;
+      const itemKind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : '';
+      const itemState = typeof item.state === 'string' ? item.state.trim() : '';
+      const itemStateReason = typeof item.stateReason === 'string' ? item.stateReason.trim() : '';
+      const iconKind = String(item.icon ?? item.statusIcon ?? '').trim();
+      const badgeText = typeof item.badge === 'string' ? item.badge.trim() : '';
+      const titleText = String(item.title ?? item.subject ?? '').trim();
+      if (!iconKind && !itemState) continue;
+      snapshots.push({
+        pluginId: entity?.pluginId || pluginId,
+        ...(canonicalUrl ? { canonicalUrl } : {}),
+        ...(openViewId ? { openViewId } : {}),
+        ...(itemKind ? { kind: itemKind } : {}),
+        ...(itemState ? { state: itemState } : {}),
+        ...(itemStateReason ? { stateReason: itemStateReason } : {}),
+        ...(iconKind ? { icon: iconKind } : {}),
+        ...(badgeText ? { stateLabel: badgeText } : {}),
+        ...(titleText ? { title: titleText } : {}),
+      });
+    }
+    if (snapshots.length === 0) return;
+    const conn = useConnectionStore.getState();
+    const syncHostIds = [
+      hostId,
+      conn.focusedNodeId,
+      conn.activeNodeId,
+      conn.connection.endpointAddress,
+      'default',
+    ].filter((h): h is string => Boolean(h && h.trim()));
+    emitLivePluginEntitySnapshots(syncHostIds, snapshots);
+  }, [allItems, hostId, node, pluginId]);
+
   const secondaryFilterKey =
     typeof props.secondaryFilterKey === 'string' ? props.secondaryFilterKey.trim() : '';
   const secondaryItemField =
@@ -764,7 +821,8 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     hoverPlate.hide();
   }, [hoverPlate.hide, filteredItems.length, query, secondaryVal]);
 
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const rawRowKey = props.rowKey ?? props.row_key;
   const rowKey = typeof rawRowKey === 'string' && rawRowKey.trim() ? rawRowKey.trim() : 'id';
   const selectedKey =
@@ -799,10 +857,22 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     return out;
   }, [props.emptyQuickFilters]);
   const showSliceError = Boolean(errorReason && allItems.length === 0);
+  const listPhase =
+    filteredItems.length === 0 ? (loading ? 'loading' : showSliceError ? 'error' : 'empty') : 'ready';
+  const listTransitionKey = `${listPhase}::${remoteSearchParamKey ? rawFilterValue : ''}::${secondaryVal}`;
+  const listBlurRef = useSduiBlurTransition<HTMLDivElement>(listTransitionKey, {
+    radiusPx: 2.4,
+    yPx: 2,
+    fromOpacity: 0.36,
+    durationMs: 190,
+  });
 
   return (
     <div
-      ref={hoverPlate.containerRef}
+      ref={(el) => {
+        hoverPlate.containerRef.current = el;
+        listBlurRef.current = el;
+      }}
       onMouseLeave={hoverPlate.hide}
       data-sdui-node={node.id}
       data-sdui-kind="compact_list"
@@ -881,6 +951,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
               onAction={onAction}
               onRowMouseEnter={hoverPlate.moveTo}
               onDragActivate={hoverPlate.hide}
+              locale={activeLocale}
             />
           );
         })

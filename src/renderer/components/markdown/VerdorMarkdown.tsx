@@ -15,11 +15,17 @@ import {
   Streamdown,
   type BlockProps,
 } from 'streamdown';
+import { supportsQuickShellCapability } from '@shared/types/index';
+import { collectKnownSkillNames } from '@/features/composer/composerTriggers';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { FrontmatterCard } from './blocks/FrontmatterCard';
 import {
   MarkdownPreviewContext,
+  useMarkdownHostRuntimeContext,
   useMarkdownPreviewContext,
   type MarkdownPreviewContextValue,
 } from './blocks/markdownPreviewContext';
@@ -71,10 +77,16 @@ interface StreamBlurRuntimeContextValue {
   readonly enabled: boolean;
   readonly configRef: React.MutableRefObject<StreamBlurConfig | null>;
   readonly timeline: StreamBlurTimeline;
+  readonly shouldSeedRef: React.MutableRefObject<boolean>;
 }
 
 /** 向每个流式 `VerdorDeferredBlock` 传递在途保护高斯模糊插件配置与共享波纹时间线。 */
 const StreamBlurRuntimeContext = React.createContext<StreamBlurRuntimeContextValue | null>(null);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+const EMPTY_KNOWN_SKILL_NAMES: ReadonlySet<string> = new Set();
 
 /**
  * 幽篁全仓统一 Markdown 渲染组件。
@@ -89,9 +101,19 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   content,
   profile: profileId,
   isStreaming = false,
+  skipInitialStreamingMotion = false,
+  hydratedSyncEpoch,
   mentions,
   baseDir,
   workspaceRoot,
+  nodeId,
+  sessionId,
+  sourceMessageId,
+  workingDir,
+  scopeDocKey,
+  isSessionWritable,
+  supportsQuickShell,
+  onBlockLayoutSettled,
   scaleOverride,
   onQuoteCodeLines,
   onDocumentMetaChange,
@@ -99,17 +121,87 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   className,
 }: VerdorMarkdownProps) {
   const profile = getMarkdownProfileConfig(profileId);
+  const hostRuntime = useMarkdownHostRuntimeContext();
+  const connectionSupportsQuickShell = useConnectionStore((s) =>
+    supportsQuickShellCapability(s.connection.handshake?.capabilities),
+  );
+  const effectiveNodeId = nodeId ?? hostRuntime.nodeId;
+  const effectiveSessionId = sessionId ?? hostRuntime.sessionId;
+  const effectiveSourceMessageId = sourceMessageId ?? hostRuntime.sourceMessageId;
+  const effectiveWorkingDir = workingDir ?? hostRuntime.workingDir ?? workspaceRoot;
+  const effectiveScopeDocKey = scopeDocKey ?? hostRuntime.scopeDocKey;
+  const effectiveIsSessionWritable = isSessionWritable ?? hostRuntime.isSessionWritable;
+  const effectiveSupportsQuickShell =
+    supportsQuickShell ?? hostRuntime.supportsQuickShell ?? connectionSupportsQuickShell;
+  const effectiveOnBlockLayoutSettled = onBlockLayoutSettled ?? hostRuntime.onBlockLayoutSettled;
   const storeScale = useUiStore((s) => s.markdownScale);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const useNativeFrameRate = resolvedMotionMode === 'full' && renderFrameRateMode === 'native';
 
+  const enableSkillRefs = Boolean(profile.parseSkillRefs);
+  const workspaceSkills = useWorkspaceStore((s) => (enableSkillRefs ? s.skills : null));
+  const workspaceSlashCommands = useWorkspaceStore((s) =>
+    enableSkillRefs ? s.slashCommands : null,
+  );
+  const sessionAvailableCommands = useSessionStore((s) =>
+    enableSkillRefs ? s.view.availableCommands : null,
+  );
+  const knownSkillNames = React.useMemo(() => {
+    if (!enableSkillRefs) return EMPTY_KNOWN_SKILL_NAMES;
+    const mergedCommands =
+      workspaceSlashCommands && sessionAvailableCommands
+        ? [...workspaceSlashCommands, ...sessionAvailableCommands]
+        : (sessionAvailableCommands ?? workspaceSlashCommands);
+    return collectKnownSkillNames(workspaceSkills, mergedCommands);
+  }, [enableSkillRefs, sessionAvailableCommands, workspaceSkills, workspaceSlashCommands]);
+
   const effectiveStreaming = profile.allowStreaming && isStreaming;
   const shouldUsePacer =
     effectiveStreaming &&
     profile.enablePacer &&
     resolvedMotionMode !== 'off';
+
+  const hasContent = content.trim().length > 0;
+  const streamBlurConfig = React.useMemo(
+    () =>
+      resolveStreamBlurConfig(
+        profile,
+        effectiveStreaming,
+        resolvedMotionMode,
+        renderFrameRateMode,
+      ),
+    [profile, effectiveStreaming, resolvedMotionMode, renderFrameRateMode],
+  );
+  const blurEnabled = streamBlurConfig !== null;
+
+  const prevEffectiveStreamingRef = React.useRef<boolean>(effectiveStreaming);
+  const prevBlurEnabledRef = React.useRef<boolean>(blurEnabled);
+  const prevHadContentRef = React.useRef<boolean>(hasContent);
+  const prevHydratedSyncEpochRef = React.useRef<number | undefined>(hydratedSyncEpoch);
+  // 首帧快照水合（skipInitialStreamingMotion）、静态切流式/模糊刚启用翻态或快照刷新代次推进时，
+  // 将当帧已存在的全部词元与富块静默落定为静态态，严禁对已有文字重播逐段高斯模糊；
+  // 仅在 commit 后（useIsomorphicLayoutEffect）解除播种态，100% 兼容 React StrictMode 双渲染。
+  const initialHydrationPendingRef = React.useRef<boolean>(
+    Boolean(effectiveStreaming && skipInitialStreamingMotion && hasContent),
+  );
+  const streamingJustEnabledOnExisting =
+    effectiveStreaming && !prevEffectiveStreamingRef.current && prevHadContentRef.current;
+  const blurJustEnabledOnExisting =
+    blurEnabled && !prevBlurEnabledRef.current && prevHadContentRef.current;
+  const hydratedEpochAdvanced =
+    effectiveStreaming &&
+    hydratedSyncEpoch !== undefined &&
+    hydratedSyncEpoch !== prevHydratedSyncEpochRef.current &&
+    hasContent;
+  const isSeedingExistingPass =
+    initialHydrationPendingRef.current ||
+    streamingJustEnabledOnExisting ||
+    blurJustEnabledOnExisting ||
+    hydratedEpochAdvanced;
+  const seedStreamTokensRef = React.useRef<boolean>(isSeedingExistingPass);
+  seedStreamTokensRef.current = isSeedingExistingPass;
 
   const [pacedText, setPacedText] = React.useState<string>(() => content);
   const pacedTextRef = React.useRef<string>(pacedText);
@@ -120,11 +212,16 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
   const prevWindowVisibleRef = React.useRef(isWindowVisible);
+  const prevPacerHydratedEpochRef = React.useRef<number | undefined>(hydratedSyncEpoch);
 
   // 管理 StreamPacer 实例生命周期与离屏暂停（重新启用时从当前已显示文本续接，防倒放）
   React.useEffect(() => {
     const wasVisible = prevWindowVisibleRef.current;
     prevWindowVisibleRef.current = isWindowVisible;
+    const epochChanged =
+      hydratedSyncEpoch !== undefined &&
+      hydratedSyncEpoch !== prevPacerHydratedEpochRef.current;
+    prevPacerHydratedEpochRef.current = hydratedSyncEpoch;
 
     if (!shouldUsePacer) {
       if (pacerRef.current) {
@@ -137,9 +234,10 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
 
     let pacer = pacerRef.current;
     if (!pacer) {
-      const initialDisplayed = content.startsWith(pacedTextRef.current)
-        ? pacedTextRef.current
-        : content;
+      const initialDisplayed =
+        epochChanged || !content.startsWith(pacedTextRef.current)
+          ? content
+          : pacedTextRef.current;
       pacer = createStreamPacer({
         initialDisplayed,
         onUpdate: (next) => setPacedText(next),
@@ -151,11 +249,30 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     pacer.setNativeFrameRate?.(useNativeFrameRate);
     pacer.setPaused(!isWindowVisible);
     pacer.setTarget(content);
-    // 窗口由明确不可见（最小化/隐藏）恢复可见时，直接同步最新正文，不回放积压逐词动画（BUG 0087 主线 D）。
-    if (!wasVisible && isWindowVisible) {
+    // 窗口由明确不可见恢复可见，或快照水合刷新代次推进时，直接同步最新正文，不回放积压逐词动画（BUG 0087 主线 D）。
+    if ((!wasVisible && isWindowVisible) || epochChanged) {
       pacer.flush();
     }
-  }, [shouldUsePacer, content, isWindowVisible, resolvedMotionMode, useNativeFrameRate]);
+  }, [
+    shouldUsePacer,
+    content,
+    hydratedSyncEpoch,
+    isWindowVisible,
+    resolvedMotionMode,
+    useNativeFrameRate,
+  ]);
+
+  // 提交后释放本次预水合静默播种标记，使紧随其后实时到达的新增量恢复连续高斯模糊输出。
+  useIsomorphicLayoutEffect(() => {
+    prevEffectiveStreamingRef.current = effectiveStreaming;
+    prevBlurEnabledRef.current = blurEnabled;
+    prevHadContentRef.current = hasContent;
+    prevHydratedSyncEpochRef.current = hydratedSyncEpoch;
+    if (initialHydrationPendingRef.current) {
+      initialHydrationPendingRef.current = false;
+    }
+    seedStreamTokensRef.current = false;
+  }, [blurEnabled, effectiveStreaming, hasContent, hydratedSyncEpoch]);
 
   // 回合从流式转为结束时立即同步 flush，避免尾字滞留
   React.useEffect(() => {
@@ -181,11 +298,16 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     };
   }, []);
 
-  const visibleSource = shouldUsePacer ? pacedText : content;
+  const visibleSource = shouldUsePacer && !isSeedingExistingPass ? pacedText : content;
 
   const preprocessed = React.useMemo(
-    () => preprocessMarkdown(visibleSource, profile, { isStreaming: effectiveStreaming, mentions }),
-    [visibleSource, profile, effectiveStreaming, mentions],
+    () =>
+      preprocessMarkdown(visibleSource, profile, {
+        isStreaming: effectiveStreaming,
+        mentions,
+        ...(enableSkillRefs ? { knownSkillNames } : {}),
+      }),
+    [visibleSource, profile, effectiveStreaming, mentions, enableSkillRefs, knownSkillNames],
   );
 
   // 仅当元信息结构实际变化时才通知外层（防止重复 setState）
@@ -218,8 +340,14 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     }
   }, [profile.extractToc, preprocessed.meta.headings, preprocessed.markdown]);
 
+  // 确定性预扫描文档内所有围栏代码块顺序索引（不依赖渲染时可变计数器，100% 兼容 React.memo 冻结块与 StrictMode）。
+  const resolveFenceIndex = React.useMemo(
+    () => buildDeterministicFenceIndexResolver(preprocessed.markdown),
+    [preprocessed.markdown],
+  );
+
   // BUG 0207 (P0-Perf-1): Streamdown `components` 采用模块级冻结稳定映射表，
-  // 易变的 `workspaceRoot` / `baseDir` / `onQuoteCodeLines` 经 `MarkdownRenderRuntimeContext` 下发，
+  // 易变的 `workspaceRoot` / `baseDir` / `onQuoteCodeLines` 及快捷终端运行态字段经 `MarkdownRenderRuntimeContext` 下发，
   // 彻底阻断工作区切换或流式更新时触发整树 Shiki 代码块、表格与图片的卸载重挂。
   const components = getStableMarkdownComponents(profile.extractToc);
   const renderRuntimeContextValue = React.useMemo(
@@ -227,25 +355,43 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       profile,
       baseDir,
       workspaceRoot,
+      ...(enableSkillRefs ? { knownSkillNames } : {}),
       onQuoteCodeLines,
+      nodeId: effectiveNodeId,
+      sessionId: effectiveSessionId,
+      sourceMessageId: effectiveSourceMessageId,
+      workingDir: effectiveWorkingDir,
+      scopeDocKey: effectiveScopeDocKey,
+      isSessionWritable: effectiveIsSessionWritable,
+      supportsQuickShell: inert ? false : effectiveSupportsQuickShell,
+      isStreamingBlock: effectiveStreaming,
+      onBlockLayoutSettled: effectiveOnBlockLayoutSettled,
+      resolveFenceIndex,
     }),
-    [profile, baseDir, workspaceRoot, onQuoteCodeLines],
+    [
+      profile,
+      baseDir,
+      workspaceRoot,
+      enableSkillRefs,
+      knownSkillNames,
+      onQuoteCodeLines,
+      effectiveNodeId,
+      effectiveSessionId,
+      effectiveSourceMessageId,
+      effectiveWorkingDir,
+      effectiveScopeDocKey,
+      effectiveIsSessionWritable,
+      inert,
+      effectiveSupportsQuickShell,
+      effectiveStreaming,
+      effectiveOnBlockLayoutSettled,
+      resolveFenceIndex,
+    ],
   );
 
   const allowedTags = React.useMemo(() => getVerdorAllowedTags(profile), [profile]);
   const rehypePlugins = React.useMemo(() => getVerdorRehypePlugins(profile), [profile]);
   const literalTagContent = profile.parseInlineRefs ? VERDOR_LITERAL_TAG_CONTENT : undefined;
-
-  const streamBlurConfig = React.useMemo(
-    () =>
-      resolveStreamBlurConfig(
-        profile,
-        effectiveStreaming,
-        resolvedMotionMode,
-        renderFrameRateMode,
-      ),
-    [profile, effectiveStreaming, resolvedMotionMode, renderFrameRateMode],
-  );
 
   const streamBlurConfigRef = React.useRef<StreamBlurConfig | null>(streamBlurConfig);
   streamBlurConfigRef.current = streamBlurConfig;
@@ -266,6 +412,7 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       enabled: streamBlurConfig !== null,
       configRef: streamBlurConfigRef,
       timeline: streamBlurTimelineRef.current!,
+      shouldSeedRef: seedStreamTokensRef,
     }),
     [streamBlurConfig !== null],
   );
@@ -401,7 +548,9 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       <div ref={bodyRef} data-verdor-md-body="">
         <MarkdownRenderRuntimeContext.Provider value={renderRuntimeContextValue}>
           <MarkdownPreviewContext.Provider value={previewContextValue}>
-            <MarkdownStreamingMotionContext.Provider value={effectiveStreaming}>
+            <MarkdownStreamingMotionContext.Provider
+              value={effectiveStreaming && !isSeedingExistingPass}
+            >
               <StreamBlurRuntimeContext.Provider value={streamBlurRuntime}>
                 <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
                   <HeadingIdAllocatorContext.Provider value={headingAllocator}>
@@ -456,6 +605,7 @@ const VerdorDeferredBlock = React.memo(function VerdorDeferredBlock(props: Block
     blockBlurPluginRef.current = createBlockStreamBlurPlugin(
       () => blurRuntime.configRef.current,
       blurRuntime.timeline,
+      () => blurRuntime.shouldSeedRef.current,
     ) as unknown as NonNullable<BlockProps['rehypePlugins']>[number];
   }
 
@@ -586,6 +736,89 @@ function hasExcessiveMarkdownBlocks(markdown: string, threshold: number): boolea
     }
   }
   return false;
+}
+
+/**
+ * 预扫描 Markdown 文本中的全部围栏代码块，返回按 `(language, code)` 确定性解析 0-based `fenceIndex` 的纯函数。
+ *
+ * @remarks
+ * 相比渲染时可变计数器，该纯函数不依赖 React 渲染顺序，100% 兼容 Streamdown 分块 `React.memo` 与 StrictMode 双渲染。
+ */
+function buildDeterministicFenceIndexResolver(
+  markdown: string,
+): (language: string | undefined, code: string) => number {
+  const indexBySignature = new Map<string, number>();
+  const indexByCodeOnly = new Map<string, number>();
+  let fenceIndex = 0;
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceLang = '';
+  let fenceLines: string[] = [];
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (inFence) {
+      if (trimmed.length >= fenceLen && trimmed[0] === fenceChar) {
+        let count = 0;
+        while (count < trimmed.length && trimmed[count] === fenceChar) count += 1;
+        if (count >= fenceLen && trimmed.slice(count).trim().length === 0) {
+          const body = fenceLines.join('\n').trim();
+          const sig = `${fenceLang}\0${body}`;
+          if (!indexBySignature.has(sig)) {
+            indexBySignature.set(sig, fenceIndex);
+          }
+          if (!indexByCodeOnly.has(body)) {
+            indexByCodeOnly.set(body, fenceIndex);
+          }
+          fenceIndex += 1;
+          inFence = false;
+          fenceLines = [];
+          continue;
+        }
+      }
+      fenceLines.push(line);
+      continue;
+    }
+
+    if (trimmed.length >= 3 && (trimmed[0] === '`' || trimmed[0] === '~')) {
+      const ch = trimmed[0];
+      let count = 0;
+      while (count < trimmed.length && trimmed[count] === ch) count += 1;
+      if (count >= 3) {
+        const info = trimmed.slice(count).trim();
+        const firstToken = info.split(/\s+/)[0] ?? '';
+        const cleanLang = firstToken.split('__verdor_meta__')[0]?.toLowerCase() ?? '';
+        inFence = true;
+        fenceChar = ch;
+        fenceLen = count;
+        fenceLang = cleanLang;
+        fenceLines = [];
+      }
+    }
+  }
+
+  if (inFence && fenceLines.length > 0) {
+    const body = fenceLines.join('\n').trim();
+    const sig = `${fenceLang}\0${body}`;
+    if (!indexBySignature.has(sig)) {
+      indexBySignature.set(sig, fenceIndex);
+    }
+    if (!indexByCodeOnly.has(body)) {
+      indexByCodeOnly.set(body, fenceIndex);
+    }
+  }
+
+  return (language: string | undefined, code: string): number => {
+    const normLang = (language ?? '').trim().toLowerCase();
+    const normCode = code.trim();
+    const exact = indexBySignature.get(`${normLang}\0${normCode}`);
+    if (exact !== undefined) return exact;
+    const byCode = indexByCodeOnly.get(normCode);
+    if (byCode !== undefined) return byCode;
+    return 0;
+  };
 }
 
 function serializeMetaSignature(meta: MarkdownDocumentMeta): string {

@@ -6,6 +6,7 @@ import type { TaskCategory as _verdor_core_v1_TaskCategory, TaskCategory__Output
 import type { TaskLogFormat as _verdor_core_v1_TaskLogFormat, TaskLogFormat__Output as _verdor_core_v1_TaskLogFormat__Output } from '../../../verdor/core/v1/TaskLogFormat';
 import type { TaskCapabilities as _verdor_core_v1_TaskCapabilities, TaskCapabilities__Output as _verdor_core_v1_TaskCapabilities__Output } from '../../../verdor/core/v1/TaskCapabilities';
 import type { TaskScheduleMeta as _verdor_core_v1_TaskScheduleMeta, TaskScheduleMeta__Output as _verdor_core_v1_TaskScheduleMeta__Output } from '../../../verdor/core/v1/TaskScheduleMeta';
+import type { QuickShellSource as _verdor_core_v1_QuickShellSource, QuickShellSource__Output as _verdor_core_v1_QuickShellSource__Output } from '../../../verdor/core/v1/QuickShellSource';
 import type { Long } from '@grpc/proto-loader';
 
 export interface BackgroundTaskSummary {
@@ -37,6 +38,13 @@ export interface BackgroundTaskSummary {
   'logSizeBytes'?: (number | string | Long);
   'finishedUnixMs'?: (number | string | Long);
   'statusReason'?: (string);
+  'workingDir'?: (string);
+  'quickShellSource'?: (_verdor_core_v1_QuickShellSource);
+  'transcriptAvailable'?: (boolean);
+  'transcriptSizeBytes'?: (number | string | Long);
+  'transcriptTotalLines'?: (number);
+  'sourceMessageId'?: (string);
+  'sourceBlockIndex'?: (number);
 }
 
 export interface BackgroundTaskSummary__Output {
@@ -68,4 +76,11 @@ export interface BackgroundTaskSummary__Output {
   'logSizeBytes': (string);
   'finishedUnixMs': (string);
   'statusReason': (string);
+  'workingDir': (string);
+  'quickShellSource': (_verdor_core_v1_QuickShellSource__Output);
+  'transcriptAvailable': (boolean);
+  'transcriptSizeBytes': (string);
+  'transcriptTotalLines': (number);
+  'sourceMessageId': (string);
+  'sourceBlockIndex': (number);
 }

@@ -487,5 +487,12 @@
     "moss": "Moss",
     "indigo": "Indigo",
     "terracotta": "Terracotta"
+  },
+  "quickShell": {
+    "run": "Run",
+    "stop": "Stop",
+    "runAgain": "Run again",
+    "collapse": "Collapse",
+    "expand": "Expand"
   }
 }

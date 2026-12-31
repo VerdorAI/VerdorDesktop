@@ -71,6 +71,10 @@ export interface KeepAliveOptions {
   canResizeViewport?: boolean;
   /** 是否允许此视口实例向后端上报 `ResizePty`（双分栏同看同一任务时由副分栏关闭以防尺寸震荡）。 @defaultValue true */
   allowRemoteResize?: boolean;
+  /** 是否启用独占 WebGL 渲染加速；内嵌代码块抽屉应设为 `false` 防止抢占主终端槽位（P0-11）。 @defaultValue true */
+  enableWebgl?: boolean;
+  /** 是否为内嵌轻量模式（抑制 `⌘F` 劫持、交由外层容器控制焦点与边框，P0-11）。 @defaultValue false */
+  embedded?: boolean;
   /** 是否属于强只读任务（`!canWriteInput && !canResizeViewport`）。 */
   isReadOnly?: boolean;
   /** 任务物理分类（用于区分真实 PTY 与非 PTY 管道/观测日志的 `convertEol` 策略）。 */
@@ -463,6 +467,9 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       if (!event.metaKey || event.ctrlKey || event.altKey) return true;
       const key = event.key.toLowerCase();
       if (key === 'f') {
+        if (current.current.embedded) {
+          return true;
+        }
         if (event.type === 'keydown') {
           event.preventDefault();
           event.stopPropagation();
@@ -497,7 +504,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
         owner !== clientId ||
         task.status !== 'TASK_STATUS_RUNNING' ||
         !resolveTaskCapabilities(task).canWriteInput ||
-        (task.scope === 'TASK_SCOPE_SESSION' && !meta.unlocked)
+        (inferTaskCategory(task) === 'TASK_CATEGORY_AGENT_PTY' && !meta.unlocked)
       ) {
         return;
       }
@@ -612,7 +619,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
           }
         });
       },
-      true,
+      !isTaskStatusTerminal(current.current.taskStatus),
       effectiveNodeId,
     );
 
@@ -711,6 +718,8 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
 
     let cancelled = false;
     term.reset();
+    // 同步通过 WriteBuffer 顺序排入 RIS（ESC c），确保先前尚未排空的异步 term.write 不会在 reset 后残留双份输出
+    term.write('\x1bc');
     // 防止早先输出中的 CSI 20 l 等模式序列覆盖非 PTY 任务的换行归位语义
     term.options.convertEol = current.current.convertEol;
     for (let idx = 0; idx < segments.length; idx += 1) {
@@ -859,11 +868,19 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
         releaseWebgl = undefined;
         return;
       }
-      releaseWebgl ??= acquireTerminalWebgl(
-        taskId,
-        () => new WebglAddon(),
-        (addon) => loadTerminalWebgl(term, addon),
-      );
+      if (current.current.enableWebgl !== false) {
+        releaseWebgl ??= acquireTerminalWebgl(
+          taskId,
+          () => new WebglAddon(),
+          (addon) => loadTerminalWebgl(term, addon),
+          () => {
+            releaseWebgl = undefined;
+          },
+        );
+      } else if (releaseWebgl) {
+        releaseWebgl();
+        releaseWebgl = undefined;
+      }
       if (fontDirtyRef.current) {
         fontDirtyRef.current = false;
         clearActiveTerminalWebglAtlas(taskId);
@@ -894,7 +911,26 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       observer.disconnect();
       releaseWebgl?.();
     };
-  }, [taskId, visible, ownsViewport, canAttach, effectiveCanResizeViewport, effectiveIsReadOnly]);
+  }, [
+    taskId,
+    visible,
+    ownsViewport,
+    canAttach,
+    effectiveCanResizeViewport,
+    effectiveIsReadOnly,
+    options.enableWebgl,
+  ]);
+
+  // P0-11: 当 allowRemoteResize 从 false 跃迁为 true（如内联抽屉切往右侧终端）时，立即补发一次 resizeTerminal。
+  const prevAllowRemoteResizeRef = useRef(options.allowRemoteResize !== false);
+  useEffect(() => {
+    const nextAllow = options.allowRemoteResize !== false;
+    const prevAllow = prevAllowRemoteResizeRef.current;
+    prevAllowRemoteResizeRef.current = nextAllow;
+    if (!prevAllow && nextAllow && visible) {
+      measureTriggerRef.current?.();
+    }
+  }, [options.allowRemoteResize, visible]);
 
   return {
     host,

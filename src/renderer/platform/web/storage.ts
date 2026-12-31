@@ -478,6 +478,28 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       delete result.chatContentMaxWidthPx;
     }
     if (
+      typeof candidate.pluginDetailContentMaxWidthPx === 'number' &&
+      Number.isFinite(candidate.pluginDetailContentMaxWidthPx)
+    ) {
+      result.pluginDetailContentMaxWidthPx = Math.max(
+        560,
+        Math.min(1600, Math.round(candidate.pluginDetailContentMaxWidthPx)),
+      );
+    } else {
+      delete result.pluginDetailContentMaxWidthPx;
+    }
+    if (
+      typeof candidate.pluginRailWidthPx === 'number' &&
+      Number.isFinite(candidate.pluginRailWidthPx)
+    ) {
+      result.pluginRailWidthPx = Math.max(
+        220,
+        Math.min(480, Math.round(candidate.pluginRailWidthPx)),
+      );
+    } else {
+      delete result.pluginRailWidthPx;
+    }
+    if (
       typeof candidate.marketDetailWidthPx === 'number' &&
       Number.isFinite(candidate.marketDetailWidthPx)
     ) {
@@ -643,6 +665,32 @@ export function patchPreferencesInStorage(
       );
     } else {
       delete merged.chatContentMaxWidthPx;
+    }
+  }
+  if ('pluginDetailContentMaxWidthPx' in patch) {
+    if (
+      typeof patch.pluginDetailContentMaxWidthPx === 'number' &&
+      Number.isFinite(patch.pluginDetailContentMaxWidthPx)
+    ) {
+      merged.pluginDetailContentMaxWidthPx = Math.max(
+        560,
+        Math.min(1600, Math.round(patch.pluginDetailContentMaxWidthPx)),
+      );
+    } else {
+      delete merged.pluginDetailContentMaxWidthPx;
+    }
+  }
+  if ('pluginRailWidthPx' in patch) {
+    if (
+      typeof patch.pluginRailWidthPx === 'number' &&
+      Number.isFinite(patch.pluginRailWidthPx)
+    ) {
+      merged.pluginRailWidthPx = Math.max(
+        220,
+        Math.min(480, Math.round(patch.pluginRailWidthPx)),
+      );
+    } else {
+      delete merged.pluginRailWidthPx;
     }
   }
   if ('marketDetailWidthPx' in patch) {

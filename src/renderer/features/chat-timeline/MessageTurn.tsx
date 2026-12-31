@@ -51,6 +51,8 @@ export interface MessageTurnProps {
   isHydrated?: boolean;
   /** 切换会话时初始快照已存在的活跃轮次条目 ID 集合；命中块视为已水合，统一参与外层有序滑入而非独立延迟播动画。 */
   hydratedItemIds?: ReadonlySet<string>;
+  /** 当前会话全量快照水合提交代次（透传给已水合正文块，防止快照刷新或热缓存补拉后对已有文字重播流式高斯模糊）。 */
+  hydratedSyncEpoch?: number;
   /** 会话级共享已动画步骤 ID 集合。 */
   animatedStepIds?: Set<string>;
   /** 当前会话所在节点/引擎的能力位图。 */
@@ -94,6 +96,7 @@ export const MessageTurn = React.memo(function MessageTurn({
   isLatestTurn = false,
   isHydrated = false,
   hydratedItemIds,
+  hydratedSyncEpoch,
   animatedStepIds,
   blockedQuestionToolIds,
   hasSubsequentAskReply = false,
@@ -223,33 +226,37 @@ export const MessageTurn = React.memo(function MessageTurn({
       data-segment-provider-id={turn.segmentProviderId || undefined}
       className={cn('flex flex-col', className)}
     >
-      {blocks.map((block, index) => (
-        <FlowTimelineBlockView
-          key={block.key}
-          block={block}
-          isActiveTurn={isActiveTurn}
-          isStreamingTail={isActiveTurn && index === blocks.length - 1}
-          isHydrated={isHydrated || isBlockHydratedFromSnapshot(block, hydratedItemIds)}
-          pendingApprovalToolIds={blockedQuestionToolIds}
-          expandedDetails={state.details}
-          onToggleSegment={handleToggleSegment}
-          onToggleToolGroup={handleToggleToolGroup}
-          onToggleBrowserGroup={handleToggleBrowserGroup}
-          animatedStepIds={effectiveAnimatedStepIds}
-          onBlockSettled={expandAnchor.settle}
-          providerDisplayNames={providerDisplayNames}
-          capabilities={capabilities}
-          canFork={canFork}
-          onForkFromTurn={onForkFromTurn}
-          canRollback={canRollback}
-          canRollbackFiles={canRollbackFiles}
-          checkpointSummary={checkpointSummary}
-          onRollbackToTurn={onRollbackToTurn}
-          onOpenDiff={onOpenDiff}
-          onOpenCheckpoints={onOpenCheckpoints}
-          insideRecentConveyor={mode === 'recent' && block.kind === 'activity_step'}
-        />
-      ))}
+      {blocks.map((block, index) => {
+        const blockHydrated = isHydrated || isBlockHydratedFromSnapshot(block, hydratedItemIds);
+        return (
+          <FlowTimelineBlockView
+            key={block.key}
+            block={block}
+            isActiveTurn={isActiveTurn}
+            isStreamingTail={isActiveTurn && index === blocks.length - 1}
+            isHydrated={blockHydrated}
+            hydratedSyncEpoch={blockHydrated ? hydratedSyncEpoch : undefined}
+            pendingApprovalToolIds={blockedQuestionToolIds}
+            expandedDetails={state.details}
+            onToggleSegment={handleToggleSegment}
+            onToggleToolGroup={handleToggleToolGroup}
+            onToggleBrowserGroup={handleToggleBrowserGroup}
+            animatedStepIds={effectiveAnimatedStepIds}
+            onBlockSettled={expandAnchor.settle}
+            providerDisplayNames={providerDisplayNames}
+            capabilities={capabilities}
+            canFork={canFork}
+            onForkFromTurn={onForkFromTurn}
+            canRollback={canRollback}
+            canRollbackFiles={canRollbackFiles}
+            checkpointSummary={checkpointSummary}
+            onRollbackToTurn={onRollbackToTurn}
+            onOpenDiff={onOpenDiff}
+            onOpenCheckpoints={onOpenCheckpoints}
+            insideRecentConveyor={mode === 'recent' && block.kind === 'activity_step'}
+          />
+        );
+      })}
     </article>
   );
 });

@@ -152,6 +152,7 @@ export interface ProtoGrpcType {
         ContinuationSummaryFrame: MessageTypeDefinition
         ContinuationTargetRef: MessageTypeDefinition
         ContinuationUpdatedEvent: MessageTypeDefinition
+        ContinueQuickShellCommand: MessageTypeDefinition
         ControlBackgroundRequest: MessageTypeDefinition
         ControlBackgroundResponse: MessageTypeDefinition
         CreateDirectPairLinkRequest: MessageTypeDefinition
@@ -223,6 +224,8 @@ export interface ProtoGrpcType {
         GetPluginViewResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        GetQuickShellTranscriptRequest: MessageTypeDefinition
+        GetQuickShellTranscriptResponse: MessageTypeDefinition
         GetRuntimeMonitorSnapshotRequest: MessageTypeDefinition
         GetRuntimeMonitorSnapshotResponse: MessageTypeDefinition
         GetSessionArchiveSnapshotRequest: MessageTypeDefinition
@@ -417,6 +420,11 @@ export interface ProtoGrpcType {
         QueryPluginDataRequest: MessageTypeDefinition
         QueryPluginDataResponse: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        QuickShellContentBlock: MessageTypeDefinition
+        QuickShellContinuationState: EnumTypeDefinition
+        QuickShellReadToolDetail: MessageTypeDefinition
+        QuickShellSource: EnumTypeDefinition
+        QuickShellUpdatedEvent: MessageTypeDefinition
         QuotaThresholdNotice: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
         ReadContinuationPreviewResponse: MessageTypeDefinition
@@ -464,6 +472,9 @@ export interface ProtoGrpcType {
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        RunQuickShellCommand: MessageTypeDefinition
+        RunQuickShellRequest: MessageTypeDefinition
+        RunQuickShellResponse: MessageTypeDefinition
         RuntimeMonitorSnapshot: MessageTypeDefinition
         RuntimeStateChangedEvent: MessageTypeDefinition
         SampleLocalClientProcessesRequest: MessageTypeDefinition

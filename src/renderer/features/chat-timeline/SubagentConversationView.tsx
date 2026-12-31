@@ -35,11 +35,20 @@ import {
 } from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isBrowserAsyncRenderRuntime, useDelayedTransitionStage } from '@/lib/asyncRender';
+import {
+  CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+  createSmoothBottomScrollController,
+  evaluateAtBottomTransition,
+  readScrollViewportMetrics,
+  type ScrollViewportMetrics,
+  type SmoothBottomScrollController,
+} from '@/lib/autoScroll';
 import { formatDurationMs } from '@/lib/format';
 import {
   createViewSwitchMotionPreset,
   EASE_OUT_EXPO,
   resolveEffectiveMotionMode,
+  resolveStreamScrollTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -49,6 +58,7 @@ import {
   runSequentialTimelineEntrance,
   TIMELINE_SEQUENTIAL_ENTER_CAP_MS,
 } from './sequentialTimelineEntrance';
+import { TimelineHoverPlateHost } from './TimelineHoverPlateHost';
 
 // ==============================
 // 导出属性契约与只读对话观察视图
@@ -69,7 +79,6 @@ export interface SubagentConversationViewProps {
 }
 
 const AGY_SHARDED_SUBAGENT_PATTERN = /^agy-subagent:.+:\d+$/;
-const LIVE_SCROLL_BOTTOM_THRESHOLD_PX = 48;
 
 function extractAliasParentToolCallId(cleanId: string): string {
   if (cleanId.startsWith('meta:')) {
@@ -200,6 +209,8 @@ export function SubagentConversationView({
 }: SubagentConversationViewProps) {
   const { t } = useAppTranslation('chat');
   const view = useSessionStore((s) => s.view);
+  const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const snapshotHydrationEpoch = useSessionStore((s) => s.snapshotHydrationEpoch);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const [cancelling, setCancelling] = React.useState(false);
@@ -237,29 +248,37 @@ export function SubagentConversationView({
     [effectiveSubagentId, externalSubagent, isParentTurnRunning, parentTool],
   );
 
-  // 对齐 ActiveTurnTail：切入运行中 SubAgent 首帧将已有条目记入 hydratedItemIds 与 animatedStepIds，
-  // 确保外层顺序滑入与内层因果步进不发生双动画叠加或 460ms 左轨错序；切入后流式新到步骤仍正常入链。
+  // 对齐 ActiveTurnTail：切入运行中 SubAgent 首帧及后续快照刷新时将已有条目记入 hydratedItemIds 与 animatedStepIds，
+  // 确保外层顺序滑入与内层因果步进/流式高斯模糊不发生双动画叠加；切入后流式新到步骤与新增正文仍正常播放动画。
   const hydratedSnapshotRef = React.useRef<{
     key: string;
-    captured: boolean;
+    capturedInitial: boolean;
+    lastCapturedEpoch: number;
     ids: Set<string>;
     animatedStepIds: Set<string>;
   }>({
     key: logicalSubagentKey,
-    captured: false,
+    capturedInitial: false,
+    lastCapturedEpoch: -1,
     ids: new Set(),
     animatedStepIds: new Set(),
   });
   if (hydratedSnapshotRef.current.key !== logicalSubagentKey) {
     hydratedSnapshotRef.current = {
       key: logicalSubagentKey,
-      captured: false,
+      capturedInitial: false,
+      lastCapturedEpoch: -1,
       ids: new Set(),
       animatedStepIds: new Set(),
     };
   }
-  if (!hydratedSnapshotRef.current.captured) {
-    hydratedSnapshotRef.current.captured = true;
+  if (
+    !loadingSnapshot &&
+    (!hydratedSnapshotRef.current.capturedInitial ||
+      hydratedSnapshotRef.current.lastCapturedEpoch !== snapshotHydrationEpoch)
+  ) {
+    hydratedSnapshotRef.current.capturedInitial = true;
+    hydratedSnapshotRef.current.lastCapturedEpoch = snapshotHydrationEpoch;
     for (const item of subTurn.items) {
       if (!item.id) continue;
       hydratedSnapshotRef.current.ids.add(item.id);
@@ -377,6 +396,56 @@ export function SubagentConversationView({
   const lastSequentialEnterEpochRef = React.useRef(0);
   const isLiveRef = React.useRef(isLive);
   isLiveRef.current = isLive;
+  const prevViewportMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
+  const userScrollUpUntilRef = React.useRef(0);
+  const lastTouchYRef = React.useRef<number | null>(null);
+  const smoothMotionModeRef = React.useRef(resolvedMotionMode);
+  smoothMotionModeRef.current = resolvedMotionMode;
+  const smoothWindowVisibleRef = React.useRef(isWindowVisible);
+  smoothWindowVisibleRef.current = isWindowVisible;
+  const smoothFollowerRef = React.useRef<SmoothBottomScrollController | null>(null);
+  if (smoothFollowerRef.current === null) {
+    smoothFollowerRef.current = createSmoothBottomScrollController({
+      onProgress: (metrics) => {
+        prevViewportMetricsRef.current = metrics;
+      },
+      onUserInterrupted: (el) => {
+        prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        userScrolledUpRef.current = true;
+      },
+    });
+  }
+
+  React.useEffect(
+    () => () => {
+      smoothFollowerRef.current?.cancel();
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    smoothFollowerRef.current?.cancel();
+    prevViewportMetricsRef.current = null;
+    userScrollUpUntilRef.current = 0;
+  }, [logicalSubagentKey]);
+
+  React.useEffect(() => {
+    const follower = smoothFollowerRef.current;
+    if (!follower) return;
+    if (effectiveMotionMode !== 'full' && follower.isChasing()) {
+      follower.cancel();
+      const viewport = scrollRef.current;
+      if (
+        viewport &&
+        isLiveRef.current &&
+        !userScrolledUpRef.current &&
+        performance.now() > userScrollUpUntilRef.current
+      ) {
+        viewport.scrollTop = viewport.scrollHeight;
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+      }
+    }
+  }, [effectiveMotionMode]);
 
   React.useLayoutEffect(() => {
     const enterEpoch = subagentTransition.enterEpoch;
@@ -396,9 +465,12 @@ export function SubagentConversationView({
 
     lastSequentialEnterEpochRef.current = enterEpoch;
     userScrolledUpRef.current = false;
+    userScrollUpUntilRef.current = 0;
+    smoothFollowerRef.current?.cancel();
 
     // 切入或切换 SubAgent 首帧先同步重置滚动条（运行态吸底、已完结置顶），杜绝跨子代理残留旧 scrollTop。
     viewport.scrollTop = isLiveRef.current ? viewport.scrollHeight : 0;
+    prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
 
     if (effectiveMotionMode !== 'full') {
       return undefined;
@@ -427,21 +499,148 @@ export function SubagentConversationView({
     subagentTransition.stage,
   ]);
 
-  // 处于运行态且用户未主动上翻历史时，新流式步骤到达保持平滑吸底。
+  const followBottomSmoothly = React.useCallback(
+    (viewport: HTMLDivElement, preReadMetrics?: ScrollViewportMetrics) => {
+      if (!isLiveRef.current || userScrolledUpRef.current) return;
+      if (performance.now() <= userScrollUpUntilRef.current) return;
+      const metrics = preReadMetrics ?? readScrollViewportMetrics(viewport);
+      const startedSmooth = smoothFollowerRef.current?.followToBottom(viewport, {
+        mode: smoothMotionModeRef.current,
+        isWindowVisible: smoothWindowVisibleRef.current,
+        metrics,
+      });
+      prevViewportMetricsRef.current = startedSmooth ? metrics : readScrollViewportMetrics(viewport);
+    },
+    [],
+  );
+
+  // 处于运行态且用户未主动上翻历史时，新流式步骤或文本自动换行到达保持丝绒平滑吸底。
   const liveTailVersion = `${subTurn.items.length}:${externalSubagent?.latestText.length ?? 0}`;
   React.useEffect(() => {
-    if (!isLive || userScrolledUpRef.current) return;
+    if (typeof ResizeObserver !== 'undefined' || !isLive || userScrolledUpRef.current) return;
     const viewport = scrollRef.current;
     if (!viewport) return;
-    viewport.scrollTop = viewport.scrollHeight;
-  }, [isLive, liveTailVersion, logicalSubagentKey]);
+    followBottomSmoothly(viewport);
+  }, [followBottomSmoothly, isLive, liveTailVersion, logicalSubagentKey]);
+
+  // 监听子代理运行态内容列高度增长（含 StreamPacer 自动换行撑高），丝滑平滑追底。
+  React.useLayoutEffect(() => {
+    if (!isLive || !subagentTransition.showContent || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const viewport = scrollRef.current;
+    if (!viewport) return undefined;
+    const contentEl = viewport.querySelector<HTMLElement>('[data-slot="subagent-view-column"]');
+
+    const observer = new ResizeObserver(() => {
+      if (!isLiveRef.current || userScrolledUpRef.current) return;
+      if (performance.now() <= userScrollUpUntilRef.current) return;
+      const prevMetrics = prevViewportMetricsRef.current;
+      const nextMetrics = readScrollViewportMetrics(viewport);
+      const clientShrank =
+        prevMetrics !== null && nextMetrics.clientHeight < prevMetrics.clientHeight - 1;
+      if (clientShrank) {
+        smoothFollowerRef.current?.cancel();
+        viewport.scrollTop = viewport.scrollHeight;
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+        return;
+      }
+      followBottomSmoothly(viewport, nextMetrics);
+    });
+    observer.observe(viewport);
+    if (contentEl) {
+      observer.observe(contentEl);
+    }
+    return () => observer.disconnect();
+  }, [followBottomSmoothly, isLive, logicalSubagentKey, subagentTransition.showContent]);
+
+  const handleWheel = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.deltaY < 0) {
+      userScrollUpUntilRef.current = performance.now() + 260;
+      smoothFollowerRef.current?.cancel();
+    } else if (event.deltaY > 0) {
+      userScrollUpUntilRef.current = 0;
+    }
+  }, []);
+
+  const handleTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleTouchMove = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    const nextY = event.touches[0]?.clientY;
+    if (nextY === undefined) return;
+    if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
+      userScrollUpUntilRef.current = performance.now() + 260;
+      smoothFollowerRef.current?.cancel();
+    }
+    lastTouchYRef.current = nextY;
+  }, []);
+
+  const handlePointerDownCapture = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    if (event.clientX >= rect.right - 16 && event.clientX <= rect.right) {
+      userScrollUpUntilRef.current = performance.now() + 260;
+      smoothFollowerRef.current?.cancel();
+    }
+  }, []);
+
+  const handleKeyDownCapture = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'PageUp' && event.key !== 'Home') return;
+    userScrollUpUntilRef.current = performance.now() + 260;
+    smoothFollowerRef.current?.cancel();
+  }, []);
 
   const handleScroll = React.useCallback(() => {
     const viewport = scrollRef.current;
     if (!viewport) return;
-    const distanceFromBottom =
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    userScrolledUpRef.current = distanceFromBottom > LIVE_SCROLL_BOTTOM_THRESHOLD_PX;
+    const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+    if (
+      !userScrollUpIntent &&
+      !userScrolledUpRef.current &&
+      smoothFollowerRef.current?.isOwnScrollPosition(viewport.scrollTop)
+    ) {
+      return;
+    }
+    const nextMetrics = readScrollViewportMetrics(viewport);
+    const isSmoothChasingBottom =
+      !userScrollUpIntent && Boolean(smoothFollowerRef.current?.isChasing());
+    const transition = evaluateAtBottomTransition({
+      prevAtBottom: !userScrolledUpRef.current,
+      prevMetrics: prevViewportMetricsRef.current,
+      nextMetrics,
+      thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+      userScrollUpIntent,
+      isSmoothChasingBottom,
+    });
+
+    if (userScrollUpIntent || !transition.atBottom) {
+      smoothFollowerRef.current?.cancel();
+    }
+
+    if (transition.shouldReassertBottom && isLiveRef.current) {
+      if (
+        resolveStreamScrollTransition(
+          smoothMotionModeRef.current,
+          smoothWindowVisibleRef.current,
+        ) !== null
+      ) {
+        smoothFollowerRef.current?.followToBottom(viewport, {
+          mode: smoothMotionModeRef.current,
+          isWindowVisible: smoothWindowVisibleRef.current,
+        });
+      } else {
+        smoothFollowerRef.current?.cancel();
+        viewport.scrollTop = viewport.scrollHeight;
+      }
+      prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+    } else {
+      prevViewportMetricsRef.current = nextMetrics;
+    }
+
+    userScrolledUpRef.current = !transition.atBottom;
   }, []);
 
   const statusText = isApproval
@@ -725,16 +924,22 @@ export function SubagentConversationView({
           <div
             ref={scrollRef}
             data-slot="subagent-view-scroll"
+            style={{ ...reserveStyle, overflowAnchor: 'none' }}
             data-timeline-scroll
             onScroll={handleScroll}
-            style={reserveStyle}
+            onWheel={handleWheel}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onPointerDownCapture={handlePointerDownCapture}
+            onKeyDownCapture={handleKeyDownCapture}
             className="verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
           >
             <CorridorColumn
               style={stageMaxWidthStyle}
               className="mx-auto w-full"
             >
-              <div data-slot="subagent-view-column" className="w-full space-y-3">
+              <TimelineHoverPlateHost className="w-full">
+                <div data-slot="subagent-view-column" className="w-full space-y-3">
                 {hasVisibleBody ? (
                   <MessageTurn
                     key={logicalSubagentKey}
@@ -743,6 +948,7 @@ export function SubagentConversationView({
                     isLatestTurn
                     isHydrated={!isLive}
                     hydratedItemIds={hydratedItemIds}
+                    hydratedSyncEpoch={snapshotHydrationEpoch}
                     animatedStepIds={animatedStepIds}
                     capabilities={view.capabilities}
                     onOpenDiff={onOpenDiff}
@@ -769,7 +975,8 @@ export function SubagentConversationView({
                     </span>
                   </div>
                 ) : null}
-              </div>
+                </div>
+              </TimelineHoverPlateHost>
             </CorridorColumn>
           </div>
         </m.div>

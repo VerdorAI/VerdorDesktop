@@ -616,6 +616,10 @@
     "scopeProject": "项目",
     "scopePlugin": "插件",
     "scopeGlobal": "全局",
+    "scopeEngine": "技能",
+    "hoverNoDescription": "调用该技能按约定流程协助处理当前任务",
+    "hoverOpenDoc": "查看技能说明",
+    "hoverDisabledHint": "当前会话中未启用该技能",
     "enabledToast": "已启用 Skill「{{name}}」",
     "disabledToast": "已停用 Skill「{{name}}」",
     "triggerTitleDraft": "新对话预选技能（已选 {{enabled}} / {{total}}）",
@@ -674,5 +678,22 @@
     "kindReviewBadge": "审阅",
     "kindCodeBadge": "摘录",
     "kindBrowserBadge": "页面标注"
+  },
+  "quickShell": {
+    "modeBadge": "终端直跑",
+    "placeholder": "直接运行本地命令（{{shell}}）…",
+    "placeholderDefault": "直接运行本地命令…",
+    "autoContinueLabel": "运行后让助手继续回答",
+    "localOnlyLabel": "仅本地运行，不发送给助手",
+    "runButton": "运行",
+    "exitModeAria": "退出终端直跑并返回对话",
+    "enterMenuLabel": "运行终端命令",
+    "enterMenuHint": "输入 ! 快速进入",
+    "cwdLabel": "工作目录",
+    "historyHint": "↑↓ 历史 · Esc 返回对话",
+    "shellRefChipLabel": "命令输出",
+    "shellRefHoverRunning": "运行中",
+    "shellRefHoverExited": "退出码 {{code}} · 共 {{lines}} 行",
+    "shellRefHoverOpen": "在右侧终端查看完整输出"
   }
 }

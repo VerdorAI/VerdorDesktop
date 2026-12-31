@@ -131,6 +131,113 @@ export function formatTimeIntl(
   return formatDateTimeIntl(value, { timeStyle: 'short', ...options });
 }
 
+interface ParsedLocalizedTime {
+  readonly date: Date;
+  readonly hasTime: boolean;
+}
+
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const LOCAL_DATE_TIME_STR_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/;
+const ISO_WITH_TZ_STR_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function parseLocalizedTimeInput(raw?: string | number | null): ParsedLocalizedTime | null {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    const ms = raw < 1e11 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : { date: d, hasTime: true };
+  }
+  const s = (raw ?? '').trim();
+  if (!s) return null;
+
+  const dateOnly = ISO_DATE_ONLY_RE.exec(s);
+  if (dateOnly) {
+    const dt = new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+    return Number.isNaN(dt.getTime()) ? null : { date: dt, hasTime: false };
+  }
+
+  if (ISO_WITH_TZ_STR_RE.test(s)) {
+    const normalized = s.replace(/(\.\d{3})\d+(?=(?:Z|[+-]\d{2}:?\d{2})$)/i, '$1');
+    const ms = Date.parse(normalized);
+    if (!Number.isNaN(ms)) {
+      return { date: new Date(ms), hasTime: true };
+    }
+  }
+
+  const localDT = LOCAL_DATE_TIME_STR_RE.exec(s);
+  if (localDT) {
+    const dt = new Date(
+      Number(localDT[1]),
+      Number(localDT[2]) - 1,
+      Number(localDT[3]),
+      Number(localDT[4]),
+      Number(localDT[5]),
+      localDT[6] ? Number(localDT[6]) : 0,
+    );
+    return Number.isNaN(dt.getTime()) ? null : { date: dt, hasTime: true };
+  }
+
+  return null;
+}
+
+/**
+ * 将 RFC3339 / ISO-8601 或日期字符串转换为用户本地时区，并按目标语言格式化为日期时间文本
+ * （如 `zh-CN` 为 `2026年12月31日 15:44`，`en-US` 为 `Dec 31, 2026, 3:44 PM`）；纯日期输入仅渲染日期。
+ */
+export function formatLocalizedDateTimeString(
+  raw?: string | number | null,
+  locale?: string,
+): string {
+  const parsed = parseLocalizedTimeInput(raw);
+  if (!parsed) return typeof raw === 'string' ? raw.trim() : '';
+  if (!parsed.hasTime) {
+    return formatDateIntl(parsed.date, { locale });
+  }
+  return formatDateTimeIntl(parsed.date, { locale, dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/**
+ * 将 RFC3339 / ISO-8601 或日期字符串转换为用户本地时区，并按目标语言格式化为日期文本
+ * （如 `zh-CN` 为 `2026年12月31日`，`en-US` 为 `Dec 31, 2026`）。
+ */
+export function formatLocalizedDateString(
+  raw?: string | number | null,
+  locale?: string,
+): string {
+  const parsed = parseLocalizedTimeInput(raw);
+  if (!parsed) return typeof raw === 'string' ? raw.trim() : '';
+  return formatDateIntl(parsed.date, { locale });
+}
+
+/**
+ * 将日志行 UTC ISO 时间戳转换为用户本地时区并按目标语言格式化为时分秒文本。
+ */
+export function formatLocalizedLogTimeString(
+  isoRaw?: string | null,
+  locale?: string,
+  fallback?: string,
+): string {
+  const parsed = parseLocalizedTimeInput(isoRaw);
+  if (!parsed) return (fallback ?? isoRaw ?? '').trim();
+  return formatTimeIntl(parsed.date, { locale, timeStyle: 'medium' });
+}
+
+/**
+ * 返回适合悬停 `title` 提示的完整本地日期时间（含秒）。
+ */
+export function formatLocalizedDateTimeTooltip(
+  raw?: string | number | null,
+  locale?: string,
+): string {
+  const parsed = parseLocalizedTimeInput(raw);
+  if (!parsed) return typeof raw === 'string' ? raw.trim() : '';
+  if (!parsed.hasTime) {
+    return formatDateIntl(parsed.date, { locale });
+  }
+  return formatDateTimeIntl(parsed.date, { locale, dateStyle: 'medium', timeStyle: 'medium' });
+}
+
 /**
  * 使用 `Intl.NumberFormat` 格式化标准数字（含千分位与小数位控制）。
  */

@@ -977,6 +977,29 @@ export class SessionRpcService {
       };
     } else if (req.cancelPendingArchive) {
       payload.cancelPendingArchive = {};
+    } else if (req.runQuickShell) {
+      payload.runQuickShell = {
+        command: req.runQuickShell.command,
+        ...(req.runQuickShell.workingDir ? { workingDir: req.runQuickShell.workingDir } : {}),
+        ...(req.runQuickShell.shellHint ? { shellHint: req.runQuickShell.shellHint } : {}),
+        ...(req.runQuickShell.source ? { source: req.runQuickShell.source } : {}),
+        autoContinueAi: Boolean(req.runQuickShell.autoContinueAi),
+        ...(req.runQuickShell.cols !== undefined ? { cols: req.runQuickShell.cols } : {}),
+        ...(req.runQuickShell.rows !== undefined ? { rows: req.runQuickShell.rows } : {}),
+        ...(req.runQuickShell.workspaceRoot
+          ? { workspaceRoot: req.runQuickShell.workspaceRoot }
+          : {}),
+      };
+    } else if (req.continueQuickShell) {
+      payload.continueQuickShell = {
+        taskId: req.continueQuickShell.taskId,
+        ...(req.continueQuickShell.userNote ? { userNote: req.continueQuickShell.userNote } : {}),
+        detachIfRunning: Boolean(req.continueQuickShell.detachIfRunning),
+        ...(req.continueQuickShell.modelProvider
+          ? { modelProvider: req.continueQuickShell.modelProvider }
+          : {}),
+        ...(req.continueQuickShell.modelId ? { modelId: req.continueQuickShell.modelId } : {}),
+      };
     }
 
     return new Promise((resolve, reject) => {

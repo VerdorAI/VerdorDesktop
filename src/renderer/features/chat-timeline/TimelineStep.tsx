@@ -570,6 +570,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             data-step-running={isActive ? 'true' : undefined}
+            data-timeline-hover-row={hasDetails ? 'true' : undefined}
             className={cn(
               'group/step-row flex min-h-6 w-[calc(100%+0.375rem)] min-w-0 items-center gap-1.5 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-left text-[13px] text-muted-foreground tx-fast',
               hasDetails && 'cursor-pointer hover:bg-accent/70 hover:text-foreground',
@@ -634,6 +635,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   profile="chat-thinking"
                   content={item.text}
                   isStreaming={isActive}
+                  skipInitialStreamingMotion
                 />
               </div>
             </VelvetCollapse>
@@ -996,6 +998,7 @@ export const TimelineStep = React.memo(function TimelineStep({
         <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
           <div
             data-step-running={isRunning ? 'true' : undefined}
+            data-timeline-hover-row={fileRoute && rawFilePath ? 'true' : undefined}
             className={cn(
               'group/step-row flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 tx-fast',
               fileRoute && rawFilePath && 'hover:bg-accent/70 has-[[data-popup-open]]:bg-accent/70',
@@ -1300,6 +1303,7 @@ export const TimelineStep = React.memo(function TimelineStep({
       <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
         <div
           data-step-running={isRunning ? 'true' : undefined}
+          data-timeline-hover-row={hasDetails ? 'true' : undefined}
           className={cn(
             'group/step-row flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 tx-fast',
             hasDetails && 'hover:bg-accent/70',

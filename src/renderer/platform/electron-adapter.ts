@@ -183,6 +183,8 @@ import {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  type GetQuickShellTranscriptInput,
+  type GetQuickShellTranscriptResponse__Output,
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetTurnCheckpointDiffInput,
@@ -197,6 +199,8 @@ import {
   RedoSessionResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
+  type RunQuickShellInput,
+  type RunQuickShellResponse__Output,
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
@@ -1261,6 +1265,24 @@ export class ElectronIpcAdapter implements VerdorClient {
     force?: boolean,
   ): Promise<ControlBackgroundResponse__Output> {
     return this.bridge.killBackgroundTask(taskId, force);
+  }
+
+  /** 在指定会话或工作区目录中启动单命令 PTY 快捷终端（`design/0104`）。 */
+  runQuickShell(req: RunQuickShellInput): Promise<RunQuickShellResponse__Output> {
+    if (typeof this.bridge.runQuickShell !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: BackgroundService.RunQuickShell'));
+    }
+    return this.bridge.runQuickShell(req);
+  }
+
+  /** 分页或按关键字检索快捷终端清洗后的完整输出文本（`design/0104`）。 */
+  getQuickShellTranscript(
+    req: GetQuickShellTranscriptInput,
+  ): Promise<GetQuickShellTranscriptResponse__Output> {
+    if (typeof this.bridge.getQuickShellTranscript !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: BackgroundService.GetQuickShellTranscript'));
+    }
+    return this.bridge.getQuickShellTranscript(req);
   }
 
   /** 检索工作区文件或目录以补全 `@` 引用候选。 */

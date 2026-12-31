@@ -15,6 +15,7 @@ import type {
   AttachmentKind,
   HarnessCapabilities__Output,
   PendingApproval__Output,
+  QuickShellContentBlock__Output,
   SessionConfigOption__Output,
   SessionPlanSnapshot__Output,
   SessionSummary__Output,
@@ -775,17 +776,37 @@ export interface ApprovalResolvedBannerItem {
 }
 
 /**
+ * 用户快捷终端（`!` / `！` 或代码围栏直跑）在对话时间线中的一等执行卡片条目（`design/0104`）。
+ */
+export interface QuickShellTimelineItem {
+  /** 条目在时间线中的唯一稳定标识（格式 `qs-<messageId>` 或 `qs-<taskId>`）。 */
+  readonly id: string;
+  /** 辨析判别字段，固定为 `'quick_shell'`。 */
+  readonly kind: 'quick_shell';
+  /** 所属对话回合 ID（纯本地运行或尚未接续助手时为合成 `qs-turn-<taskId>`）。 */
+  readonly turnId: string;
+  /** 对应的持久化消息 ID（可选）。 */
+  readonly messageId: string;
+  /** 归一化后的快捷终端执行块数据。 */
+  readonly block: QuickShellContentBlock__Output;
+  /** 条目创建的 Unix 毫秒时间戳。 */
+  readonly timestampUnixMs: number;
+}
+
+/**
  * 时间线虚拟列表与回合容器渲染的条目辨析联合类型。
  *
  * @remarks
  * 通过 `kind` 判别：`'tool_call'` 对应 {@link ToolCallTimelineItem}，
- * `'approval_resolved'` 对应 {@link ApprovalResolvedBannerItem}，其余消息类归属
+ * `'approval_resolved'` 对应 {@link ApprovalResolvedBannerItem}，
+ * `'quick_shell'` 对应 {@link QuickShellTimelineItem}，其余消息类归属
  * {@link MessageTimelineItem}。
  */
 export type TimelineItem =
   | MessageTimelineItem
   | ToolCallTimelineItem
-  | ApprovalResolvedBannerItem;
+  | ApprovalResolvedBannerItem
+  | QuickShellTimelineItem;
 
 /**
  * 单个对话回合（Turn）的生命周期状态。

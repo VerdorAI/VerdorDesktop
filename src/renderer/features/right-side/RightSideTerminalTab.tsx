@@ -255,7 +255,9 @@ function resolveCategoryIconKey(
   task: BackgroundTaskSummary__Output,
   category: TaskCategory__Output,
 ): 'square-terminal' | 'radar' | 'clock' | 'repeat' {
-  if (category === 'TASK_CATEGORY_USER_PTY') return 'square-terminal';
+  if (category === 'TASK_CATEGORY_USER_PTY' || category === 'TASK_CATEGORY_USER_QUICK_SHELL') {
+    return 'square-terminal';
+  }
   if (category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER') {
     return task.scheduleMeta?.recurring ? 'repeat' : 'clock';
   }
@@ -269,6 +271,7 @@ function renderCategoryIcon(
 ) {
   switch (category) {
     case 'TASK_CATEGORY_USER_PTY':
+    case 'TASK_CATEGORY_USER_QUICK_SHELL':
       return <SquareTerminal className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'TASK_CATEGORY_AGENT_PTY':
       return <Terminal className={className} strokeWidth={1.75} aria-hidden="true" />;
@@ -575,7 +578,7 @@ export function RightSideTerminalTab({
     const schedule: BackgroundTaskSummary__Output[] = [];
     for (const task of mergedTasks) {
       const category = inferTaskCategory(task);
-      if (category === 'TASK_CATEGORY_USER_PTY') {
+      if (category === 'TASK_CATEGORY_USER_PTY' || category === 'TASK_CATEGORY_USER_QUICK_SHELL') {
         user.push(task);
       } else if (category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER') {
         schedule.push(task);

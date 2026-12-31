@@ -42,6 +42,11 @@ import {
 } from 'lucide-react';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  formatLocalizedDateString,
+  formatLocalizedDateTimeString,
+  formatLocalizedDateTimeTooltip,
+} from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import {
   buildPluginDraftViewKey,
@@ -56,6 +61,7 @@ import {
   type SduiActionHandler,
 } from './context';
 import { parseSduiPollingConfig } from './pollingScheduler';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import { extractInlineAvatarMap } from './SduiUserAvatar';
 import {
   EntityStatePill,
@@ -471,7 +477,8 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   props,
   onAction,
 }) => {
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const { pluginId, workspaceRoot, viewId, sharedStateViewId } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const canonicalViewId = normalizePluginDraftViewId(sharedStateViewId || viewId);
@@ -492,12 +499,33 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
 
   const hoverPlate = useHoverPlate();
   const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
+  const baseDataParams =
+    props.dataParams && typeof props.dataParams === 'object' && !Array.isArray(props.dataParams)
+      ? (props.dataParams as Record<string, unknown>)
+      : undefined;
+  const discussionDataParams = React.useMemo(
+    () => (props.lazyTimeline === true ? { ...(baseDataParams ?? {}), lazyTimeline: true } : baseDataParams),
+    [baseDataParams, props.lazyTimeline],
+  );
   const { data: sliceData, loading } = useSduiDataSlice<Record<string, unknown>>(
     node.dataKey,
-    props.dataParams as Record<string, unknown> | undefined,
+    discussionDataParams,
     { polling: pollingConfig },
   );
-  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const overviewDataKeyProp =
+    typeof props.overviewDataKey === 'string' ? props.overviewDataKey.trim() : '';
+  const activeOverviewKey = !sliceData && overviewDataKeyProp ? overviewDataKeyProp : undefined;
+  const { data: overviewData, loading: overviewLoading } = useSduiDataSlice<Record<string, unknown>>(
+    activeOverviewKey,
+    baseDataParams,
+  );
+  const inlineAvatarMap = React.useMemo(() => {
+    const ovMap = extractInlineAvatarMap(overviewData);
+    const fullMap = extractInlineAvatarMap(sliceData);
+    if (!ovMap) return fullMap;
+    if (!fullMap) return ovMap;
+    return { ...ovMap, ...fullMap };
+  }, [overviewData, sliceData]);
   const avatarResolveDataKey =
     typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
   const [activeAnchor, setActiveAnchor] = React.useState('root');
@@ -516,10 +544,17 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     [],
   );
 
-  const merged = React.useMemo(
-    () => (sliceData && typeof sliceData === 'object' ? { ...props, ...sliceData } : props),
-    [props, sliceData],
-  );
+  const merged = React.useMemo(() => {
+    if (sliceData && typeof sliceData === 'object') {
+      return overviewData && typeof overviewData === 'object'
+        ? { ...props, ...overviewData, ...sliceData }
+        : { ...props, ...sliceData };
+    }
+    if (overviewData && typeof overviewData === 'object') {
+      return { ...props, ...overviewData };
+    }
+    return props;
+  }, [overviewData, props, sliceData]);
 
   const entityKind = String(merged.entityKind ?? '').trim().toLowerCase();
   const isPR = entityKind === 'pr' || entityKind === 'pull_request';
@@ -750,7 +785,17 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     lifecycle?.viewerCanMerge !== false &&
     (lifecycle?.allowedMergeMethods === undefined || lifecycle.allowedMergeMethods.length > 0);
 
-  const isInitialLoading = loading && !entityState && !author;
+  const isInitialLoading = (loading || overviewLoading) && !entityState && !author;
+  const isDiscussionAsyncLoading = Boolean(node.dataKey && !sliceData && loading && (entityState || author));
+  const sidebarHydrateBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    isInitialLoading ? 'loading' : 'ready',
+    {
+      radiusPx: 2.4,
+      yPx: 2,
+      fromOpacity: 0.36,
+      durationMs: 190,
+    },
+  );
 
   return (
     <div
@@ -758,7 +803,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
       data-sdui-kind="entity_sidebar"
       className="flex min-h-0 flex-1 flex-col overflow-hidden select-none"
     >
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto py-1">
+      <div ref={sidebarHydrateBlurRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto py-1">
         {/* 分节 1：状态、作者与时间 */}
         <section className="space-y-2.5 px-3 py-2.5">
           {isInitialLoading ? (
@@ -911,8 +956,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
               {createdAt ? (
                 <div className="flex items-center justify-between gap-2 text-[11.5px]">
                   <span className="text-muted-foreground">{t('sdui.sidebar.createdAt')}</span>
-                  <span className="font-mono text-[11px] text-foreground/85 tabular-nums">
-                    {createdAt}
+                  <span
+                    title={formatLocalizedDateTimeTooltip(createdAt, activeLocale)}
+                    className="font-mono text-[11px] text-foreground/85 tabular-nums"
+                  >
+                    {formatLocalizedDateTimeString(createdAt, activeLocale)}
                   </span>
                 </div>
               ) : null}
@@ -920,8 +968,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
               {updatedAt && updatedAt !== createdAt ? (
                 <div className="flex items-center justify-between gap-2 text-[11.5px]">
                   <span className="text-muted-foreground">{t('sdui.sidebar.updatedAt')}</span>
-                  <span className="font-mono text-[11px] text-foreground/85 tabular-nums">
-                    {updatedAt}
+                  <span
+                    title={formatLocalizedDateTimeTooltip(updatedAt, activeLocale)}
+                    className="font-mono text-[11px] text-foreground/85 tabular-nums"
+                  >
+                    {formatLocalizedDateTimeString(updatedAt, activeLocale)}
                   </span>
                 </div>
               ) : null}
@@ -1447,8 +1498,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                           {dep.environment}
                         </div>
                         {dep.updatedAt ? (
-                          <div className="truncate font-mono text-[10px] text-muted-foreground tabular-nums">
-                            {dep.updatedAt}
+                          <div
+                            title={formatLocalizedDateTimeTooltip(dep.updatedAt, activeLocale)}
+                            className="truncate font-mono text-[10px] text-muted-foreground tabular-nums"
+                          >
+                            {formatLocalizedDateTimeString(dep.updatedAt, activeLocale)}
                           </div>
                         ) : null}
                       </div>
@@ -1560,8 +1614,11 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                         <span className="truncate">{item.author}</span>
                       </span>
                       {item.createdAt ? (
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-                          {item.createdAt}
+                        <span
+                          title={formatLocalizedDateTimeTooltip(item.createdAt, activeLocale)}
+                          className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums"
+                        >
+                          {formatLocalizedDateString(item.createdAt, activeLocale)}
                         </span>
                       ) : null}
                     </div>
@@ -1571,6 +1628,16 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                   </button>
                 );
               })}
+              {isDiscussionAsyncLoading ? (
+                <div
+                  data-slot="sdui-sidebar-outline-loading"
+                  aria-hidden="true"
+                  className="space-y-1.5 px-2.5 py-1.5"
+                >
+                  <div className="h-3.5 w-3/4 rounded bg-muted/45 animate-pulse" />
+                  <div className="h-3.5 w-2/3 rounded bg-muted/35 animate-pulse" />
+                </div>
+              ) : null}
             </div>
           </section>
         ) : null}

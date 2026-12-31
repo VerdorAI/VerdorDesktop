@@ -90,6 +90,7 @@ const DRAG_TONE_CLASS_MAP: Readonly<Record<InlineLabelTone, string>> = Object.fr
   link: 'verdor-drag-label-card--link',
   plugin: 'verdor-drag-label-card--plugin',
   'plugin-indigo': 'verdor-drag-label-card--plugin-indigo',
+  skill: 'verdor-drag-label-card--skill',
 });
 
 function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
@@ -178,6 +179,7 @@ function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
     case 'hash':
       return <Hash className={cls} strokeWidth={1.8} />;
     case 'sparkles':
+    case 'skill':
       return <Sparkles className={cls} strokeWidth={1.8} />;
     case 'square-terminal':
       return <SquareTerminal className={cls} strokeWidth={1.8} />;

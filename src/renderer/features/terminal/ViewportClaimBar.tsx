@@ -268,6 +268,9 @@ export function resolveTaskSourceLabel(
   sessionAgentLabel: string,
   t: TaskTranslateFn,
 ): string {
+  if (inferTaskCategory(task) === 'TASK_CATEGORY_USER_QUICK_SHELL') {
+    return t('sdui.quickShell.sourceBadge');
+  }
   const raw = (task.sourceEngine || '').trim();
   const lower = raw.toLowerCase();
   if (lower === 'claude-code' || lower === 'claude_code' || lower === 'claude') return 'Claude Code';

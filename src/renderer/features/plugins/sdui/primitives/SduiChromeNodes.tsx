@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiHostContext, type SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 
 export { SduiCompactListNode, type SduiCompactListNodeProps } from './SduiCompactListNode';
 
@@ -118,8 +119,16 @@ export const SduiToolbarNode: React.FC<SduiToolbarNodeProps> = ({
   titleText,
   children,
 }) => {
-  const { slot } = useSduiHostContext();
+  const { slot, toolbarTrailing } = useSduiHostContext();
   const isSheetBar = slot === 'sheet' || props.variant === 'sheet' || props.size === 'sheet';
+  const showHostTrailing = slot === 'compact' && Boolean(toolbarTrailing);
+
+  const leadingContent =
+    titleText && !React.Children.count(children) ? (
+      <span className="truncate px-1 text-[12.5px] font-medium text-foreground">{titleText}</span>
+    ) : (
+      children
+    );
 
   return (
     <SduiToolbarContext.Provider value={true}>
@@ -131,12 +140,18 @@ export const SduiToolbarNode: React.FC<SduiToolbarNodeProps> = ({
           isSheetBar ? 'h-10' : 'h-9',
         )}
       >
-        {titleText && !React.Children.count(children) ? (
-          <span className="truncate px-1 text-[12.5px] font-medium text-foreground">
-            {titleText}
-          </span>
+        {showHostTrailing ? (
+          <>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">{leadingContent}</div>
+            <div
+              data-slot="sdui-toolbar-host-trailing"
+              className="flex shrink-0 items-center"
+            >
+              {toolbarTrailing}
+            </div>
+          </>
         ) : (
-          children
+          leadingContent
         )}
       </div>
     </SduiToolbarContext.Provider>
@@ -246,6 +261,13 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
 
   const activeChildPanel =
     children.length > 0 ? (children.find((ch) => ch.id === currentValue) ?? null) : null;
+  const segmentedPanelBlurRef = useSduiBlurTransition<HTMLDivElement>(currentValue, {
+    enabled: Boolean(activeChildPanel),
+    radiusPx: 2.6,
+    yPx: 3,
+    fromOpacity: 0.34,
+    durationMs: 200,
+  });
 
   const useDynamicGrid = resolvedLayout === 'grid' && options.length > 1;
   const gridTrackStyle = React.useMemo<React.CSSProperties | undefined>(
@@ -285,7 +307,7 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
         )}
       />
       {activeChildPanel && renderChildNode && (activeChildPanel.children?.length ?? 0) > 0 ? (
-        <div data-slot="sdui-segmented-panel">
+        <div ref={segmentedPanelBlurRef} data-slot="sdui-segmented-panel">
           {activeChildPanel.children!.map((sub, idx) => renderChildNode(sub, idx))}
         </div>
       ) : null}

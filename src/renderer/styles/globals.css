@@ -2559,6 +2559,7 @@ html[data-motion='off'] .st-dot {
   color: var(--rail-bamboo);
 }
 
+.st-dot[data-kind='running-spin'][data-tone='cinnabar'],
 .st-dot[data-kind='cinnabar-solid'] {
   background: var(--rail-cinnabar);
   color: var(--rail-cinnabar);
@@ -2576,11 +2577,13 @@ html[data-motion='off'] .st-dot {
   color: var(--rail-neutral);
 }
 
+.st-dot[data-kind='running-spin'][data-tone='neutral'],
 .st-dot[data-kind='neutral-solid'] {
   background: var(--rail-neutral);
   color: var(--rail-neutral);
 }
 
+.st-dot[data-kind='running-spin'][data-tone='amber'],
 .st-dot[data-kind='amber-solid'],
 .st-dot[data-kind='amber-spin'] {
   background: var(--rail-amber);
@@ -3112,6 +3115,11 @@ html[data-motion='off'] .verdor-group-head-absorb,
 html[data-motion='reduced'] .verdor-live-ticker-in,
 html[data-motion='off'] .verdor-live-ticker-in {
   animation: none;
+}
+
+/* Timeline 连续行间滑板接管可点击步骤与过程组头底色，避免与原行内 hover:bg-* 叠色发深（spec/0020） */
+[data-timeline-hover-plate-host='true'] [data-timeline-hover-row='true']:hover {
+  background-color: transparent;
 }
 
 /* 侧栏会话行布局隔离与右上角纯合成层交叉淡换（BUG 0167 / BUG 0191：零 filter: blur 动画、零 min-width 重排、零 :has() 样式失效、滚动期冻结 hover 重绘） */

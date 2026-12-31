@@ -222,4 +222,41 @@ describe('SduiAccountPopoverButton & SduiNode toolbar account popover', () => {
     expect(JSON.stringify(tree)).not.toContain('sdui.accountPopover.');
     harness.unmount();
   });
+
+  it('invokes linked refreshActionId from avatar popover and never renders empty/connected placeholder', () => {
+    const reloadSpy = vi.fn();
+    vi.spyOn(sduiContext, 'useSduiDataSlice').mockImplementation(() => ({
+      data: null,
+      loading: false,
+      reload: reloadSpy,
+    }));
+    const onAction = vi.fn(async () => true);
+    const harness = mountHookHarness(hookBridge, SduiAccountPopoverButton, {
+      nodeId: 'gh-account-btn',
+      displayLabel: '',
+      buttonClassName: 'h-7 px-2',
+      accountCardDataKey: 'account:profile',
+      accountHost: 'github.com',
+      refreshActionId: 'refresh',
+      refreshLabel: '刷新',
+      onAction,
+    });
+
+    let tree = harness.getTree();
+    const popoverRoot = findElement(tree, (el) => typeof el.props.onOpenChange === 'function');
+    (popoverRoot!.props.onOpenChange as (next: boolean) => void)(true);
+    tree = harness.rerender();
+
+    const refreshBtn = findElement(tree, (el) => el.props['data-sdui-account-refresh'] === 'true');
+    expect(refreshBtn).toBeTruthy();
+    (refreshBtn!.props.onClick as () => void)();
+
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith({
+      actionId: 'refresh',
+      actionKind: 'call_plugin_action',
+      payloadJson: '{}',
+    });
+    harness.unmount();
+  });
 });

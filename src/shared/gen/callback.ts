@@ -49,6 +49,8 @@ export interface ProtoGrpcType {
         DiscardWorkspaceFilesResponse: MessageTypeDefinition
         GetBrowserControlStatusRequest: MessageTypeDefinition
         GetBrowserControlStatusResponse: MessageTypeDefinition
+        GetFileDiffContentsRequest: MessageTypeDefinition
+        GetFileDiffContentsResponse: MessageTypeDefinition
         GetFileDiffRequest: MessageTypeDefinition
         GetFileDiffResponse: MessageTypeDefinition
         GetGitCommitDetailRequest: MessageTypeDefinition
@@ -105,6 +107,7 @@ export interface ProtoGrpcType {
         PluginToolProgressStep: MessageTypeDefinition
         PluginToolStepStatus: EnumTypeDefinition
         PromptImageCapability: EnumTypeDefinition
+        QuickShellReadToolDetail: MessageTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition
         ReadSkillContentRequest: MessageTypeDefinition

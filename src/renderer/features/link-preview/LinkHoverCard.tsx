@@ -27,13 +27,15 @@ import { useBrowserStore } from '@/stores/browser.store';
 import { MountLabel } from '@/components/common/MountLabel';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { FileHoverCard, type FileSnippetSource } from './FileHoverCard';
 import type { ToolEditChangeSet } from './editDiffModel';
 import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
 import { createInlineVirtualAnchor, type PointerCoords } from './inlineAnchor';
 import { LinkContextMenu } from './LinkContextMenu';
-import type { ClassifiedLinkTarget } from './linkRouter';
+import { openShellTaskLink, type ClassifiedLinkTarget } from './linkRouter';
+import { ShellRefHoverCard } from './ShellRefHoverCard';
 import { UniversalLinkCard, type LinkCardCandidateSwitcher } from './UniversalLinkCard';
 import { useHoverCardDisabled } from './useLinkPreviewCache';
 
@@ -362,10 +364,12 @@ export function LinkHoverCard({
 
   const isFileLink = route.kind === 'file';
   const isFolderLink = route.kind === 'folder';
+  const isShellLink = route.kind === 'shell';
   const hasImagePreview = Boolean(imagePreview && imagePreview.src);
   const isHttpLink = /^https?:\/\//i.test(href);
   const hasRichCard = Boolean(card);
-  const useFallbackTooltip = !hasImagePreview && !isFileLink && !isFolderLink && !hasRichCard;
+  const useFallbackTooltip =
+    !hasImagePreview && !isFileLink && !isFolderLink && !isShellLink && !hasRichCard;
   const openDelay = useFallbackTooltip ? FALLBACK_TOOLTIP_DELAY_MS : HOVER_CARD_OPEN_DELAY_MS;
   const closeDelay = useFallbackTooltip
     ? FALLBACK_TOOLTIP_CLOSE_DELAY_MS
@@ -468,6 +472,13 @@ export function LinkHoverCard({
   const handleOpenInRightSideResolved = React.useCallback(() => {
     setHoverOpen(false);
     syncHoverOcclusion(false);
+    if (route.kind === 'shell') {
+      useTerminalStore.getState().setActiveTask(route.shell.taskId);
+      const ui = useUiStore.getState();
+      ui.openModuleInPane(0, 'terminal');
+      ui.selectItemForSheet(0, route.shell.taskId);
+      return;
+    }
     if (onOpenInRightSide) {
       onOpenInRightSide();
       return;
@@ -478,7 +489,7 @@ export function LinkHoverCard({
         title: card?.title || linkText || undefined,
       });
     }
-  }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide, syncHoverOcclusion]);
+  }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide, route, syncHoverOcclusion]);
 
   const handleOpenPluginResolved = React.useCallback(
     (targetPluginId?: string, canonicalUrl?: string) => {
@@ -499,6 +510,18 @@ export function LinkHoverCard({
       onLinkClick?.(e);
       if (e.defaultPrevented) return;
       if (
+        route.kind === 'shell' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.button === 0
+      ) {
+        e.preventDefault();
+        openShellTaskLink(route.shell.taskId);
+        return;
+      }
+      if (
         isHttpLink &&
         !e.metaKey &&
         !e.ctrlKey &&
@@ -510,7 +533,7 @@ export function LinkHoverCard({
         handleOpenInRightSideResolved();
       }
     },
-    [handleOpenInRightSideResolved, isHttpLink, onLinkClick],
+    [handleOpenInRightSideResolved, isHttpLink, onLinkClick, route],
   );
 
   const handleNativeDragStart = React.useCallback(
@@ -634,6 +657,12 @@ export function LinkHoverCard({
                   <ImageHoverCard
                     {...imagePreview}
                     onOpenInRightSide={handleOpenInRightSideResolved}
+                  />
+                ) : isShellLink && route.kind === 'shell' ? (
+                  <ShellRefHoverCard
+                    taskId={route.shell.taskId}
+                    label={linkText}
+                    onOpenInTerminal={handleOpenInRightSideResolved}
                   />
                 ) : isFolderLink ? (
                   <FolderHoverCard

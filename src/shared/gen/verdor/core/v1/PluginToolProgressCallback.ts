@@ -23,7 +23,9 @@ export interface PluginToolProgressCallback {
   'badges'?: (_verdor_core_v1_PluginToolBadge)[];
   'steps'?: (_verdor_core_v1_PluginToolProgressStep)[];
   'ttlMs'?: (number);
+  'spinning'?: (boolean);
   '_percent'?: "percent";
+  '_spinning'?: "spinning";
 }
 
 export interface PluginToolProgressCallback__Output {
@@ -44,5 +46,7 @@ export interface PluginToolProgressCallback__Output {
   'badges': (_verdor_core_v1_PluginToolBadge__Output)[];
   'steps': (_verdor_core_v1_PluginToolProgressStep__Output)[];
   'ttlMs': (number);
+  'spinning'?: (boolean);
   '_percent'?: "percent";
+  '_spinning'?: "spinning";
 }

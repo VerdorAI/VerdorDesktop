@@ -27,7 +27,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { useSduiDataSlice, type SduiActionHandler } from './context';
+import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -101,6 +101,10 @@ export interface SduiAccountPopoverButtonProps {
   readonly authMethodLabel?: string;
   /** 可选个人主页外链 URL。 */
   readonly profileWebUrl?: string;
+  /** 可选联动刷新的插件视图动作 ID（例如 `'refresh'`，点击头像卡片内刷新时同步刷新视图与账号配额）。 */
+  readonly refreshActionId?: string;
+  /** 可选联动刷新按钮提示文案。 */
+  readonly refreshLabel?: string;
   /** 可选断开连接动作 ID。 */
   readonly disconnectActionId?: string;
   /** 可选断开连接按钮文案。 */
@@ -270,16 +274,28 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
   authMethod,
   authMethodLabel,
   profileWebUrl,
+  refreshActionId,
+  refreshLabel,
   disconnectActionId,
   disconnectLabel,
   onAction,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const { isRefreshing } = useSduiHostContext();
   const [open, setOpen] = React.useState(false);
   const [forceTick, setForceTick] = React.useState(0);
+  const [refreshingView, setRefreshingView] = React.useState(false);
   const [disconnecting, setDisconnecting] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const lastValidSliceRef = React.useRef<Record<string, unknown> | null>(null);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   const dataParams = React.useMemo(
     () => (forceTick > 0 ? { force: true, _r: forceTick } : undefined),
@@ -325,6 +341,11 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
     avatarDataUrl ||
     profile?.avatarUrl ||
     avatarResolveTarget;
+  // 顶栏头像旁仅展示真实账号名（绝不展示「已连接」占位文案）；登录名尚未落库时仅展示头像。
+  const triggerDisplayLabel = resolvedLogin
+    ? `@${resolvedLogin}`
+    : displayLabel.trim();
+  const triggerAriaAccount = triggerDisplayLabel || resolvedHost || 'account';
   const hasHeadlineName = Boolean(
     resolvedName && resolvedName.toLowerCase() !== resolvedLogin.toLowerCase(),
   );
@@ -333,11 +354,29 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
       profile.rateLimitCooldownUntilUnix * 1000 > nowMs,
   );
   const isInitialLoading = loading && !profile;
+  const isRefreshBusy = loading || refreshingView || Boolean(isRefreshing);
+  const refreshTooltip = refreshActionId
+    ? t('sdui.accountPopover.refreshAllTitle')
+    : refreshLabel || t('sdui.accountPopover.refreshTitle');
 
   const handleManualRefresh = () => {
     setNowMs(Date.now());
     setForceTick((n) => n + 1);
     reload();
+    if (refreshActionId && !refreshingView) {
+      setRefreshingView(true);
+      void Promise.resolve(
+        onAction({
+          actionId: refreshActionId,
+          actionKind: 'call_plugin_action',
+          payloadJson: '{}',
+        }),
+      ).finally(() => {
+        if (mountedRef.current) {
+          setRefreshingView(false);
+        }
+      });
+    }
   };
 
   const handleDisconnect = async () => {
@@ -366,16 +405,16 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
             data-sdui-node={nodeId}
             data-sdui-account-popover-trigger="true"
             disabled={disabled}
-            aria-label={t('sdui.accountPopover.triggerAria', { account: displayLabel })}
-            className={buttonClassName}
+            aria-label={t('sdui.accountPopover.triggerAria', { account: triggerAriaAccount })}
+            className={cn('min-w-0 max-w-full', buttonClassName)}
           >
             <SduiUserAvatar
-              name={displayLabel}
+              name={triggerDisplayLabel || resolvedHost || 'G'}
               avatarUrl={avatarDataUrl || avatarResolveTarget}
               resolveDataKey={avatarResolveDataKey}
               size="xs"
             />
-            <span className="truncate">{displayLabel}</span>
+            {triggerDisplayLabel ? <span className="truncate">{triggerDisplayLabel}</span> : null}
           </button>
         }
       />
@@ -436,14 +475,16 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
               <button
                 type="button"
                 data-sdui-account-refresh="true"
-                disabled={loading}
-                title={t('sdui.accountPopover.refreshTitle')}
-                aria-label={t('sdui.accountPopover.refreshTitle')}
+                data-sdui-refresh-busy={isRefreshBusy ? 'true' : undefined}
+                disabled={isRefreshBusy}
+                aria-busy={isRefreshBusy || undefined}
+                title={refreshTooltip}
+                aria-label={refreshTooltip}
                 onClick={handleManualRefresh}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:opacity-45"
               >
                 <RefreshCw
-                  className={cn('size-3.5', loading && 'motion-safe:animate-spin')}
+                  className={cn('size-3.5', isRefreshBusy && 'motion-safe:animate-spin')}
                   strokeWidth={1.8}
                 />
               </button>

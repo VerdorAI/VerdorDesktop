@@ -112,11 +112,33 @@ export {
   type FencedMarkdownBlockProps,
 } from './blocks/FencedMarkdownBlock';
 export {
+  DEFAULT_MARKDOWN_HOST_RUNTIME_CONTEXT,
   DEFAULT_MARKDOWN_PREVIEW_CONTEXT,
+  MarkdownHostRuntimeContext,
   MarkdownPreviewContext,
+  useMarkdownHostRuntimeContext,
   useMarkdownPreviewContext,
+  type MarkdownHostRuntimeContextValue,
   type MarkdownPreviewContextValue,
 } from './blocks/markdownPreviewContext';
+export {
+  QUICK_SHELL_ALLOWED_LANGUAGES,
+  QUICK_SHELL_TRUSTED_PROFILES,
+  QuickShellCodeBlockHeaderActions,
+  QuickShellInlineDrawer,
+  evaluateQuickShellGuard,
+  extractConsoleShellCommands,
+  hasHiddenBidiChars,
+  isConsoleSessionLanguage,
+  isHighRiskShellCommand,
+  isQuickShellLanguageSupported,
+  isQuickShellProfileTrusted,
+  sanitizeQuickShellDir,
+  type QuickShellCodeBlockHeaderActionsProps,
+  type QuickShellGuardReason,
+  type QuickShellGuardResult,
+  type QuickShellInlineDrawerProps,
+} from './blocks/QuickShellInlineDrawer';
 export {
   FencedCodeRouter,
   isUnifiedDiffContent,

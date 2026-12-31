@@ -14,6 +14,7 @@ import {
   Globe,
   Hash,
   PanelRightOpen,
+  SquareTerminal,
 } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
@@ -28,6 +29,7 @@ import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
@@ -83,6 +85,8 @@ export function deriveLinkCitationText(route: ClassifiedLinkTarget): string {
       return formatFileReference(route.file);
     case 'folder':
       return route.folder.folderPath;
+    case 'shell':
+      return `shell:${route.shell.taskId}`;
     case 'builtin':
       return route.builtin.refLabel;
     case 'plugin': {
@@ -202,6 +206,13 @@ export function LinkContextMenu({
       onOpenInRightSide();
       return;
     }
+    if (route.kind === 'shell') {
+      useTerminalStore.getState().setActiveTask(route.shell.taskId);
+      const ui = useUiStore.getState();
+      ui.openModuleInPane(0, 'terminal');
+      ui.selectItemForSheet(0, route.shell.taskId);
+      return;
+    }
     if (route.kind === 'folder') {
       useWorkspaceStore.getState().openRightSideForFolder(route.folder.folderPath);
       return;
@@ -241,6 +252,25 @@ export function LinkContextMenu({
                   inert
                   className="w-full max-w-none rounded-lg border-border/70 shadow-none"
                 />
+              ) : route.kind === 'shell' ? (
+                <div
+                  inert
+                  data-slot="link-context-shell-header"
+                  className="pointer-events-none select-none flex items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-2.5 py-2"
+                >
+                  <SquareTerminal
+                    className="size-4 shrink-0 text-[var(--label-session,var(--emphasis))]"
+                    strokeWidth={1.75}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono text-[12px] font-medium text-foreground">
+                      {markdownLabel}
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-muted-foreground">
+                      {`shell:${route.shell.taskId}`}
+                    </div>
+                  </div>
+                </div>
               ) : route.kind === 'folder' ? (
                 <div
                   inert

@@ -15,8 +15,12 @@ import {
 } from 'lucide-react';
 import { DockedRimRow, QueueStackLayers } from '@/components/ui/docked-rim';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { renderQueuedSummaryContent } from '@/features/approval';
+import { collectKnownSkillNames } from '@/features/composer/composerTriggers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
 // 导出纯业务内容子组件
@@ -396,6 +400,17 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     defaultExpanded = false,
   }) {
     const { t } = useAppTranslation('chat');
+    const workspaceSkills = useWorkspaceStore((s) => s.skills);
+    const workspaceSlashCommands = useWorkspaceStore((s) => s.slashCommands);
+    const sessionAvailableCommands = useSessionStore((s) => s.view.availableCommands);
+    const knownSkillNames = React.useMemo(
+      () =>
+        collectKnownSkillNames(workspaceSkills, [
+          ...workspaceSlashCommands,
+          ...(sessionAvailableCommands ?? []),
+        ]),
+      [sessionAvailableCommands, workspaceSkills, workspaceSlashCommands],
+    );
     const count = steering.length + followUp.length;
     const [expanded, setExpanded] = React.useState(defaultExpanded);
     React.useEffect(() => {
@@ -446,7 +461,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
             {attachmentSummary ? (
               <span className="mr-1 text-muted-foreground">{attachmentSummary} ·</span>
             ) : null}
-            {text}
+            {renderQueuedSummaryContent(text, knownSkillNames)}
           </span>
           {stacked && index === 0 ? (
             <button

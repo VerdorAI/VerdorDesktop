@@ -22,6 +22,10 @@ import {
 import { VerdorMarkdown } from '@/components/markdown';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  formatLocalizedDateTimeString,
+  formatLocalizedDateTimeTooltip,
+} from '@/lib/formatIntl';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -192,7 +196,8 @@ export const SduiDiffLineThread: React.FC<SduiDiffLineThreadProps> = ({
   onRemoveDraft,
   onCancelCompose,
 }) => {
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const { reportInlineEditing } = useSduiHostContext();
   const [draftBody, setDraftBody] = React.useState('');
   const [targetLine, setTargetLine] = React.useState<number>(line > 0 ? line : 1);
@@ -272,7 +277,14 @@ export const SduiDiffLineThread: React.FC<SduiDiffLineThreadProps> = ({
                 </span>
               ) : null}
             </div>
-            {c.createdAt ? <span className="font-mono text-[10.5px]">{c.createdAt}</span> : null}
+            {c.createdAt ? (
+              <span
+                title={formatLocalizedDateTimeTooltip(c.createdAt, activeLocale)}
+                className="font-mono text-[10.5px] tabular-nums"
+              >
+                {formatLocalizedDateTimeString(c.createdAt, activeLocale)}
+              </span>
+            ) : null}
           </div>
           <div className="text-[12px] text-foreground select-text">
             <VerdorMarkdown profile="plugin-sdui" content={c.body} />
@@ -493,7 +505,8 @@ export const SduiDiffFloatingReviewCard: React.FC<SduiDiffFloatingReviewCardProp
   onSubmit,
   onClose,
 }) => {
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const { reportInlineEditing } = useSduiHostContext();
   const cardRef = React.useRef<HTMLFormElement>(null);
   const [position, setPosition] = React.useState({ left: 12, top: 48, width: 344 });

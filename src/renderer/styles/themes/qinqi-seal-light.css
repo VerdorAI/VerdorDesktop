@@ -92,6 +92,7 @@ html[data-theme="light"],
   --label-link: #3c6194;
   --label-plugin: #8e3562;
   --label-plugin-indigo: #7b3d8f;
+  --label-skill: #2e6b54;
 
   /* 8 档设备语义色板（素笺 · 幽篁东方低饱和色阶，确保点标/徽标对比度 >= 4.5:1，design/0082） */
   --device-tone-bamboo: #2e6b54;

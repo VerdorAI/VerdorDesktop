@@ -28,6 +28,7 @@ import {
   normalizePendingApproval,
   normalizePlanUpdatedEvent,
   normalizePluginToolProgressCallback,
+  normalizeQuickShellUpdatedEvent,
   normalizeRuntimeMonitorSnapshot,
   normalizeSessionConfigOptions,
   normalizeSessionEditDiff,
@@ -3107,6 +3108,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['planUpdated', 'plan_updated'],
   ['backgroundTaskUpdated', 'background_task_updated'],
   ['nativeToolUpdated', 'native_tool_updated'],
+  ['quickShellUpdated', 'quick_shell_updated'],
 ];
 
 export { normalizeContextWindowMetrics };
@@ -3436,6 +3438,8 @@ export function normalizeSessionServerFrame(
           toolMeta,
           synthetic,
         };
+      } else if (camelKey === 'quickShellUpdated') {
+        normalized.quickShellUpdated = normalizeQuickShellUpdatedEvent(val);
       } else {
         normalized[camelKey] = val;
       }

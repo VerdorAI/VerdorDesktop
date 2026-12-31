@@ -34,6 +34,7 @@ import {
   Play,
   Puzzle,
   Sparkles,
+  SquareTerminal,
   X,
   XCircle,
 } from 'lucide-react';
@@ -120,6 +121,7 @@ const TONE_CLASS_MAP: Record<InlineLabelTone, string> = {
   link: 'verdor-inline-label--link',
   plugin: 'verdor-inline-label--plugin',
   'plugin-indigo': 'verdor-inline-label--plugin-indigo',
+  skill: 'verdor-inline-label--skill',
 };
 
 function renderIconByName(iconName: string, className: string): React.ReactNode {
@@ -144,6 +146,11 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
     case 'message-square':
     case 'session':
       return <MessageSquare className={className} strokeWidth={1.8} />;
+    case 'square-terminal':
+    case 'squareterminal':
+    case 'terminal':
+    case 'shell':
+      return <SquareTerminal className={className} strokeWidth={1.8} />;
     case 'globe':
       return <Globe className={className} strokeWidth={1.8} />;
     case 'puzzle':
@@ -209,6 +216,7 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
     case 'hash':
       return <Hash className={className} strokeWidth={1.8} />;
     case 'sparkles':
+    case 'skill':
       return <Sparkles className={className} strokeWidth={1.8} />;
     case 'external-link':
       return <ExternalLink className={className} strokeWidth={1.8} />;

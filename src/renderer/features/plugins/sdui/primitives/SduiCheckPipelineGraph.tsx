@@ -3,9 +3,10 @@
  *
  * @remarks
  * 承接 `design/0078` 与 `spec/0007` / `spec/0008`：
- * - 上栏直观展示各 Workflow Run 泳道内任务节点的 `needs:` 依赖执行路径与实时状态；
- * - 默认提供可点击节点、平滑贝塞尔连线与无感缩放的交互式拓扑图（点击节点即时联动下方实时日志与右侧轨）；
- * - 支持一键切换离线 {@link MermaidDiagram} 流程图视图与复制标准 `flowchart LR` 源码，并提供受控重跑入口。
+ * - 直观展示各 Workflow Run 泳道内任务节点的 `needs:` 依赖执行路径与实时状态；
+ * - 支持「上下展示（stacked）」与「左右展示（split）」一键切换：工作流并行任务较多时可切换左右分栏以获得完整纵深视野；
+ * - 默认提供可点击节点、平滑贝塞尔连线与无感缩放的交互式拓扑图（点击节点即时联动任务详情与右侧轨）；
+ * - 支持丝绒平滑折叠、一键切换无框离线 {@link MermaidDiagram} 流程图视图与复制标准 `flowchart LR` 源码，并提供受控重跑入口。
  *
  * @packageDocumentation
  */
@@ -14,25 +15,28 @@ import * as React from 'react';
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
+  Columns2,
   Copy,
   GitBranch,
   Loader2,
   MinusCircle,
   Play,
   RotateCcw,
+  Rows2,
   Workflow,
   XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { MermaidDiagram } from '@/components/common/MermaidDiagram';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import {
   buildWorkflowMermaidSource,
   computePipelineDagLayout,
@@ -43,6 +47,9 @@ import {
 // ==============================
 // 导出流程图组件属性契约
 // ==============================
+
+/** 检查工作台主排布方向（上下展示或左右展示）。 */
+export type CheckWorkbenchLayout = 'stacked' | 'split';
 
 /** {@link SduiCheckPipelineGraph} 组件属性。 */
 export interface SduiCheckPipelineGraphProps {
@@ -60,6 +67,18 @@ export interface SduiCheckPipelineGraphProps {
   readonly rerunActionId?: string;
   /** SDUI 动作派发回调。 */
   readonly onAction?: SduiActionHandler;
+  /** 当前工作台排布方向（默认 `'stacked'` 上下展示）。 */
+  readonly layout?: CheckWorkbenchLayout;
+  /** 切换上下 / 左右排布回调（提供时在顶栏渲染布局切换按钮）。 */
+  readonly onLayoutChange?: (next: CheckWorkbenchLayout) => void;
+  /** 受控折叠状态（省略时由组件内部托管）。 */
+  readonly collapsed?: boolean;
+  /** 受控折叠变更回调。 */
+  readonly onCollapsedChange?: (next: boolean) => void;
+  /** 上下展示模式下用户显式拖拽后的画布像素高度（未拖拽时自适应内容高度并限制上限）。 */
+  readonly stackedStageHeightPx?: number | null;
+  /** 左右展示模式下整栏的动态像素宽度（由工作台纵向拖拽手柄驱动）。 */
+  readonly splitWidthPx?: number;
 }
 
 // ==============================
@@ -69,6 +88,7 @@ export interface SduiCheckPipelineGraphProps {
 const GRAPH_ZOOM_MIN = 0.7;
 const GRAPH_ZOOM_MAX = 1.4;
 const GRAPH_ZOOM_STEP = 0.15;
+const DEFAULT_STACKED_STAGE_HEIGHT_PX = 220;
 
 function clampGraphZoom(val: number): number {
   return Math.min(GRAPH_ZOOM_MAX, Math.max(GRAPH_ZOOM_MIN, Math.round(val * 100) / 100));
@@ -130,7 +150,7 @@ function renderPipelineBucketIcon(
 // ==============================
 
 /**
- * `[Renderer]` 渲染检查工作台顶部的交互式执行路径流程图与 Mermaid 切换区。
+ * `[Renderer]` 渲染检查工作台的交互式执行路径流程图与 Mermaid 切换区（支持上下 / 左右布局与丝绒折叠）。
  */
 export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
   workflows,
@@ -140,6 +160,12 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
   repo,
   rerunActionId,
   onAction,
+  layout = 'stacked',
+  onLayoutChange,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
+  stackedStageHeightPx = null,
+  splitWidthPx,
 }) => {
   const { t } = useAppTranslation('rightSide');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -147,7 +173,19 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const allowAnimation = effectiveMotionMode !== 'reduced';
 
-  const [collapsed, setCollapsed] = React.useState(false);
+  const [internalCollapsed, setInternalCollapsed] = React.useState(false);
+  const collapsed = controlledCollapsed ?? internalCollapsed;
+  const setCollapsed = React.useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolvedNext = typeof next === 'function' ? next(collapsed) : next;
+      if (controlledCollapsed === undefined) {
+        setInternalCollapsed(resolvedNext);
+      }
+      onCollapsedChange?.(resolvedNext);
+    },
+    [collapsed, controlledCollapsed, onCollapsedChange],
+  );
+
   const [viewMode, setViewMode] = React.useState<'interactive' | 'mermaid'>('interactive');
   const [zoom, setZoom] = React.useState(1);
   const [copiedMermaid, setCopiedMermaid] = React.useState(false);
@@ -238,19 +276,267 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
     [activeWorkflow, onAction, repo, rerunActionId, rerunningMode],
   );
 
+  const stageBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    `${activeWorkflow?.id ?? 'none'}::${viewMode}::${layout}::${collapsed ? 'collapsed' : 'open'}`,
+    {
+      radiusPx: 2.5,
+      yPx: 2,
+      fromOpacity: 0.36,
+      durationMs: 200,
+    },
+  );
+
   if (!activeWorkflow || !dagLayout) return null;
 
+  const isSplit = layout === 'split';
   const canRerun = Boolean(!activeWorkflow.isExternal && activeWorkflow.runId && rerunActionId && onAction);
   const hasFailedInWorkflow = activeWorkflow.jobs.some((j) => j.bucket === 'fail');
+
+  // 左右布局收起时收敛为纤细竖轨，将全部横向空间让渡给右侧日志查看器。
+  if (isSplit && collapsed) {
+    return (
+      <section
+        data-slot="sdui-check-pipeline-graph"
+        data-layout="split"
+        data-collapsed="true"
+        aria-label={t('sdui.checks.pipelineTitle')}
+        className="flex h-full w-9 shrink-0 flex-col items-center gap-2 border-r border-border/50 bg-background py-2 select-none"
+      >
+        <button
+          type="button"
+          data-slot="sdui-check-pipeline-expand-rail"
+          onClick={() => setCollapsed(false)}
+          aria-expanded={false}
+          aria-label={t('sdui.checks.expandGraph')}
+          title={t('sdui.checks.expandGraph')}
+          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+        >
+          <ChevronRight className="size-3.5" strokeWidth={1.85} />
+        </button>
+
+        <div className="relative flex size-6 items-center justify-center text-muted-foreground">
+          <Workflow className="size-3.5" strokeWidth={1.75} />
+          {hasActiveChecks ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute top-0.5 right-0.5 size-1.5 rounded-full bg-[var(--verdor-amber)]',
+                allowAnimation && 'dot-running',
+              )}
+            />
+          ) : hasFailedInWorkflow ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive"
+            />
+          ) : null}
+        </div>
+
+        {onLayoutChange ? (
+          <button
+            type="button"
+            data-slot="sdui-check-layout-stacked"
+            aria-label={t('sdui.checks.layoutStacked')}
+            title={t('sdui.checks.layoutStacked')}
+            onClick={() => onLayoutChange('stacked')}
+            className="mt-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <Rows2 className="size-3.5" strokeWidth={1.8} />
+          </button>
+        ) : null}
+      </section>
+    );
+  }
+
+  const stageCanvas = (
+    <div
+      ref={stageBlurRef}
+      data-slot="sdui-check-pipeline-stage"
+      className={cn(
+        'min-w-0',
+        isSplit ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'overflow-hidden',
+      )}
+      style={
+        !isSplit
+          ? stackedStageHeightPx !== null
+            ? { height: `${stackedStageHeightPx}px` }
+            : { maxHeight: `${DEFAULT_STACKED_STAGE_HEIGHT_PX}px` }
+          : undefined
+      }
+    >
+      {viewMode === 'mermaid' ? (
+        <div
+          data-slot="sdui-check-mermaid-stage"
+          className={cn(
+            'min-h-0 w-full overflow-auto bg-muted/10',
+            isSplit || stackedStageHeightPx !== null ? 'h-full' : 'max-h-[220px]',
+          )}
+        >
+          <MermaidDiagram
+            code={mermaidSource}
+            className="rounded-none border-0 bg-transparent"
+          />
+        </div>
+      ) : (
+        <div
+          data-slot="sdui-check-dag-stage"
+          className={cn(
+            'min-h-0 w-full overflow-auto bg-muted/10',
+            isSplit || stackedStageHeightPx !== null ? 'h-full' : 'max-h-[220px]',
+          )}
+        >
+          <div
+            className="relative shrink-0"
+            style={{
+              width: Math.ceil(dagLayout.width * zoom),
+              height: Math.ceil(dagLayout.height * zoom),
+            }}
+          >
+            <div
+              className="relative origin-top-left"
+              style={{
+                width: dagLayout.width,
+                height: dagLayout.height,
+                transform: `scale(${zoom})`,
+              }}
+            >
+              {/* 底层有向贝塞尔连线 */}
+              <svg
+                aria-hidden="true"
+                width={dagLayout.width}
+                height={dagLayout.height}
+                viewBox={`0 0 ${dagLayout.width} ${dagLayout.height}`}
+                className="pointer-events-none absolute inset-0 overflow-visible"
+              >
+                {dagLayout.edges.map((edge) => {
+                  const isIncidentToSelected =
+                    edge.fromId === selectedCheckId || edge.toId === selectedCheckId;
+                  const strokeColor = resolveEdgeStrokeColor(edge.bucket);
+                  return (
+                    <path
+                      key={edge.id}
+                      data-sdui-dag-edge={edge.id}
+                      d={edge.path}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={isIncidentToSelected ? 2 : 1.5}
+                      strokeOpacity={isIncidentToSelected ? 0.95 : 0.65}
+                      strokeDasharray={edge.bucket === 'pending' ? '4 3' : undefined}
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* 顶层可交互任务节点 */}
+              {dagLayout.nodes.map((node) => {
+                if (node.kind === 'trigger') {
+                  return (
+                    <div
+                      key={node.id}
+                      data-sdui-dag-trigger={node.id}
+                      style={{
+                        left: node.x,
+                        top: node.y,
+                        width: node.width,
+                        height: node.height,
+                      }}
+                      className="absolute flex flex-col justify-center rounded-lg border border-dashed border-border bg-card/70 px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                        <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+                        <span className="truncate">{node.label}</span>
+                      </div>
+                      {node.subLabel ? (
+                        <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground/80 tabular-nums">
+                          {node.subLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                }
+
+                const job = node.job!;
+                const isSelected = job.id === selectedCheckId;
+                const metaText =
+                  job.stepsTotal > 0
+                    ? t('sdui.checks.stepsProgress', {
+                        done: job.stepsCompleted,
+                        total: job.stepsTotal,
+                      })
+                    : job.appName || '';
+
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    data-sdui-dag-node={job.id}
+                    data-check-status={job.bucket}
+                    data-selected={isSelected ? 'true' : undefined}
+                    onClick={() => onSelectCheck(job.id)}
+                    style={{
+                      left: node.x,
+                      top: node.y,
+                      width: node.width,
+                      height: node.height,
+                    }}
+                    className={cn(
+                      'absolute flex flex-col justify-center rounded-lg border px-2.5 py-1.5 text-left tx-fast cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected
+                        ? 'border-primary bg-accent text-foreground shadow-xs'
+                        : job.bucket === 'fail'
+                          ? 'border-destructive/50 bg-card text-foreground hover:border-destructive/80 hover:bg-accent/50'
+                          : 'border-border/80 bg-card text-foreground hover:border-border hover:bg-accent/50',
+                    )}
+                  >
+                    {isSelected ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-2 left-0 w-[2.5px] rounded-full bg-primary"
+                      />
+                    ) : null}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {renderPipelineBucketIcon(job.bucket, allowAnimation, 'size-3.5')}
+                      <span className="truncate text-[12px] font-medium leading-tight">
+                        {job.name}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex min-w-0 items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                      <span className="truncate">
+                        {job.bucket === 'pending' && job.currentStepName
+                          ? job.currentStepName
+                          : metaText || t(`sdui.checks.status${capitalizeBucket(job.bucket)}`)}
+                      </span>
+                      {job.duration ? (
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                          {job.duration}
+                        </span>
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section
       data-slot="sdui-check-pipeline-graph"
+      data-layout={layout}
+      data-collapsed={collapsed ? 'true' : 'false'}
       aria-label={t('sdui.checks.pipelineTitle')}
-      className="flex shrink-0 flex-col bg-background select-none"
+      style={isSplit && splitWidthPx ? { width: `${splitWidthPx}px` } : undefined}
+      className={cn(
+        'flex shrink-0 flex-col bg-background select-none',
+        isSplit && 'h-full min-h-0 overflow-hidden',
+      )}
     >
-      {/* 顶栏：折叠开关 + 执行路径标题 + 实时态 + 模式切换 / 缩放 / 重跑 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-3 py-1.5">
+      {/* 顶栏：折叠开关 + 执行路径标题 + 实时态 + 布局切换 / 视图模式 / 缩放 / 重跑 */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/50 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -259,11 +545,13 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
             aria-label={collapsed ? t('sdui.checks.expandGraph') : t('sdui.checks.collapseGraph')}
             className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
-            {collapsed ? (
-              <ChevronRight className="size-3.5 text-muted-foreground" strokeWidth={1.85} />
-            ) : (
-              <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.85} />
-            )}
+            <ChevronRight
+              className={cn(
+                'size-3.5 text-muted-foreground transition-transform duration-150 ease-out',
+                !collapsed && 'rotate-90',
+              )}
+              strokeWidth={1.85}
+            />
             <Workflow className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
             <span>{t('sdui.checks.pipelineTitle')}</span>
           </button>
@@ -277,7 +565,7 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
                 </span>
               ) : null}
               {activeWorkflow.runAttempt && activeWorkflow.runAttempt > 1 ? (
-                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                <span className="shrink-0 rounded bg-muted/70 px-1 py-0.5 text-[10px] text-muted-foreground">
                   {t('sdui.checks.attemptBadge', { attempt: activeWorkflow.runAttempt })}
                 </span>
               ) : null}
@@ -287,7 +575,7 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
           {hasActiveChecks ? (
             <span
               data-slot="sdui-check-live-badge"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-medium text-[var(--verdor-amber)]"
+              className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-[var(--verdor-amber)]"
             >
               <span
                 aria-hidden="true"
@@ -301,13 +589,54 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          {onLayoutChange ? (
+            <div
+              role="group"
+              aria-label={t('sdui.checks.layoutToggleAria')}
+              className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
+            >
+              <button
+                type="button"
+                data-slot="sdui-check-layout-stacked"
+                aria-pressed={layout === 'stacked'}
+                aria-label={t('sdui.checks.layoutStacked')}
+                title={t('sdui.checks.layoutStacked')}
+                onClick={() => onLayoutChange('stacked')}
+                className={cn(
+                  'inline-flex size-5 items-center justify-center rounded tx-fast cursor-pointer',
+                  layout === 'stacked'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Rows2 className="size-3" strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                data-slot="sdui-check-layout-split"
+                aria-pressed={layout === 'split'}
+                aria-label={t('sdui.checks.layoutSplit')}
+                title={t('sdui.checks.layoutSplit')}
+                onClick={() => onLayoutChange('split')}
+                className={cn(
+                  'inline-flex size-5 items-center justify-center rounded tx-fast cursor-pointer',
+                  layout === 'split'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Columns2 className="size-3" strokeWidth={1.8} />
+              </button>
+            </div>
+          ) : null}
+
           {!collapsed ? (
             <>
               <div
                 role="group"
                 aria-label={t('sdui.checks.pipelineTitle')}
-                className="inline-flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]"
+                className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5 text-[11px]"
               >
                 <button
                   type="button"
@@ -382,9 +711,11 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
                 ) : (
                   <Copy className="size-3" strokeWidth={1.75} />
                 )}
-                <span className="hidden sm:inline">
-                  {copiedMermaid ? t('sdui.checks.copiedMermaid') : t('sdui.checks.copyMermaid')}
-                </span>
+                {!isSplit ? (
+                  <span className="hidden sm:inline">
+                    {copiedMermaid ? t('sdui.checks.copiedMermaid') : t('sdui.checks.copyMermaid')}
+                  </span>
+                ) : null}
               </button>
             </>
           ) : null}
@@ -426,7 +757,7 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
         <div
           role="tablist"
           aria-label={t('sdui.checks.workflowSelectorAria')}
-          className="flex items-center gap-1 overflow-x-auto border-b border-border/40 px-3 py-1"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/40 px-3 py-1"
         >
           {workflows.map((wf) => {
             const isActive = wf.id === activeWorkflow.id;
@@ -456,156 +787,14 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
         </div>
       ) : null}
 
-      {/* 画布主体：交互式 SVG + 可点击节点层 或 离线 Mermaid 图 */}
-      {!collapsed ? (
-        viewMode === 'mermaid' ? (
-          <div
-            data-slot="sdui-check-mermaid-stage"
-            className="max-h-[260px] overflow-auto bg-muted/20 p-2.5"
-          >
-            <MermaidDiagram code={mermaidSource} />
-          </div>
-        ) : (
-          <div
-            data-slot="sdui-check-dag-stage"
-            className="max-h-[250px] overflow-auto bg-muted/20"
-          >
-            <div
-              className="relative shrink-0"
-              style={{
-                width: Math.ceil(dagLayout.width * zoom),
-                height: Math.ceil(dagLayout.height * zoom),
-              }}
-            >
-              <div
-                className="relative origin-top-left"
-                style={{
-                  width: dagLayout.width,
-                  height: dagLayout.height,
-                  transform: `scale(${zoom})`,
-                }}
-              >
-                {/* 底层有向贝塞尔连线 */}
-                <svg
-                  aria-hidden="true"
-                  width={dagLayout.width}
-                  height={dagLayout.height}
-                  viewBox={`0 0 ${dagLayout.width} ${dagLayout.height}`}
-                  className="pointer-events-none absolute inset-0 overflow-visible"
-                >
-                  {dagLayout.edges.map((edge) => {
-                    const isIncidentToSelected =
-                      edge.fromId === selectedCheckId || edge.toId === selectedCheckId;
-                    const strokeColor = resolveEdgeStrokeColor(edge.bucket);
-                    return (
-                      <path
-                        key={edge.id}
-                        data-sdui-dag-edge={edge.id}
-                        d={edge.path}
-                        fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={isIncidentToSelected ? 2 : 1.5}
-                        strokeOpacity={isIncidentToSelected ? 0.95 : 0.65}
-                        strokeDasharray={edge.bucket === 'pending' ? '4 3' : undefined}
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
-                </svg>
-
-                {/* 顶层可交互任务节点 */}
-                {dagLayout.nodes.map((node) => {
-                  if (node.kind === 'trigger') {
-                    return (
-                      <div
-                        key={node.id}
-                        data-sdui-dag-trigger={node.id}
-                        style={{
-                          left: node.x,
-                          top: node.y,
-                          width: node.width,
-                          height: node.height,
-                        }}
-                        className="absolute flex flex-col justify-center rounded-lg border border-dashed border-border bg-card/70 px-2.5 py-1.5"
-                      >
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                          <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
-                          <span className="truncate">{node.label}</span>
-                        </div>
-                        {node.subLabel ? (
-                          <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground/80 tabular-nums">
-                            {node.subLabel}
-                          </span>
-                        ) : null}
-                      </div>
-                    );
-                  }
-
-                  const job = node.job!;
-                  const isSelected = job.id === selectedCheckId;
-                  const metaText =
-                    job.stepsTotal > 0
-                      ? t('sdui.checks.stepsProgress', {
-                          done: job.stepsCompleted,
-                          total: job.stepsTotal,
-                        })
-                      : job.appName || '';
-
-                  return (
-                    <button
-                      key={node.id}
-                      type="button"
-                      data-sdui-dag-node={job.id}
-                      data-check-status={job.bucket}
-                      data-selected={isSelected ? 'true' : undefined}
-                      onClick={() => onSelectCheck(job.id)}
-                      style={{
-                        left: node.x,
-                        top: node.y,
-                        width: node.width,
-                        height: node.height,
-                      }}
-                      className={cn(
-                        'absolute flex flex-col justify-center rounded-lg border px-2.5 py-1.5 text-left tx-fast cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                        isSelected
-                          ? 'border-primary bg-accent text-foreground shadow-xs'
-                          : job.bucket === 'fail'
-                            ? 'border-destructive/50 bg-card text-foreground hover:border-destructive/80 hover:bg-accent/50'
-                            : 'border-border/80 bg-card text-foreground hover:border-border hover:bg-accent/50',
-                      )}
-                    >
-                      {isSelected ? (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-2 left-0 w-[2.5px] rounded-full bg-primary"
-                        />
-                      ) : null}
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {renderPipelineBucketIcon(job.bucket, allowAnimation, 'size-3.5')}
-                        <span className="truncate text-[12px] font-medium leading-tight">
-                          {job.name}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex min-w-0 items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-                        <span className="truncate">
-                          {job.bucket === 'pending' && job.currentStepName
-                            ? job.currentStepName
-                            : metaText || t(`sdui.checks.status${capitalizeBucket(job.bucket)}`)}
-                        </span>
-                        {job.duration ? (
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums">
-                            {job.duration}
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )
-      ) : null}
+      {/* 画布主体：上下模式经 VelvetCollapse 丝绒折叠；左右模式撑满纵深 */}
+      {isSplit ? (
+        stageCanvas
+      ) : (
+        <VelvetCollapse open={!collapsed} lazyMount>
+          {stageCanvas}
+        </VelvetCollapse>
+      )}
     </section>
   );
 };

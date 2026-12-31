@@ -3,10 +3,10 @@
  *
  * @remarks
  * 承接 `design/0078` 与 `spec/0007` / `spec/0008`：
- * - 通过 `useSduiDataSlice` 按选中节点懒加载 `pr:<slug>#<n>:check_log:<id>` 切片；
+ * - 通过 `useSduiDataSlice` 按选中节点懒加载 `pr:<slug>#<n>:check_log:<id>` / `run:<slug>#<id>:job_log:<jobId>` 切片；
  * - 运行中或等待归档期间以 5s 节拍前台条件轮询，终态后凭 `_pollMeta.stopped` 自动停轮询；
- * - 实时展示步骤列表、检查标注、Markdown 输出摘要与折叠式 `##[group]` / ANSI 语义日志，
- *   支持关键字过滤、仅看错误、时间戳显隐、跟随末尾、一键复制与外链兜底。
+ * - 全出血无嵌套卡片工艺：去除内嵌圆角卡片与冗余「进行中」提示小卡，将每条执行步骤升级为可流畅伸缩的折叠项，
+ *   直接在其内部展开对应的 ANSI 语义日志或起止时间详情，同时保留未归属日志、检查标注与 Markdown 摘要。
  *
  * @packageDocumentation
  */
@@ -18,7 +18,6 @@ import {
   ArrowDownToLine,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
@@ -33,13 +32,20 @@ import {
   XCircle,
 } from 'lucide-react';
 import { VerdorMarkdown } from '@/components/markdown';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  formatLocalizedDateTimeString,
+  formatLocalizedLogTimeString,
+} from '@/lib/formatIntl';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { useSduiDataSlice, type SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import type { SduiPollingConfig } from './pollingScheduler';
 import {
+  assignLogBlocksToSteps,
   formatByteSize,
   isSafeCheckHttpUrl,
   normalizeCheckLogData,
@@ -150,6 +156,45 @@ function matchesLogLineFilter(
   return line.cleanText.toLowerCase().includes(lowerQuery);
 }
 
+function filterLogBlocks(
+  blocks: readonly ParsedLogBlock[],
+  lowerQuery: string,
+  errorsOnly: boolean,
+): { readonly blocks: readonly ParsedLogBlock[]; readonly matchCount: number } {
+  if (!lowerQuery && !errorsOnly) {
+    let total = 0;
+    for (const blk of blocks) {
+      total += blk.kind === 'line' ? 1 : blk.lines.length;
+    }
+    return { blocks, matchCount: total };
+  }
+
+  const next: ParsedLogBlock[] = [];
+  let matchCount = 0;
+  for (const block of blocks) {
+    if (block.kind === 'line') {
+      if (matchesLogLineFilter(block.line, lowerQuery, errorsOnly)) {
+        next.push(block);
+        matchCount += 1;
+      }
+    } else {
+      const titleMatches =
+        !errorsOnly && lowerQuery !== '' && block.title.toLowerCase().includes(lowerQuery);
+      const matchedLines = titleMatches
+        ? block.lines
+        : block.lines.filter((ln) => matchesLogLineFilter(ln, lowerQuery, errorsOnly));
+      if (matchedLines.length > 0 || titleMatches) {
+        next.push({
+          ...block,
+          lines: matchedLines,
+        });
+        matchCount += matchedLines.length || 1;
+      }
+    }
+  }
+  return { blocks: next, matchCount };
+}
+
 function renderHighlightedText(text: string, query: string): React.ReactNode {
   if (!query) return text;
   const lower = text.toLowerCase();
@@ -184,7 +229,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 // ==============================
 
 /**
- * `[Renderer]` 渲染当前选中检查任务的实时步骤列表、标注、Markdown 摘要与可过滤 ANSI 日志流。
+ * `[Renderer]` 渲染当前选中检查任务的无嵌套卡片可伸缩步骤列表、标注、Markdown 摘要与可过滤 ANSI 日志流。
  */
 export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
   selectedCheck,
@@ -192,7 +237,8 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
   dataParams,
   onAction,
 }) => {
-  const { t } = useAppTranslation('rightSide');
+  const { t, i18n } = useAppTranslation('rightSide');
+  const activeLocale = i18n.language;
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -221,11 +267,23 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
   const [showTimestamps, setShowTimestamps] = React.useState(false);
   const [followTail, setFollowTail] = React.useState(true);
   const [stepsCollapsed, setStepsCollapsed] = React.useState(false);
+  const [annotationsCollapsed, setAnnotationsCollapsed] = React.useState(false);
+  const [expandedSteps, setExpandedSteps] = React.useState<Readonly<Record<number, boolean>>>({});
   const [expandedGroups, setExpandedGroups] = React.useState<Readonly<Record<string, boolean>>>({});
   const [copiedLog, setCopiedLog] = React.useState(false);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const groupRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const logPhase =
+    parsedLog.blocks.length > 0 ? 'raw' : loading ? 'loading' : (logData?.logStatus ?? 'idle');
+  const logTransitionKey = `${selectedCheck?.id ?? 'none'}::${logPhase}::${errorsOnly ? 'err' : 'all'}`;
+  useSduiBlurTransition<HTMLDivElement>(logTransitionKey, {
+    externalRef: scrollContainerRef,
+    radiusPx: 2.5,
+    yPx: 3,
+    fromOpacity: 0.36,
+    durationMs: 200,
+  });
 
   React.useEffect(() => {
     return () => {
@@ -237,6 +295,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
   React.useEffect(() => {
     setSearchQuery('');
     setErrorsOnly(false);
+    setExpandedSteps({});
     setExpandedGroups({});
     setFollowTail(true);
   }, [selectedCheck?.id]);
@@ -250,40 +309,87 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
 
   const trimmedQuery = searchQuery.trim();
   const lowerQuery = trimmedQuery.toLowerCase();
+  const isFilterActive = Boolean(lowerQuery || errorsOnly);
 
-  const filteredBlocks = React.useMemo(() => {
-    if (!lowerQuery && !errorsOnly) {
-      return { blocks: parsedLog.blocks, matchCount: parsedLog.totalLines };
-    }
-    const next: ParsedLogBlock[] = [];
-    let matchCount = 0;
-    for (const block of parsedLog.blocks) {
-      if (block.kind === 'line') {
-        if (matchesLogLineFilter(block.line, lowerQuery, errorsOnly)) {
-          next.push(block);
-          matchCount += 1;
-        }
-      } else {
-        const titleMatches =
-          !errorsOnly && lowerQuery !== '' && block.title.toLowerCase().includes(lowerQuery);
-        const matchedLines = titleMatches
-          ? block.lines
-          : block.lines.filter((ln) => matchesLogLineFilter(ln, lowerQuery, errorsOnly));
-        if (matchedLines.length > 0 || titleMatches) {
-          next.push({
-            ...block,
-            lines: matchedLines,
-          });
-          matchCount += matchedLines.length || 1;
-        }
+  const effectiveSteps = React.useMemo(
+    () =>
+      logData && logData.steps.length > 0
+        ? logData.steps
+        : (selectedCheck?.steps ?? []),
+    [logData, selectedCheck?.steps],
+  );
+
+  const logAssignment = React.useMemo(
+    () => assignLogBlocksToSteps(effectiveSteps, parsedLog.blocks),
+    [effectiveSteps, parsedLog.blocks],
+  );
+
+  const filteredStepLogs = React.useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        readonly blocks: readonly ParsedLogBlock[];
+        readonly matchCount: number;
+        readonly rawLineCount: number;
+        readonly errorCount: number;
+        readonly warningCount: number;
       }
+    >();
+    let totalMatches = 0;
+    for (const [stepNo, assigned] of logAssignment.byStepNumber.entries()) {
+      const filtered = filterLogBlocks(assigned.blocks, lowerQuery, errorsOnly);
+      map.set(stepNo, {
+        blocks: filtered.blocks,
+        matchCount: filtered.matchCount,
+        rawLineCount: assigned.lineCount,
+        errorCount: assigned.errorCount,
+        warningCount: assigned.warningCount,
+      });
+      totalMatches += filtered.matchCount;
     }
-    return { blocks: next, matchCount };
-  }, [errorsOnly, lowerQuery, parsedLog.blocks, parsedLog.totalLines]);
+    return { map, totalMatches };
+  }, [errorsOnly, logAssignment.byStepNumber, lowerQuery]);
 
-  const groupIds = React.useMemo(
-    () => filteredBlocks.blocks.filter((b) => b.kind === 'group').map((b) => b.id),
-    [filteredBlocks.blocks],
+  const filteredUnassigned = React.useMemo(
+    () => filterLogBlocks(logAssignment.unassignedBlocks, lowerQuery, errorsOnly),
+    [errorsOnly, logAssignment.unassignedBlocks, lowerQuery],
+  );
+
+  const totalMatchCount = filteredStepLogs.totalMatches + filteredUnassigned.matchCount;
+
+  const unassignedGroupIds = React.useMemo(
+    () => filteredUnassigned.blocks.filter((b) => b.kind === 'group').map((b) => b.id),
+    [filteredUnassigned.blocks],
+  );
+
+  const isStepOpen = React.useCallback(
+    (stepNumber: number, stepBucket: CheckBucket): boolean => {
+      if (Object.prototype.hasOwnProperty.call(expandedSteps, stepNumber)) {
+        return expandedSteps[stepNumber];
+      }
+      const stepLogs = filteredStepLogs.map.get(stepNumber);
+      if (isFilterActive) {
+        return Boolean(stepLogs && stepLogs.matchCount > 0);
+      }
+      // 失败步骤或含报错日志的步骤默认展开，零点击直达故障细节。
+      return stepBucket === 'fail' || Boolean(stepLogs && stepLogs.errorCount > 0);
+    },
+    [expandedSteps, filteredStepLogs.map, isFilterActive],
+  );
+
+  const toggleStep = React.useCallback((stepNumber: number, currentlyOpen: boolean) => {
+    setExpandedSteps((prev) => ({ ...prev, [stepNumber]: !currentlyOpen }));
+  }, []);
+
+  const setAllStepsExpanded = React.useCallback(
+    (expanded: boolean) => {
+      const next: Record<number, boolean> = {};
+      for (const st of effectiveSteps) {
+        next[st.number] = expanded;
+      }
+      setExpandedSteps(next);
+    },
+    [effectiveSteps],
   );
 
   const isGroupOpen = React.useCallback(
@@ -291,7 +397,6 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
       if (Object.prototype.hasOwnProperty.call(expandedGroups, block.id)) {
         return expandedGroups[block.id];
       }
-      // 存在搜索条件、仅看错误或该分组内包含报错行时默认展开，零点击直达故障现场。
       return Boolean(lowerQuery || errorsOnly || block.errorCount > 0);
     },
     [errorsOnly, expandedGroups, lowerQuery],
@@ -301,31 +406,15 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !currentlyOpen }));
   }, []);
 
-  const setAllGroupsExpanded = React.useCallback(
+  const setAllUnassignedGroupsExpanded = React.useCallback(
     (expanded: boolean) => {
-      const next: Record<string, boolean> = {};
-      for (const gid of groupIds) {
+      const next: Record<string, boolean> = { ...expandedGroups };
+      for (const gid of unassignedGroupIds) {
         next[gid] = expanded;
       }
       setExpandedGroups(next);
     },
-    [groupIds],
-  );
-
-  const handleStepClick = React.useCallback(
-    (stepName: string) => {
-      const needle = stepName.trim().toLowerCase();
-      if (!needle) return;
-      const targetGroup = parsedLog.blocks.find(
-        (b): b is Extract<ParsedLogBlock, { kind: 'group' }> =>
-          b.kind === 'group' && b.title.toLowerCase().includes(needle),
-      );
-      if (!targetGroup) return;
-      setExpandedGroups((prev) => ({ ...prev, [targetGroup.id]: true }));
-      const el = groupRefs.current.get(targetGroup.id);
-      el?.scrollIntoView?.({ behavior: allowAnimation ? 'smooth' : 'auto', block: 'nearest' });
-    },
-    [allowAnimation, parsedLog.blocks],
+    [expandedGroups, unassignedGroupIds],
   );
 
   const handleCopyLog = React.useCallback(async () => {
@@ -362,22 +451,21 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
     selectedCheck.runnerName ||
     selectedCheck.labels[0];
   const effectiveUrl = logData?.htmlUrl || selectedCheck.url;
-  const effectiveSteps =
-    logData && logData.steps.length > 0 ? logData.steps : selectedCheck.steps;
   const completedStepsCount = effectiveSteps.filter((s) => s.status === 'completed').length;
-  const isRunning = effectiveBucket === 'pending';
   const hasRawLog = parsedLog.blocks.length > 0;
   const hasAnnotations = Boolean(logData && logData.annotations.length > 0);
   const hasOutput = Boolean(
     logData?.output && (logData.output.title || logData.output.summary || logData.output.text),
   );
+  const showUnassignedLogSection =
+    hasRawLog && (effectiveSteps.length === 0 || logAssignment.unassignedBlocks.length > 0);
 
   return (
     <section
       data-slot="sdui-check-log-viewer"
       data-check-id={selectedCheck.id}
       data-log-status={logData?.logStatus ?? (loading ? 'loading' : 'idle')}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       {/* 日志头栏：任务状态、名称、运行器、耗时 + 搜索/过滤/复制/外链 */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 px-3 py-1.5 select-none">
@@ -388,7 +476,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
               {effectiveName}
             </span>
             {effectiveWorkflow ? (
-              <span className="hidden truncate rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground md:inline">
+              <span className="hidden truncate rounded bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground md:inline">
                 {effectiveWorkflow}
               </span>
             ) : null}
@@ -422,7 +510,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t('sdui.checks.searchLogPlaceholder')}
                   aria-label={t('sdui.checks.searchLogAria')}
-                  className="h-6 w-[148px] rounded-md border border-border/70 bg-card pr-6 pl-6 text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring select-text"
+                  className="h-6 w-[148px] rounded-md border border-border/60 bg-muted/30 pr-6 pl-6 text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring select-text"
                 />
                 {searchQuery ? (
                   <button
@@ -436,9 +524,9 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
                 ) : null}
               </div>
 
-              {trimmedQuery || errorsOnly ? (
+              {isFilterActive ? (
                 <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                  {t('sdui.checks.matchCount', { count: filteredBlocks.matchCount })}
+                  {t('sdui.checks.matchCount', { count: totalMatchCount })}
                 </span>
               ) : null}
 
@@ -545,7 +633,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
         </div>
       </div>
 
-      {/* 日志主体滚动区 */}
+      {/* 全出血无框主体滚动区（去除多余嵌套卡片与运行中提示小卡） */}
       <div
         ref={scrollContainerRef}
         onScroll={(e) => {
@@ -555,31 +643,13 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
             setFollowTail(false);
           }
         }}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-2.5"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto"
       >
-        {/* 状态诚实提示条 */}
-        {logData?.logStatus === 'pending_live' ? (
+        {/* 仅对权限受限 / 日志过期 / 日志截断保留平铺发丝线说明条（绝不渲染运行中提示小卡） */}
+        {logData?.logStatus === 'permission_required' ? (
           <div
             data-slot="sdui-check-log-banner"
-            className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground select-none"
-          >
-            <Loader2
-              className={cn(
-                'mt-0.5 size-3.5 shrink-0 text-[var(--verdor-amber)]',
-                allowAnimation && 'spin-slow',
-              )}
-              strokeWidth={1.85}
-            />
-            <span>
-              {isRunning
-                ? t('sdui.checks.liveRunningNotice')
-                : t('sdui.checks.pendingArchiveNotice')}
-            </span>
-          </div>
-        ) : logData?.logStatus === 'permission_required' ? (
-          <div
-            data-slot="sdui-check-log-banner"
-            className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground select-none"
+            className="flex items-start gap-2 border-b border-border/50 bg-muted/20 px-3 py-2 text-[11.5px] text-muted-foreground select-none"
           >
             <AlertTriangle
               className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-amber)]"
@@ -590,7 +660,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
         ) : logData?.logStatus === 'expired' ? (
           <div
             data-slot="sdui-check-log-banner"
-            className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground select-none"
+            className="flex items-start gap-2 border-b border-border/50 bg-muted/20 px-3 py-2 text-[11.5px] text-muted-foreground select-none"
           >
             <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.85} />
             <span>{t('sdui.checks.expiredNotice')}</span>
@@ -600,7 +670,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
         {logData?.truncated ? (
           <div
             data-slot="sdui-check-log-truncated-banner"
-            className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground select-none"
+            className="flex items-center gap-2 border-b border-border/50 bg-muted/15 px-3 py-1.5 text-[11px] text-muted-foreground select-none"
           >
             <Info className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             <span>
@@ -609,134 +679,267 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
           </div>
         ) : null}
 
-        {/* 1. 实时步骤进度列表 */}
+        {/* 1. 可伸缩执行步骤（展开后直接在内部呈现具体日志与步骤时间细节） */}
         {effectiveSteps.length > 0 ? (
           <div
             data-slot="sdui-check-steps-section"
-            className="rounded-lg border border-border/60 bg-card/50 select-none"
+            className="border-b border-border/50"
           >
-            <button
-              type="button"
-              onClick={() => setStepsCollapsed((v) => !v)}
-              aria-expanded={!stepsCollapsed}
-              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/40"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                {stepsCollapsed ? (
-                  <ChevronRight className="size-3.5 text-muted-foreground" strokeWidth={1.85} />
-                ) : (
-                  <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.85} />
-                )}
+            <div className="flex items-center justify-between gap-2 bg-muted/15 px-3 py-1.5 text-[11.5px] select-none">
+              <button
+                type="button"
+                onClick={() => setStepsCollapsed((v) => !v)}
+                aria-expanded={!stepsCollapsed}
+                className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground tx-fast cursor-pointer hover:text-emphasis"
+              >
+                <ChevronRight
+                  className={cn(
+                    'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+                    !stepsCollapsed && 'rotate-90',
+                  )}
+                  strokeWidth={1.85}
+                />
                 <span>{t('sdui.checks.stepsHeading')}</span>
-              </span>
-              <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                {t('sdui.checks.stepsProgress', {
-                  done: completedStepsCount,
-                  total: effectiveSteps.length,
-                })}
-              </span>
-            </button>
-            {!stepsCollapsed ? (
-              <ol className="divide-y divide-border/40 border-t border-border/50">
-                {effectiveSteps.map((step) => (
-                  <li
-                    key={`${step.number}-${step.name}`}
-                    data-sdui-check-step={step.number}
-                    data-step-status={step.bucket}
-                    onClick={() => handleStepClick(step.name)}
-                    className={cn(
-                      'flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11.5px] tx-fast',
-                      hasRawLog && 'cursor-pointer hover:bg-accent/50',
-                      step.bucket === 'fail' && 'bg-destructive/8',
-                      step.bucket === 'pending' && 'bg-accent/40',
-                    )}
+                <span className="font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
+                  {t('sdui.checks.stepsProgress', {
+                    done: completedStepsCount,
+                    total: effectiveSteps.length,
+                  })}
+                </span>
+                {hasRawLog && logAssignment.hasAssignedLogs ? (
+                  <span className="hidden font-mono text-[10.5px] font-normal text-muted-foreground/80 tabular-nums sm:inline">
+                    · {t('sdui.checks.logLinesCount', { count: parsedLog.totalLines })}
+                  </span>
+                ) : null}
+              </button>
+
+              {!stepsCollapsed ? (
+                <div className="inline-flex shrink-0 items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setAllStepsExpanded(true)}
+                    className="rounded px-1 py-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="w-5 shrink-0 text-right font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">
-                        {step.number}
-                      </span>
-                      {renderStatusIcon(step.bucket, allowAnimation, 'size-3.5')}
-                      <span
+                    {t('sdui.checks.expandAllGroups')}
+                  </button>
+                  <span className="text-border" aria-hidden="true">
+                    /
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAllStepsExpanded(false)}
+                    className="rounded px-1 py-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    {t('sdui.checks.collapseAllGroups')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+
+            <VelvetCollapse open={!stepsCollapsed}>
+              <ol className="divide-y divide-border/40 border-t border-border/40">
+                {effectiveSteps.map((step) => {
+                  const stepOpen = isStepOpen(step.number, step.bucket);
+                  const stepLogInfo = filteredStepLogs.map.get(step.number);
+                  const hasMatchedLines = Boolean(stepLogInfo && stepLogInfo.blocks.length > 0);
+                  const dimmedByFilter = isFilterActive && !hasMatchedLines;
+                  const startText = step.startedAt
+                    ? formatLocalizedDateTimeString(step.startedAt, activeLocale)
+                    : '';
+                  const endText = step.completedAt
+                    ? formatLocalizedDateTimeString(step.completedAt, activeLocale)
+                    : '';
+
+                  return (
+                    <li
+                      key={`${step.number}-${step.name}`}
+                      data-sdui-check-step={step.number}
+                      data-step-status={step.bucket}
+                      data-step-expanded={stepOpen ? 'true' : 'false'}
+                      className={cn(dimmedByFilter && 'opacity-65')}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={stepOpen}
+                        onClick={() => toggleStep(step.number, stepOpen)}
                         className={cn(
-                          'truncate',
-                          step.bucket === 'fail'
-                            ? 'font-medium text-destructive'
-                            : step.bucket === 'skipped'
-                              ? 'text-muted-foreground'
-                              : 'text-foreground',
+                          'flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] tx-fast cursor-pointer select-none hover:bg-accent/45',
+                          step.bucket === 'fail' && 'bg-destructive/8 hover:bg-destructive/12',
+                          step.bucket === 'pending' && 'bg-accent/35',
                         )}
                       >
-                        {step.name}
-                      </span>
-                    </div>
-                    {step.duration ? (
-                      <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                        {step.duration}
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <ChevronRight
+                            className={cn(
+                              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+                              stepOpen && 'rotate-90',
+                            )}
+                            strokeWidth={1.85}
+                          />
+                          <span className="w-4 shrink-0 text-right font-mono text-[10.5px] text-muted-foreground/65 tabular-nums">
+                            {step.number}
+                          </span>
+                          {renderStatusIcon(step.bucket, allowAnimation, 'size-3.5')}
+                          <span
+                            className={cn(
+                              'truncate',
+                              step.bucket === 'fail'
+                                ? 'font-medium text-destructive'
+                                : step.bucket === 'skipped'
+                                  ? 'text-muted-foreground'
+                                  : 'text-foreground',
+                            )}
+                          >
+                            {step.name}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                          {stepLogInfo && stepLogInfo.errorCount > 0 ? (
+                            <span className="text-[10px] text-destructive">
+                              {stepLogInfo.errorCount} err
+                            </span>
+                          ) : null}
+                          {stepLogInfo && stepLogInfo.warningCount > 0 ? (
+                            <span className="text-[10px] text-[var(--verdor-amber)]">
+                              {stepLogInfo.warningCount} warn
+                            </span>
+                          ) : null}
+                          {isFilterActive && stepLogInfo && stepLogInfo.matchCount > 0 ? (
+                            <span className="text-[10px] text-emphasis">
+                              {t('sdui.checks.matchCount', { count: stepLogInfo.matchCount })}
+                            </span>
+                          ) : null}
+                          {step.duration ? <span>{step.duration}</span> : null}
+                        </div>
+                      </button>
+
+                      <VelvetCollapse open={stepOpen} lazyMount>
+                        <div
+                          data-slot="sdui-check-step-details"
+                          className="border-t border-border/35 bg-muted/15"
+                        >
+                          {hasMatchedLines && stepLogInfo ? (
+                            <div
+                              data-slot="sdui-check-log-lines"
+                              className="overflow-x-auto py-1.5 font-mono text-[11.5px] leading-[1.55] select-text"
+                            >
+                              <LogBlocksView
+                                blocks={stepLogInfo.blocks}
+                                isGroupOpen={isGroupOpen}
+                                onToggleGroup={toggleGroup}
+                                showTimestamps={showTimestamps}
+                                searchQuery={trimmedQuery}
+                                locale={activeLocale}
+                              />
+                            </div>
+                          ) : (
+                            <div className="space-y-1 px-9 py-2 text-[11.5px] text-muted-foreground">
+                              {startText ? (
+                                <div className="font-mono text-[10.5px] text-muted-foreground/80 tabular-nums select-text">
+                                  {endText
+                                    ? t('sdui.checks.stepTimeRange', {
+                                        start: startText,
+                                        end: endText,
+                                      })
+                                    : t('sdui.checks.stepStartedAt', { time: startText })}
+                                </div>
+                              ) : null}
+                              <div className="select-none">
+                                {isFilterActive && stepLogInfo && stepLogInfo.rawLineCount > 0
+                                  ? t('sdui.checks.stepNoMatchingLogs')
+                                  : step.bucket === 'pending'
+                                    ? t('sdui.checks.stepRunningLogsPending')
+                                    : logData?.logStatus === 'pending_live'
+                                      ? t('sdui.checks.stepArchiveLogsPending')
+                                      : step.bucket === 'skipped'
+                                        ? t('sdui.checks.stepSkippedDetail')
+                                        : t('sdui.checks.stepNoLogs')}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </VelvetCollapse>
+                    </li>
+                  );
+                })}
               </ol>
-            ) : null}
+            </VelvetCollapse>
           </div>
         ) : null}
 
-        {/* 2. Check Run 文件行级标注 */}
+        {/* 2. Check Run 文件行级标注（无嵌套卡片平铺呈现） */}
         {hasAnnotations && logData ? (
           <div
             data-slot="sdui-check-annotations-section"
-            className="rounded-lg border border-border/60 bg-card/50"
+            className="border-b border-border/50"
           >
-            <div className="flex items-center justify-between border-b border-border/50 px-2.5 py-1.5 text-[11.5px] font-medium text-foreground select-none">
-              <span>{t('sdui.checks.annotationsHeading')}</span>
+            <button
+              type="button"
+              onClick={() => setAnnotationsCollapsed((v) => !v)}
+              aria-expanded={!annotationsCollapsed}
+              className="flex w-full items-center justify-between gap-2 bg-muted/15 px-3 py-1.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer select-none hover:bg-accent/40"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ChevronRight
+                  className={cn(
+                    'size-3.5 text-muted-foreground transition-transform duration-150 ease-out',
+                    !annotationsCollapsed && 'rotate-90',
+                  )}
+                  strokeWidth={1.85}
+                />
+                <span>{t('sdui.checks.annotationsHeading')}</span>
+              </span>
               <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                 {logData.annotations.length}
               </span>
-            </div>
-            <div className="divide-y divide-border/40">
-              {logData.annotations.map((ann, idx) => (
-                <div key={idx} className="flex items-start gap-2 px-2.5 py-2 text-[11.5px]">
-                  {ann.level === 'failure' ? (
-                    <XCircle
-                      className="mt-0.5 size-3.5 shrink-0 text-destructive"
-                      strokeWidth={1.85}
-                    />
-                  ) : ann.level === 'warning' ? (
-                    <AlertTriangle
-                      className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-amber)]"
-                      strokeWidth={1.85}
-                    />
-                  ) : (
-                    <Info
-                      className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-lapis)]"
-                      strokeWidth={1.85}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1 space-y-0.5 select-text">
-                    {ann.path ? (
-                      <div className="font-mono text-[10.5px] text-muted-foreground">
-                        {ann.path}
-                        {ann.startLine ? `:${ann.startLine}` : ''}
-                      </div>
-                    ) : null}
-                    {ann.title ? (
-                      <div className="font-medium text-foreground">{ann.title}</div>
-                    ) : null}
-                    <p className="whitespace-pre-wrap break-words text-foreground/90">
-                      {ann.message}
-                    </p>
+            </button>
+            <VelvetCollapse open={!annotationsCollapsed}>
+              <div className="divide-y divide-border/40 border-t border-border/40">
+                {logData.annotations.map((ann, idx) => (
+                  <div key={idx} className="flex items-start gap-2 px-3 py-2 text-[11.5px]">
+                    {ann.level === 'failure' ? (
+                      <XCircle
+                        className="mt-0.5 size-3.5 shrink-0 text-destructive"
+                        strokeWidth={1.85}
+                      />
+                    ) : ann.level === 'warning' ? (
+                      <AlertTriangle
+                        className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-amber)]"
+                        strokeWidth={1.85}
+                      />
+                    ) : (
+                      <Info
+                        className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-lapis)]"
+                        strokeWidth={1.85}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5 select-text">
+                      {ann.path ? (
+                        <div className="font-mono text-[10.5px] text-muted-foreground">
+                          {ann.path}
+                          {ann.startLine ? `:${ann.startLine}` : ''}
+                        </div>
+                      ) : null}
+                      {ann.title ? (
+                        <div className="font-medium text-foreground">{ann.title}</div>
+                      ) : null}
+                      <p className="whitespace-pre-wrap break-words text-foreground/90">
+                        {ann.message}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </VelvetCollapse>
           </div>
         ) : null}
 
-        {/* 3. Check Run Markdown 摘要（对外部检查尤为重要） */}
+        {/* 3. Check Run Markdown 摘要（对外部检查尤为重要，无外框平铺） */}
         {hasOutput && logData?.output ? (
           <div
             data-slot="sdui-check-output-section"
-            className="rounded-lg border border-border/60 bg-card/50 px-3 py-2.5"
+            className="border-b border-border/50 px-3 py-2.5"
           >
             <div className="mb-1.5 text-[11.5px] font-medium text-muted-foreground select-none">
               {logData.output.title || t('sdui.checks.outputHeading')}
@@ -750,19 +953,29 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
           </div>
         ) : null}
 
-        {/* 4. 原始折叠式 ANSI 日志输出 */}
-        {hasRawLog ? (
-          <div data-slot="sdui-check-raw-log-section" className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground select-none">
+        {/* 4. 其余未归属日志或无步骤结构时的全量原始日志（平铺无卡片框） */}
+        {showUnassignedLogSection ? (
+          <div data-slot="sdui-check-raw-log-section" className="flex flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-border/40 bg-muted/15 px-3 py-1.5 text-[11.5px] text-muted-foreground select-none">
               <div className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{t('sdui.checks.rawLogHeading')}</span>
+                  <span>
+                    {effectiveSteps.length > 0 && logAssignment.hasAssignedLogs
+                      ? t('sdui.checks.otherLogsHeading')
+                      : t('sdui.checks.rawLogHeading')}
+                  </span>
                 </span>
                 <span className="font-mono text-[10.5px] tabular-nums">
-                  {t('sdui.checks.logLinesCount', { count: parsedLog.totalLines })}
+                  {t('sdui.checks.logLinesCount', {
+                    count:
+                      effectiveSteps.length > 0 && logAssignment.hasAssignedLogs
+                        ? filteredUnassigned.matchCount
+                        : parsedLog.totalLines,
+                  })}
                 </span>
-                {parsedLog.errorCount > 0 || parsedLog.warningCount > 0 ? (
+                {effectiveSteps.length === 0 &&
+                (parsedLog.errorCount > 0 || parsedLog.warningCount > 0) ? (
                   <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                     {t('sdui.checks.errorAndWarningSummary', {
                       errors: parsedLog.errorCount,
@@ -772,11 +985,11 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
                 ) : null}
               </div>
 
-              {groupIds.length > 0 ? (
+              {unassignedGroupIds.length > 0 ? (
                 <div className="inline-flex items-center gap-1.5 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setAllGroupsExpanded(true)}
+                    onClick={() => setAllUnassignedGroupsExpanded(true)}
                     className="rounded px-1 py-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     {t('sdui.checks.expandAllGroups')}
@@ -786,7 +999,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setAllGroupsExpanded(false)}
+                    onClick={() => setAllUnassignedGroupsExpanded(false)}
                     className="rounded px-1 py-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     {t('sdui.checks.collapseAllGroups')}
@@ -795,93 +1008,33 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
               ) : null}
             </div>
 
-            {filteredBlocks.blocks.length === 0 ? (
-              <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-6 text-center text-[12px] text-muted-foreground select-none">
-                {t('sdui.checks.noMatchingLogLines')}
-              </div>
+            {filteredUnassigned.blocks.length === 0 ? (
+              effectiveSteps.length === 0 ? (
+                <div className="px-3 py-6 text-center text-[12px] text-muted-foreground select-none">
+                  {t('sdui.checks.noMatchingLogLines')}
+                </div>
+              ) : null
             ) : (
               <div
                 data-slot="sdui-check-log-lines"
-                className="overflow-x-auto rounded-lg border border-border/60 bg-card/60 py-1.5 font-mono text-[11.5px] leading-[1.55] select-text"
+                className="overflow-x-auto py-1.5 font-mono text-[11.5px] leading-[1.55] select-text"
               >
-                {filteredBlocks.blocks.map((block) => {
-                  if (block.kind === 'line') {
-                    return (
-                      <LogLineRow
-                        key={block.id}
-                        line={block.line}
-                        showTimestamps={showTimestamps}
-                        searchQuery={trimmedQuery}
-                      />
-                    );
-                  }
-                  const open = isGroupOpen(block);
-                  return (
-                    <div
-                      key={block.id}
-                      ref={(el) => {
-                        if (el) groupRefs.current.set(block.id, el);
-                        else groupRefs.current.delete(block.id);
-                      }}
-                      data-sdui-log-group={block.id}
-                      className="border-y border-border/30 first:border-t-0 last:border-b-0"
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        onClick={() => toggleGroup(block.id, open)}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left tx-fast cursor-pointer select-none hover:bg-accent/50',
-                          block.errorCount > 0 && 'bg-destructive/8',
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {open ? (
-                            <ChevronDown
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                              strokeWidth={1.85}
-                            />
-                          ) : (
-                            <ChevronRight
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                              strokeWidth={1.85}
-                            />
-                          )}
-                          <span className="truncate font-sans text-[11.5px] font-medium text-foreground">
-                            {block.title}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-                          {block.errorCount > 0 ? (
-                            <span className="text-destructive">{block.errorCount} err</span>
-                          ) : null}
-                          {block.warningCount > 0 ? (
-                            <span className="text-[var(--verdor-amber)]">
-                              {block.warningCount} warn
-                            </span>
-                          ) : null}
-                          <span>{block.lines.length}</span>
-                        </span>
-                      </button>
-                      {open ? (
-                        <div className="border-t border-border/30 bg-background/40 py-0.5">
-                          {block.lines.map((ln) => (
-                            <LogLineRow
-                              key={ln.lineNo}
-                              line={ln}
-                              showTimestamps={showTimestamps}
-                              searchQuery={trimmedQuery}
-                            />
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                <LogBlocksView
+                  blocks={filteredUnassigned.blocks}
+                  isGroupOpen={isGroupOpen}
+                  onToggleGroup={toggleGroup}
+                  showTimestamps={showTimestamps}
+                  searchQuery={trimmedQuery}
+                  locale={activeLocale}
+                />
               </div>
             )}
           </div>
-        ) : loading && effectiveSteps.length === 0 ? (
+        ) : isFilterActive && hasRawLog && totalMatchCount === 0 ? (
+          <div className="px-3 py-6 text-center text-[12px] text-muted-foreground select-none">
+            {t('sdui.checks.noMatchingLogLines')}
+          </div>
+        ) : !hasRawLog && loading && effectiveSteps.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-muted-foreground select-none">
             <Loader2
               className={cn('size-3.5', allowAnimation && 'spin-slow')}
@@ -889,12 +1042,12 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
             />
             <span>{t('sdui.checks.loadingLog')}</span>
           </div>
-        ) : !hasOutput && !hasAnnotations && logData?.logStatus === 'unavailable' ? (
-          <div className="rounded-lg border border-border/60 bg-muted/25 px-3 py-5 text-center text-[12px] text-muted-foreground select-none">
+        ) : !hasRawLog && !hasOutput && !hasAnnotations && logData?.logStatus === 'unavailable' ? (
+          <div className="px-3 py-6 text-center text-[12px] text-muted-foreground select-none">
             {t('sdui.checks.unavailableNotice')}
           </div>
-        ) : !hasOutput && !hasAnnotations && effectiveSteps.length === 0 ? (
-          <div className="rounded-lg border border-border/60 bg-muted/25 px-3 py-5 text-center text-[12px] text-muted-foreground select-none">
+        ) : !hasRawLog && !hasOutput && !hasAnnotations && effectiveSteps.length === 0 ? (
+          <div className="px-3 py-6 text-center text-[12px] text-muted-foreground select-none">
             {t('sdui.checks.noLogLines')}
           </div>
         ) : null}
@@ -904,23 +1057,112 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
 };
 
 // ==============================
-// 私有单行 ANSI 日志渲染组件
+// 私有日志块集合与单行 ANSI 渲染组件
 // ==============================
+
+interface LogBlocksViewProps {
+  readonly blocks: readonly ParsedLogBlock[];
+  readonly isGroupOpen: (block: Extract<ParsedLogBlock, { kind: 'group' }>) => boolean;
+  readonly onToggleGroup: (groupId: string, currentlyOpen: boolean) => void;
+  readonly showTimestamps: boolean;
+  readonly searchQuery: string;
+  readonly locale: string;
+}
+
+const LogBlocksView: React.FC<LogBlocksViewProps> = ({
+  blocks,
+  isGroupOpen,
+  onToggleGroup,
+  showTimestamps,
+  searchQuery,
+  locale,
+}) => (
+  <>
+    {blocks.map((block) => {
+      if (block.kind === 'line') {
+        return (
+          <LogLineRow
+            key={block.id}
+            line={block.line}
+            showTimestamps={showTimestamps}
+            searchQuery={searchQuery}
+            locale={locale}
+          />
+        );
+      }
+      const open = isGroupOpen(block);
+      return (
+        <div
+          key={block.id}
+          data-sdui-log-group={block.id}
+          className="border-y border-border/30 first:border-t-0 last:border-b-0"
+        >
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => onToggleGroup(block.id, open)}
+            className={cn(
+              'flex w-full items-center justify-between gap-2 px-3 py-1 text-left tx-fast cursor-pointer select-none hover:bg-accent/50',
+              block.errorCount > 0 && 'bg-destructive/8',
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <ChevronRight
+                className={cn(
+                  'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+                  open && 'rotate-90',
+                )}
+                strokeWidth={1.85}
+              />
+              <span className="truncate font-sans text-[11.5px] font-medium text-foreground">
+                {block.title}
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
+              {block.errorCount > 0 ? (
+                <span className="text-destructive">{block.errorCount} err</span>
+              ) : null}
+              {block.warningCount > 0 ? (
+                <span className="text-[var(--verdor-amber)]">{block.warningCount} warn</span>
+              ) : null}
+              <span>{block.lines.length}</span>
+            </span>
+          </button>
+          <VelvetCollapse open={open} lazyMount>
+            <div className="border-t border-border/30 bg-background/40 py-0.5">
+              {block.lines.map((ln) => (
+                <LogLineRow
+                  key={ln.lineNo}
+                  line={ln}
+                  showTimestamps={showTimestamps}
+                  searchQuery={searchQuery}
+                  locale={locale}
+                />
+              ))}
+            </div>
+          </VelvetCollapse>
+        </div>
+      );
+    })}
+  </>
+);
 
 interface LogLineRowProps {
   readonly line: ParsedLogLine;
   readonly showTimestamps: boolean;
   readonly searchQuery: string;
+  readonly locale: string;
 }
 
 const LogLineRow = React.memo<LogLineRowProps>(function LogLineRow({
   line,
   showTimestamps,
   searchQuery,
+  locale,
 }) {
   if (line.level === 'omitted') {
     return (
-      <div className="my-1 border-y border-dashed border-border/60 bg-muted/35 px-3 py-1 text-center text-[11px] text-muted-foreground select-none">
+      <div className="my-1 border-y border-dashed border-border/60 bg-muted/30 px-3 py-1 text-center text-[11px] text-muted-foreground select-none">
         {line.cleanText}
       </div>
     );
@@ -930,7 +1172,7 @@ const LogLineRow = React.memo<LogLineRowProps>(function LogLineRow({
     <div
       data-log-level={line.level}
       className={cn(
-        'flex items-start gap-2 px-2.5 py-[1px] hover:bg-accent/35',
+        'flex items-start gap-2 px-3 py-[1px] hover:bg-accent/35',
         line.level === 'error' && 'bg-destructive/10 text-destructive',
         line.level === 'warning' && 'bg-[var(--verdor-amber)]/10',
       )}
@@ -938,9 +1180,9 @@ const LogLineRow = React.memo<LogLineRowProps>(function LogLineRow({
       <span className="w-8 shrink-0 text-right text-[10.5px] text-muted-foreground/55 tabular-nums select-none">
         {line.lineNo}
       </span>
-      {showTimestamps && line.timestamp ? (
+      {showTimestamps && (line.timestampIso || line.timestamp) ? (
         <span className="shrink-0 text-[10.5px] text-muted-foreground/70 tabular-nums select-none">
-          {line.timestamp}
+          {formatLocalizedLogTimeString(line.timestampIso, locale, line.timestamp)}
         </span>
       ) : null}
       <span

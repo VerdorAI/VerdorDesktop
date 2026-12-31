@@ -18,7 +18,7 @@ body[data-label-dragging="true"] * {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 300px;
+  max-width: min(560px, calc(100vw - 32px));
   padding: 2px 8px 2px 6px;
   border-radius: var(--verdor-radius-md);
   border: 1px solid var(--drag-border);
@@ -165,6 +165,18 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
   --drag-fg: var(--label-plugin-indigo);
   --drag-bg: color-mix(in srgb, var(--label-plugin-indigo) 15%, var(--card));
   --drag-border: color-mix(in srgb, var(--label-plugin-indigo) 36%, var(--border));
+}
+
+.verdor-drag-label-card--skill {
+  --drag-fg: var(--label-skill, var(--emphasis));
+  --drag-bg: color-mix(in srgb, var(--label-skill, var(--emphasis)) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-skill, var(--emphasis)) 36%, var(--border));
+}
+
+.dark .verdor-drag-label-card--skill,
+html[data-theme="dark"] .verdor-drag-label-card--skill {
+  --drag-bg: color-mix(in srgb, var(--label-skill, var(--emphasis)) 22%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-skill, var(--emphasis)) 42%, var(--border));
 }
 
 .verdor-drag-label-card__leading {

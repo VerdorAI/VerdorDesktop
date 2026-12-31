@@ -13,6 +13,7 @@
 
 import {
   bindPlainAtMentionsToMarkup,
+  bindPlainSkillRefsToMarkup,
   parseMarkupSegments,
 } from '@/features/composer/composerTriggers';
 import {
@@ -51,7 +52,11 @@ export const VERDOR_FENCE_META_DELIMITER = '__vmeta_';
 export function preprocessMarkdown(
   rawInput: string,
   profile: MarkdownProfileConfig,
-  options: { readonly isStreaming?: boolean; readonly mentions?: readonly string[] } = {},
+  options: {
+    readonly isStreaming?: boolean;
+    readonly mentions?: readonly string[];
+    readonly knownSkillNames?: ReadonlySet<string>;
+  } = {},
 ): PreprocessMarkdownResult {
   if (!rawInput) {
     return {
@@ -112,6 +117,11 @@ export function preprocessMarkdown(
     // 5. chat-user `{{ref:...}}` 与 `@文件/@目录/@图片/@session:` 行内引用转译为白名单 <verdor-ref>
     if (profile.parseInlineRefs && (segment.includes('{{ref:') || segment.includes('@'))) {
       segment = transformInlineRefsOutsideCodeSpans(segment, knownMentions);
+    }
+
+    // 5.2 chat-user / chat-prose 已知 `/skill` 与显式 `/skill:<name>` 转译为受控白名单 <verdor-skill> 胶囊
+    if (profile.parseSkillRefs && segment.includes('/')) {
+      segment = transformSkillRefsOutsideCodeSpans(segment, options.knownSkillNames);
     }
 
     // 5.5 plugin-sdui 正文 `@username` 提及与 `#xxx` / `owner/repo#xxx` 引用转译（严格跳过围栏、行内代码、URL 与 HTML 标签）
@@ -287,6 +297,31 @@ function transformInlineRefsOutsideCodeSpans(
         const keyAttr = escapeHtmlAttr(part.targetKey);
         const labelAttr = part.displayName ? ` data-label="${escapeHtmlAttr(part.displayName)}"` : '';
         return `<verdor-ref data-key="${keyAttr}"${labelAttr}></verdor-ref>`;
+      })
+      .join('');
+  });
+}
+
+function transformSkillRefsOutsideCodeSpans(
+  segment: string,
+  knownSkillNames?: ReadonlySet<string>,
+): string {
+  return mapOutsideInlineCodeSpans(segment, (plain) => {
+    if (!plain.includes('/')) return plain;
+    const bound = bindPlainSkillRefsToMarkup(plain, { knownSkillNames });
+    if (bound === plain || !bound.includes('{{ref:skill:')) return plain;
+    const parts = parseMarkupSegments(bound);
+    return parts
+      .map((part) => {
+        if (part.type === 'newline') return '\n';
+        if (part.type === 'text') return part.text;
+        if (!part.targetKey.startsWith('skill:')) {
+          const labelPart = part.displayName ? `|${part.displayName}` : '';
+          return `{{ref:${part.targetKey}${labelPart}}}`;
+        }
+        const keyAttr = escapeHtmlAttr(part.targetKey);
+        const labelAttr = part.displayName ? ` data-label="${escapeHtmlAttr(part.displayName)}"` : '';
+        return `<verdor-skill data-key="${keyAttr}"${labelAttr}></verdor-skill>`;
       })
       .join('');
   });

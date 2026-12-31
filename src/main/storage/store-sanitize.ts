@@ -577,6 +577,24 @@ export function sanitizePreferences(
     );
   }
   if (
+    typeof input.pluginDetailContentMaxWidthPx === 'number' &&
+    Number.isFinite(input.pluginDetailContentMaxWidthPx)
+  ) {
+    sanitized.pluginDetailContentMaxWidthPx = Math.max(
+      560,
+      Math.min(1600, Math.round(input.pluginDetailContentMaxWidthPx)),
+    );
+  }
+  if (
+    typeof input.pluginRailWidthPx === 'number' &&
+    Number.isFinite(input.pluginRailWidthPx)
+  ) {
+    sanitized.pluginRailWidthPx = Math.max(
+      220,
+      Math.min(480, Math.round(input.pluginRailWidthPx)),
+    );
+  }
+  if (
     typeof input.marketDetailWidthPx === 'number' &&
     Number.isFinite(input.marketDetailWidthPx)
   ) {

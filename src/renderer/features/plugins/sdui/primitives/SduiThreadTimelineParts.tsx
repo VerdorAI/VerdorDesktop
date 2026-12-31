@@ -57,6 +57,10 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { VerdorMarkdown } from '@/components/markdown';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  formatLocalizedDateTimeString,
+  formatLocalizedDateTimeTooltip,
+} from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import { SduiUserAvatar } from './SduiUserAvatar';
 
@@ -1201,7 +1205,8 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
     onCancelEdit,
     onSaveEdit,
   }) {
-    const { t } = useAppTranslation('rightSide');
+    const { t, i18n } = useAppTranslation('rightSide');
+    const activeLocale = i18n.language;
     const [inlineExpanded, setInlineExpanded] = React.useState(
       forceExpandInline || forceExpandSeq > 0,
     );
@@ -1335,8 +1340,11 @@ export const SduiThreadReviewCard: React.FC<SduiThreadReviewCardProps> = React.m
               </span>
             ) : null}
             {entry.createdAt ? (
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {entry.createdAt}
+              <span
+                title={formatLocalizedDateTimeTooltip(entry.createdAt, activeLocale)}
+                className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+              >
+                {formatLocalizedDateTimeString(entry.createdAt, activeLocale)}
               </span>
             ) : null}
             <SduiThreadPostActionsMenu
@@ -1548,7 +1556,8 @@ export const SduiThreadCommitGroup: React.FC<SduiThreadCommitGroupProps> = React
     canDrillCommit,
     onDrillCommit,
   }) {
-    const { t } = useAppTranslation('rightSide');
+    const { t, i18n } = useAppTranslation('rightSide');
+    const activeLocale = i18n.language;
     const [expanded, setExpanded] = React.useState(false);
 
     const shouldFold = entry.commits.length > COMMIT_COLLAPSE_THRESHOLD;
@@ -1646,8 +1655,11 @@ export const SduiThreadCommitGroup: React.FC<SduiThreadCommitGroupProps> = React
             <span className="font-medium text-foreground">{entry.actor}</span>
             <span>{t('sdui.thread.commitGroupSummary', { count: entry.commits.length })}</span>
             {entry.createdAt ? (
-              <span className="font-mono text-[10.5px] leading-5 text-muted-foreground/80 tabular-nums">
-                {entry.createdAt}
+              <span
+                title={formatLocalizedDateTimeTooltip(entry.createdAt, activeLocale)}
+                className="font-mono text-[10.5px] leading-5 text-muted-foreground/80 tabular-nums"
+              >
+                {formatLocalizedDateTimeString(entry.createdAt, activeLocale)}
               </span>
             ) : null}
           </div>
@@ -1717,7 +1729,8 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
     onDrillCommit,
     onOpenReference,
   }) {
-    const { t } = useAppTranslation('rightSide');
+    const { t, i18n } = useAppTranslation('rightSide');
+    const activeLocale = i18n.language;
     const detail = entry.detail;
     const badgeSpec = resolveEventBadgeSpec(entry.eventType, detail?.stateReason);
 
@@ -2122,8 +2135,11 @@ export const SduiThreadStatusEventRow: React.FC<SduiThreadStatusEventRowProps> =
             <span className="font-medium text-foreground">{entry.actor}</span>
             {renderEventBody()}
             {entry.createdAt ? (
-              <span className="font-mono text-[10.5px] leading-5 text-muted-foreground/75 tabular-nums">
-                {entry.createdAt}
+              <span
+                title={formatLocalizedDateTimeTooltip(entry.createdAt, activeLocale)}
+                className="font-mono text-[10.5px] leading-5 text-muted-foreground/75 tabular-nums"
+              >
+                {formatLocalizedDateTimeString(entry.createdAt, activeLocale)}
               </span>
             ) : null}
           </div>

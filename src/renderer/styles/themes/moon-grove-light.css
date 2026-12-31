@@ -85,6 +85,7 @@ html[data-palette="moon"][data-theme="light"],
   --label-link: var(--primary);
   --label-plugin: #8e3562;
   --label-plugin-indigo: #7b3d8f;
+  --label-skill: #286a5c;
 
   /* 8 档设备语义色板（月白 · 清冷月色低饱和色阶，design/0082） */
   --device-tone-bamboo: #286a5c;

@@ -41,6 +41,8 @@ import type {
   PluginToolProgressStep,
   PluginToolProgressStep__Output,
   PluginToolStepStatus,
+  QuickShellReadToolDetail,
+  QuickShellReadToolDetail__Output,
   SessionMetaToolDetail,
   SessionMetaToolDetail__Output,
   SkillToolDetail,
@@ -92,6 +94,8 @@ export type {
   PluginToolProgressStep,
   PluginToolProgressStep__Output,
   PluginToolStepStatus,
+  QuickShellReadToolDetail,
+  QuickShellReadToolDetail__Output,
   SessionMetaToolDetail,
   SessionMetaToolDetail__Output,
   SkillToolDetail,
@@ -256,6 +260,25 @@ export function mergeToolInvocationMeta(
     } else if (incD ?? prevD) {
       merged.plugin = incD ?? prevD;
     }
+  } else if (nextDetail === 'quickShellRead') {
+    const prevD = previous.quickShellRead;
+    const incD = incoming.quickShellRead;
+    if (prevD && incD) {
+      merged.quickShellRead = {
+        ...prevD,
+        ...incD,
+        taskId: incD.taskId || prevD.taskId,
+        commandSummary: incD.commandSummary || prevD.commandSummary,
+        startLine: incD.startLine || prevD.startLine,
+        endLine: incD.endLine || prevD.endLine,
+        totalLines: incD.totalLines || prevD.totalLines,
+        grepQuery: incD.grepQuery || prevD.grepQuery,
+        returnedBytes: incD.returnedBytes || prevD.returnedBytes,
+        truncated: incD.truncated || prevD.truncated,
+      };
+    } else if (incD ?? prevD) {
+      merged.quickShellRead = incD ?? prevD;
+    }
   } else if (nextDetail) {
     const activePayload = incoming[nextDetail] ?? previous[nextDetail];
     if (activePayload) {
@@ -324,6 +347,7 @@ const DOMAIN_BY_NUM = [
   'NATIVE_TOOL_DOMAIN_AUTOMATION',
   'NATIVE_TOOL_DOMAIN_SKILL',
   'NATIVE_TOOL_DOMAIN_SESSION_META',
+  'NATIVE_TOOL_DOMAIN_QUICK_SHELL',
 ] as const;
 
 const PHASE_BY_NUM = [
@@ -701,6 +725,21 @@ function normalizePluginDetail(raw: unknown): PluginToolDetail__Output | null {
   };
 }
 
+function normalizeQuickShellReadDetail(raw: unknown): QuickShellReadToolDetail__Output | null {
+  const obj = asRecord(raw);
+  if (!obj) return null;
+  return {
+    taskId: readStr(obj, 'taskId', 'task_id'),
+    commandSummary: readStr(obj, 'commandSummary', 'command_summary'),
+    startLine: readUint32(obj, 'startLine', 'start_line'),
+    endLine: readUint32(obj, 'endLine', 'end_line'),
+    totalLines: readUint32(obj, 'totalLines', 'total_lines'),
+    grepQuery: readStr(obj, 'grepQuery', 'grep_query'),
+    returnedBytes: readUint32(obj, 'returnedBytes', 'returned_bytes'),
+    truncated: readBool(obj, 'truncated', 'truncated'),
+  };
+}
+
 /**
  * 将来自 Electron gRPC 或纯静态 Web SPA Connect-Web ProtoJSON 的插件工具实时进度帧
  * 归一化为 {@link PluginToolProgressCallback__Output}（保留 `optional percent` 存在性语义）。
@@ -721,6 +760,7 @@ export function normalizePluginToolProgressCallback(
       obj.percent.trim() !== '' &&
       Number.isFinite(Number(obj.percent)));
   const percentVal = hasPercent ? Math.max(0, Math.min(100, Math.round(Number(obj.percent)))) : undefined;
+  const spinningVal = typeof obj.spinning === 'boolean' ? obj.spinning : undefined;
 
   return {
     executionId,
@@ -746,6 +786,7 @@ export function normalizePluginToolProgressCallback(
     badges: normalizePluginToolBadges(obj.badges),
     steps: normalizePluginToolProgressSteps(obj.steps),
     ttlMs: readUint32(obj, 'ttlMs', 'ttl_ms'),
+    ...(spinningVal !== undefined ? { spinning: spinningVal, _spinning: 'spinning' as const } : {}),
   };
 }
 
@@ -792,6 +833,7 @@ export function normalizeToolInvocationMeta(raw: unknown): ToolInvocationMeta__O
   const skill = normalizeSkillDetail(obj.skill);
   const sessionMeta = normalizeSessionMetaDetail(obj.sessionMeta ?? obj.session_meta);
   const plugin = normalizePluginDetail(obj.plugin);
+  const quickShellRead = normalizeQuickShellReadDetail(obj.quickShellRead ?? obj.quick_shell_read);
 
   let detail: ToolInvocationDetailKind | undefined;
   if (browser) detail = 'browser';
@@ -804,6 +846,7 @@ export function normalizeToolInvocationMeta(raw: unknown): ToolInvocationMeta__O
   else if (skill) detail = 'skill';
   else if (sessionMeta) detail = 'sessionMeta';
   else if (plugin) detail = 'plugin';
+  else if (quickShellRead) detail = 'quickShellRead';
 
   return {
     origin,
@@ -830,6 +873,7 @@ export function normalizeToolInvocationMeta(raw: unknown): ToolInvocationMeta__O
     ...(skill ? { skill } : {}),
     ...(sessionMeta ? { sessionMeta } : {}),
     ...(plugin ? { plugin } : {}),
+    ...(quickShellRead ? { quickShellRead } : {}),
     ...(detail ? { detail } : {}),
   };
 }

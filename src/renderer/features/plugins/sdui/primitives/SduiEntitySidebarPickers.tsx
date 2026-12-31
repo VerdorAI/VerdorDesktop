@@ -1544,8 +1544,18 @@ export const SduiEntityToolbarMoreButton: React.FC<SduiEntityToolbarMoreButtonPr
   onAction,
 }) => {
   const { isRefreshing = false } = useSduiHostContext();
-  const dataParams = props.dataParams as Record<string, unknown> | undefined;
-  const { data: sliceData } = useSduiDataSlice<Record<string, unknown>>(node.dataKey, dataParams);
+  const baseDataParams =
+    props.dataParams && typeof props.dataParams === 'object' && !Array.isArray(props.dataParams)
+      ? (props.dataParams as Record<string, unknown>)
+      : undefined;
+  const discussionDataParams = React.useMemo(
+    () => (props.lazyTimeline === true ? { ...(baseDataParams ?? {}), lazyTimeline: true } : baseDataParams),
+    [baseDataParams, props.lazyTimeline],
+  );
+  const { data: sliceData } = useSduiDataSlice<Record<string, unknown>>(
+    node.dataKey,
+    discussionDataParams,
+  );
 
   const merged = React.useMemo(
     () => (sliceData && typeof sliceData === 'object' ? { ...props, ...sliceData } : props),

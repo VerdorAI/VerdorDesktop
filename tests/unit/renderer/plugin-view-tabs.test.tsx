@@ -27,6 +27,7 @@ vi.mock('zustand', async () => {
 });
 
 import { RightSideCardHeader } from '@/features/right-side/RightSideCardHeader';
+import { RightPluginViewTabList } from '@/features/right-side/RightPluginViewTabList';
 import {
   MAX_PLUGIN_VIEW_TABS_PER_PLUGIN,
   mergePreferredPluginViewId,
@@ -310,10 +311,34 @@ describe('plugin-view-tabs · 规范化实体键、多标签状态流与顶栏�
     expect(openHtml).toContain('engineering-docs');
     expect(openHtml).toContain('verdor-desktop');
 
-    // 收起 Sheet 回到列表时仍保留顶部标签条供随时切回，且无假激活态
+    // 收起 Sheet 回到紧凑列表时顶部横向标签栏应隐藏（仅展开态展示，收起态由顶栏「GitHub / 标签页」切换承接）
     ui.collapsePaneSheet(0);
     const collapsedHtml = renderPluginHeader(slot);
-    expect(collapsedHtml).toContain('data-slot="plugin-open-tabs-bar"');
-    expect(collapsedHtml).not.toContain('data-active="true"');
+    expect(collapsedHtml).not.toContain('data-slot="plugin-open-tabs-bar"');
+
+    // 收起态紧凑垂直标签页列表渲染全部已开页签与关闭按钮，零未翻译键
+    const compactTabsHtml = renderToStaticMarkup(
+      React.createElement(RightPluginViewTabList, {
+        paneIdx: 0,
+        slot,
+        tabs: useUiStore.getState().panes[0].openPluginViewTabs ?? [],
+        isMobileViewport: false,
+      }),
+    );
+    expect(compactTabsHtml).toContain('data-slot="right-plugin-compact-tabs-list"');
+    expect(compactTabsHtml).toContain('明确共用 Langfuse 网络边界');
+    expect(compactTabsHtml).toContain('优化多标签滚动体验');
+    expect(compactTabsHtml).toContain('data-plugin-compact-tab-close="true"');
+
+    const emptyTabsHtml = renderToStaticMarkup(
+      React.createElement(RightPluginViewTabList, {
+        paneIdx: 0,
+        slot,
+        tabs: [],
+        isMobileViewport: false,
+      }),
+    );
+    expect(emptyTabsHtml).toContain('data-slot="right-plugin-compact-tabs-empty"');
+    expect(emptyTabsHtml).not.toContain('shell.pluginCompactTabs');
   });
 });

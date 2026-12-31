@@ -18,17 +18,32 @@ import {
 } from '@shared/types/index';
 import type { DraggableLabelChipPayload } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
+import { sharedPluginDataSliceCache } from '@/features/plugins/sdui/viewCache';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
-import { peekCachedPluginDataSlice, usePluginStore } from '@/stores/plugin.store';
+import {
+  peekCachedPluginDataSlice,
+  peekCachedPluginDataSliceEntry,
+  resolveCachedPluginDataSliceKey,
+  usePluginStore,
+} from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { toPluginTabId, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard } from './LinkHoverCard';
 import { classifyLinkTarget } from './linkRouter';
+import {
+  doPluginEntityIdentitiesMatch,
+  doesSyncHostMatch,
+  extractPluginEntityIdentity,
+  normalizeLiveEntityState,
+  patchLinkCardWithLiveSnapshot,
+  subscribeLivePluginEntitySnapshots,
+} from './pluginEntitySync';
 import { resolvePluginLeadingIconState } from './resolveLabelPresentation';
 import type { LinkCardCandidateSwitcher } from './UniversalLinkCard';
+import { PLUGIN_LINK_PREVIEW_HOVER_TTL_MS } from './useLinkPreviewCache';
 
 // ==============================
 // 导出缺省编号候选模型与排序契约
@@ -247,6 +262,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
   children,
 }: BareRepoRefChipProps) {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   // BUG 0207 (P1-5): 显式传入确定性 workspaceRoot（含 ''）时隔离全局 store 订阅，杜绝 0 挂载会话串入旧仓库。
   const storeWorkspaceRoot = useWorkspaceStore((s) =>
     propWorkspaceRoot === undefined ? s.workspaceRoot : '',
@@ -256,11 +272,24 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
   const pluginInfo = usePluginStore(
     (s) => s.plugins.find((p) => p.pluginId === pluginId) ?? null,
   );
+  const pluginRefreshNonce = usePluginStore((s) => s.refreshNonceByPlugin[pluginId] ?? 0);
 
   const effectiveWorkspaceRoot =
     propWorkspaceRoot !== undefined ? propWorkspaceRoot.trim() : (storeWorkspaceRoot?.trim() || '');
+  const effectiveSyncHostId = (activeNodeId || endpointAddress || 'default').trim() || 'default';
   const lookupParamsJson = React.useMemo(() => JSON.stringify({ number }), [number]);
   const lookupIdentity = `${activeNodeId ?? ''}::${effectiveWorkspaceRoot}::${pluginId}::${lookupParamsJson}`;
+  const sliceKey = React.useMemo(
+    () =>
+      resolveCachedPluginDataSliceKey({
+        pluginId,
+        dataKey: 'ref:lookup',
+        paramsJson: lookupParamsJson,
+        workspaceRoot: effectiveWorkspaceRoot,
+        ...(activeNodeId ? { nodeId: activeNodeId } : {}),
+      }),
+    [activeNodeId, effectiveWorkspaceRoot, lookupParamsJson, pluginId],
+  );
 
   const readWarmCandidates = React.useCallback((): readonly BareRepoRefCandidate[] => {
     const cachedJson = peekCachedPluginDataSlice({
@@ -296,20 +325,31 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
 
   // 仅在提交后记录当前 lookupIdentity 是否渲染过回退行内 `<code>`，避免渲染期改写 ref 与跨编号串态。
   const committedFallbackIdentityRef = React.useRef<string | null>(null);
+  const prevLookupEffectRef = React.useRef<{
+    readonly identity: string;
+    readonly nonce: number;
+  }>({ identity: lookupIdentity, nonce: pluginRefreshNonce });
 
   React.useEffect(() => {
     let cancelled = false;
+    const prevEffect = prevLookupEffectRef.current;
+    const identityChanged = prevEffect.identity !== lookupIdentity;
+    const refreshBumped = !identityChanged && prevEffect.nonce !== pluginRefreshNonce;
+    prevLookupEffectRef.current = { identity: lookupIdentity, nonce: pluginRefreshNonce };
+
     const warm = readWarmCandidates();
-    setSelection((prev) =>
-      prev.identity === lookupIdentity && prev.repo === ''
-        ? prev
-        : { identity: lookupIdentity, repo: '' },
-    );
-    setResolvedState((prev) =>
-      prev.identity === lookupIdentity
-        ? prev
-        : { identity: lookupIdentity, candidates: warm },
-    );
+    if (!refreshBumped) {
+      setSelection((prev) =>
+        prev.identity === lookupIdentity && prev.repo === ''
+          ? prev
+          : { identity: lookupIdentity, repo: '' },
+      );
+      setResolvedState((prev) =>
+        prev.identity === lookupIdentity
+          ? prev
+          : { identity: lookupIdentity, candidates: warm },
+      );
+    }
     void usePluginStore
       .getState()
       .queryPluginData({
@@ -319,6 +359,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
         workspaceRoot: effectiveWorkspaceRoot,
         sessionId: activeSessionId,
         locale: resolvedLocale,
+        ...(refreshBumped ? { revalidateMode: 'force' as const } : {}),
         ...(activeNodeId ? { nodeId: activeNodeId } : {}),
       })
       .then((res) => {
@@ -361,7 +402,134 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
     lookupIdentity,
     lookupParamsJson,
     pluginId,
+    pluginRefreshNonce,
     readWarmCandidates,
+    resolvedLocale,
+  ]);
+
+  // 订阅共享切片缓存更新（例如同编号在别处强制重拉 `ref:lookup` 时即时同步）
+  React.useEffect(() => {
+    if (!sliceKey) return;
+    return sharedPluginDataSliceCache.subscribe(sliceKey, (entry) => {
+      if (!entry.payloadJson) return;
+      const nextCandidates = parseBareRefLookupPayload(entry.payloadJson);
+      setResolvedState({ identity: lookupIdentity, candidates: nextCandidates });
+    });
+  }, [lookupIdentity, sliceKey]);
+
+  // 订阅全局实时实体状态总线：看板/SDUI 拿到新 PR/Issue 状态时 0ms 原位修补胶囊图标与颜色，零额外 RPC
+  React.useEffect(() => {
+    return subscribeLivePluginEntitySnapshots(({ hostIds, snapshots }) => {
+      if (!doesSyncHostMatch(effectiveSyncHostId, hostIds) && !(activeNodeId === '' && doesSyncHostMatch('default', hostIds))) {
+        return;
+      }
+      const indexed = snapshots.map((snapshot) => ({
+        snapshot,
+        pluginId: (snapshot.pluginId ?? '').trim(),
+        normalized: normalizeLiveEntityState(snapshot),
+        identity: extractPluginEntityIdentity({
+          canonicalUrl: snapshot.canonicalUrl,
+          openViewId: snapshot.openViewId,
+        }),
+      }));
+
+      setResolvedState((prev) => {
+        if (prev.identity !== lookupIdentity || prev.candidates.length === 0) {
+          return prev;
+        }
+        let anyChanged = false;
+        const nextCandidates = prev.candidates.map((cand) => {
+          const candIdentity = extractPluginEntityIdentity({
+            canonicalUrl: cand.canonicalUrl,
+            openViewId: cand.openViewId,
+          });
+          for (const item of indexed) {
+            if (item.pluginId && item.pluginId !== pluginId) continue;
+            if (!item.normalized || (item.normalized.kind !== 'pr' && item.normalized.kind !== 'issue')) {
+              continue;
+            }
+            if (!doPluginEntityIdentitiesMatch(candIdentity, item.identity)) continue;
+
+            const patchedCard = patchLinkCardWithLiveSnapshot(cand.card, item.snapshot);
+            const nextKind: 'pr' | 'issue' = item.normalized.kind;
+            const nextState = item.normalized.state;
+            const nextIcon = item.normalized.icon;
+            const nextIconTone = item.normalized.iconTone;
+            const nextCanonicalUrl = patchedCard.card.canonicalUrl || cand.canonicalUrl;
+            const nextOpenViewId = patchedCard.card.openViewId || cand.openViewId;
+
+            if (
+              patchedCard.changed ||
+              cand.kind !== nextKind ||
+              cand.state !== nextState ||
+              cand.icon !== nextIcon ||
+              cand.iconTone !== nextIconTone ||
+              cand.canonicalUrl !== nextCanonicalUrl ||
+              cand.openViewId !== nextOpenViewId
+            ) {
+              anyChanged = true;
+              return {
+                ...cand,
+                kind: nextKind,
+                state: nextState,
+                icon: nextIcon,
+                iconTone: nextIconTone,
+                canonicalUrl: nextCanonicalUrl,
+                openViewId: nextOpenViewId,
+                card: patchedCard.card,
+              };
+            }
+            break;
+          }
+          return cand;
+        });
+        if (!anyChanged) return prev;
+        return {
+          identity: prev.identity,
+          candidates: sortBareRefCandidates(nextCandidates),
+        };
+      });
+    });
+  }, [activeNodeId, effectiveSyncHostId, lookupIdentity, pluginId]);
+
+  const handleHoverRevalidate = React.useCallback(() => {
+    const cachedEntry = peekCachedPluginDataSliceEntry({
+      pluginId,
+      dataKey: 'ref:lookup',
+      paramsJson: lookupParamsJson,
+      workspaceRoot: effectiveWorkspaceRoot,
+      ...(activeNodeId ? { nodeId: activeNodeId } : {}),
+    });
+    if (cachedEntry && Date.now() - cachedEntry.fetchedAtMs < PLUGIN_LINK_PREVIEW_HOVER_TTL_MS) {
+      return;
+    }
+    void usePluginStore
+      .getState()
+      .queryPluginData({
+        pluginId,
+        dataKey: 'ref:lookup',
+        paramsJson: lookupParamsJson,
+        workspaceRoot: effectiveWorkspaceRoot,
+        sessionId: activeSessionId,
+        locale: resolvedLocale,
+        revalidateMode: 'force',
+        ...(activeNodeId ? { nodeId: activeNodeId } : {}),
+      })
+      .then((res) => {
+        if (res.errorReason || !res.payloadJson) return;
+        setResolvedState({
+          identity: lookupIdentity,
+          candidates: parseBareRefLookupPayload(res.payloadJson),
+        });
+      })
+      .catch(() => {});
+  }, [
+    activeNodeId,
+    activeSessionId,
+    effectiveWorkspaceRoot,
+    lookupIdentity,
+    lookupParamsJson,
+    pluginId,
     resolvedLocale,
   ]);
 
@@ -520,6 +688,7 @@ export const BareRepoRefChip = React.memo(function BareRepoRefChip({
       style={shouldMorphFromFallback ? undefined : style}
       data-sd-animate={shouldMorphFromFallback ? undefined : sdAnimate}
       candidateSwitcher={candidateSwitcher}
+      onHoverStart={handleHoverRevalidate}
       onLinkClick={handleLinkClick}
       onOpenPlugin={openActiveInPluginPanel}
     >

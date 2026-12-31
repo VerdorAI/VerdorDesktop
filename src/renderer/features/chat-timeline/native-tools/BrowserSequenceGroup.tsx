@@ -244,6 +244,7 @@ export const BrowserSequenceGroup: React.FC<BrowserSequenceGroupProps> = React.m
           <button
             type="button"
             data-slot="browser-sequence-toggle"
+            data-timeline-hover-row="true"
             aria-expanded={expanded}
             onClick={onToggle}
             className="flex min-h-[24px] w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast hover:bg-muted hover:text-foreground"

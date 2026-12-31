@@ -69,6 +69,18 @@ export interface SduiHostContextValue {
   readonly reportInlineEditing?: (editing: boolean) => void;
   /** 是否处于时间线折叠区专用的只读紧凑模式（禁搜索输入、禁排序与交互按钮、纯静态展示，`design/0097`）。 */
   readonly readonlyCompact?: boolean;
+  /** 可选由宿主注入至紧凑视图首行 `toolbar` 右侧的尾部控件（如收起态「主视图 / 标签页」非自适应按钮组）。 */
+  readonly toolbarTrailing?: React.ReactNode;
+  /** 可选由宿主注入替代紧凑视图首行 `toolbar` 下方主体的覆盖内容（保持顶栏原地不动）。 */
+  readonly compactBodyOverlay?: React.ReactNode;
+  /** 与 `compactBodyOverlay` 搭配的切态键值，用于驱动顶栏下方区域的局部高斯模糊过渡。 */
+  readonly compactBodyModeKey?: string;
+  /** 仅渲染 `:rail` 顶部持久导航头（首行 `toolbar` 与分段切换条），供镜像双栏 `git_graph` 复用右栏顶栏。 */
+  readonly railHeaderOnly?: boolean;
+  /** 镜像双栏 `git_graph` 统一接管整卡时的右栏宽度（px，与右侧 `:rail` 宽度实时同步）。 */
+  readonly mirroredSplitRightWidthPx?: number;
+  /** 镜像双栏 `git_graph` 统一接管整卡时，注入右栏顶部的 `:rail` 导航头元素。 */
+  readonly mirroredSplitRightHeader?: React.ReactNode;
 }
 
 const DEFAULT_HOST_CONTEXT: SduiHostContextValue = {

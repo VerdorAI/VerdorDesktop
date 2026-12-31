@@ -590,6 +590,12 @@ export interface UiStoreState {
   chatContentMaxWidthPx: number | null;
   /** 拖拽主对话容器左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
   chatContentWidthDraftPx: number | null;
+  /** 插件详情页居中正文与回复坞自定义最大宽度像素值（`null` 表示遵循默认 `840px` 基线，持久化至偏好）。 */
+  pluginDetailContentMaxWidthPx: number | null;
+  /** 拖拽插件详情页居中正文左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
+  pluginDetailContentWidthDraftPx: number | null;
+  /** 插件详情双栏展开态右侧语境导航轨持久化宽度像素值（限幅 `[220, 480]`，默认 `280`）。 */
+  pluginRailWidthPx: number;
   /** 市场画布右侧详情浮卡持久化宽度像素值（限幅 `[360, 1200]`，默认 `440`）。 */
   marketDetailWidthPx: number;
   /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
@@ -667,6 +673,16 @@ export interface UiStoreState {
   resetChatContentMaxWidthPx: () => void;
   /** 更新拖拽调宽期间的实时草稿宽度（仅内存态，用于同步所有同宽对话容器，不落盘）。 */
   setChatContentWidthDraftPx: (widthPx: number | null) => void;
+  /** 设置插件详情页居中正文自定义最大宽度像素值（传 `null` 复位至默认 `840px`）并异步持久化。 */
+  setPluginDetailContentMaxWidthPx: (widthPx: number | null) => void;
+  /** 复位插件详情页居中正文宽度为默认 `840px` 并异步持久化。 */
+  resetPluginDetailContentMaxWidthPx: () => void;
+  /** 更新拖拽插件详情页左右边缘期间的实时草稿宽度（仅内存态，不落盘）。 */
+  setPluginDetailContentWidthDraftPx: (widthPx: number | null) => void;
+  /** 设置插件详情双栏展开态右侧语境导航轨宽度（限幅 `[220, 480]`，拖拽中可传 `{ persist: false }`）。 */
+  setPluginRailWidthPx: (widthPx: number, options?: { readonly persist?: boolean }) => void;
+  /** 将插件详情右侧语境导航轨宽度重置回默认值（`280px`）并异步持久化。 */
+  resetPluginRailWidthPx: () => void;
   /** 调整市场画布右侧详情浮卡宽度（自动限幅至 `[360, 1200]`）并异步持久化。 */
   setMarketDetailWidthPx: (widthPx: number) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */

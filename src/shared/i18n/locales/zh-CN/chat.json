@@ -1470,6 +1470,42 @@
     },
     "externalMcp": {
       "sourceBadge": "外部工具 · {{server}}"
+    },
+    "quickShell": {
+      "running": "运行中",
+      "exitedOk": "已完成",
+      "exitedWithCode": "退出码 {{code}}",
+      "stopped": "已停止",
+      "failed": "运行失败",
+      "detached": "已在后台运行",
+      "continueWithAssistant": "让助手继续回答",
+      "askWithNote": "附带说明追问",
+      "keepInBackgroundAndContinue": "转入后台并让助手继续",
+      "openInTerminal": "在右侧终端打开",
+      "waitingForExit": "运行结束后将自动交由助手继续回答",
+      "queuedForAssistant": "已排队，等待助手完成当前回复后继续",
+      "continuedByAssistant": "已交由助手继续回答",
+      "localOnlyDone": "仅本地运行，未发送给助手",
+      "truncatedHint": "输出较长，已摘录首尾交给助手，完整过程可按需查阅",
+      "binaryOmittedHint": "命令输出包含二进制数据，已省略预览",
+      "longRunningHint": "命令仍在运行中，可先转入后台并让助手基于当前输出继续",
+      "confirmRunTitle": "确认运行这段命令？",
+      "confirmRunDesc": "将在当前工作目录直接运行以下命令，请确认内容无误。",
+      "confirmDangerTitle": "高风险命令确认",
+      "confirmDangerDesc": "该命令可能删除文件、修改权限或影响系统环境，请仔细核对后再运行。",
+      "confirmBidiDesc": "检测到隐藏的方向控制字符，请确认以下真实命令文本后再运行。",
+      "confirmConsoleDesc": "已为你提取命令正文，可按需微调后直接运行。",
+      "confirmProceed": "确认运行",
+      "confirmCancel": "取消",
+      "readToolTitle": "查阅命令输出",
+      "readToolLineRange": "第 {{start}}–{{end}} 行",
+      "readToolGrep": "筛选「{{query}}」",
+      "locateSourceCard": "定位到原命令",
+      "copyOutput": "复制输出",
+      "outputCopied": "已复制输出",
+      "noOutputYet": "等待输出…",
+      "emptyOutput": "命令无输出",
+      "readOnlyDisabled": "当前对话为只读状态，无法运行命令"
     }
   }
 }

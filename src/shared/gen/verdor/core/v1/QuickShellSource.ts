@@ -1,0 +1,23 @@
+// Original file: proto/verdor/core/v1/background.proto
+
+export const QuickShellSource = {
+  QUICK_SHELL_SOURCE_UNSPECIFIED: 'QUICK_SHELL_SOURCE_UNSPECIFIED',
+  QUICK_SHELL_SOURCE_CODE_BLOCK: 'QUICK_SHELL_SOURCE_CODE_BLOCK',
+  QUICK_SHELL_SOURCE_BANG_COMPOSER: 'QUICK_SHELL_SOURCE_BANG_COMPOSER',
+  QUICK_SHELL_SOURCE_CLI: 'QUICK_SHELL_SOURCE_CLI',
+  QUICK_SHELL_SOURCE_MOBILE: 'QUICK_SHELL_SOURCE_MOBILE',
+} as const;
+
+export type QuickShellSource =
+  | 'QUICK_SHELL_SOURCE_UNSPECIFIED'
+  | 0
+  | 'QUICK_SHELL_SOURCE_CODE_BLOCK'
+  | 1
+  | 'QUICK_SHELL_SOURCE_BANG_COMPOSER'
+  | 2
+  | 'QUICK_SHELL_SOURCE_CLI'
+  | 3
+  | 'QUICK_SHELL_SOURCE_MOBILE'
+  | 4
+
+export type QuickShellSource__Output = typeof QuickShellSource[keyof typeof QuickShellSource]

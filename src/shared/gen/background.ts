@@ -26,6 +26,8 @@ export interface ProtoGrpcType {
         DeleteBackgroundTaskHistoryResponse: MessageTypeDefinition
         GetBackgroundTaskHistoryRequest: MessageTypeDefinition
         GetBackgroundTaskHistoryResponse: MessageTypeDefinition
+        GetQuickShellTranscriptRequest: MessageTypeDefinition
+        GetQuickShellTranscriptResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
         HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
@@ -49,7 +51,10 @@ export interface ProtoGrpcType {
         PromptImageCapability: EnumTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
+        QuickShellSource: EnumTypeDefinition
         ResizePtyAction: MessageTypeDefinition
+        RunQuickShellRequest: MessageTypeDefinition
+        RunQuickShellResponse: MessageTypeDefinition
         SessionAsyncWaitSummary: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition

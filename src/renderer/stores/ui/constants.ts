@@ -92,6 +92,27 @@ export const CHAT_CONTENT_HORIZONTAL_GUTTER_PX = 48;
 /** 主对话舞台未自定义或双击复位时的默认基础最大宽度（像素）。 */
 export const CHAT_CONTENT_WIDTH_DEFAULT = 740;
 
+/** 插件详情页居中正文与回复坞默认最大宽度（像素）。 */
+export const PLUGIN_DETAIL_CONTENT_WIDTH_DEFAULT = 840;
+
+/** 插件详情页居中正文允许拖拽收缩的最小宽度（像素）。 */
+export const PLUGIN_DETAIL_CONTENT_WIDTH_MIN = 560;
+
+/** 插件详情页居中正文允许拖拽拉伸与持久化的最大宽度（像素）。 */
+export const PLUGIN_DETAIL_CONTENT_WIDTH_MAX = 1600;
+
+/** 插件详情页居中正文左右保留的合计水平呼吸留白（左右各 24px）。 */
+export const PLUGIN_DETAIL_HORIZONTAL_GUTTER_PX = 48;
+
+/** 插件详情双栏展开态右侧语境导航轨默认宽度（像素）。 */
+export const PLUGIN_RAIL_WIDTH_DEFAULT = 280;
+
+/** 插件详情双栏展开态右侧语境导航轨允许拖拽收缩的最小宽度（像素）。 */
+export const PLUGIN_RAIL_WIDTH_MIN = 220;
+
+/** 插件详情双栏展开态右侧语境导航轨允许拖拽拉伸的最大宽度（像素）。 */
+export const PLUGIN_RAIL_WIDTH_MAX = 480;
+
 /** 触发移动端全屏抽屉自动收起策略的视口宽度阈值（像素）。 */
 export const MOBILE_BREAKPOINT_PX = 768;
 

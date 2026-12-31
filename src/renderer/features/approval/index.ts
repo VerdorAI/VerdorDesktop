@@ -98,6 +98,7 @@ export {
   LocalQueueBar,
   formatLocalQueuePausedLabel,
   removePersistedLocalQueueItem,
+  renderQueuedSummaryContent,
   useSessionLocalQueue,
   type LocalQueueBarProps,
   type LocalQueueTurnTerminalStatus,

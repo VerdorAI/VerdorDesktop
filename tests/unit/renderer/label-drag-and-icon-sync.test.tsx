@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +40,7 @@ import {
   resetLabelDragManagerForTests,
 } from '@/components/label-drag';
 import { ComposerAttachments, createInlineChipElement, resolveInlineChipPresentation } from '@/features/composer';
+import { InlineRefChipLink } from '@/components/markdown/streamdownConfig';
 import { InlineLabel } from '@/features/link-preview/InlineLabel';
 import { MotionFeatureBoundary } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
@@ -244,6 +247,44 @@ describe('物理随风摇曳 Label 拖拽模块与文件引用图标一致性', 
       expect(quoteHtml).toContain('data-slot="file-type-icon"');
       expect(quoteHtml).toContain('data-icon-key="markdown"');
       expect(quoteHtml).toContain('>L1–L5<');
+    });
+
+    it('输入舱原子芯片与对话 InlineLabel 全名展示零 180px 略缩截断，且尺寸与字体分域 1:1 对齐', () => {
+      const doc = createSimpleFakeDocument();
+      const longFile = '0083-mobile-dual-palette-theme-system-and-switching-design.md';
+      const fileChip = createInlineChipElement(
+        doc,
+        resolveInlineChipPresentation(`file:docs/${longFile}`, longFile),
+      ) as unknown as SimpleFakeNode;
+      const textGroup = fileChip.childNodes[1];
+      const nameNode = textGroup?.childNodes[0];
+
+      // 严禁固定像素截断类（如 max-w-[180px]），保持与正文 InlineLabel 相同的全名展示行为
+      expect(nameNode?.className).toBe('composer-chip-name');
+      expect(nameNode?.className).not.toContain('max-w-');
+      expect(nameNode?.textContent).toBe(longFile);
+
+      // 对话内芯片渲染采用标准正文尺码（非 compact），与输入舱及正文 SmartThreadLink 视觉 1:1 对齐
+      const inlineFileHtml = renderToStaticMarkup(
+        <InlineRefChipLink targetKey={`file:docs/${longFile}`} displayName={longFile} />,
+      );
+      expect(inlineFileHtml).toContain('verdor-inline-label--file');
+      expect(inlineFileHtml).not.toContain('verdor-inline-label--compact');
+      expect(inlineFileHtml).toContain(longFile);
+
+      const inlineSkillHtml = renderToStaticMarkup(
+        <InlineRefChipLink targetKey="skill:editorial-report" displayName="editorial-report" />,
+      );
+      expect(inlineSkillHtml).toContain('verdor-inline-label--skill');
+      expect(inlineSkillHtml).not.toContain('verdor-inline-label--compact');
+
+      // CSS 契约对账：.verdor-label 与 .verdor-inline-label 基础尺寸对齐，且 .composer-chip 不覆写 font-family
+      const composerCss = readFileSync(
+        resolve(__dirname, '../../../src/renderer/features/composer/composer-editor.css'),
+        'utf8',
+      );
+      expect(composerCss).toMatch(/\.verdor-label\s*\{[\s\S]*?gap:\s*5px;[\s\S]*?padding:\s*2px 7px 2px 6px;[\s\S]*?font-size:\s*12\.5px;/);
+      expect(composerCss).not.toMatch(/\.composer-chip\s*\{[^}]*font-family:/s);
     });
 
     it('LabelDragOverlay 无活跃拖拽时零挂载输出', () => {

@@ -126,6 +126,12 @@ export interface CodeBlockProps {
 
   /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
+  /** 可选顶栏右侧附加动作插槽（如 Shell 代码块快捷运行/停止按钮，`design/0104`）。 */
+  headerActions?: React.ReactNode;
+  /** 可选底部内嵌扩展插槽（如代码块内联快捷终端抽屉，`design/0104`）。 */
+  footerSlot?: React.ReactNode;
+  /** 当代码块是否处于折叠/限高未展开态变化时通知外层（用于快捷运行前置确认护栏）。 */
+  onFoldedChange?: (folded: boolean) => void;
   onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
   onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
   /** 可选自定义行选注解渲染器（例如在文件源码高亮态弹出评论对话框）。 */
@@ -175,6 +181,9 @@ export function CodeBlock({
   scrollableMaxHeight,
   scrollableLineThreshold = 12,
   className,
+  headerActions,
+  footerSlot,
+  onFoldedChange,
   onLineSelectionEnd,
   onQuoteLines,
   renderSelectionAnnotation,
@@ -290,6 +299,11 @@ export function CodeBlock({
     [shouldOfferCollapse, expanded, lines, collapsedPreviewLines],
   );
   const hiddenLineCount = lines.length - visibleLines.length;
+  const isCurrentlyFolded = (useBoundedScroll || shouldOfferCollapse) && !expanded;
+
+  React.useEffect(() => {
+    onFoldedChange?.(isCurrentlyFolded);
+  }, [isCurrentlyFolded, onFoldedChange]);
 
   const { languageId, family, highlightedLines } = useHighlightedCodeLines({
     lines: visibleLines,
@@ -594,6 +608,7 @@ export function CodeBlock({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            {headerActions}
             {useBoundedScroll ? (
               <button
                 type="button"
@@ -773,6 +788,8 @@ export function CodeBlock({
           </button>
         </div>
       ) : null}
+
+      {footerSlot}
     </div>
   );
 }

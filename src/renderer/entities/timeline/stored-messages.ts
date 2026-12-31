@@ -9,7 +9,9 @@
 
 import {
   mergeToolInvocationMeta,
+  normalizeQuickShellContentBlock,
   normalizeToolInvocationMeta,
+  type QuickShellContentBlock__Output,
   type StoredMessage__Output,
   type ToolInvocationMeta__Output,
 } from '@shared/types/index';
@@ -130,16 +132,19 @@ export function storedMessagesToTurns(
       });
     }
 
-    // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
+    // 用户消息可能同时包含文本块、多个附件块或纯快捷终端执行块（P0-15：无文本块时也必须水合）。
     if (role === 'MESSAGE_ROLE_USER') {
       const textParts: string[] = [];
       const attachmentBlocks = [];
+      const quickShellBlocks: QuickShellContentBlock__Output[] = [];
       for (const block of msg.blocks ?? []) {
         if (!block) continue;
         if (block.block === 'text' && block.text) {
           textParts.push(block.text.text);
         } else if (block.block === 'attachment' && block.attachment) {
           attachmentBlocks.push(block.attachment);
+        } else if (block.block === 'quickShell' && block.quickShell) {
+          quickShellBlocks.push(normalizeQuickShellContentBlock(block.quickShell));
         }
       }
       const attachments = toTimelineAttachments(attachmentBlocks);
@@ -153,6 +158,22 @@ export function storedMessagesToTurns(
           timestampUnixMs: ts,
         });
       }
+      for (let qIdx = 0; qIdx < quickShellBlocks.length; qIdx += 1) {
+        const qsBlock = quickShellBlocks[qIdx]!;
+        const qsTurnId = msg.turnId || `qs-turn-${qsBlock.taskId || msg.messageId}`;
+        flatItems.push({
+          id: msg.messageId
+            ? qIdx === 0
+              ? `qs-${msg.messageId}`
+              : `qs-${msg.messageId}-${qIdx}`
+            : `qs-${qsBlock.taskId}`,
+          kind: 'quick_shell',
+          turnId: qsTurnId,
+          messageId: msg.messageId || '',
+          block: qsBlock,
+          timestampUnixMs: ts,
+        });
+      }
       continue;
     }
 
@@ -160,7 +181,22 @@ export function storedMessagesToTurns(
       const block = msg.blocks[idx];
       if (!block) continue;
 
-      if (block.block === 'text' && block.text) {
+      if (block.block === 'quickShell' && block.quickShell) {
+        const qsBlock = normalizeQuickShellContentBlock(block.quickShell);
+        const qsTurnId = msg.turnId || `qs-turn-${qsBlock.taskId || msg.messageId}`;
+        flatItems.push({
+          id: msg.messageId
+            ? idx === 0
+              ? `qs-${msg.messageId}`
+              : `qs-${msg.messageId}-${idx}`
+            : `qs-${qsBlock.taskId}`,
+          kind: 'quick_shell',
+          turnId: qsTurnId,
+          messageId: msg.messageId || '',
+          block: qsBlock,
+          timestampUnixMs: ts,
+        });
+      } else if (block.block === 'text' && block.text) {
         const childId = role === 'MESSAGE_ROLE_SYSTEM' && completedSubSessionId(block.text.text);
         if (childId) {
           subSessionCompletions.set(childId, block.text.text);

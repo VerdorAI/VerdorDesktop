@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react';
+import { TIMELINE_SMOOTH_SCROLL_DATA_ATTR } from '@/lib/autoScroll';
 
 // ==============================
 // 导出常量、类型契约与纯度量函数
@@ -109,6 +110,15 @@ export const ScrollEdgeBlurFade = React.memo(function ScrollEdgeBlurFade({
           : { el, top: -1, bottom: -1, active: false };
       boundRef.current = state;
 
+      const isSmoothChasing = el.dataset?.[TIMELINE_SMOOTH_SCROLL_DATA_ATTR] === 'true';
+      // 流式平滑追底期间视口仍处于吸底态：
+      // 1) 若顶部羽化已满且底部羽化为 0，直接零布局读取早退，彻底规避逐帧重排与重绘；
+      // 2) 其余情况仅按需更新顶部羽化，始终锁定底部羽化为 0，杜绝每帧修改 --verdor-edge-bottom
+      //    触发 Chromium/Skia 全视口双层 CSS mask-image 重光栅化卡顿。
+      if (isSmoothChasing && state.active && state.bottom === 0 && state.top >= topHeightPx) {
+        return;
+      }
+
       const { top, bottom } = computeScrollEdgeHeights(
         el,
         thresholdPx,
@@ -117,7 +127,7 @@ export const ScrollEdgeBlurFade = React.memo(function ScrollEdgeBlurFade({
       );
       // 写入 CSS 变量前做整数像素量化，规避 2× Retina 半像素 scrollTop 引发 0.5px ↔ 0px 遮罩震荡。
       const nextTop = Math.round(top);
-      const nextBottom = Math.round(bottom);
+      const nextBottom = isSmoothChasing ? 0 : Math.round(bottom);
       const nextActive = nextTop > 0 || nextBottom > 0;
 
       if (nextActive !== state.active) {

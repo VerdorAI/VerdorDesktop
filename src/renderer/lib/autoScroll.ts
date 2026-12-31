@@ -1,70 +1,32 @@
-/**
- * `[Renderer]` 对话时间轴与虚拟列表共用的自动吸底判定纯逻辑模块。
- *
- * @remarks
- * 对应故障修复见 `bugs/0118`。本模块将「距底容差判定」与「用户主动上滑 vs 内容撑高/容器缩矮」的
- * 状态转移规则收口为无 DOM/React 副作用的纯函数，避免新消息插入、流式内容增长或输入框高度变化在单帧内
- * 将 `atBottom` 误判为 `false` 导致自动滚动提前中断。
- */
+/** `[Renderer]` 对话时间轴吸底状态与流式换行跟随（BUG 0118、spec/0020）。 */
+import { cancelFrame, frame } from 'motion/react';
+import { resolveStreamScrollTransition, STREAM_SCROLL_WINDOW, type ResolvedMotionMode } from '@/lib/motion';
 
-// ==============================
-// 导出常量与视口度量契约
-// ==============================
-
-/** 对话时间轴认定滚动视口处于底部跟随态的像素容差阈值（覆盖多行换行与底部卡片波动）。 */
 export const CHAT_TIMELINE_BOTTOM_THRESHOLD_PX = 160;
+export const TIMELINE_SMOOTH_SCROLL_DATA_ATTR = 'timelineSmoothScroll';
 
-/** 滚动容器视口度量快照。 */
 export interface ScrollViewportMetrics {
-  /** 当前滚动条纵向偏移量（px）。 */
   readonly scrollTop: number;
-  /** 滚动内容总高度（px）。 */
   readonly scrollHeight: number;
-  /** 滚动视口可见高度（px）。 */
   readonly clientHeight: number;
 }
 
-/**
- * {@link evaluateAtBottomTransition} 的状态转移输入参数。
- */
 export interface EvaluateAtBottomParams {
-  /** 上一帧是否处于吸底跟随态。 */
   readonly prevAtBottom: boolean;
-  /** 上一次记录的视口度量快照；首次观测时可为 `null`。 */
   readonly prevMetrics: ScrollViewportMetrics | null;
-  /** 当前最新视口度量快照。 */
   readonly nextMetrics: ScrollViewportMetrics;
-  /** 认定处于底部的像素容差阈值；默认取 {@link CHAT_TIMELINE_BOTTOM_THRESHOLD_PX}。 */
   readonly thresholdPx?: number;
-  /** 当前滚动事件是否处于用户显式向上滚轮/触控拖拽意图窗口内。 */
   readonly userScrollUpIntent?: boolean;
-  /**
-   * 当前是否处于轮次结算等短暂布局过渡窗口内（如活跃尾部卸载移交历史块、步骤自动折叠或底部卡片挂载）。
-   * 仅在 `prevAtBottom` 为真且无 `userScrollUpIntent` 时生效，避免浏览器因单帧 DOM 缩水被动 clamp `scrollTop`
-   * 而被误判为用户主动上滑。
-   */
   readonly isLayoutTransitioning?: boolean;
+  readonly isSmoothChasingBottom?: boolean;
 }
 
-/**
- * 吸底状态转移计算结果。
- */
 export interface AtBottomTransitionResult {
-  /** 本帧结算后的最新吸底跟随态。 */
   readonly atBottom: boolean;
-  /** 为 `true` 表示距离增大纯粹源于内容撑高或视口变矮且用户未主动上滑，调用方应自动补齐滚动到底部。 */
   readonly shouldReassertBottom: boolean;
-  /** 当前滚动视口距底部的非负像素距离。 */
   readonly distancePx: number;
 }
 
-// ==============================
-// 导出纯判定函数
-// ==============================
-
-/**
- * 从真实滚动容器节点读取标准化的 {@link ScrollViewportMetrics} 快照。
- */
 export function readScrollViewportMetrics(
   el: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>,
 ): ScrollViewportMetrics {
@@ -75,29 +37,11 @@ export function readScrollViewportMetrics(
   };
 }
 
-/**
- * 计算滚动视口底部到内容最末端的非负像素距离。
- */
 export function distanceFromBottom(metrics: ScrollViewportMetrics): number {
   return Math.max(0, metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight);
 }
 
-/**
- * 根据前后视口度量与用户向上交互意图，计算滚动容器是否维持吸底跟随态。
- *
- * @remarks
- * 判定准则：
- * 1. 当 `distancePx <= thresholdPx` 时，视口位于底部容差内，维持 `atBottom = true`；
- * 2. 当 `distancePx > thresholdPx` 且此前已脱离底部时，继续保持 `atBottom = false`；
- * 3. 当 `distancePx > thresholdPx` 且此前处于吸底态时：
- *    - 若检测到用户显式向上滚轮/触控意图（`userScrollUpIntent`），立即切为 `atBottom = false`；
- *    - 若无 `userScrollUpIntent` 且正处于 `isLayoutTransitioning` 轮次结算布局过渡窗口内，
- *      则视作单帧 DOM 收缩-回弹引起的浏览器被动 `scrollTop` 钳制，保持 `atBottom = true` 并请求补齐滚底；
- *    - 其余常规帧中，若 `scrollTop` 较上帧减小超过 `2px` 或内容/视口尺寸未扩展，
- *      则判定为用户主动回看历史，立刻切为 `atBottom = false`；
- *    - 若 `scrollTop` 未向上回退且仅因 `scrollHeight` 增高或 `clientHeight` 变矮导致距底变大，
- *      则保持 `atBottom = true` 并返回 `shouldReassertBottom = true`，提醒容器补齐滚到底部。
- */
+/** 近底容差用于吸收布局波动，不能吞掉明确的用户接管。 */
 export function evaluateAtBottomTransition({
   prevAtBottom,
   prevMetrics,
@@ -105,65 +49,141 @@ export function evaluateAtBottomTransition({
   thresholdPx = CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
   userScrollUpIntent = false,
   isLayoutTransitioning = false,
+  isSmoothChasingBottom = false,
 }: EvaluateAtBottomParams): AtBottomTransitionResult {
   const distancePx = distanceFromBottom(nextMetrics);
-  if (distancePx <= thresholdPx) {
-    return {
-      atBottom: true,
-      shouldReassertBottom: false,
-      distancePx,
-    };
+  const result = (atBottom: boolean, shouldReassertBottom = false) => ({
+    atBottom, shouldReassertBottom, distancePx,
+  });
+  const scrolledUp = prevMetrics !== null && nextMetrics.scrollTop < prevMetrics.scrollTop - 2;
+  if (distancePx > 1 && (userScrollUpIntent || (isSmoothChasingBottom && scrolledUp && !isLayoutTransitioning))) {
+    return result(false);
+  }
+  if (distancePx <= thresholdPx) return result(true);
+  if (!prevAtBottom) return result(false);
+  if (isSmoothChasingBottom && !scrolledUp) return result(true);
+  if (isLayoutTransitioning) return result(true, true);
+  const expanded = prevMetrics !== null && (
+    nextMetrics.scrollHeight > prevMetrics.scrollHeight + 1 ||
+    nextMetrics.clientHeight < prevMetrics.clientHeight - 1
+  );
+  return !scrolledUp && expanded ? result(true, true) : result(false);
+}
+
+export interface SmoothBottomScrollControllerOptions {
+  readonly onProgress?: (metrics: ScrollViewportMetrics) => void;
+  readonly onUserInterrupted?: (el: HTMLElement) => void;
+}
+
+export interface SmoothFollowBottomOptions {
+  readonly mode: ResolvedMotionMode;
+  readonly isWindowVisible?: boolean;
+  readonly metrics?: ScrollViewportMetrics;
+}
+
+export interface SmoothBottomScrollController {
+  readonly followToBottom: (el: HTMLElement, options: SmoothFollowBottomOptions) => boolean;
+  readonly cancel: () => void;
+  readonly isChasing: () => boolean;
+  readonly isOwnScrollPosition: (scrollTop: number) => boolean;
+}
+
+/**
+ * 每次增高只追加差值，不重置已有位移的时钟。用 Motion 的同一个帧任务按绝对时间采样，
+ * 目标减去各段剩余位移即本帧位置；无需逐帧物理积分，也不把 DOM 像素舍入反馈进轨迹。
+ */
+export function createSmoothBottomScrollController(
+  options?: SmoothBottomScrollControllerOptions,
+): SmoothBottomScrollController {
+  const segments: { start: number; delta: number }[] = [];
+  let active: HTMLElement | null = null;
+  let target = 0;
+  let lastTop = 0;
+  let snapshot: ScrollViewportMetrics;
+
+  function cancel() {
+    if (!active) return;
+    cancelFrame(advance);
+    delete active.dataset[TIMELINE_SMOOTH_SCROLL_DATA_ATTR];
+    active = null;
+    segments.length = 0;
   }
 
-  if (!prevAtBottom) {
-    return {
-      atBottom: false,
-      shouldReassertBottom: false,
-      distancePx,
-    };
+  function apply(el: HTMLElement, top: number) {
+    el.scrollTop = top;
+    lastTop = el.scrollTop;
+    options?.onProgress?.({ ...snapshot, scrollTop: lastTop });
   }
 
-  if (userScrollUpIntent) {
-    return {
-      atBottom: false,
-      shouldReassertBottom: false,
-      distancePx,
-    };
+  function interrupt(el: HTMLElement, metrics: ScrollViewportMetrics) {
+    cancel();
+    if (distanceFromBottom(metrics) > 1) options?.onUserInterrupted?.(el);
+    else options?.onProgress?.(metrics); // 内容折叠，浏览器已自行钳制到底缘。
   }
 
-  if (isLayoutTransitioning) {
-    return {
-      atBottom: true,
-      shouldReassertBottom: true,
-      distancePx,
-    };
+  function advance({ timestamp }: { timestamp: number }) {
+    const el = active;
+    if (!el || !el.isConnected || el.dataset.timelinePositioning) return cancel();
+    const actual = el.scrollTop;
+    if (actual < lastTop) return interrupt(el, readScrollViewportMetrics(el));
+    if (actual >= target) return cancel();
+    lastTop = actual;
+    const { durationMs, progress } = STREAM_SCROLL_WINDOW;
+    let next = target;
+    while (segments.length && timestamp - segments[0]!.start >= durationMs) segments.shift();
+    for (const { start, delta } of segments) {
+      next -= delta * (1 - progress(Math.max(0, timestamp - start) / durationMs));
+    }
+    // 用户向下推得更快时只让位，不停止帧任务，也绝不回写更小的位置。
+    if (next > actual) apply(el, next);
+    if (!segments.length || lastTop >= target) cancel();
   }
 
-  const scrolledUp =
-    prevMetrics !== null && nextMetrics.scrollTop < prevMetrics.scrollTop - SCROLL_UP_JITTER_PX;
-  const layoutExpanded =
-    prevMetrics !== null &&
-    (nextMetrics.scrollHeight > prevMetrics.scrollHeight + LAYOUT_DELTA_EPSILON_PX ||
-      nextMetrics.clientHeight < prevMetrics.clientHeight - LAYOUT_DELTA_EPSILON_PX);
-
-  if (scrolledUp || !layoutExpanded) {
-    return {
-      atBottom: false,
-      shouldReassertBottom: false,
-      distancePx,
-    };
+  function followToBottom(el: HTMLElement, follow: SmoothFollowBottomOptions) {
+    if (active !== el) cancel();
+    if (!el.isConnected || el.dataset.timelinePositioning) {
+      cancel();
+      return false;
+    }
+    snapshot = follow.metrics ?? readScrollViewportMetrics(el);
+    const top = snapshot.scrollTop;
+    const bottom = Math.max(0, snapshot.scrollHeight - snapshot.clientHeight);
+    if (active && top < lastTop) {
+      interrupt(el, snapshot);
+      return false;
+    }
+    if (bottom <= top + 0.5) {
+      cancel();
+      if (top > bottom + 0.5) apply(el, bottom);
+      return false;
+    }
+    if (!resolveStreamScrollTransition(follow.mode, follow.isWindowVisible) ||
+        typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      cancel();
+      apply(el, bottom);
+      return false;
+    }
+    if (!active || bottom < target) {
+      segments.length = 0;
+      target = top;
+    }
+    lastTop = top;
+    if (bottom > target) {
+      segments.push({ start: performance.now(), delta: bottom - target });
+      target = bottom;
+    }
+    if (!active) {
+      active = el;
+      el.dataset[TIMELINE_SMOOTH_SCROLL_DATA_ATTR] = 'true';
+      frame.update(advance, true);
+    }
+    return true;
   }
 
   return {
-    atBottom: true,
-    shouldReassertBottom: true,
-    distancePx,
+    followToBottom,
+    cancel,
+    isChasing: () => active !== null,
+    isOwnScrollPosition: (top) => active !== null && top === lastTop,
   };
 }
-
-// ==============================
-// 私有容差常量
-// ==============================
-
-const SCROLL_UP_JITTER_PX = 2; // 忽略亚像素与惯性微抖动的最小上滑位移（px）
-const LAYOUT_DELTA_EPSILON_PX = 1; // 识别内容增高或视口缩矮的最小布局变化（px）

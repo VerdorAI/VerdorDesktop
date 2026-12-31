@@ -487,5 +487,12 @@
     "moss": "青苔绿",
     "indigo": "青靛蓝",
     "terracotta": "陶朱赭"
+  },
+  "quickShell": {
+    "run": "运行",
+    "stop": "停止",
+    "runAgain": "重新运行",
+    "collapse": "收起",
+    "expand": "展开"
   }
 }

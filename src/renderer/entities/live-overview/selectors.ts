@@ -545,6 +545,9 @@ function resolveTerminalSourceLabel(
   if (category === 'TASK_CATEGORY_USER_PTY') {
     return '';
   }
+  if (category === 'TASK_CATEGORY_USER_QUICK_SHELL') {
+    return tRightSide('sdui.quickShell.sourceBadge');
+  }
   const rawEngine = (task.sourceEngine || '').trim();
   const normalizedEngine = rawEngine.toLowerCase();
   const isAutomation =
@@ -1237,8 +1240,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   }
 
   const terminals = Array.from(mergedTasksById.values()).map((task): LiveTerminalItem => {
-    const user = task.scope === 'TASK_SCOPE_WORKSPACE';
     const category = inferTaskCategory(task);
+    const user =
+      task.scope === 'TASK_SCOPE_WORKSPACE' || category === 'TASK_CATEGORY_USER_QUICK_SHELL';
     const logFormat = inferTaskLogFormat(task);
     const capabilities = resolveTaskCapabilities(task, sessionWritable);
     const active = isTaskStatusActive(task.status);

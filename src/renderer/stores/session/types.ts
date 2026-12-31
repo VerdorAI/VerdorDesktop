@@ -231,6 +231,11 @@ export interface SessionStoreState {
   remoteSearchSessionsByNode: Record<string, SessionSummary__Output[]>;
   /** 是否正在加载选中会话的历史快照。 */
   loadingSnapshot: boolean;
+  /**
+   * 当前活跃会话全量快照水合提交代次（`selectSession` 热缓存/远端快照提交、`applySnapshotRefresh` 与补拉快照时单调递增）。
+   * 供时间轴准确区分「快照中早已存在的历史内容」与「切入后实时流式新到达的内容」，杜绝已有文字误播流式高斯模糊。
+   */
+  snapshotHydrationEpoch: number;
   /** 是否正在向上分页懒加载更早期的历史消息。 */
   loadingOlderMessages: boolean;
   /** 向上分页加载更早历史失败时的错误摘要；加载中、成功或切换会话后清零（BUG 0148）。 */

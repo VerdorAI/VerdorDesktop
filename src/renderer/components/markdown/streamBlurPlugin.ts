@@ -134,14 +134,18 @@ export function splitStreamTokens(text: string): string[] {
 }
 
 /**
- * 为单个流式 Markdown 块创建带「在途动画保护」的 Rehype 插件函数。
+ * 为单个流式 Markdown 块创建带「在途动画保护」与「预水合基线静默播种」的 Rehype 插件函数。
  *
  * @remarks
- * 插件函数引用在块生命周期内保持稳定，确保已完成历史块 100% 命中 `Block` 的 `React.memo` 缓存。
+ * - 插件函数引用在块生命周期内保持稳定，确保已完成历史块 100% 命中 `Block` 的 `React.memo` 缓存；
+ * - 当 `shouldSeedExistingAsSettled?.()` 返回 `true`（如切换至运行中会话的首帧快照水合、静态转流式翻态
+ *   或断流快照刷新）时，仅将当前 HAST 树中的全部已有词元按相同偏移规则录入 `seenTokens` 为永久已落定
+ *   （`bornAtMs = -Infinity`）且零节点改写直出；随后实时流式新追加的词元仍按统一波纹节拍柔和模糊揭示。
  */
 export function createBlockStreamBlurPlugin(
   getConfig: () => StreamBlurConfig | null,
   timeline: StreamBlurTimeline,
+  shouldSeedExistingAsSettled?: () => boolean,
 ): () => (tree: HastNode) => void {
   const seenTokens = new Map<number, SeenTokenRecord>();
   let lastBlockCharCount = 0;
@@ -149,6 +153,20 @@ export function createBlockStreamBlurPlugin(
   return () => (tree: HastNode) => {
     const config = getConfig();
     if (!config) return;
+
+    if (shouldSeedExistingAsSettled?.()) {
+      const seedState = { charOffset: 0 };
+      seedExistingTokens(tree, false, seenTokens, seedState);
+      if (seedState.charOffset < lastBlockCharCount) {
+        for (const offset of seenTokens.keys()) {
+          if (offset >= seedState.charOffset) {
+            seenTokens.delete(offset);
+          }
+        }
+      }
+      lastBlockCharCount = seedState.charOffset;
+      return;
+    }
 
     const nowMs = timeline.now();
 
@@ -217,7 +235,7 @@ const SKIP_BLUR_ANCESTOR_TAGS = new Set([
 ]);
 
 /** 带视觉外壳（底色、边框、图标或胶囊样式）的行内容器标签：须与正文波纹同步显现，避免空壳抢跑。 */
-const INLINE_SURFACE_TAGS = new Set(['code', 'a', 'verdor-ref', 'kbd', 'mark']);
+const INLINE_SURFACE_TAGS = new Set(['code', 'a', 'verdor-ref', 'verdor-skill', 'kbd', 'mark']);
 
 /** 视为整体原子胶囊的行内元素最大文本长度（超长链接/代码改为外层随首词元淡入 + 内部逐词柔焦）。 */
 const ATOMIC_INLINE_MAX_CHARS = 48;
@@ -269,7 +287,7 @@ function isAtomicInlineSurfaceElement(node: HastNode): boolean {
   if (!isElementNode(node)) return false;
   const tag = node.tagName!;
   if (!INLINE_SURFACE_TAGS.has(tag)) return false;
-  if (tag === 'verdor-ref') return true;
+  if (tag === 'verdor-ref' || tag === 'verdor-skill') return true;
   if (hasSkippedDescendant(node)) return false;
   return measureSubtreeTextLength(node) <= ATOMIC_INLINE_MAX_CHARS;
 }
@@ -277,7 +295,9 @@ function isAtomicInlineSurfaceElement(node: HastNode): boolean {
 function isLongInlineSurfaceElement(node: HastNode): boolean {
   if (!isElementNode(node)) return false;
   const tag = node.tagName!;
-  if (!INLINE_SURFACE_TAGS.has(tag) || tag === 'verdor-ref') return false;
+  if (!INLINE_SURFACE_TAGS.has(tag) || tag === 'verdor-ref' || tag === 'verdor-skill') {
+    return false;
+  }
   if (hasSkippedDescendant(node)) return false;
   return measureSubtreeTextLength(node) > ATOMIC_INLINE_MAX_CHARS;
 }
@@ -382,6 +402,51 @@ function attachDirectTaskCheckboxTiming(
         };
         return;
       }
+    }
+  }
+}
+
+function seedExistingTokens(
+  node: HastNode,
+  skipSubtree: boolean,
+  seenTokens: Map<number, SeenTokenRecord>,
+  state: { charOffset: number },
+): void {
+  if (skipSubtree) return;
+  if (isElementNode(node) && SKIP_BLUR_ANCESTOR_TAGS.has(node.tagName!)) {
+    return;
+  }
+
+  if (isAtomicInlineSurfaceElement(node)) {
+    const tokenStart = state.charOffset;
+    const textLen = measureSubtreeTextLength(node);
+    state.charOffset += Math.max(1, textLen);
+    if (!seenTokens.has(tokenStart)) {
+      seenTokens.set(tokenStart, { bornAtMs: Number.NEGATIVE_INFINITY, delayMs: 0 });
+    }
+    return;
+  }
+
+  if (node.type === 'text' && typeof node.value === 'string') {
+    const raw = node.value;
+    if (!raw.trim()) {
+      state.charOffset += raw.length;
+      return;
+    }
+    const tokens = splitStreamTokens(raw);
+    for (const token of tokens) {
+      const tokenStart = state.charOffset;
+      state.charOffset += token.length;
+      if (!ONLY_WHITESPACE_RE.test(token) && !seenTokens.has(tokenStart)) {
+        seenTokens.set(tokenStart, { bornAtMs: Number.NEGATIVE_INFINITY, delayMs: 0 });
+      }
+    }
+    return;
+  }
+
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      seedExistingTokens(child, false, seenTokens, state);
     }
   }
 }

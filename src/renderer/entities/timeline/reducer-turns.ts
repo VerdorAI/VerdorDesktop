@@ -8,7 +8,9 @@
 
 import {
   normalizePendingApproval,
+  normalizeQuickShellContentBlock,
   type PendingApproval__Output,
+  type QuickShellUpdatedEvent__Output,
   type SessionServerFrame__Output,
 } from '@shared/types/index';
 import {
@@ -47,6 +49,7 @@ import {
   toTimelineAttachments,
   type ApprovalResolvedBannerItem,
   type MessageTimelineItem,
+  type QuickShellTimelineItem,
   type SessionViewState,
   type TimelineItem,
   type TimelineTurn,
@@ -1429,6 +1432,9 @@ export function dispatchSessionFrameEvent(
     case 'backgroundTaskUpdated':
       return applyBackgroundTaskUpdatedToTimeline(prev, frame.backgroundTaskUpdated, ts);
 
+    case 'quickShellUpdated':
+      return applyQuickShellUpdatedToTimeline(prev, frame.quickShellUpdated, nextLatestSeq, ts);
+
     default:
       // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）
       return { ...prev, latestSeq: nextLatestSeq };
@@ -1582,4 +1588,79 @@ function appendStreamDeltaItem(
     { latestSeq: nextLatestSeq },
     inPlaceAppend ? { preserveItems: true } : undefined,
   );
+}
+
+/**
+ * 不可变归约 `quickShellUpdated` 实时状态更新帧（`design/0104`）。
+ *
+ * @remarks
+ * 严格独立于 AI 对话活跃回合：仅在 `committedTurns` 中按 `taskId` / `messageId` 原位更新或追加，
+ * 绝不触碰 `prev.activeTurn`、`prev.activeTurnId` 或 `prev.turnStatus`（即使 AI 回合正在进行中也保持引用隔离）。
+ */
+function applyQuickShellUpdatedToTimeline(
+  prev: SessionViewState,
+  ev: QuickShellUpdatedEvent__Output | null | undefined,
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  if (!ev?.block) {
+    return nextLatestSeq === prev.latestSeq ? prev : { ...prev, latestSeq: nextLatestSeq };
+  }
+  const block = normalizeQuickShellContentBlock(ev.block);
+  const taskId = block.taskId.trim();
+  const messageId = (ev.messageId ?? '').trim();
+  if (!taskId && !messageId) {
+    return nextLatestSeq === prev.latestSeq ? prev : { ...prev, latestSeq: nextLatestSeq };
+  }
+  const resolvedTs = ts;
+
+  const matchesItem = (item: TimelineItem): item is QuickShellTimelineItem =>
+    item.kind === 'quick_shell' &&
+    ((Boolean(taskId) && item.block.taskId === taskId) ||
+      (Boolean(messageId) && item.messageId === messageId));
+
+  // 1. 优先在 committedTurns 中按 taskId / messageId 原位替换，严格不触碰 prev.activeTurn 与 turnStatus。
+  for (let tIdx = 0; tIdx < prev.committedTurns.length; tIdx += 1) {
+    const turn = prev.committedTurns[tIdx]!;
+    const itemIdx = turn.items.findIndex(matchesItem);
+    if (itemIdx >= 0) {
+      const existing = turn.items[itemIdx] as QuickShellTimelineItem;
+      const updatedItem: QuickShellTimelineItem = {
+        ...existing,
+        messageId: messageId || existing.messageId,
+        block,
+      };
+      const nextItems = turn.items.slice();
+      nextItems[itemIdx] = updatedItem;
+      const nextTurns = prev.committedTurns.slice();
+      nextTurns[tIdx] = {
+        ...turn,
+        items: nextItems,
+      };
+      return withUpdatedActiveTurn(prev, nextTurns, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+      });
+    }
+  }
+
+  // 2. 尚未出现过该快捷终端条目：作为独立已提交回合追加到 committedTurns，绝不新建或修改 activeTurn。
+  const qsTurnId = block.continuationTurnId.trim() || `qs-turn-${taskId || messageId}`;
+  const newItem: QuickShellTimelineItem = {
+    id: messageId ? `qs-${messageId}` : `qs-${taskId}`,
+    kind: 'quick_shell',
+    turnId: qsTurnId,
+    messageId,
+    block,
+    timestampUnixMs: resolvedTs,
+  };
+  const newTurn: TimelineTurn = {
+    turnId: qsTurnId,
+    status: 'completed',
+    items: [newItem],
+    startedUnixMs: resolvedTs,
+    settledUnixMs: resolvedTs,
+  };
+  return withUpdatedActiveTurn(prev, [...prev.committedTurns, newTurn], prev.activeTurn, {
+    latestSeq: nextLatestSeq,
+  });
 }

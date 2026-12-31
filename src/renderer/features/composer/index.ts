@@ -48,9 +48,41 @@ export {
   applyDraftSkillSelection,
   isAuthRequiredError,
   useComposerSubmit,
+  type QuickShellSubmitInput,
   type UseComposerSubmitOptions,
   type UseComposerSubmitResult,
 } from './useComposerSubmit';
+
+export {
+  QuickShellComposerPane,
+  type QuickShellComposerPaneProps,
+} from './QuickShellComposerPane';
+
+export {
+  MAX_QUICK_SHELL_HISTORY,
+  clearQuickShellDraft,
+  detectQuickShellCommandRisk,
+  getQuickShellAutoContinue,
+  getQuickShellDraft,
+  getQuickShellHistory,
+  isQuickShellBangChar,
+  pushQuickShellHistory,
+  resetQuickShellMemoryForTests,
+  resolveQuickShellPlaceholderShellName,
+  setQuickShellAutoContinue,
+  setQuickShellDraft,
+  type QuickShellCwdOption,
+  type QuickShellRiskCheckResult,
+  type QuickShellRiskKind,
+} from './quickShellState';
+
+export {
+  emitInsertShellRef,
+  emitJumpToQuickShellTask,
+  subscribeInsertShellRef,
+  subscribeJumpToQuickShellTask,
+  type QuickShellRefInsertPayload,
+} from './quickShellBridge';
 
 export {
   InlineRichEditor,
@@ -205,9 +237,12 @@ export {
 export {
   INLINE_REF_TOKEN_REGEX,
   bindPlainAtMentionsToMarkup,
+  bindPlainSkillRefsToMarkup,
   buildInlineRefToken,
   buildPromptWithQuotes,
+  buildSkillRefTargetKey,
   clearPluginMentionProvidersForTests,
+  collectKnownSkillNames,
   detectTrigger,
   extractMentionsFromMarkup,
   extractMentionsFromPrompt,
@@ -215,11 +250,13 @@ export {
   isLikelyFileMentionPath,
   markupToPlainPrompt,
   parseMarkupSegments,
+  parseSkillRefTargetKey,
   parseSlashCommandInput,
   queryPluginMentionItems,
   registerPluginMentionProvider,
   resolveAtMentionTarget,
   resolveInlineChipPresentation,
+  resolveSlashSkillTarget,
   toHarnessIconKind,
   type ActiveTrigger,
   type ParseSlashCommandOptions,

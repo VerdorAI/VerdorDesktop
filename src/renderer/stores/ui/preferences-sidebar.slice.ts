@@ -72,6 +72,11 @@ import {
   MARKET_DETAIL_WIDTH_DEFAULT,
   MARKET_DETAIL_WIDTH_MAX,
   MARKET_DETAIL_WIDTH_MIN,
+  PLUGIN_DETAIL_CONTENT_WIDTH_MAX,
+  PLUGIN_DETAIL_CONTENT_WIDTH_MIN,
+  PLUGIN_RAIL_WIDTH_DEFAULT,
+  PLUGIN_RAIL_WIDTH_MAX,
+  PLUGIN_RAIL_WIDTH_MIN,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
   RIGHT_MIN_WIDTH,
@@ -567,6 +572,11 @@ type PreferencesSidebarActions = Pick<
   | 'setChatContentMaxWidthPx'
   | 'resetChatContentMaxWidthPx'
   | 'setChatContentWidthDraftPx'
+  | 'setPluginDetailContentMaxWidthPx'
+  | 'resetPluginDetailContentMaxWidthPx'
+  | 'setPluginDetailContentWidthDraftPx'
+  | 'setPluginRailWidthPx'
+  | 'resetPluginRailWidthPx'
   | 'setMarketDetailWidthPx'
   | 'setFontPreference'
   | 'setUiFontSizePx'
@@ -760,6 +770,22 @@ export const createPreferencesSidebarSlice: StateCreator<
               )
             : null,
         chatContentWidthDraftPx: null,
+        pluginDetailContentMaxWidthPx:
+          typeof prefs.pluginDetailContentMaxWidthPx === 'number' &&
+          Number.isFinite(prefs.pluginDetailContentMaxWidthPx)
+            ? Math.round(
+                clamp(
+                  prefs.pluginDetailContentMaxWidthPx,
+                  PLUGIN_DETAIL_CONTENT_WIDTH_MIN,
+                  PLUGIN_DETAIL_CONTENT_WIDTH_MAX,
+                ),
+              )
+            : null,
+        pluginDetailContentWidthDraftPx: null,
+        pluginRailWidthPx:
+          typeof prefs.pluginRailWidthPx === 'number' && Number.isFinite(prefs.pluginRailWidthPx)
+            ? Math.round(clamp(prefs.pluginRailWidthPx, PLUGIN_RAIL_WIDTH_MIN, PLUGIN_RAIL_WIDTH_MAX))
+            : PLUGIN_RAIL_WIDTH_DEFAULT,
         marketDetailWidthPx:
           typeof prefs.marketDetailWidthPx === 'number' &&
           Number.isFinite(prefs.marketDetailWidthPx)
@@ -1090,6 +1116,54 @@ export const createPreferencesSidebarSlice: StateCreator<
       return;
     }
     set({ chatContentWidthDraftPx: Math.round(widthPx) });
+  },
+
+  setPluginDetailContentMaxWidthPx: (widthPx) => {
+    if (widthPx === null || !Number.isFinite(widthPx)) {
+      set({ pluginDetailContentMaxWidthPx: null, pluginDetailContentWidthDraftPx: null });
+      void getVerdorClient()
+        .updatePreferences({ pluginDetailContentMaxWidthPx: null })
+        .catch(() => {});
+      return;
+    }
+    const pluginDetailContentMaxWidthPx = Math.round(
+      clamp(widthPx, PLUGIN_DETAIL_CONTENT_WIDTH_MIN, PLUGIN_DETAIL_CONTENT_WIDTH_MAX),
+    );
+    set({ pluginDetailContentMaxWidthPx, pluginDetailContentWidthDraftPx: null });
+    void getVerdorClient()
+      .updatePreferences({ pluginDetailContentMaxWidthPx })
+      .catch(() => {});
+  },
+
+  resetPluginDetailContentMaxWidthPx: () => {
+    get().setPluginDetailContentMaxWidthPx(null);
+  },
+
+  setPluginDetailContentWidthDraftPx: (widthPx) => {
+    if (widthPx === null || !Number.isFinite(widthPx)) {
+      if (get().pluginDetailContentWidthDraftPx !== null) {
+        set({ pluginDetailContentWidthDraftPx: null });
+      }
+      return;
+    }
+    set({ pluginDetailContentWidthDraftPx: Math.round(widthPx) });
+  },
+
+  setPluginRailWidthPx: (widthPx, options) => {
+    if (!Number.isFinite(widthPx)) return;
+    const pluginRailWidthPx = Math.round(
+      clamp(widthPx, PLUGIN_RAIL_WIDTH_MIN, PLUGIN_RAIL_WIDTH_MAX),
+    );
+    set({ pluginRailWidthPx });
+    if (options?.persist !== false) {
+      void getVerdorClient()
+        .updatePreferences({ pluginRailWidthPx })
+        .catch(() => {});
+    }
+  },
+
+  resetPluginRailWidthPx: () => {
+    get().setPluginRailWidthPx(PLUGIN_RAIL_WIDTH_DEFAULT, { persist: true });
   },
 
   setMarketDetailWidthPx: (widthPx) => {

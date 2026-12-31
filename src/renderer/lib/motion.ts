@@ -115,6 +115,14 @@ export const SPRING_VELVET_DISMISS: Transition = {
   mass: 0.85,
 };
 
+/**
+ * 每次换行独立贡献一段有限位移。三角速度窗首尾速度为零，间隔半窗的等高增量叠加后速度恒定。
+ */
+export const STREAM_SCROLL_WINDOW = {
+  durationMs: 200,
+  progress: (t: number) => (t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2),
+} as const;
+
 /** 面板/抽屉专用丝绒弹簧兼容别名，指向唯一真源 {@link SPRING_VELVET_PANEL}。 */
 export const SPRING_PANEL: Transition = SPRING_VELVET_PANEL;
 
@@ -255,6 +263,28 @@ export function resolveVelvetTransition(
       ? options.delaySec
       : undefined;
   return delay !== undefined ? { ...spring, delay } : spring;
+}
+
+/**
+ * 解析流式输出平滑追底所使用的位移窗（`spec/0020` 条款 3、条款 8）。
+ *
+ * @remarks
+ * 仅在有效动效模式为 `'full'`（且窗口可见）时返回 {@link STREAM_SCROLL_WINDOW}；
+ * `'reduced'`（禁位移类动画）与 `'off'`（含窗口离屏节能）统一返回 `null`，
+ * 指示调用方直接走零延迟同步贴底。
+ *
+ * @param mode - Store 中解析后的动效档位
+ * @param isWindowVisible - 当前宿主窗口是否可见，默认 `true`
+ * @returns `'full'` 档返回 {@link STREAM_SCROLL_WINDOW}，其余降级档返回 `null`
+ */
+export function resolveStreamScrollTransition(
+  mode: ResolvedMotionMode,
+  isWindowVisible = true,
+): typeof STREAM_SCROLL_WINDOW | null {
+  if (resolveEffectiveMotionMode(mode, isWindowVisible) !== 'full') {
+    return null;
+  }
+  return STREAM_SCROLL_WINDOW;
 }
 
 /**
@@ -1404,6 +1434,151 @@ export function createBoardCrossBlurKeyframes(
     ],
     incomingDurationMs: clampTransientDurationMs(CHOREO_BOARD_DIFF_BLUR_IN_MS),
     easing,
+  };
+}
+
+// ==============================
+// 会话回顾区入场与向左轻拂退场 Preset（design/0067 · spec/0020）
+// ==============================
+
+/** 对话回顾区生成入场纵向浮现位移（px，自下而上轻浮）。 */
+export const SESSION_RECAP_ENTER_Y_PX = 8;
+
+/** 对话回顾区退场向左轻拂位移（px，负值向左退让，避开右侧自下而上的魔术发送轨迹）。 */
+export const SESSION_RECAP_EXIT_X_PX = -18;
+
+/** 对话回顾区退场柔焦模糊半径（px，严格受 `MAX_TRANSIENT_BLUR_PX` = `3.5px` 钳制）。 */
+export const SESSION_RECAP_EXIT_BLUR_PX = 2.4;
+
+/** 对话回顾区退场透明度与柔焦淡出时长（ms，严格 `<= 300ms`）。 */
+export const SESSION_RECAP_EXIT_FADE_MS = 190;
+
+/** 对话回顾区 `full` 档完整退场与外层高度收拢收敛窗口（ms，与 `SPRING_VELVET_DISMISS` 对齐）。 */
+export const SESSION_RECAP_EXIT_SETTLE_MS = 260;
+
+/** 对话回顾区 `reduced` 减弱动效档纯淡出收敛窗口（ms，严格 `<= 120ms`）。 */
+export const SESSION_RECAP_EXIT_REDUCED_SETTLE_MS = 120;
+
+/** {@link createSessionRecapMotionPreset} 的可选配置参数。 */
+export interface SessionRecapMotionOptions {
+  /** 外层时间线正在统一执行顺序入场编排时抑制自身独立入场位移，默认 `false`。 */
+  readonly suppressEnter?: boolean;
+  /** 当前宿主窗口是否可见，默认 `true`。 */
+  readonly isWindowVisible?: boolean;
+}
+
+/**
+ * 会话回顾模块（单栏虚线回顾框、标签轻反馈与下一步推荐）统一入/退场动效 Preset。
+ */
+export interface SessionRecapMotionPreset {
+  /** 入场初始关键帧；被抑制或 `'off'` 档为 `false`。 */
+  readonly enterInitial: TargetAndTransition | false;
+  /** 稳态显示关键帧（显式声明 `filter: 'none'` 与终态样式回收）。 */
+  readonly enterAnimate: TargetAndTransition;
+  /** 入场与稳态过渡配置（复用 {@link SPRING_VELVET_CARD}）。 */
+  readonly enterTransition: Transition;
+  /** 退场目标关键帧（`'full'` 档向左轻拂 + 柔焦淡出；`'reduced'` 档原地纯淡出）。 */
+  readonly exitAnimate: TargetAndTransition;
+  /** 退场过渡配置（复用 {@link SPRING_VELVET_DISMISS} + `EASE_OUT_EXPO`）。 */
+  readonly exitTransition: Transition;
+  /** 外层收拢槽高度与外边距归零过渡配置（复用 {@link SPRING_VELVET_DISMISS}）。 */
+  readonly exitHeightTransition: Transition;
+  /** 退场收敛参考时长（ms，`'off'` 档为 `0`）。 */
+  readonly exitSettleMs: number;
+  /** 当前是否启用入/退场动画过渡。 */
+  readonly enabled: boolean;
+  /** 结合窗口可见性解析后的有效动效档位。 */
+  readonly effectiveMode: ResolvedMotionMode;
+}
+
+/**
+ * 构造时间轴底部会话回顾模块（虚线框 + 标签变更轻反馈 + 下一步推荐）的统一入/退场动效 Preset（`spec/0020`）。
+ *
+ * @remarks
+ * - **生成入场**：`'full'` 档自下而上（`y: +8px → 0`）配合 {@link SPRING_VELVET_CARD} 轻浮显影；
+ * - **发消息 / 清除退场**：`'full'` 档**向左轻拂（`x: 0 → -18px`）+ 瞬态柔焦（`blur(2.4px)`）+ 淡出**，
+ *   配合外层 {@link SPRING_VELVET_DISMISS} 真实高度收拢，主动让出右侧空间给从底部发送按钮弧线升起的
+ *   `MagicSendGenie` 魔术发送与右对齐新消息气泡，避免纵向反冲撞轨；
+ * - **三档无障碍与离屏节能**：`'reduced'` 档收敛为 `<= 120ms` 原地纯透明度淡入淡出，`'off'` 或窗口不可见时
+ *   全部 `0ms` 瞬态切态，终态严格保持 `filter: 'none'`。
+ *
+ * @param mode - 当前全局解析后的动效档位
+ * @param options - 入场抑制与窗口可见性选项
+ * @returns 会话回顾模块入/退场动效 Preset
+ */
+export function createSessionRecapMotionPreset(
+  mode: ResolvedMotionMode,
+  options?: SessionRecapMotionOptions,
+): SessionRecapMotionPreset {
+  const suppressEnter = options?.suppressEnter ?? false;
+  const effectiveMode = resolveEffectiveMotionMode(mode, options?.isWindowVisible ?? true);
+
+  if (effectiveMode === 'off') {
+    return {
+      enterInitial: false,
+      enterAnimate: { opacity: 1, x: 0, y: 0, filter: 'none' },
+      enterTransition: TRANSITION_INSTANT,
+      exitAnimate: { opacity: 0, x: 0, y: 0, filter: 'none' },
+      exitTransition: TRANSITION_INSTANT,
+      exitHeightTransition: TRANSITION_INSTANT,
+      exitSettleMs: 0,
+      enabled: false,
+      effectiveMode,
+    };
+  }
+
+  if (effectiveMode === 'reduced') {
+    return {
+      enterInitial: suppressEnter ? false : { opacity: 0 },
+      enterAnimate: {
+        opacity: 1,
+        filter: 'none',
+        transitionEnd: {
+          filter: 'none',
+          willChange: 'auto',
+        },
+      },
+      enterTransition: suppressEnter ? TRANSITION_INSTANT : TRANSITION_REDUCED_FADE,
+      exitAnimate: { opacity: 0 },
+      exitTransition: TRANSITION_REDUCED_FADE,
+      exitHeightTransition: TRANSITION_INSTANT,
+      exitSettleMs: SESSION_RECAP_EXIT_REDUCED_SETTLE_MS,
+      enabled: true,
+      effectiveMode,
+    };
+  }
+
+  const exitBlurPx = clampTransientBlurPx(SESSION_RECAP_EXIT_BLUR_PX);
+  const exitFadeSec = clampTransientDurationMs(SESSION_RECAP_EXIT_FADE_MS) / 1000;
+
+  return {
+    enterInitial: suppressEnter ? false : { opacity: 0, y: SESSION_RECAP_ENTER_Y_PX },
+    enterAnimate: {
+      opacity: 1,
+      x: 0,
+      y: 0,
+      filter: 'none',
+      transitionEnd: {
+        filter: 'none',
+        willChange: 'auto',
+      },
+    },
+    enterTransition: suppressEnter ? TRANSITION_INSTANT : SPRING_VELVET_CARD,
+    exitAnimate: {
+      opacity: 0,
+      x: SESSION_RECAP_EXIT_X_PX,
+      y: 0,
+      filter: `blur(${exitBlurPx}px)`,
+    },
+    exitTransition: {
+      x: SPRING_VELVET_DISMISS,
+      opacity: { duration: exitFadeSec, ease: EASE_OUT_EXPO },
+      filter: { duration: exitFadeSec, ease: EASE_OUT_EXPO },
+    },
+    exitHeightTransition: SPRING_VELVET_DISMISS,
+    exitSettleMs: SESSION_RECAP_EXIT_SETTLE_MS,
+    enabled: true,
+    effectiveMode,
   };
 }
 

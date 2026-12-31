@@ -91,6 +91,7 @@ html[data-theme="dark"],
   --label-link: #a3bde4;
   --label-plugin: #e095bc;
   --label-plugin-indigo: #d29ce6;
+  --label-skill: #6cc4a1;
 
   /* 8 档设备语义色板（漆夜 · 幽篁高明度夜色色阶，确保深底对比度 >= 4.5:1，design/0082） */
   --device-tone-bamboo: #6cc4a1;

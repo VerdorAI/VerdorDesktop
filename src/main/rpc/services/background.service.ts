@@ -9,6 +9,10 @@ import {
   type BackgroundTaskSummary__Output,
   type ControlBackgroundResponse__Output,
   type DeleteBackgroundTaskHistoryResponse__Output,
+  type GetQuickShellTranscriptInput,
+  type GetQuickShellTranscriptResponse__Output,
+  type RunQuickShellInput,
+  type RunQuickShellResponse__Output,
   type SerializedBackgroundTaskHistory,
   type TaskScope,
 } from '../../../shared/types';
@@ -337,6 +341,97 @@ export class BackgroundRpcService {
             return;
           }
           resolve(res ?? { ok: true, message: '', task: null });
+        },
+      );
+    });
+  }
+
+  /**
+   * 在指定会话或工作区目录中启动单命令 PTY 快捷终端（`design/0104`）。
+   *
+   * @param req - 快捷终端启动参数
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的快捷终端启动响应
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
+  public runQuickShell(
+    req: RunQuickShellInput,
+    nodeId?: string,
+  ): Promise<RunQuickShellResponse__Output> {
+    const conn = this.pool.require('BackgroundService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.background.runQuickShell(
+        {
+          sessionId: req.sessionId ?? '',
+          workspaceRoot: req.workspaceRoot ?? '',
+          workingDir: req.workingDir ?? '',
+          command: req.command,
+          shellHint: req.shellHint ?? '',
+          ...(req.source ? { source: req.source } : {}),
+          sourceMessageId: req.sourceMessageId ?? '',
+          ...(req.sourceBlockIndex !== undefined ? { sourceBlockIndex: req.sourceBlockIndex } : {}),
+          ...(req.cols !== undefined ? { cols: req.cols } : {}),
+          ...(req.rows !== undefined ? { rows: req.rows } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            task: res?.task ? normalizeBackgroundTaskSummary(res.task) : null,
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 按行窗或关键字读取快捷终端清洗后的完整输出文本（`design/0104`）。
+   *
+   * @param req - 快捷终端输出检索请求
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的输出文本分页响应
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
+  public getQuickShellTranscript(
+    req: GetQuickShellTranscriptInput,
+    nodeId?: string,
+  ): Promise<GetQuickShellTranscriptResponse__Output> {
+    const conn = this.pool.require('BackgroundService', nodeId);
+    const hasStart = req.startLine !== undefined && req.startLine > 0;
+    const hasLineCount = req.lineCount !== undefined && req.lineCount > 0;
+    return new Promise((resolve, reject) => {
+      conn.background.getQuickShellTranscript(
+        {
+          taskId: req.taskId,
+          ...(hasStart ? { startLine: req.startLine } : {}),
+          ...(hasStart && hasLineCount ? { endLine: req.startLine! + req.lineCount! - 1 } : {}),
+          ...(!hasStart && hasLineCount ? { tailLines: req.lineCount } : {}),
+          ...(req.grep ? { grep: req.grep } : {}),
+          ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            taskId: String(res?.taskId ?? req.taskId),
+            content: String(res?.content ?? ''),
+            startLine: Number(res?.startLine ?? 0) || 0,
+            endLine: Number(res?.endLine ?? 0) || 0,
+            totalLines: Number(res?.totalLines ?? 0) || 0,
+            totalBytes: String(res?.totalBytes ?? '0'),
+            truncated: Boolean(res?.truncated),
+            rawLogRolled: Boolean(res?.rawLogRolled),
+            binaryOmitted: Boolean(res?.binaryOmitted),
+            transcriptDisplayPath: String(res?.transcriptDisplayPath ?? ''),
+          });
         },
       );
     });

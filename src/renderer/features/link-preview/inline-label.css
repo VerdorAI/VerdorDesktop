@@ -187,6 +187,23 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   --label-border-hover: color-mix(in srgb, var(--label-plugin-indigo) 32%, transparent);
 }
 
+/* 7. 工作流技能（Skill）：幽篁竹青无框柔底，清晰区分于文件/会话/插件胶囊 */
+.verdor-inline-label--skill {
+  --label-fg: var(--label-skill, var(--emphasis));
+  --label-bg: color-mix(in srgb, var(--label-skill, var(--emphasis)) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-skill, var(--emphasis)) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-skill, var(--emphasis)) 28%, transparent);
+}
+
+.dark .verdor-inline-label--skill,
+html[data-theme="dark"] .verdor-inline-label--skill {
+  --label-bg: color-mix(in srgb, var(--label-skill, var(--emphasis)) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-skill, var(--emphasis)) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-skill, var(--emphasis)) 32%, transparent);
+}
+
 .verdor-inline-label__leading {
   display: inline-flex;
   align-items: center;

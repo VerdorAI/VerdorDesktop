@@ -30,17 +30,17 @@ html[data-motion="off"] .composer-baseui-popup {
   transition: none !important;
 }
 
-/* 三段式可插拔 Inline Label（与 inline-label.css compact 态完全对齐：前导图标 + 名称 + 可选尾标） */
+/* 三段式可插拔 Inline Label（与 inline-label.css 正文态 1:1 完全对齐：前导图标 + 全名展示 + 可选尾标） */
 .verdor-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1.5px 6px 1.5px 5px;
+  gap: 5px;
+  padding: 2px 7px 2px 6px;
   margin: 0 2px;
   max-width: 100%;
   border-radius: 6px;
   border: 0;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   line-height: 1.35;
   vertical-align: -0.18em;
@@ -51,9 +51,9 @@ html[data-motion="off"] .composer-baseui-popup {
     color var(--motion-fast, 140ms) var(--ease-standard, ease);
 }
 
-/* 本地文件 / Diff Label：青金石藏蓝无框柔底 */
+/* 本地文件 / Diff Label：青金石藏蓝无框柔底 + 等宽字体 */
 .label-file {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
   background-color: color-mix(in srgb, var(--label-file) 11%, transparent);
   border-color: transparent;
@@ -72,9 +72,9 @@ html[data-theme="dark"] .label-file {
   border-color: color-mix(in srgb, var(--label-file) 28%, transparent);
 }
 
-/* 本地文件夹 Label：苍青松石无框柔底 */
+/* 本地文件夹 Label：苍青松石无框柔底 + 等宽字体 */
 .label-folder {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
   background-color: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 11%, transparent);
   border-color: transparent;
@@ -93,9 +93,9 @@ html[data-theme="dark"] .label-folder {
   border-color: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 28%, transparent);
 }
 
-/* 本地图片 Label：柔和鸢尾紫无框柔底 */
+/* 本地图片 Label：柔和鸢尾紫无框柔底 + 等宽字体 */
 .label-image {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
   background-color: color-mix(in srgb, var(--label-image) 11%, transparent);
   border-color: transparent;
@@ -175,6 +175,25 @@ html[data-theme="dark"] .label-plugin-indigo {
   border-color: color-mix(in srgb, var(--label-plugin-indigo) 28%, transparent);
 }
 
+/* 工作流技能（Skill）Label：幽篁竹青无框柔底，与正文 InlineLabel 1:1 对齐 */
+.label-skill {
+  background-color: color-mix(in srgb, var(--label-skill, var(--emphasis)) 11%, transparent);
+  border-color: transparent;
+  color: var(--label-skill, var(--emphasis));
+}
+
+.dark .label-skill,
+html[data-theme="dark"] .label-skill {
+  background-color: color-mix(in srgb, var(--label-skill, var(--emphasis)) 16%, transparent);
+  border-color: transparent;
+  color: var(--label-skill, var(--emphasis));
+}
+
+.label-skill:hover {
+  background-color: color-mix(in srgb, var(--label-skill, var(--emphasis)) 19%, transparent);
+  border-color: color-mix(in srgb, var(--label-skill, var(--emphasis)) 28%, transparent);
+}
+
 /* 光标处行内混排富文本编辑器 */
 .composer-editable {
   font-family: var(--font-prose);
@@ -200,9 +219,8 @@ html[data-theme="dark"] .label-plugin-indigo {
   cursor: not-allowed;
 }
 
-/* 行内原子芯片：无内部删除按钮，整体选中并随 Backspace / Delete 自然移除 */
+/* 行内原子芯片：无内部删除按钮，整体选中并随 Backspace / Delete 自然移除；不覆写 font-family，严格与正文 InlineLabel 字体分域一致 */
 .composer-chip {
-  font-family: var(--font-code);
   user-select: all;
   -webkit-user-select: all;
   vertical-align: -0.18em;
@@ -214,6 +232,12 @@ html[data-theme="dark"] .label-plugin-indigo {
   align-items: center;
   justify-content: center;
   line-height: 1;
+  flex-shrink: 0;
+  opacity: 0.92;
+}
+
+.composer-chip-leading[data-leading-icon-tone] {
+  opacity: 1;
 }
 
 .composer-chip-leading[data-leading-icon-tone="success"] {
@@ -247,9 +271,14 @@ html[data-theme="dark"] .label-plugin-indigo {
   gap: 0;
 }
 
+/* 与 .verdor-inline-label__name 1:1 对齐：无固定像素截断上限，完整展示全名，仅超容器整行宽时防溢出 */
 .composer-chip-name {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: 1.35;
 }
 
@@ -271,23 +300,32 @@ html[data-theme="dark"] .composer-chip-line-range {
   color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
 }
 
-/* 输入舱行内芯片插件引用尾号（#251 / @8a96102）：等宽灰化，与 InlineLabel 对齐 */
+/* 输入舱行内芯片插件引用尾号（#251 / @8a96102）：等宽灰化，与 .verdor-inline-label__ref-suffix 1:1 对齐 */
 .composer-chip-ref-suffix {
   display: inline-flex;
   align-items: baseline;
   flex-shrink: 0;
   margin-left: 0.32em;
-  color: color-mix(in srgb, var(--muted-foreground) 86%, transparent);
+  color: color-mix(in srgb, var(--muted-foreground) 84%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
-  font-size: 0.92em;
-  font-weight: 450;
+  font-size: 0.94em;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
 }
 
 .dark .composer-chip-ref-suffix,
 html[data-theme="dark"] .composer-chip-ref-suffix {
-  color: color-mix(in srgb, var(--muted-foreground) 92%, transparent);
+  color: color-mix(in srgb, var(--muted-foreground) 90%, transparent);
+}
+
+.composer-chip-trailing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+  opacity: 0.8;
 }
 
 /* 对话态底部底座带中复用 SessionSkillsPopover 时令其弹层向上展开防止底边裁切 */

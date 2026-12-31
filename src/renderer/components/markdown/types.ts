@@ -38,6 +38,8 @@ export interface MarkdownProfileConfig {
   readonly parseAlerts: boolean;
   /** 是否将 `{{ref:...}}` 芯片转译为白名单 `<verdor-ref>` 节点。 */
   readonly parseInlineRefs: boolean;
+  /** 是否在对话场景（`chat-user` / `chat-prose`）中将已知 `/skill` 与 `/skill:<name>` 转译为受控 `<verdor-skill>` 胶囊节点。 */
+  readonly parseSkillRefs?: boolean;
   /** 是否在插件讨论流（`plugin-sdui`）中将正文里的 `@用户名` 与 `#编号` 转译为白名单 `<verdor-entity-ref>` 节点。 */
   readonly parseEntityRefs?: boolean;
   /** 是否从 H1–H4 标题抽取文档目录大纲（TOC）与锚点。 */
@@ -128,12 +130,40 @@ export interface VerdorMarkdownProps {
   readonly profile: MarkdownProfileId;
   /** 是否处于实时流式输出阶段（仅对允许流式的 profile 生效）。 */
   readonly isStreaming?: boolean;
+  /**
+   * 挂载当帧已存在的初始正文是否源自快照/历史水合（跳过首帧逐词高斯模糊与已有富块入场弹入），
+   * 仅对其后实时流式追加的新字符与新块启用高斯模糊揭示。
+   *
+   * @defaultValue false
+   */
+  readonly skipInitialStreamingMotion?: boolean;
+  /**
+   * 快照水合同步代次（每次会话快照刷新递增）；递增时立即 flush `StreamPacer` 并将快照补齐的
+   * 已有文本与富块静默落定为已展示态，避免断流刷新或热缓存回填时整篇重播高斯模糊。
+   */
+  readonly hydratedSyncEpoch?: number;
   /** 可选该条用户消息显式关联的 `@mention` 引用路径列表（仅 `chat-user` 精准还原行内 Label）。 */
   readonly mentions?: readonly string[];
   /** 文件阅读或带上下文对话时的文档基准目录（用于解析相对路径图片与链接）。 */
   readonly baseDir?: string;
   /** 工作区根目录（用于校验本地相对图片不越界）。 */
   readonly workspaceRoot?: string;
+  /** 可选目标设备节点 ID（多设备快捷终端路由）。 */
+  readonly nodeId?: string;
+  /** 可选当前关联会话 ID（供快捷终端代码块联动对话续答）。 */
+  readonly sessionId?: string;
+  /** 可选关联消息 ID（供快捷终端代码块归属追踪）。 */
+  readonly sourceMessageId?: string;
+  /** 可选命令运行工作目录（外部文件须为文件所在父目录，严禁传入外部哨兵）。 */
+  readonly workingDir?: string;
+  /** 可选文档/消息作用域稳定键（拼接抗虚拟列表卸载的围栏槽位键）。 */
+  readonly scopeDocKey?: string;
+  /** 当前会话是否允许写入/运行快捷命令。 */
+  readonly isSessionWritable?: boolean;
+  /** 目标节点是否支持 `quick_shell.v1` 能力位（省略时自动从连接状态推导）。 */
+  readonly supportsQuickShell?: boolean;
+  /** 内联抽屉开合或拖拽落定时通知外层刷新虚拟化测高。 */
+  readonly onBlockLayoutSettled?: () => void;
   /** 可选局部覆写字号尺度（缺省读取 `useUiStore.markdownScale`）。 */
   readonly scaleOverride?: MarkdownReadingScale;
   /** 代码块行级引用回调（与 `FilePreviewSheet` / 对话引用打通）。 */

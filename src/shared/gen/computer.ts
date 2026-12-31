@@ -130,6 +130,7 @@ export interface ProtoGrpcType {
         ContinuationSummaryFrame: MessageTypeDefinition
         ContinuationTargetRef: MessageTypeDefinition
         ContinuationUpdatedEvent: MessageTypeDefinition
+        ContinueQuickShellCommand: MessageTypeDefinition
         ControlBackgroundRequest: MessageTypeDefinition
         ControlBackgroundResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
@@ -178,6 +179,8 @@ export interface ProtoGrpcType {
         GetContinuationResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        GetQuickShellTranscriptRequest: MessageTypeDefinition
+        GetQuickShellTranscriptResponse: MessageTypeDefinition
         GetSessionArchiveSnapshotRequest: MessageTypeDefinition
         GetSessionArchiveSnapshotResponse: MessageTypeDefinition
         GetSessionCommandResultRequest: MessageTypeDefinition
@@ -256,6 +259,11 @@ export interface ProtoGrpcType {
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        QuickShellContentBlock: MessageTypeDefinition
+        QuickShellContinuationState: EnumTypeDefinition
+        QuickShellReadToolDetail: MessageTypeDefinition
+        QuickShellSource: EnumTypeDefinition
+        QuickShellUpdatedEvent: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
         ReadContinuationPreviewResponse: MessageTypeDefinition
         ReclaimArchivedWorktreeRequest: MessageTypeDefinition
@@ -279,6 +287,9 @@ export interface ProtoGrpcType {
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        RunQuickShellCommand: MessageTypeDefinition
+        RunQuickShellRequest: MessageTypeDefinition
+        RunQuickShellResponse: MessageTypeDefinition
         RuntimeStateChangedEvent: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition

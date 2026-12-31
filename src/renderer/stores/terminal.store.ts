@@ -262,6 +262,24 @@ export function selectMergedTasksForContext(
   return Array.from(byId.values());
 }
 
+/**
+ * 聊天 Markdown 代码块内联快捷终端抽屉的持久化槽位状态（抗虚拟列表滚动卸载，`design/0104`）。
+ */
+export interface InlineQuickShellSlot {
+  /** 关联的快捷终端任务 ID。 */
+  readonly taskId: string;
+  /** 内联抽屉是否处于展开态。 */
+  readonly open: boolean;
+  /** 内联 PTY 容器高度（像素，默认 200，拖拽限幅 160..420）。 */
+  readonly heightPx: number;
+  /** 可选所属会话 ID（便于切换或删除会话时按会话清理）。 */
+  readonly sessionId?: string;
+  /** 可选关联节点 ID。 */
+  readonly nodeId?: string;
+  /** 可选是否已转交至右侧终端面板展开（降级为轻量提示条）。 */
+  readonly handedOffToRightSide?: boolean;
+}
+
 /** 单节点后台任务与终端隔离分桶。 */
 export interface TerminalNodeBucket {
   readonly tasks: BackgroundTaskSummary__Output[];
@@ -318,6 +336,16 @@ export interface TerminalStoreState {
   watchedTaskIds: Record<string, boolean>;
   /** 当前打开终端内 `⌘F` 搜索栏的任务 ID 集合。 */
   searchOpenByTaskId: Record<string, boolean>;
+  /** 按稳定围栏键持久化的代码块内联快捷终端抽屉槽位（抗虚拟列表卸载，`design/0104`）。 */
+  inlineQuickShellByBlockKey: Record<string, InlineQuickShellSlot>;
+  /** 写入或替换指定代码块的内联快捷终端抽屉状态。 */
+  setInlineQuickShellSlot: (blockKey: string, slot: InlineQuickShellSlot) => void;
+  /** 局部更新指定代码块的内联快捷终端抽屉状态（自动钳位高度在 160–420px）。 */
+  updateInlineQuickShellSlot: (blockKey: string, patch: Partial<InlineQuickShellSlot>) => void;
+  /** 清除指定代码块的内联快捷终端抽屉状态。 */
+  clearInlineQuickShellSlot: (blockKey: string) => void;
+  /** 清除归属指定会话的全部内联快捷终端抽屉状态。 */
+  clearSessionInlineQuickShellSlots: (sessionId: string) => void;
 
   /**
    * 原子水合指定会话的后台任务分桶（来自快照、重连附着或定向刷新），绝不冲刷工作区任务。
@@ -542,6 +570,66 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   scrollPausedTaskIds: {},
   watchedTaskIds: {},
   searchOpenByTaskId: {},
+  inlineQuickShellByBlockKey: {},
+
+  setInlineQuickShellSlot: (blockKey, slot) => {
+    const cleanKey = blockKey.trim();
+    if (!cleanKey) return;
+    const clampedHeight = Math.max(160, Math.min(420, Math.round(slot.heightPx || 200)));
+    set((prev) => ({
+      inlineQuickShellByBlockKey: {
+        ...prev.inlineQuickShellByBlockKey,
+        [cleanKey]: { ...slot, heightPx: clampedHeight },
+      },
+    }));
+  },
+
+  updateInlineQuickShellSlot: (blockKey, patch) => {
+    const cleanKey = blockKey.trim();
+    if (!cleanKey) return;
+    set((prev) => {
+      const existing = prev.inlineQuickShellByBlockKey[cleanKey];
+      if (!existing) return prev;
+      const nextHeight =
+        patch.heightPx !== undefined
+          ? Math.max(160, Math.min(420, Math.round(patch.heightPx)))
+          : existing.heightPx;
+      return {
+        inlineQuickShellByBlockKey: {
+          ...prev.inlineQuickShellByBlockKey,
+          [cleanKey]: { ...existing, ...patch, heightPx: nextHeight },
+        },
+      };
+    });
+  },
+
+  clearInlineQuickShellSlot: (blockKey) => {
+    const cleanKey = blockKey.trim();
+    if (!cleanKey) return;
+    set((prev) => {
+      if (!(cleanKey in prev.inlineQuickShellByBlockKey)) return prev;
+      const next = { ...prev.inlineQuickShellByBlockKey };
+      delete next[cleanKey];
+      return { inlineQuickShellByBlockKey: next };
+    });
+  },
+
+  clearSessionInlineQuickShellSlots: (sessionId) => {
+    const cleanSid = sessionId.trim();
+    if (!cleanSid) return;
+    set((prev) => {
+      let mutated = false;
+      const next: Record<string, InlineQuickShellSlot> = {};
+      for (const [key, slot] of Object.entries(prev.inlineQuickShellByBlockKey)) {
+        if (slot.sessionId === cleanSid) {
+          mutated = true;
+          continue;
+        }
+        next[key] = slot;
+      }
+      return mutated ? { inlineQuickShellByBlockKey: next } : prev;
+    });
+  },
 
   hydrateSessionTasks: (sessionId, sessionTasks, explicitNodeId) => {
     const trimmedSessionId = sessionId.trim();
@@ -2043,6 +2131,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     set({
       activeNodeId: 'default',
       byNode: {},
+      inlineQuickShellByBlockKey: {},
       ...createEmptyTerminalBucket(),
     });
   },

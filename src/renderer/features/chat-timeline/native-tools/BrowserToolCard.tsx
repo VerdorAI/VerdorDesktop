@@ -352,6 +352,7 @@ export const BrowserToolCard: React.FC<BrowserToolCardProps> = React.memo(functi
         data-slot="browser-tool-card"
         data-browser-action={detail.action}
         data-step-running={isRunning ? 'true' : undefined}
+        data-timeline-hover-row={hasExpandableSummary ? 'true' : undefined}
         className={cn(
           'group/step-row flex min-h-6 w-[calc(100%+0.375rem)] items-center justify-between gap-2 rounded-md py-0.5 pl-1.5 pr-1 -ml-1.5 text-[13px] tx-fast',
           hasExpandableSummary && 'hover:bg-accent/70',

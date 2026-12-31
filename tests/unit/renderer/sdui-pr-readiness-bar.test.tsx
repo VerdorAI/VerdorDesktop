@@ -53,9 +53,11 @@ import { changeRendererLanguage, rendererI18n } from '@/i18n';
 import * as sduiContext from '@/features/plugins/sdui/primitives/context';
 import { SduiCommentThreadNode } from '@/features/plugins/sdui/primitives/SduiCommentThreadNode';
 import {
+  normalizePrChecksSummary,
   normalizePrReadinessLifecycle,
   SduiPrReadinessBar,
 } from '@/features/plugins/sdui/primitives/SduiPrReadinessBar';
+import { SduiPrReadinessDetailPanel } from '@/features/plugins/sdui/primitives/SduiPrReadinessPanels';
 
 function makeNode(id: string): PluginViewNodeDto {
   return {
@@ -258,5 +260,116 @@ describe('SduiPrReadinessBar (Checks / Comments / Approvals)', () => {
       ),
     );
     expect(issueHtml).not.toContain('data-slot="sdui-pr-readiness-bar"');
+  });
+
+  it('renders live status banner, hover floating card (>), and click-to-pin inline panel (v)', () => {
+    vi.useFakeTimers();
+    try {
+      const InnerReadinessBar = (
+        SduiPrReadinessBar as unknown as { type: React.FC<React.ComponentProps<typeof SduiPrReadinessBar>> }
+      ).type;
+      const checks = normalizePrChecksSummary([
+        { name: 'acceptance / notify', bucket: 'skipped' },
+        { name: 'acceptance / contracts', bucket: 'pass', duration: '2m' },
+      ]);
+      const harness = mountHookHarness(hookBridge, InnerReadinessBar, {
+        entityState: 'open',
+        lifecycle: normalizePrReadinessLifecycle({
+          checksTotalCount: 2,
+          checksPassedCount: 1,
+          checksSkippedCount: 1,
+          requiredApprovals: 1,
+        }),
+        checksSummary: checks,
+        reviewDecision: 'REVIEW_REQUIRED',
+        reviewsSummary: {
+          decision: 'REVIEW_REQUIRED',
+          approvedCount: 0,
+          changesRequestedCount: 0,
+          pendingCount: 1,
+          reviewers: [{ login: 'bob', state: 'pending', isCodeOwner: true }],
+        },
+        onOpenChecks: vi.fn(),
+        onOpenComments: vi.fn(),
+        onOpenApprovals: vi.fn(),
+      });
+
+      // 1. 顶部实时状态横幅为「需要审阅批准」且 Checks 进度条含 passed + skipped 灰段
+      const section = findElement(harness.getTree(), (e) => e.props['data-slot'] === 'sdui-pr-readiness-bar');
+      expect(section?.props['data-sdui-readiness-status']).toBe('approval_required');
+      const checksBarEl = findElement(harness.getTree(), (e) => e.props.cellKey === 'checks');
+      expect(checksBarEl?.props.model).toMatchObject({
+        mode: 'segments',
+        segments: [
+          expect.objectContaining({ key: 'passed', tone: 'done' }),
+          expect.objectContaining({ key: 'skipped', tone: 'muted' }),
+        ],
+      });
+      expect(findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel)).toBeNull();
+
+      // 2. 悬停 Checks：自动弹出 floating 浮层卡片，主卡片底角切为方正无缝衔接，箭头仍为 right (>)
+      const checksCell = findElement(harness.getTree(), (e) => e.props['data-sdui-readiness-cell'] === 'checks');
+      (checksCell!.props.onMouseEnter as () => void)();
+      vi.advanceTimersByTime(150);
+      harness.rerender();
+      const floatingSection = findElement(
+        harness.getTree(),
+        (e) => e.props['data-slot'] === 'sdui-pr-readiness-bar',
+      );
+      expect(floatingSection?.props['data-sdui-readiness-floating']).toBe('true');
+      expect(String(floatingSection?.props.className)).toContain('rounded-b-none');
+      let panel = findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel);
+      expect(panel?.props.activeTab).toBe('checks');
+      expect(panel?.props.isPinned).toBe(false);
+      expect(findElement(harness.getTree(), (e) => e.props['data-sdui-readiness-chevron'] === 'down')).toBeNull();
+
+      // 2b. 面板使用纯图标图钉按钮，不渲染“悬停预览/固定展开”等冗长状态描述文字
+      const panelHtml = renderToStaticMarkup(
+        React.createElement(
+          I18nextProvider,
+          { i18n: rendererI18n },
+          React.createElement(
+            SduiPrReadinessDetailPanel,
+            panel!.props as unknown as React.ComponentProps<typeof SduiPrReadinessDetailPanel>,
+          ),
+        ),
+      );
+      expect(panelHtml).toContain('data-sdui-readiness-pin-toggle="true"');
+      expect(panelHtml).not.toContain('悬停预览');
+      expect(panelHtml).not.toContain('已固定');
+      expect(panelHtml).not.toContain('>固定展开<');
+
+      // 3. 点击 Checks：原地固定（isPinned=true），箭头切换为 down (v)，主卡片恢复一体化 rounded-lg 且鼠标移离后保持固定
+      (checksCell!.props.onClick as () => void)();
+      harness.rerender();
+      const pinnedSection = findElement(
+        harness.getTree(),
+        (e) => e.props['data-slot'] === 'sdui-pr-readiness-bar',
+      );
+      expect(pinnedSection?.props['data-sdui-readiness-floating']).toBeUndefined();
+      expect(String(pinnedSection?.props.className)).toContain('rounded-lg');
+      panel = findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel);
+      expect(panel?.props.activeTab).toBe('checks');
+      expect(panel?.props.isPinned).toBe(true);
+      expect(findElement(harness.getTree(), (e) => e.props['data-sdui-readiness-chevron'] === 'down')).not.toBeNull();
+
+      (section!.props.onMouseLeave as () => void)();
+      vi.advanceTimersByTime(250);
+      harness.rerender();
+      expect(findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel)?.props.isPinned).toBe(true);
+
+      // 4. 点击 Approvals 切换固定面板；再次点击 Approvals 收起
+      const approvalsCell = findElement(harness.getTree(), (e) => e.props['data-sdui-readiness-cell'] === 'approvals');
+      (approvalsCell!.props.onClick as () => void)();
+      harness.rerender();
+      expect(findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel)?.props.activeTab).toBe('approvals');
+
+      (approvalsCell!.props.onClick as () => void)();
+      harness.rerender();
+      expect(findElement(harness.getTree(), (e) => e.type === SduiPrReadinessDetailPanel)).toBeNull();
+      harness.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

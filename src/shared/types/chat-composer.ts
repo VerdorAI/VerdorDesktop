@@ -15,7 +15,16 @@
 /**
  * 行内引用芯片支持的语义类别。
  */
-export type InlineLabelKind = 'file' | 'folder' | 'diff' | 'image' | 'session' | 'link' | 'plugin';
+export type InlineLabelKind =
+  | 'file'
+  | 'folder'
+  | 'diff'
+  | 'image'
+  | 'session'
+  | 'link'
+  | 'plugin'
+  | 'shell'
+  | 'skill';
 
 /**
  * 行内芯片的语义配色变体标识（对应 `design/0015 §3` 与 `design/0019 §4.3`）。
@@ -27,7 +36,8 @@ export type InlineLabelTone =
   | 'session'
   | 'link'
   | 'plugin'
-  | 'plugin-indigo';
+  | 'plugin-indigo'
+  | 'skill';
 
 /**
  * 行内标签第 1 段前导图标的语义状态色调。

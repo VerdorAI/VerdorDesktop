@@ -194,6 +194,7 @@ export interface AnsiSegment {
 export interface ParsedLogLine {
   readonly lineNo: number;
   readonly timestamp?: string;
+  readonly timestampIso?: string;
   readonly rawText: string;
   readonly cleanText: string;
   readonly level: 'normal' | 'error' | 'warning' | 'notice' | 'debug' | 'command' | 'omitted';
@@ -212,10 +213,29 @@ export type ParsedLogBlock =
       readonly id: string;
       readonly title: string;
       readonly timestamp?: string;
+      readonly timestampIso?: string;
       readonly lines: readonly ParsedLogLine[];
       readonly errorCount: number;
       readonly warningCount: number;
     };
+
+/** 单个执行步骤归属后的日志块汇总模型。 */
+export interface StepAssignedLogs {
+  readonly stepNumber: number;
+  /** 归属到该步骤的日志块（与步骤同名的首层分组已展开为直属行，其余子分组保持可折叠）。 */
+  readonly blocks: readonly ParsedLogBlock[];
+  readonly lineCount: number;
+  readonly errorCount: number;
+  readonly warningCount: number;
+}
+
+/** 步骤与日志块归属映射结果（保证零丢行）。 */
+export interface StepLogAssignmentResult {
+  readonly byStepNumber: ReadonlyMap<number, StepAssignedLogs>;
+  /** 未能归属到具体步骤的残留日志块（如初始化前缀或无步骤列表时的全量日志）。 */
+  readonly unassignedBlocks: readonly ParsedLogBlock[];
+  readonly hasAssignedLogs: boolean;
+}
 
 /** 完整解析后的日志文档模型。 */
 export interface ParsedActionLogDocument {
@@ -806,6 +826,7 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
     id: string;
     title: string;
     timestamp?: string;
+    timestampIso?: string;
     lines: ParsedLogLine[];
     errorCount: number;
     warningCount: number;
@@ -821,6 +842,7 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
       id: activeGroup.id,
       title: activeGroup.title,
       timestamp: activeGroup.timestamp,
+      ...(activeGroup.timestampIso ? { timestampIso: activeGroup.timestampIso } : {}),
       lines: activeGroup.lines,
       errorCount: activeGroup.errorCount,
       warningCount: activeGroup.warningCount,
@@ -832,10 +854,12 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
     const lineNo = i + 1;
     const rawLine = rawLines[i];
     let timestamp: string | undefined;
+    let timestampIso: string | undefined;
     let body = rawLine;
 
     const tsMatch = ISO_TS_PREFIX_RE.exec(rawLine);
     if (tsMatch) {
+      timestampIso = tsMatch[1];
       timestamp = tsMatch[2];
       body = tsMatch[3];
     }
@@ -848,6 +872,7 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
         id: `grp-${lineNo}`,
         title,
         timestamp,
+        ...(timestampIso ? { timestampIso } : {}),
         lines: [],
         errorCount: 0,
         warningCount: 0,
@@ -859,7 +884,7 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
       continue;
     }
 
-    const parsedLine = classifyAndParseLogLine(lineNo, timestamp, body);
+    const parsedLine = classifyAndParseLogLine(lineNo, timestamp, timestampIso, body);
     if (parsedLine.level === 'error') errorCount += 1;
     if (parsedLine.level === 'warning') warningCount += 1;
 
@@ -882,6 +907,195 @@ export function parseActionLogDocument(rawLog: string): ParsedActionLogDocument 
     totalLines: rawLines.length,
     errorCount,
     warningCount,
+  };
+}
+
+/**
+ * 将解析后的 GitHub Actions 日志块按步骤名与时间窗口准确归属到各个执行步骤下，
+ * 让展开单个步骤即可直接阅读其具体日志细节，同时保留未能归属的残留日志行避免丢信息。
+ */
+export function assignLogBlocksToSteps(
+  steps: readonly NormalizedCheckStep[],
+  blocks: readonly ParsedLogBlock[],
+): StepLogAssignmentResult {
+  if (steps.length === 0 || blocks.length === 0) {
+    return {
+      byStepNumber: new Map(),
+      unassignedBlocks: blocks,
+      hasAssignedLogs: false,
+    };
+  }
+
+  const normalizedSteps = steps.map((step) => {
+    const norm = normalizeStepMatchText(step.name);
+    const isPost = norm.startsWith('post ');
+    const core = stripStepActionPrefix(norm);
+    const startMs = parseIsoTimestampMs(step.startedAt);
+    const endMs = parseIsoTimestampMs(step.completedAt);
+    return { step, norm, core, isPost, startMs, endMs };
+  });
+
+  // Pass 1：通过 ##[group] 标题将主锚点块关联到对应步骤（保持单调递增偏好，避免 Post 阶段误抢前序步骤）。
+  const anchorStepByBlock = new Map<number, number>();
+  const matchedStepFlags = new Array<boolean>(steps.length).fill(false);
+  let cursorStepIdx = 0;
+
+  for (let bi = 0; bi < blocks.length; bi += 1) {
+    const block = blocks[bi];
+    if (block.kind !== 'group') continue;
+    const gNorm = normalizeStepMatchText(block.title);
+    if (!gNorm) continue;
+    const gIsPost = gNorm.startsWith('post ');
+    const gCore = stripStepActionPrefix(gNorm);
+
+    const findBestMatch = (startIdx: number, endIdx: number): number => {
+      let fuzzyIdx = -1;
+      for (let si = startIdx; si < endIdx; si += 1) {
+        if (matchedStepFlags[si]) continue;
+        const meta = normalizedSteps[si];
+        if (meta.isPost !== gIsPost) continue;
+        if (meta.norm === gNorm || (meta.core && meta.core === gCore)) {
+          return si;
+        }
+        if (
+          fuzzyIdx < 0 &&
+          meta.core.length >= 3 &&
+          gCore.length >= 3 &&
+          (gCore.includes(meta.core) || meta.core.includes(gCore))
+        ) {
+          fuzzyIdx = si;
+        }
+      }
+      return fuzzyIdx;
+    };
+
+    let matchedIdx = findBestMatch(cursorStepIdx, steps.length);
+    if (matchedIdx < 0 && cursorStepIdx > 0) {
+      matchedIdx = findBestMatch(0, cursorStepIdx);
+    }
+    if (matchedIdx >= 0) {
+      anchorStepByBlock.set(bi, matchedIdx);
+      matchedStepFlags[matchedIdx] = true;
+      cursorStepIdx = Math.max(cursorStepIdx, matchedIdx + 1);
+    }
+  }
+
+  // Pass 2：若部分步骤带有 RFC3339 起止时间，为尚未命中锚点的日志块按时间窗兜底归属。
+  const hasAnyStepTime = normalizedSteps.some((s) => s.startMs !== null);
+  const findStepByTimestamp = (blockMs: number | null): number => {
+    if (!hasAnyStepTime || blockMs === null) return -1;
+    for (let si = 0; si < normalizedSteps.length; si += 1) {
+      const meta = normalizedSteps[si];
+      if (meta.startMs === null) continue;
+      const nextStart =
+        si + 1 < normalizedSteps.length && normalizedSteps[si + 1].startMs !== null
+          ? normalizedSteps[si + 1].startMs!
+          : null;
+      const upperBound =
+        meta.endMs !== null
+          ? meta.endMs + 1500
+          : nextStart !== null
+            ? nextStart - 1
+            : Number.POSITIVE_INFINITY;
+      if (blockMs >= meta.startMs - 1500 && blockMs <= upperBound) {
+        return si;
+      }
+    }
+    return -1;
+  };
+
+  // Pass 3：顺序归集每个步骤的直属日志与后续紧随输出（含 ##[endgroup] 之后属于该步骤的 stdout/stderr 行）。
+  const buckets = new Map<number, ParsedLogBlock[]>();
+  const unassignedBlocks: ParsedLogBlock[] = [];
+  let activeStepIdx: number | null = null;
+  let assignedBlockCount = 0;
+
+  const pushToStep = (stepIdx: number, block: ParsedLogBlock, flattenAnchorGroup: boolean) => {
+    const stepNo = steps[stepIdx].number;
+    let list = buckets.get(stepNo);
+    if (!list) {
+      list = [];
+      buckets.set(stepNo, list);
+    }
+    if (flattenAnchorGroup && block.kind === 'group') {
+      for (const ln of block.lines) {
+        list.push({
+          kind: 'line',
+          id: `${block.id}-ln-${ln.lineNo}`,
+          line: ln,
+        });
+      }
+    } else {
+      list.push(block);
+    }
+    assignedBlockCount += 1;
+  };
+
+  for (let bi = 0; bi < blocks.length; bi += 1) {
+    const block = blocks[bi];
+    const anchorStep = anchorStepByBlock.get(bi);
+    if (anchorStep !== undefined) {
+      activeStepIdx = anchorStep;
+      pushToStep(anchorStep, block, true);
+      continue;
+    }
+
+    const blockMs = resolveLogBlockTimestampMs(block);
+    const tsMatchedStep = findStepByTimestamp(blockMs);
+    if (tsMatchedStep >= 0) {
+      activeStepIdx = tsMatchedStep;
+      pushToStep(tsMatchedStep, block, false);
+      continue;
+    }
+
+    if (activeStepIdx !== null) {
+      const currentMeta = normalizedSteps[activeStepIdx];
+      // 若当前步骤已明确结束且该行时间戳晚于结束时间 2s 以上，则停止继续归属该步骤。
+      if (
+        blockMs !== null &&
+        currentMeta.endMs !== null &&
+        blockMs > currentMeta.endMs + 2000
+      ) {
+        activeStepIdx = null;
+        unassignedBlocks.push(block);
+      } else {
+        pushToStep(activeStepIdx, block, false);
+      }
+      continue;
+    }
+
+    unassignedBlocks.push(block);
+  }
+
+  const byStepNumber = new Map<number, StepAssignedLogs>();
+  for (const [stepNumber, stepBlocks] of buckets.entries()) {
+    let lineCount = 0;
+    let stepErrors = 0;
+    let stepWarnings = 0;
+    for (const blk of stepBlocks) {
+      if (blk.kind === 'line') {
+        lineCount += 1;
+        if (blk.line.level === 'error') stepErrors += 1;
+        if (blk.line.level === 'warning') stepWarnings += 1;
+      } else {
+        lineCount += blk.lines.length;
+        stepErrors += blk.errorCount;
+        stepWarnings += blk.warningCount;
+      }
+    }
+    byStepNumber.set(stepNumber, {
+      stepNumber,
+      blocks: stepBlocks,
+      lineCount,
+      errorCount: stepErrors,
+      warningCount: stepWarnings,
+    });
+  }
+
+  return {
+    byStepNumber,
+    unassignedBlocks,
+    hasAssignedLogs: assignedBlockCount > 0,
   };
 }
 
@@ -1066,6 +1280,7 @@ function stripAnsiCodes(raw: string): string {
 function classifyAndParseLogLine(
   lineNo: number,
   timestamp: string | undefined,
+  timestampIso: string | undefined,
   body: string,
 ): ParsedLogLine {
   const clean = stripAnsiCodes(body);
@@ -1074,6 +1289,7 @@ function classifyAndParseLogLine(
     return {
       lineNo,
       timestamp,
+      ...(timestampIso ? { timestampIso } : {}),
       rawText: body,
       cleanText: trimmed,
       level: 'omitted',
@@ -1108,6 +1324,7 @@ function classifyAndParseLogLine(
   return {
     lineNo,
     timestamp,
+    ...(timestampIso ? { timestampIso } : {}),
     rawText: body,
     cleanText: stripAnsiCodes(displayBody),
     level,
@@ -1147,6 +1364,39 @@ function asStringArray(val: unknown): string[] {
     }
   }
   return out;
+}
+
+function normalizeStepMatchText(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function stripStepActionPrefix(norm: string): string {
+  if (norm.startsWith('post run ')) return norm.slice('post run '.length).trim();
+  if (norm.startsWith('post ')) return norm.slice('post '.length).trim();
+  if (norm.startsWith('run ')) return norm.slice('run '.length).trim();
+  return norm;
+}
+
+function parseIsoTimestampMs(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.replace(/(\.\d{3})\d+(?=(?:Z|[+-]\d{2}:?\d{2})$)/i, '$1');
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function resolveLogBlockTimestampMs(block: ParsedLogBlock): number | null {
+  if (block.kind === 'line') {
+    return parseIsoTimestampMs(block.line.timestampIso);
+  }
+  const direct = parseIsoTimestampMs(block.timestampIso);
+  if (direct !== null) return direct;
+  for (const ln of block.lines) {
+    const ms = parseIsoTimestampMs(ln.timestampIso);
+    if (ms !== null) return ms;
+  }
+  return null;
 }
 
 function isCheckLogStatus(val: string): val is CheckLogStatus {

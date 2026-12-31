@@ -147,6 +147,7 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
       {document.root ? (
         <SduiNode
           node={document.root}
+          isRoot
           state={effectiveState}
           onStateChange={onStateChange}
           onAction={onAction}

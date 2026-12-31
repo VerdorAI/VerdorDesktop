@@ -34,6 +34,7 @@ import type { RuntimeStateChangedEvent as _verdor_core_v1_RuntimeStateChangedEve
 import type { PlanUpdatedEvent as _verdor_core_v1_PlanUpdatedEvent, PlanUpdatedEvent__Output as _verdor_core_v1_PlanUpdatedEvent__Output } from '../../../verdor/core/v1/PlanUpdatedEvent';
 import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
 import type { NativeToolUpdatedEvent as _verdor_core_v1_NativeToolUpdatedEvent, NativeToolUpdatedEvent__Output as _verdor_core_v1_NativeToolUpdatedEvent__Output } from '../../../verdor/core/v1/NativeToolUpdatedEvent';
+import type { QuickShellUpdatedEvent as _verdor_core_v1_QuickShellUpdatedEvent, QuickShellUpdatedEvent__Output as _verdor_core_v1_QuickShellUpdatedEvent__Output } from '../../../verdor/core/v1/QuickShellUpdatedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionServerFrame {
@@ -75,7 +76,8 @@ export interface SessionServerFrame {
   'planUpdated'?: (_verdor_core_v1_PlanUpdatedEvent | null);
   'backgroundTaskUpdated'?: (_verdor_core_v1_BackgroundTaskSummary | null);
   'nativeToolUpdated'?: (_verdor_core_v1_NativeToolUpdatedEvent | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated"|"nativeToolUpdated";
+  'quickShellUpdated'?: (_verdor_core_v1_QuickShellUpdatedEvent | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated"|"nativeToolUpdated"|"quickShellUpdated";
 }
 
 export interface SessionServerFrame__Output {
@@ -117,5 +119,6 @@ export interface SessionServerFrame__Output {
   'planUpdated'?: (_verdor_core_v1_PlanUpdatedEvent__Output | null);
   'backgroundTaskUpdated'?: (_verdor_core_v1_BackgroundTaskSummary__Output | null);
   'nativeToolUpdated'?: (_verdor_core_v1_NativeToolUpdatedEvent__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated"|"nativeToolUpdated";
+  'quickShellUpdated'?: (_verdor_core_v1_QuickShellUpdatedEvent__Output | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated"|"nativeToolUpdated"|"quickShellUpdated";
 }

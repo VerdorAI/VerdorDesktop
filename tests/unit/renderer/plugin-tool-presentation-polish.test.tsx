@@ -218,4 +218,94 @@ describe('插件时间线单行紧凑布局、中性图标与左侧语义圆点�
     expect(expandedHtml).toContain('data-slot="plugin-tool-fields"');
     expect(expandedHtml).toContain('933 条结果');
   });
+
+  it('运行态实时进度支持全 5 色 tone + spinning 开关驱动左轨转圈，终态卡片工具结束即停转', () => {
+    const runningMeta = normalizeToolInvocationMeta({
+      origin: 'TOOL_ORIGIN_VERDOR_PLUGIN',
+      phase: 'NATIVE_TOOL_PHASE_RUNNING',
+      native_execution_id: 'nt_spin_1',
+      plugin: {
+        plugin_id: 'verdor-github',
+        tool_name: 'get_pr_checks',
+        icon: 'activity',
+      },
+    })!;
+    const runningTool = makePluginTool(runningMeta, { status: 'running' });
+
+    const toneCases = [
+      { tone: 'done', wantTone: 'bamboo' },
+      { tone: 'primary', wantTone: 'lapis' },
+      { tone: 'amber', wantTone: 'amber' },
+      { tone: 'destructive', wantTone: 'cinnabar' },
+      { tone: 'muted', wantTone: 'neutral' },
+    ] as const;
+
+    for (const tc of toneCases) {
+      // 未显式传 spinning 时默认转圈，且沿用对应语义色
+      expect(
+        classifyActivityNodeRail(runningTool, {
+          livePluginProgress: {
+            executionId: 'nt_spin_1',
+            toolCallId: 'tc-polish-1',
+            pluginId: 'verdor-github',
+            pluginDisplayName: 'GitHub',
+            toolName: 'get_pr_checks',
+            seq: '1',
+            phase: 'NATIVE_TOOL_PHASE_RUNNING',
+            headline: '等待检查完成',
+            detailText: '',
+            icon: 'activity',
+            tone: tc.tone,
+            currentStep: 1,
+            totalSteps: 2,
+            badges: [],
+            steps: [],
+            ttlMs: 30000,
+          },
+        }),
+      ).toEqual({ dotKind: 'running-spin', tone: tc.wantTone });
+
+      // 显式传 spinning=false 时暂停转圈，但保留当前语义色实心点
+      expect(
+        classifyActivityNodeRail(runningTool, {
+          livePluginProgress: {
+            executionId: 'nt_spin_1',
+            toolCallId: 'tc-polish-1',
+            pluginId: 'verdor-github',
+            pluginDisplayName: 'GitHub',
+            toolName: 'get_pr_checks',
+            seq: '2',
+            phase: 'NATIVE_TOOL_PHASE_RUNNING',
+            headline: '暂停转圈',
+            detailText: '',
+            icon: 'activity',
+            tone: tc.tone,
+            spinning: false,
+            _spinning: 'spinning',
+            currentStep: 1,
+            totalSteps: 2,
+            badges: [],
+            steps: [],
+            ttlMs: 30000,
+          },
+        }),
+      ).toEqual({ dotKind: `${tc.wantTone}-solid`, tone: tc.wantTone });
+    }
+
+    // 终态卡片始终停转，仅保留终态 tone 实心色点
+    const doneMeta = normalizeToolInvocationMeta({
+      origin: 'TOOL_ORIGIN_VERDOR_PLUGIN',
+      phase: 'NATIVE_TOOL_PHASE_SUCCEEDED',
+      plugin: {
+        plugin_id: 'verdor-github',
+        tool_name: 'get_pr_checks',
+        tone: 'amber',
+        card_schema_version: 1,
+      },
+    })!;
+    expect(classifyActivityNodeRail(makePluginTool(doneMeta, { status: 'completed' }))).toEqual({
+      dotKind: 'amber-solid',
+      tone: 'amber',
+    });
+  });
 });

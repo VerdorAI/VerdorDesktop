@@ -10,6 +10,7 @@
  * - 孤立单块与最终正常回复恒为 `chained: false`（贴左 `x = 0`），中间回复按整块单点化（`neutral-ring`）。
  */
 
+import type { PluginToolProgressCallback__Output } from '@shared/types/index';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 import type {
   SemanticRailDotKind,
@@ -19,6 +20,7 @@ import type {
 import {
   isGitToolCall,
   type MessageTimelineItem,
+  type QuickShellTimelineItem,
   type TimelineContinuationMarker,
   type TimelineItem,
   type TimelineTurn,
@@ -57,6 +59,7 @@ export const FLAT_TOOL_GROUP_STEP_THRESHOLD = 30;
 /** 轮内分段归并结果联合类型。 */
 export type TurnSegment =
   | { readonly kind: 'user'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'quick_shell'; readonly item: QuickShellTimelineItem }
   | { readonly kind: 'steer'; readonly item: MessageTimelineItem }
   | { readonly kind: 'follow_up'; readonly item: MessageTimelineItem }
   | { readonly kind: 'assistant'; readonly item: MessageTimelineItem }
@@ -86,6 +89,13 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly item: MessageTimelineItem;
       readonly isTurnHead: boolean;
+    }
+  | {
+      readonly kind: 'quick_shell_card';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: QuickShellTimelineItem;
     }
   | {
       readonly kind: 'ask_reply';
@@ -355,6 +365,26 @@ function isAgentOrOptimizedToolCall(node: ToolCallTimelineItem): boolean {
   return AGENT_SELF_ACTION_TOOL_NAMES.has(baseName);
 }
 
+/** 将开放插件语义色阶（`done` / `primary` / `amber` / `destructive` / `muted`）映射为时间线左轨语义色键。 */
+export function mapPluginToneToSemanticRailTone(rawTone?: string | null): SemanticRailTone {
+  switch ((rawTone ?? '').trim().toLowerCase()) {
+    case 'destructive':
+    case 'danger':
+    case 'error':
+      return 'cinnabar';
+    case 'amber':
+    case 'warning':
+      return 'amber';
+    case 'primary':
+    case 'info':
+      return 'lapis';
+    case 'muted':
+      return 'neutral';
+    default:
+      return 'bamboo';
+  }
+}
+
 /**
  * 将单个 {@link ActivityTimelineNode} 分类为五态语义圆点与对应轨道线色（`design/0052` §2.1C）。
  */
@@ -363,6 +393,7 @@ export function classifyActivityNodeRail(
   options?: {
     readonly isThinkingActive?: boolean;
     readonly pendingApprovalToolIds?: ReadonlySet<string>;
+    readonly livePluginProgress?: PluginToolProgressCallback__Output | null;
   },
 ): { readonly dotKind: SemanticRailDotKind; readonly tone: SemanticRailTone } {
   if (node.kind === 'thinking') {
@@ -381,11 +412,10 @@ export function classifyActivityNodeRail(
 
   // 运行时沿用成功态配色，待审批、人工协助、中断和失败仍优先显示各自的状态色。
   const nativePhase = node.toolMeta?.phase;
-  if (
-    options?.pendingApprovalToolIds?.has(node.toolCallId) ||
-    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL' ||
-    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN'
-  ) {
+  const waitingApproval =
+    Boolean(options?.pendingApprovalToolIds?.has(node.toolCallId)) ||
+    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_APPROVAL';
+  if (waitingApproval) {
     return { dotKind: 'amber-spin', tone: 'amber' };
   }
   if (node.status === 'aborted' || nativePhase === 'NATIVE_TOOL_PHASE_CANCELLED') {
@@ -398,30 +428,50 @@ export function classifyActivityNodeRail(
   ) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
+
+  const isWaitingHuman =
+    nativePhase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN' ||
+    options?.livePluginProgress?.phase === 'NATIVE_TOOL_PHASE_WAITING_HUMAN';
   const isRunning =
     node.status === 'running' ||
     nativePhase === 'NATIVE_TOOL_PHASE_PREPARING' ||
-    nativePhase === 'NATIVE_TOOL_PHASE_RUNNING';
+    nativePhase === 'NATIVE_TOOL_PHASE_RUNNING' ||
+    isWaitingHuman;
 
-  // 开放插件步骤卡片（design/0097）：状态语义色仅由时间线左轨圆点与线色表达，行内前导图标保持中性无色。
-  if (node.toolMeta?.detail === 'plugin' && !isRunning) {
-    const rawTone = (node.toolMeta.plugin?.tone ?? '').trim().toLowerCase();
-    switch (rawTone) {
-      case 'destructive':
-      case 'danger':
-      case 'error':
-        return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
-      case 'amber':
-      case 'warning':
-        return { dotKind: 'amber-solid', tone: 'amber' };
-      case 'primary':
-      case 'info':
-        return { dotKind: 'lapis-solid', tone: 'lapis' };
-      case 'muted':
-        return { dotKind: 'neutral-solid', tone: 'neutral' };
-      default:
-        return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+  // 开放插件步骤卡片（design/0097）：
+  // - 运行期实时进度支持全 5 色 tone + 显式 spinning 开关驱动左轨转圈；
+  // - 终态卡片工具结束即停转，仅保留 tone 实心语义色点。
+  if (node.toolMeta?.detail === 'plugin') {
+    if (!isRunning) {
+      const tone = mapPluginToneToSemanticRailTone(node.toolMeta.plugin?.tone);
+      return { dotKind: `${tone}-solid`, tone };
     }
+    const live = options?.livePluginProgress;
+    if (live) {
+      const rawLiveTone = (live.tone ?? '').trim().toLowerCase();
+      const tone: SemanticRailTone =
+        rawLiveTone && rawLiveTone !== 'default'
+          ? mapPluginToneToSemanticRailTone(rawLiveTone)
+          : isWaitingHuman
+            ? 'amber'
+            : 'bamboo';
+      const shouldSpin = typeof live.spinning === 'boolean' ? live.spinning : true;
+      if (!shouldSpin) {
+        return { dotKind: `${tone}-solid`, tone };
+      }
+      if (isWaitingHuman && tone === 'amber') {
+        return { dotKind: 'amber-spin', tone: 'amber' };
+      }
+      return { dotKind: 'running-spin', tone };
+    }
+    if (isWaitingHuman) {
+      return { dotKind: 'amber-spin', tone: 'amber' };
+    }
+    return { dotKind: 'running-spin', tone: 'bamboo' };
+  }
+
+  if (isWaitingHuman) {
+    return { dotKind: 'amber-spin', tone: 'amber' };
   }
 
   const isSpecializedNative = Boolean(
@@ -677,6 +727,9 @@ export function groupTurnSegments(
     switch (item.kind) {
       case 'user':
         segments.push({ kind: 'user', item });
+        break;
+      case 'quick_shell':
+        segments.push({ kind: 'quick_shell', item });
         break;
       case 'steer':
         segments.push({ kind: 'steer', item });
@@ -966,6 +1019,7 @@ export function flattenTurnToBlocks(
   };
 
   const isSubTurnUserBarrier = (seg: TurnSegment): boolean => {
+    if (seg.kind === 'quick_shell') return true;
     if (seg.kind === 'user' || seg.kind === 'steer' || seg.kind === 'follow_up') {
       return !isAskReplySegment(seg);
     }
@@ -1114,6 +1168,17 @@ export function flattenTurnToBlocks(
         turn,
         item: seg.item,
         isTurnHead,
+      });
+      continue;
+    }
+
+    if (seg.kind === 'quick_shell') {
+      rawBlocks.push({
+        kind: 'quick_shell_card',
+        key: `qs-card:${seg.item.block.taskId || seg.item.id}`,
+        turnId: turn.turnId,
+        turn,
+        item: seg.item,
       });
       continue;
     }
@@ -1639,6 +1704,13 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
       return 48;
     case 'user_message':
       return 74;
+    case 'quick_shell_card': {
+      const isRunning = block.item.block.status === 'TASK_STATUS_RUNNING';
+      const hasPreview = Boolean(
+        block.item.block.outputPreview.trim() || block.item.block.binaryOmitted,
+      );
+      return isRunning || hasPreview ? 308 : 92;
+    }
     case 'ask_reply':
       return 76;
     case 'steer_or_followup':

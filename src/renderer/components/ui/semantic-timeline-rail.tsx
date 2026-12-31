@@ -522,6 +522,7 @@ export const SemanticCollapsibleGroup: React.FC<SemanticCollapsibleGroupProps> =
           aria-label={ariaLabel}
           data-slot="semantic-group-header"
           data-live={isLive ? 'true' : 'false'}
+          data-timeline-hover-row={sticky && open ? undefined : 'true'}
           className={cn(
             'relative flex min-h-6 w-[calc(100%+0.5rem)] items-center justify-between gap-2.5 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground',
             isLive && 'verdor-group-head-live',

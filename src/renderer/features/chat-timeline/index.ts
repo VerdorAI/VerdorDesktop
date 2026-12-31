@@ -149,12 +149,23 @@ export {
 export {
   SessionRecapBar,
   buildSessionRecapIdentityKey,
+  computeRecapExitCompensateYPx,
   hasSessionRecapContent,
   shouldShowTimelineSessionRecap,
+  type RecapExitCompensateYInput,
   type SessionRecapBarProps,
   type TimelineSessionRecapVisibility,
   type TimelineSessionRecapVisibilityInput,
 } from './SessionRecapBar';
+export {
+  TimelineHoverPlateHost,
+  TIMELINE_HOVER_CONTINUOUS_MAX_GAP_PX,
+  TIMELINE_HOVER_GAP_GRACE_MS,
+  TIMELINE_HOVER_ROW_SELECTOR,
+  shouldGlideBetweenTimelineRows,
+  type TimelineHoverPlateHostProps,
+  type VerticalBounds,
+} from './TimelineHoverPlateHost';
 export {
   SubagentConversationView,
   type SubagentConversationViewProps,

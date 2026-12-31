@@ -121,6 +121,8 @@ import type {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  GetQuickShellTranscriptInput,
+  GetQuickShellTranscriptResponse__Output,
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetProviderUsageDetailInput,
@@ -137,6 +139,8 @@ import type {
   RedoSessionResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
+  RunQuickShellInput,
+  RunQuickShellResponse__Output,
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
   GetMarketItemInput,
@@ -1283,6 +1287,18 @@ export class WebConnectAdapter implements VerdorClient {
   ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
     this.root.streamHub.unwatchBackground(taskId, this.resolveTargetNodeId());
     return serviceRpc.deleteBackgroundTaskHistoryViaConnect(this.getEndpointConfig(), taskId);
+  }
+
+  /** 在远端会话或工作区目录启动单命令 PTY 快捷终端（`design/0104`）。 */
+  runQuickShell(req: RunQuickShellInput): Promise<RunQuickShellResponse__Output> {
+    return serviceRpc.runQuickShellViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 分页或按关键字检索远端快捷终端清洗后的完整输出文本（`design/0104`）。 */
+  getQuickShellTranscript(
+    req: GetQuickShellTranscriptInput,
+  ): Promise<GetQuickShellTranscriptResponse__Output> {
+    return serviceRpc.getQuickShellTranscriptViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 注册指定后台任务流的中止控制句柄。 */

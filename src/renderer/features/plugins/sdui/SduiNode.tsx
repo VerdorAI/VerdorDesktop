@@ -58,6 +58,7 @@ import { SduiSpriteSheetNode } from './primitives/SduiSpriteSheetNode';
 import { SduiAccountPopoverButton } from './primitives/SduiAccountPopoverButton';
 import { SduiEntityToolbarMoreButton } from './primitives/SduiEntitySidebarPickers';
 import { SduiUserAvatar } from './primitives/SduiUserAvatar';
+import { SduiBlurReveal, useSduiBlurTransition } from './primitives/SduiBlurTransition';
 import { SduiTableNode } from './SduiTableNode';
 import {
   SURFACE_CLASS,
@@ -92,9 +93,116 @@ function hasViewportFillDescendant(children: readonly PluginViewNodeDto[]): bool
   return false;
 }
 
-// ==============================
-// 内部切片 Markdown / Mermaid 流程图节点
-// ==============================
+function isViewportFillNode(node: PluginViewNodeDto): boolean {
+  if (VIEWPORT_FILL_NODE_KINDS.has(node.kind)) return true;
+  return node.kind === 'stack' && Boolean(node.children?.length && hasViewportFillDescendant(node.children));
+}
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+/**
+ * 为 `stack` 内部通过 `visibleWhen` 动态切入的子分支（如 GitHub 主列表 PR/Issue/Stacks/Actions 切页、
+ * PR 详情左右两栏 概览/变更/提交/检查 切页与认证卡片展开）提供零干扰局部高斯模糊入场，同时保持同级静态顶栏与搜索框纹丝不动。
+ */
+const SduiStackConditionalContent: React.FC<{
+  readonly stackId: string;
+  readonly dir: 'row' | 'col' | 'grid';
+  readonly edgeChrome: boolean;
+  readonly readonlyCompact: boolean;
+  readonly hasMirroredSplitHeader?: boolean;
+  readonly childrenNodes: readonly PluginViewNodeDto[];
+  readonly state: Record<string, unknown>;
+  readonly onStateChange: (stateKey: string, value: unknown) => void;
+  readonly onAction: SduiActionHandler;
+}> = ({
+  stackId,
+  dir,
+  edgeChrome,
+  readonlyCompact,
+  hasMirroredSplitHeader = false,
+  childrenNodes,
+  state,
+  onStateChange,
+  onAction,
+}) => {
+  const prevVisibleRef = React.useRef<{
+    readonly stackId: string;
+    readonly ids: ReadonlySet<string>;
+  } | null>(null);
+
+  const visibleConditionalIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (let idx = 0; idx < childrenNodes.length; idx += 1) {
+      const child = childrenNodes[idx]!;
+      if (!child.visibleWhen?.trim()) continue;
+      if (evaluateSafeBool(child.visibleWhen, state, true)) {
+        ids.add(child.id || `${stackId}-ch-${idx}`);
+      }
+    }
+    return ids;
+  }, [childrenNodes, stackId, state]);
+
+  const prevSnapshot =
+    prevVisibleRef.current && prevVisibleRef.current.stackId === stackId
+      ? prevVisibleRef.current.ids
+      : null;
+
+  useIsomorphicLayoutEffect(() => {
+    prevVisibleRef.current = { stackId, ids: visibleConditionalIds };
+  }, [stackId, visibleConditionalIds]);
+
+  return (
+    <>
+      {childrenNodes.map((child, idx) => {
+        const childKey = child.id || `${stackId}-ch-${idx}`;
+        const hasCondition = Boolean(child.visibleWhen?.trim());
+        if (hasCondition) {
+          if (!visibleConditionalIds.has(childKey)) {
+            return null;
+          }
+          const newlyRevealed = prevSnapshot !== null && !prevSnapshot.has(childKey);
+          const skipOuterRevealBlur = hasMirroredSplitHeader && child.kind === 'git_graph';
+          const fillViewport =
+            !readonlyCompact && edgeChrome && dir === 'col' && isViewportFillNode(child);
+          return (
+            <SduiBlurReveal
+              key={childKey}
+              animateOnMount={newlyRevealed && !skipOuterRevealBlur}
+              radiusPx={2.6}
+              yPx={3}
+              fromOpacity={0.34}
+              durationMs={200}
+              className={
+                fillViewport
+                  ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                  : dir === 'col'
+                    ? 'min-w-0 shrink-0'
+                    : 'min-w-0'
+              }
+            >
+              <SduiNode
+                node={child}
+                state={state}
+                onStateChange={onStateChange}
+                onAction={onAction}
+              />
+            </SduiBlurReveal>
+          );
+        }
+        return (
+          <SduiNode
+            key={childKey}
+            node={child}
+            state={state}
+            onStateChange={onStateChange}
+            onAction={onAction}
+          />
+        );
+      })}
+    </>
+  );
+};
 
 const SduiSliceMarkdownNode: React.FC<{
   readonly node: PluginViewNodeDto;
@@ -139,9 +247,18 @@ const SduiSliceMarkdownNode: React.FC<{
         ? rec.content
         : fallbackText;
 
+  const slicePhase = loading && !mermaidCode && !contentText ? 'loading' : 'ready';
+  const sliceBlurRef = useSduiBlurTransition<HTMLDivElement>(slicePhase, {
+    radiusPx: 2.4,
+    yPx: 2,
+    fromOpacity: 0.36,
+    durationMs: 190,
+  });
+
   if (loading && !mermaidCode && !contentText) {
     return (
       <div
+        ref={sliceBlurRef}
         data-sdui-node={node.id}
         data-sdui-kind="markdown"
         className="shrink-0 px-3 py-2.5"
@@ -154,6 +271,7 @@ const SduiSliceMarkdownNode: React.FC<{
 
   return (
     <div
+      ref={sliceBlurRef}
       data-sdui-node={node.id}
       data-sdui-kind="markdown"
       className={cn('shrink-0', className)}
@@ -173,6 +291,47 @@ const SduiSliceMarkdownNode: React.FC<{
           <VerdorMarkdown profile="plugin-sdui" content={contentText} />
         </div>
       ) : null}
+    </div>
+  );
+};
+
+// ==============================
+// 私有紧凑态顶栏下方主体切换包装器
+// ==============================
+
+const SduiRootToolbarOverlayBody: React.FC<{
+  readonly modeKey: string;
+  readonly isEdgeViewportFill: boolean;
+  readonly overlay: React.ReactNode;
+  readonly children: React.ReactNode;
+}> = ({ modeKey, isEdgeViewportFill, overlay, children }) => {
+  const blurRef = useSduiBlurTransition<HTMLDivElement>(modeKey, {
+    radiusPx: 2.5,
+    yPx: 3,
+    fromOpacity: 0.36,
+    durationMs: 195,
+  });
+  const hasOverlay = Boolean(overlay);
+
+  return (
+    <div
+      ref={blurRef}
+      data-slot="sdui-compact-body-stage"
+      data-compact-mode={modeKey}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      <div
+        className={cn(
+          hasOverlay
+            ? 'hidden'
+            : isEdgeViewportFill
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+              : 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5',
+        )}
+      >
+        {children}
+      </div>
+      {hasOverlay ? overlay : null}
     </div>
   );
 };
@@ -205,9 +364,24 @@ export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
  *
  * @internal
  */
-export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateChange, onAction }) => {
+export const SduiNode: React.FC<SduiNodeRenderProps> = ({
+  node,
+  isRoot = false,
+  state,
+  onStateChange,
+  onAction,
+}) => {
   const { t } = useAppTranslation('market');
-  const { edgeChrome, isRefreshing = false, readonlyCompact = false } = useSduiHostContext();
+  const {
+    slot,
+    edgeChrome,
+    isRefreshing = false,
+    readonlyCompact = false,
+    compactBodyOverlay,
+    compactBodyModeKey,
+    railHeaderOnly = false,
+    mirroredSplitRightHeader,
+  } = useSduiHostContext();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -378,6 +552,31 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       );
 
     case 'stack': {
+      if (isRoot && railHeaderOnly) {
+        const headerChildren: PluginViewNodeDto[] = [];
+        for (const ch of children) {
+          if (ch.kind === 'divider' || Boolean(ch.visibleWhen?.trim())) break;
+          headerChildren.push(ch);
+        }
+        return (
+          <div
+            data-sdui-node={node.id}
+            data-sdui-kind="stack"
+            data-rail-header-only="true"
+            className={cn('flex min-w-0 flex-col', surfaceCls)}
+          >
+            {headerChildren.map((child, idx) => (
+              <SduiNode
+                key={child.id || `${node.id}-hdr-${idx}`}
+                node={child}
+                state={state}
+                onStateChange={onStateChange}
+                onAction={onAction}
+              />
+            ))}
+          </div>
+        );
+      }
       const rawDir = String(props.direction ?? 'col').trim().toLowerCase();
       const dir =
         rawDir === 'row' || rawDir === 'horizontal'
@@ -386,8 +585,69 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
             ? 'grid'
             : 'col';
       const isCompact = Boolean(props.compact);
+      const isFlushTop = Boolean(props.flushTop);
       const isEdgeViewportFill =
         !readonlyCompact && edgeChrome && dir === 'col' && !isCompact && hasViewportFillDescendant(children);
+      const hasConditionalChildren =
+        !readonlyCompact && children.some((ch) => Boolean(ch.visibleWhen?.trim()));
+      const splitHostBodyOverlay = Boolean(
+        isRoot &&
+          !readonlyCompact &&
+          slot === 'compact' &&
+          dir === 'col' &&
+          !isCompact &&
+          children.length > 0 &&
+          children[0]?.kind === 'toolbar' &&
+          (compactBodyOverlay !== undefined || Boolean(compactBodyModeKey)),
+      );
+      if (splitHostBodyOverlay) {
+        const leadingToolbar = children[0]!;
+        const restChildren = children.slice(1);
+        const restHasConditional = restChildren.some((ch) => Boolean(ch.visibleWhen?.trim()));
+        return (
+          <div
+            data-sdui-node={node.id}
+            data-sdui-kind="stack"
+            className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', surfaceCls)}
+          >
+            <SduiNode
+              key={leadingToolbar.id || `${node.id}-ch-0`}
+              node={leadingToolbar}
+              state={state}
+              onStateChange={onStateChange}
+              onAction={onAction}
+            />
+            <SduiRootToolbarOverlayBody
+              modeKey={compactBodyModeKey || 'browse'}
+              isEdgeViewportFill={isEdgeViewportFill}
+              overlay={compactBodyOverlay}
+            >
+              {restHasConditional ? (
+                <SduiStackConditionalContent
+                  stackId={node.id}
+                  dir={dir}
+                  edgeChrome={edgeChrome}
+                  readonlyCompact={readonlyCompact}
+                  childrenNodes={restChildren}
+                  state={state}
+                  onStateChange={onStateChange}
+                  onAction={onAction}
+                />
+              ) : (
+                restChildren.map((child, idx) => (
+                  <SduiNode
+                    key={child.id || `${node.id}-ch-${idx + 1}`}
+                    node={child}
+                    state={state}
+                    onStateChange={onStateChange}
+                    onAction={onAction}
+                  />
+                ))
+              )}
+            </SduiRootToolbarOverlayBody>
+          </div>
+        );
+      }
       return (
         <div
           data-sdui-node={node.id}
@@ -404,14 +664,31 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
                   : isEdgeViewportFill
                     ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
                     : isCompact && edgeChrome
-                      ? 'flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5 py-2'
+                      ? cn(
+                          'flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5',
+                          isFlushTop ? 'pt-0.5 pb-2' : 'py-2',
+                        )
                       : edgeChrome
                         ? 'flex flex-col gap-2 overflow-y-auto px-3 py-2.5'
                         : 'flex flex-col gap-2',
             surfaceCls,
           )}
         >
-          {renderChildren()}
+          {hasConditionalChildren ? (
+            <SduiStackConditionalContent
+              stackId={node.id}
+              dir={dir}
+              edgeChrome={edgeChrome}
+              readonlyCompact={readonlyCompact}
+              hasMirroredSplitHeader={Boolean(mirroredSplitRightHeader)}
+              childrenNodes={children}
+              state={state}
+              onStateChange={onStateChange}
+              onAction={onAction}
+            />
+          ) : (
+            renderChildren()
+          )}
         </div>
       );
     }
@@ -458,21 +735,30 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
               }
             }}
           />
-          {children
-            .filter((tab) => tab.id === activeTab)
-            .map((tab) => (
-              <div key={tab.id} role="tabpanel" className="space-y-2">
-                {(tab.children ?? []).map((c, i) => (
-                  <SduiNode
-                    key={c.id || `${tab.id}-${i}`}
-                    node={c}
-                    state={state}
-                    onStateChange={onStateChange}
-                    onAction={onAction}
-                  />
-                ))}
-              </div>
-            ))}
+          <SduiBlurReveal
+            triggerKey={activeTab}
+            radiusPx={2.6}
+            yPx={3}
+            fromOpacity={0.34}
+            durationMs={200}
+            className="min-w-0"
+          >
+            {children
+              .filter((tab) => tab.id === activeTab)
+              .map((tab) => (
+                <div key={tab.id} role="tabpanel" className="space-y-2">
+                  {(tab.children ?? []).map((c, i) => (
+                    <SduiNode
+                      key={c.id || `${tab.id}-${i}`}
+                      node={c}
+                      state={state}
+                      onStateChange={onStateChange}
+                      onAction={onAction}
+                    />
+                  ))}
+                </div>
+              ))}
+          </SduiBlurReveal>
         </div>
       );
     }
@@ -912,10 +1198,14 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
             ),
       );
       if (accountCardDataKey) {
+        const accountLabel =
+          typeof props.accountLogin === 'string' && props.accountLogin.trim()
+            ? `@${props.accountLogin.trim().replace(/^@/, '')}`
+            : label || text || '';
         return (
           <SduiAccountPopoverButton
             nodeId={node.id}
-            displayLabel={displayBtnLabel}
+            displayLabel={accountLabel}
             buttonClassName={buttonClassName}
             disabled={effectiveDisabled}
             accountCardDataKey={accountCardDataKey}
@@ -931,6 +1221,10 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
             profileWebUrl={
               typeof props.profileWebUrl === 'string' ? props.profileWebUrl : undefined
             }
+            refreshActionId={
+              typeof props.refreshActionId === 'string' ? props.refreshActionId : undefined
+            }
+            refreshLabel={typeof props.refreshLabel === 'string' ? props.refreshLabel : undefined}
             disconnectActionId={
               typeof props.disconnectActionId === 'string' ? props.disconnectActionId : undefined
             }

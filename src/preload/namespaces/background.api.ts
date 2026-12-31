@@ -12,6 +12,8 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   BackgroundTaskHistoryQuery,
+  GetQuickShellTranscriptInput,
+  RunQuickShellInput,
   SerializedBackgroundFrame,
   TaskScope,
   WithNodeId,
@@ -41,6 +43,8 @@ export type BackgroundPreloadApi = Pick<
   | 'resizePty'
   | 'claimViewport'
   | 'killBackgroundTask'
+  | 'runQuickShell'
+  | 'getQuickShellTranscript'
   | 'onBackgroundFrame'
 >;
 
@@ -74,6 +78,9 @@ export function createBackgroundApi(
       invoke(IPC_INVOKE.backgroundClaimViewport, taskId, cols, rows),
     killBackgroundTask: (taskId: string, force?: boolean) =>
       invoke(IPC_INVOKE.backgroundKill, taskId, force),
+    runQuickShell: (req: RunQuickShellInput) => invoke(IPC_INVOKE.backgroundRunQuickShell, req),
+    getQuickShellTranscript: (req: GetQuickShellTranscriptInput) =>
+      invoke(IPC_INVOKE.backgroundGetQuickShellTranscript, req),
 
     onBackgroundFrame: (cb) =>
       subscribeIpcEvent<WithNodeId<SerializedBackgroundFrame>>(IPC_EVENTS.backgroundFrame, cb),

@@ -31,6 +31,7 @@ function makeProgressFrame(
     detailText?: string;
     percent?: number;
     ttlMs?: number;
+    spinning?: boolean;
   } = {},
 ): CallbackFrame__Output & { readonly nodeId?: string } {
   const normalized = normalizeCallbackFrame({
@@ -60,6 +61,7 @@ function makeProgressFrame(
         { id: 's2', label: '拉取检查列表', status: 2, detail: '' },
       ],
       ttl_ms: overrides.ttlMs ?? 15_000,
+      ...(overrides.spinning !== undefined ? { spinning: overrides.spinning } : {}),
     },
   });
   return {
@@ -90,6 +92,16 @@ describe('Web SPA normalizeCallbackFrame & mergeToolInvocationMeta 插件协议�
     const withoutPercent = makeProgressFrame({ percent: undefined });
     expect(withoutPercent.pluginToolProgress?.percent).toBeUndefined();
     expect(withoutPercent.pluginToolProgress?._percent).toBeUndefined();
+    expect(withoutPercent.pluginToolProgress?.spinning).toBeUndefined();
+    expect(withoutPercent.pluginToolProgress?._spinning).toBeUndefined();
+
+    const withSpinFalse = makeProgressFrame({ spinning: false });
+    expect(withSpinFalse.pluginToolProgress?.spinning).toBe(false);
+    expect(withSpinFalse.pluginToolProgress?._spinning).toBe('spinning');
+
+    const withSpinTrue = makeProgressFrame({ spinning: true });
+    expect(withSpinTrue.pluginToolProgress?.spinning).toBe(true);
+    expect(withSpinTrue.pluginToolProgress?._spinning).toBe('spinning');
   });
 
   it('mergeToolInvocationMeta 对 plugin 执行字段级无损合并，避免 ToolCallCompleted 抹除卡片字段', () => {

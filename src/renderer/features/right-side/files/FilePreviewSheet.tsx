@@ -55,7 +55,9 @@ import {
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   DocumentTocPopover,
+  MarkdownHostRuntimeContext,
   type MarkdownDocumentMeta,
+  type MarkdownHostRuntimeContextValue,
   type TocHeading,
 } from '@/components/markdown';
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
@@ -777,6 +779,26 @@ export function FilePreviewSheet({
   );
 
   const displayPath = isExternal ? preview?.resolvedPath || path : path;
+  const quickShellWorkingDir = React.useMemo(() => {
+    if (isExternal) {
+      return dirnameExternalPath(preview?.resolvedPath || path) || '';
+    }
+    return sanitizeWorkspaceRpcRoot(root) ?? '';
+  }, [isExternal, path, preview?.resolvedPath, root]);
+  const activeSessionIdForQuickShell = useSessionStore((s) => s.activeSessionId);
+  const activeNodeIdForQuickShell = useConnectionStore(
+    (s) => s.focusedNodeId || s.activeNodeId || undefined,
+  );
+  const fileReaderHostRuntime = React.useMemo<MarkdownHostRuntimeContextValue>(
+    () => ({
+      nodeId: activeNodeIdForQuickShell,
+      sessionId: activeSessionIdForQuickShell || undefined,
+      workingDir: quickShellWorkingDir,
+      scopeDocKey: `file:${docKey}`,
+      isSessionWritable: true,
+    }),
+    [activeNodeIdForQuickShell, activeSessionIdForQuickShell, docKey, quickShellWorkingDir],
+  );
   const pathTitle =
     isExternal && preview?.resolvedPath && preview.resolvedPath !== path
       ? t('files.preview.resolvedPathTooltip', { resolved: preview.resolvedPath, source: path })
@@ -1545,35 +1567,37 @@ export function FilePreviewSheet({
                   </React.Suspense>
                 ) : (
                   <div className="p-5">
-                    <ReadonlyParagraphGutter
-                      key={docKey}
-                      content={preview.textContent}
-                      filePath={path}
-                      workspaceRoot={isExternal ? undefined : root}
-                      scale={markdownScale}
-                      comments={reviewDisabled ? [] : filePendingReviews}
-                      disableReviewComments={reviewDisabled}
-                      onAddComment={handleAddParagraphComment}
-                      onUpdateComment={handleUpdateSourceComment}
-                      onRemoveComment={handleRemoveSourceComment}
-                      onMetaChange={handleDocumentMetaChange}
-                      highlightBlock={
-                        revealMarkdownBlockRequest &&
-                        revealMarkdownBlockRequest.filePath === path &&
-                        (!revealMarkdownBlockRequest.workspaceRoot ||
-                          revealMarkdownBlockRequest.workspaceRoot === root)
-                          ? revealMarkdownBlockRequest.startBlock
-                          : null
-                      }
-                      highlightQuoteText={
-                        revealMarkdownBlockRequest &&
-                        revealMarkdownBlockRequest.filePath === path &&
-                        (!revealMarkdownBlockRequest.workspaceRoot ||
-                          revealMarkdownBlockRequest.workspaceRoot === root)
-                          ? (revealMarkdownBlockRequest.quoteText ?? null)
-                          : null
-                      }
-                    />
+                    <MarkdownHostRuntimeContext.Provider value={fileReaderHostRuntime}>
+                      <ReadonlyParagraphGutter
+                        key={docKey}
+                        content={preview.textContent}
+                        filePath={path}
+                        workspaceRoot={isExternal ? undefined : root}
+                        scale={markdownScale}
+                        comments={reviewDisabled ? [] : filePendingReviews}
+                        disableReviewComments={reviewDisabled}
+                        onAddComment={handleAddParagraphComment}
+                        onUpdateComment={handleUpdateSourceComment}
+                        onRemoveComment={handleRemoveSourceComment}
+                        onMetaChange={handleDocumentMetaChange}
+                        highlightBlock={
+                          revealMarkdownBlockRequest &&
+                          revealMarkdownBlockRequest.filePath === path &&
+                          (!revealMarkdownBlockRequest.workspaceRoot ||
+                            revealMarkdownBlockRequest.workspaceRoot === root)
+                            ? revealMarkdownBlockRequest.startBlock
+                            : null
+                        }
+                        highlightQuoteText={
+                          revealMarkdownBlockRequest &&
+                          revealMarkdownBlockRequest.filePath === path &&
+                          (!revealMarkdownBlockRequest.workspaceRoot ||
+                            revealMarkdownBlockRequest.workspaceRoot === root)
+                            ? (revealMarkdownBlockRequest.quoteText ?? null)
+                            : null
+                        }
+                      />
+                    </MarkdownHostRuntimeContext.Provider>
                   </div>
                 )
               ) : (

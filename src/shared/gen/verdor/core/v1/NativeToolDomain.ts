@@ -11,6 +11,7 @@ export const NativeToolDomain = {
   NATIVE_TOOL_DOMAIN_AUTOMATION: 'NATIVE_TOOL_DOMAIN_AUTOMATION',
   NATIVE_TOOL_DOMAIN_SKILL: 'NATIVE_TOOL_DOMAIN_SKILL',
   NATIVE_TOOL_DOMAIN_SESSION_META: 'NATIVE_TOOL_DOMAIN_SESSION_META',
+  NATIVE_TOOL_DOMAIN_QUICK_SHELL: 'NATIVE_TOOL_DOMAIN_QUICK_SHELL',
 } as const;
 
 export type NativeToolDomain =
@@ -34,5 +35,7 @@ export type NativeToolDomain =
   | 8
   | 'NATIVE_TOOL_DOMAIN_SESSION_META'
   | 9
+  | 'NATIVE_TOOL_DOMAIN_QUICK_SHELL'
+  | 10
 
 export type NativeToolDomain__Output = typeof NativeToolDomain[keyof typeof NativeToolDomain]

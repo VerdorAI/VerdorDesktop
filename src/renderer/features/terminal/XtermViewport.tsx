@@ -63,6 +63,12 @@ export interface XtermViewportProps {
   visible: boolean;
   /** 是否允许此视口向后端上报 `ResizePty`（上下分栏同看同一任务时由副分栏传 `false` 防止震荡）。 @defaultValue true */
   allowRemoteResize?: boolean;
+  /** 是否启用独占 WebGL 渲染加速；内嵌模式默认 `false`（P0-11）。 */
+  enableWebgl?: boolean;
+  /** 是否处于内嵌轻量模式（抑制 `⌘F` 劫持并精简外框/底部重复胶囊，P0-11）。 @defaultValue false */
+  embedded?: boolean;
+  /** 视觉壳体模式（`'full'` 为右侧全尺寸终端，`'embedded'` 为内联卡片/抽屉轻量嵌入）。 @defaultValue 'full' */
+  chromeMode?: 'full' | 'embedded';
   /** 当前网络连接与上下文是否允许附着实时输出流或拉取日志。 */
   canAttach: boolean;
   /** 可选预解析的任务能力位图；省略时按 `resolveTaskCapabilities(task, sessionWritable)` 派生。 */
@@ -103,6 +109,9 @@ export function XtermViewport({
   nodeId,
   visible,
   allowRemoteResize = true,
+  enableWebgl,
+  embedded = false,
+  chromeMode = 'full',
   canAttach,
   capabilities: capabilitiesProp,
   sourceLabel = '',
@@ -203,6 +212,9 @@ export function XtermViewport({
           historyState.earliestAvailableOffset !== '0'),
     );
 
+  const isEmbedded = Boolean(embedded || chromeMode === 'embedded');
+  const effectiveEnableWebgl = enableWebgl ?? !isEmbedded;
+
   const terminal = useKeepAliveXterm({
     taskId,
     nodeId: cleanNodeId || undefined,
@@ -221,6 +233,8 @@ export function XtermViewport({
     canWriteInput: capabilities.canWriteInput,
     canResizeViewport: capabilities.canResizeViewport,
     allowRemoteResize,
+    enableWebgl: effectiveEnableWebgl,
+    embedded: isEmbedded,
     isReadOnly,
     taskCategory: category,
     taskStatus: task.status,
@@ -306,9 +320,10 @@ export function XtermViewport({
   const showInteractiveClaimPill =
     canAttach && running && !isReadOnly && (!ownsViewport || agent);
 
-  // 严格优先级仲裁：同屏底部至多浮现 1 条 ControlStatusPill（design/0012 v2）
-  const edgeGlowTone: 'amber' | 'primary' | 'destructive' | null =
-    error || isFailedExit
+  // 严格优先级仲裁：同屏底部至多浮现 1 条 ControlStatusPill（design/0012 v2）；内嵌模式隐藏内环边光防多层边框嵌套。
+  const edgeGlowTone: 'amber' | 'primary' | 'destructive' | null = isEmbedded
+    ? null
+    : error || isFailedExit
       ? 'destructive'
       : showInteractiveClaimPill && !ownsViewport
         ? 'amber'
@@ -334,6 +349,10 @@ export function XtermViewport({
           ]}
         />
       );
+    }
+
+    if (isEmbedded) {
+      return null;
     }
 
     if (showInteractiveClaimPill) {
@@ -479,9 +498,10 @@ export function XtermViewport({
         {/* 内边距收敛在外层包装盒，保证 terminal.host 零 padding，避免 @xterm/addon-fit 按 border-box 错算列数侵入滚动条槽 */}
         <div
           className={cn(
-            'flex min-h-0 flex-1 overflow-hidden pl-3 pr-1 pt-2.5',
-            bottomControlPill ? 'pb-12' : 'pb-2.5',
-            (hasMoreBefore || effectiveLogTruncated) && 'pt-10',
+            'flex min-h-0 flex-1 overflow-hidden',
+            isEmbedded ? 'pl-2.5 pr-1 pt-1.5' : 'pl-3 pr-1 pt-2.5',
+            bottomControlPill ? 'pb-12' : isEmbedded ? 'pb-1.5' : 'pb-2.5',
+            !isEmbedded && (hasMoreBefore || effectiveLogTruncated) && 'pt-10',
           )}
         >
           <div
@@ -541,8 +561,8 @@ export function XtermViewport({
           </div>
         ) : null}
 
-        {/* 右上角 ⌘F 毛玻璃悬浮查找胶囊（全套 22–24px + 13–14px 轻图标） */}
-        {searchOpen ? (
+        {/* 右上角 ⌘F 毛玻璃悬浮查找胶囊（内嵌模式禁用，避免与页面查找冲突） */}
+        {!isEmbedded && searchOpen ? (
           <div
             role="search"
             aria-label={t('terminal.xterm.searchRegionAria')}

@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react';
+import { PreviewCard as PreviewCardPrimitive } from '@base-ui/react/preview-card';
 import { cjk } from '@streamdown/cjk';
 import { createMathPlugin } from '@streamdown/math';
 import {
@@ -31,17 +32,24 @@ import {
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,
 } from '@shared/types/index';
-import { resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
+import {
+  resolveInlineChipPresentation,
+  resolveSlashSkillTarget,
+} from '@/features/composer/composerTriggers';
+import { emitJumpToQuickShellTask } from '@/features/composer/quickShellBridge';
 import { useBrowserStore } from '@/stores/browser.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useSessionStore } from '@/stores/session.store';
 import {
   BareRepoRefChip,
   InlineLabel,
   LinkHoverCard,
   PluginLinkRulesContext,
+  SkillRefHoverCard,
   SmartThreadLink,
   classifyLinkTarget,
   resolveLabelPresentation,
+  resolveSkillChipInfo,
 } from '@/features/link-preview';
 import {
   buildPluginLinkRulesFromPlugins,
@@ -88,20 +96,22 @@ const BASE_ALLOWED_TAGS: AllowedTags = {
 export const VERDOR_ALLOWED_TAGS: AllowedTags = {
   ...BASE_ALLOWED_TAGS,
   'verdor-ref': ['data-key', 'data-label'],
+  'verdor-skill': ['data-key', 'data-label'],
   'verdor-alert': ['data-kind', 'data-title'],
   'verdor-entity-ref': ['data-kind', 'data-target', 'data-label'],
 };
 
 /**
  * 按业务场景 Profile 最小权限原则派生 `allowedTags`：
- * 仅 `parseInlineRefs === true` 放行 `<verdor-ref>`，仅 `parseAlerts === true` 放行 `<verdor-alert>`，
- * 仅 `parseEntityRefs === true` 放行 `<verdor-entity-ref>`，
+ * 仅 `parseInlineRefs === true` 放行 `<verdor-ref>`，仅 `parseSkillRefs === true` 放行 `<verdor-skill>`，
+ * 仅 `parseAlerts === true` 放行 `<verdor-alert>`，仅 `parseEntityRefs === true` 放行 `<verdor-entity-ref>`，
  * 彻底阻断 `plugin-sdui` 等非信任场景通过手写自定义标签触达宿主文件预览。
  */
 export function getVerdorAllowedTags(profile: MarkdownProfileConfig): AllowedTags {
   return {
     ...BASE_ALLOWED_TAGS,
     ...(profile.parseInlineRefs ? { 'verdor-ref': ['data-key', 'data-label'] } : {}),
+    ...(profile.parseSkillRefs ? { 'verdor-skill': ['data-key', 'data-label'] } : {}),
     ...(profile.parseAlerts ? { 'verdor-alert': ['data-kind', 'data-title'] } : {}),
     ...(profile.parseEntityRefs
       ? { 'verdor-entity-ref': ['data-kind', 'data-target', 'data-label'] }
@@ -110,7 +120,11 @@ export function getVerdorAllowedTags(profile: MarkdownProfileConfig): AllowedTag
 }
 
 /** 内部文本不进行二级 Markdown 解析的自定义白名单标签。 */
-export const VERDOR_LITERAL_TAG_CONTENT: string[] = ['verdor-ref', 'verdor-entity-ref'];
+export const VERDOR_LITERAL_TAG_CONTENT: string[] = [
+  'verdor-ref',
+  'verdor-skill',
+  'verdor-entity-ref',
+];
 
 /** 原样等宽展示、不做语法高亮与行号破坏对齐的语言标识列表。 */
 export const VERDOR_RAW_CODE_LANGUAGES: string[] = [
@@ -124,6 +138,7 @@ export const VERDOR_RAW_CODE_LANGUAGES: string[] = [
 /** 幽篁 Streamdown 全量 Rehype 插件链（向后兼容导出）。 */
 export const VERDOR_REHYPE_PLUGINS = buildVerdorRehypePlugins({
   allowInlineRef: true,
+  allowSkillRef: true,
   allowAlert: true,
   allowEntityRef: true,
 });
@@ -137,11 +152,12 @@ const REHYPE_PLUGINS_CACHE = new Map<
 export function getVerdorRehypePlugins(
   profile: MarkdownProfileConfig,
 ): NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> {
-  const key = `${profile.parseInlineRefs ? '1' : '0'}:${profile.parseAlerts ? '1' : '0'}:${profile.parseEntityRefs ? '1' : '0'}`;
+  const key = `${profile.parseInlineRefs ? '1' : '0'}:${profile.parseSkillRefs ? '1' : '0'}:${profile.parseAlerts ? '1' : '0'}:${profile.parseEntityRefs ? '1' : '0'}`;
   const cached = REHYPE_PLUGINS_CACHE.get(key);
   if (cached) return cached;
   const built = buildVerdorRehypePlugins({
     allowInlineRef: profile.parseInlineRefs,
+    allowSkillRef: Boolean(profile.parseSkillRefs),
     allowAlert: profile.parseAlerts,
     allowEntityRef: Boolean(profile.parseEntityRefs),
   });
@@ -334,6 +350,8 @@ export function InlineRefChipLink({
   readonly 'data-sd-animate'?: boolean | string;
 }) {
   const trimmedKey = targetKey.trim();
+  const isShellRefChip = trimmedKey.startsWith('shell:');
+  const shellTaskId = isShellRefChip ? trimmedKey.slice(6).trim() : '';
   const isExplicitFolderChip =
     trimmedKey.startsWith('folder:') || trimmedKey.startsWith('dir:');
   const href = React.useMemo(() => resolveChipHref(targetKey), [targetKey]);
@@ -453,6 +471,48 @@ export function InlineRefChipLink({
     }
   }, [isPluginRoute, trimmedKey]);
 
+  const isSkillRefChip = trimmedKey.startsWith('skill:');
+  if (isSkillRefChip) {
+    return (
+      <InlineSkillChip
+        targetKey={trimmedKey}
+        displayName={displayName}
+        style={style}
+        data-sd-animate={sdAnimate}
+      />
+    );
+  }
+
+  if (isShellRefChip && shellTaskId) {
+    const shellPresentation = {
+      kind: 'shell' as const,
+      leadingIcon: 'square-terminal',
+      displayName: displayName?.trim() || shellTaskId,
+      trailing: null,
+      tone: 'session' as const,
+      targetKey: trimmedKey,
+    };
+    return (
+      <button
+        type="button"
+        data-slot="inline-shell-ref-chip"
+        data-task-id={shellTaskId}
+        onClick={(e) => {
+          e.preventDefault();
+          emitJumpToQuickShellTask(shellTaskId);
+        }}
+        className="inline-flex cursor-pointer align-baseline bg-transparent p-0"
+      >
+        <InlineLabel
+          presentation={shellPresentation}
+          draggablePayload={draggablePayload}
+          style={style}
+          data-sd-animate={sdAnimate}
+        />
+      </button>
+    );
+  }
+
   if (resolved.route.kind === 'plugin') {
     const upgradedFromNonPlugin = committedNonPluginKeyRef.current === trimmedKey;
     return (
@@ -475,7 +535,6 @@ export function InlineRefChipLink({
       <InlineLabel
         presentation={presentation}
         draggablePayload={draggablePayload}
-        compact
         style={style}
         data-sd-animate={sdAnimate}
       />
@@ -504,11 +563,104 @@ export function InlineRefChipLink({
       <InlineLabel
         presentation={presentation}
         draggablePayload={draggablePayload}
-        compact
       />
     </LinkHoverCard>
   );
 }
+
+/**
+ * `[Renderer]` 对话行内工作流技能 Label 胶囊（支持悬停预览 `SkillRefHoverCard`、点击打开 `SKILL.md` 及物理拖拽回输入框）。
+ */
+const InlineSkillChip = React.memo(function InlineSkillChip({
+  targetKey,
+  displayName,
+  style,
+  'data-sd-animate': sdAnimate,
+}: {
+  readonly targetKey: string;
+  readonly displayName?: string;
+  readonly style?: React.CSSProperties;
+  readonly 'data-sd-animate'?: boolean | string;
+}) {
+  const trimmedKey = targetKey.trim();
+  const [open, setOpen] = React.useState(false);
+
+  const presentation = React.useMemo(
+    () => resolveInlineChipPresentation(trimmedKey, displayName),
+    [displayName, trimmedKey],
+  );
+  const draggablePayload = React.useMemo(
+    () => ({
+      targetKey: presentation.targetKey,
+      displayName: presentation.displayName,
+    }),
+    [presentation.displayName, presentation.targetKey],
+  );
+
+  const handleClick = React.useCallback(
+    (event: React.MouseEvent<HTMLSpanElement>) => {
+      const ws = useWorkspaceStore.getState();
+      const availableCommands = useSessionStore.getState().view.availableCommands;
+      const info = resolveSkillChipInfo(
+        trimmedKey,
+        ws.skills,
+        ws.slashCommands,
+        availableCommands,
+      );
+      if (info.path) {
+        event.preventDefault();
+        setOpen(false);
+        ws.openRightSideForFile(info.path);
+      }
+    },
+    [trimmedKey],
+  );
+
+  const triggerEl = (
+    <span
+      data-slot="inline-skill-ref-chip"
+      data-skill-key={trimmedKey}
+      onClick={handleClick}
+      className="inline-flex cursor-pointer align-baseline"
+    >
+      <InlineLabel
+        presentation={presentation}
+        draggablePayload={draggablePayload}
+        onDragActivate={() => setOpen(false)}
+        style={style}
+        data-sd-animate={sdAnimate}
+      />
+    </span>
+  );
+
+  return (
+    <PreviewCardPrimitive.Root open={open} onOpenChange={setOpen}>
+      <PreviewCardPrimitive.Trigger delay={240} closeDelay={140} render={triggerEl} />
+      <PreviewCardPrimitive.Portal>
+        <PreviewCardPrimitive.Positioner
+          side="top"
+          align="start"
+          sideOffset={6}
+          className="z-[var(--z-popover)] outline-none"
+        >
+          <PreviewCardPrimitive.Popup
+            data-slot="inline-skill-hovercard"
+            className="verdor-baseui-popup outline-none"
+          >
+            <SkillRefHoverCard
+              targetKey={trimmedKey}
+              label={presentation.displayName}
+              onOpenSkillDoc={(skillPath) => {
+                setOpen(false);
+                useWorkspaceStore.getState().openRightSideForFile(skillPath);
+              }}
+            />
+          </PreviewCardPrimitive.Popup>
+        </PreviewCardPrimitive.Positioner>
+      </PreviewCardPrimitive.Portal>
+    </PreviewCardPrimitive.Root>
+  );
+});
 
 /** 标记当前子树是否位于 Markdown `<a>` 链接内部，防止行内短代码二次嵌套 `<a>`。 */
 export const InsideMarkdownLinkContext = React.createContext(false);
@@ -522,6 +674,8 @@ function MarkdownInlineCode({
   className,
   children,
   enableShorthandLink,
+  enableSkillChip = false,
+  knownSkillNames,
   baseDir,
   workspaceRoot,
   style,
@@ -529,6 +683,8 @@ function MarkdownInlineCode({
   ...rest
 }: React.HTMLAttributes<HTMLElement> & {
   readonly enableShorthandLink: boolean;
+  readonly enableSkillChip?: boolean;
+  readonly knownSkillNames?: ReadonlySet<string>;
   readonly baseDir?: string;
   readonly workspaceRoot?: string;
   readonly 'data-sd-animate'?: boolean | string;
@@ -540,10 +696,16 @@ function MarkdownInlineCode({
   const storePluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
 
   const isBlockCode = typeof className === 'string' && /language-/.test(className);
-  const plainText =
-    enableShorthandLink && !isBlockCode && !insidePre && !insideLink && typeof children === 'string'
-      ? children
-      : '';
+  const rawInlineText =
+    !isBlockCode && !insidePre && !insideLink && typeof children === 'string' ? children : '';
+  const plainText = enableShorthandLink ? rawInlineText : '';
+
+  const skillInlineMatch = React.useMemo(() => {
+    if (!enableSkillChip || !rawInlineText) return null;
+    const trimmed = rawInlineText.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+    return resolveSlashSkillTarget(trimmed, knownSkillNames);
+  }, [enableSkillChip, knownSkillNames, rawInlineText]);
 
   const effectiveRules = React.useMemo(() => {
     if (!plainText) return EMPTY_PLUGIN_RULES;
@@ -593,6 +755,17 @@ function MarkdownInlineCode({
       <code className={className} style={style} {...rest}>
         {children}
       </code>
+    );
+  }
+
+  if (skillInlineMatch) {
+    return (
+      <InlineSkillChip
+        targetKey={skillInlineMatch.targetKey}
+        displayName={skillInlineMatch.displayName}
+        style={style}
+        data-sd-animate={sdAnimate}
+      />
     );
   }
 
@@ -657,7 +830,18 @@ export interface BuildMarkdownComponentsOptions {
   readonly profile: MarkdownProfileConfig;
   readonly baseDir?: string;
   readonly workspaceRoot?: string;
+  readonly knownSkillNames?: ReadonlySet<string>;
   readonly onQuoteCodeLines?: (startLine: number, endLine: number, snippet: string) => void;
+  readonly nodeId?: string;
+  readonly sessionId?: string;
+  readonly sourceMessageId?: string;
+  readonly workingDir?: string;
+  readonly scopeDocKey?: string;
+  readonly isSessionWritable?: boolean;
+  readonly supportsQuickShell?: boolean;
+  readonly isStreamingBlock?: boolean;
+  readonly onBlockLayoutSettled?: () => void;
+  readonly resolveFenceIndex?: (language: string | undefined, code: string) => number;
 }
 
 /**
@@ -771,7 +955,21 @@ function StableMarkdownTable({
 function StableMarkdownPre({
   children,
 }: React.HTMLAttributes<HTMLPreElement> & { node?: unknown }) {
-  const { profile, onQuoteCodeLines } = useMarkdownRenderRuntime();
+  const {
+    profile,
+    onQuoteCodeLines,
+    nodeId,
+    sessionId,
+    sourceMessageId,
+    workingDir,
+    workspaceRoot,
+    scopeDocKey,
+    isSessionWritable,
+    supportsQuickShell,
+    isStreamingBlock,
+    onBlockLayoutSettled,
+    resolveFenceIndex,
+  } = useMarkdownRenderRuntime();
   return (
     <MarkdownBlockReveal blockKind="code">
       <InsideMarkdownPreContext.Provider value={true}>
@@ -781,6 +979,17 @@ function StableMarkdownPre({
           routeDiffFences={profile.routeDiffFences}
           enableMermaid={profile.enableMermaid}
           onQuoteCodeLines={onQuoteCodeLines}
+          nodeId={nodeId}
+          sessionId={sessionId}
+          sourceMessageId={sourceMessageId}
+          workingDir={workingDir}
+          workspaceRoot={workspaceRoot}
+          scopeDocKey={scopeDocKey}
+          isSessionWritable={isSessionWritable}
+          supportsQuickShell={supportsQuickShell}
+          isStreamingBlock={isStreamingBlock}
+          onBlockLayoutSettled={onBlockLayoutSettled}
+          resolveFenceIndex={resolveFenceIndex}
         >
           {children}
         </FencedCodeRouter>
@@ -795,17 +1004,45 @@ function StableMarkdownCode({
   node: _node,
   ...rest
 }: React.HTMLAttributes<HTMLElement> & { node?: unknown }) {
-  const { profile, baseDir, workspaceRoot } = useMarkdownRenderRuntime();
+  const { profile, baseDir, workspaceRoot, knownSkillNames } = useMarkdownRenderRuntime();
   return (
     <MarkdownInlineCode
       className={className}
       enableShorthandLink={profile.linkPolicy === 'smart-hover'}
+      enableSkillChip={Boolean(profile.parseSkillRefs)}
+      knownSkillNames={knownSkillNames}
       baseDir={baseDir}
       workspaceRoot={workspaceRoot}
       {...rest}
     >
       {children}
     </MarkdownInlineCode>
+  );
+}
+
+function StableMarkdownVerdorSkill(rawProps: Record<string, unknown>) {
+  const { profile } = useMarkdownRenderRuntime();
+  if (!profile.parseSkillRefs) return null;
+  const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
+  const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
+  if (!keyVal || !keyVal.trim().toLowerCase().startsWith('skill:')) return null;
+  const rawSdAnimate = rawProps['data-sd-animate'];
+  const sdAnimate =
+    typeof rawSdAnimate === 'boolean' || typeof rawSdAnimate === 'string'
+      ? rawSdAnimate
+      : undefined;
+  const rawStyle = rawProps.style;
+  const style =
+    rawStyle && typeof rawStyle === 'object' && !Array.isArray(rawStyle)
+      ? (rawStyle as React.CSSProperties)
+      : undefined;
+  return (
+    <InlineSkillChip
+      targetKey={keyVal}
+      displayName={labelVal || undefined}
+      style={style}
+      data-sd-animate={sdAnimate}
+    />
   );
 }
 
@@ -883,6 +1120,7 @@ export function buildMarkdownComponents({
   profile,
   baseDir,
   workspaceRoot,
+  knownSkillNames,
   onQuoteCodeLines,
 }: BuildMarkdownComponentsOptions): StreamdownComponents {
   const LinkRenderer = createProfileLinkRenderer(profile.linkPolicy, {
@@ -934,6 +1172,8 @@ export function buildMarkdownComponents({
       <MarkdownInlineCode
         className={className}
         enableShorthandLink={profile.linkPolicy === 'smart-hover'}
+        enableSkillChip={Boolean(profile.parseSkillRefs)}
+        knownSkillNames={knownSkillNames}
         baseDir={baseDir}
         workspaceRoot={workspaceRoot}
         {...rest}
@@ -941,6 +1181,30 @@ export function buildMarkdownComponents({
         {children}
       </MarkdownInlineCode>
     ),
+    'verdor-skill': (rawProps: Record<string, unknown>) => {
+      if (!profile.parseSkillRefs) return null;
+      const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
+      const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
+      if (!keyVal || !keyVal.trim().toLowerCase().startsWith('skill:')) return null;
+      const rawSdAnimate = rawProps['data-sd-animate'];
+      const sdAnimate =
+        typeof rawSdAnimate === 'boolean' || typeof rawSdAnimate === 'string'
+          ? rawSdAnimate
+          : undefined;
+      const rawStyle = rawProps.style;
+      const style =
+        rawStyle && typeof rawStyle === 'object' && !Array.isArray(rawStyle)
+          ? (rawStyle as React.CSSProperties)
+          : undefined;
+      return (
+        <InlineSkillChip
+          targetKey={keyVal}
+          displayName={labelVal || undefined}
+          style={style}
+          data-sd-animate={sdAnimate}
+        />
+      );
+    },
     'verdor-ref': (rawProps: Record<string, unknown>) => {
       // 安全边界：仅允许显式开启 parseInlineRefs 的场景（如 chat-user）渲染可交互宿主芯片
       if (!profile.parseInlineRefs) return null;
@@ -1063,6 +1327,7 @@ const STABLE_MARKDOWN_COMPONENTS_BASE: StreamdownComponents = Object.freeze({
   pre: StableMarkdownPre,
   code: StableMarkdownCode,
   'verdor-ref': StableMarkdownVerdorRef,
+  'verdor-skill': StableMarkdownVerdorSkill,
   'verdor-entity-ref': StableMarkdownEntityRef,
   'verdor-alert': StableMarkdownAlert,
 }) as StreamdownComponents;
@@ -1393,10 +1658,12 @@ function extractNodeText(children: React.ReactNode): string {
 
 function buildVerdorRehypePlugins({
   allowInlineRef,
+  allowSkillRef,
   allowAlert,
   allowEntityRef,
 }: {
   readonly allowInlineRef: boolean;
+  readonly allowSkillRef: boolean;
   readonly allowAlert: boolean;
   readonly allowEntityRef: boolean;
 }) {
@@ -1427,6 +1694,7 @@ function buildVerdorRehypePlugins({
     const extraTags = [
       ...Object.keys(BASE_ALLOWED_TAGS),
       ...(allowInlineRef ? ['verdor-ref'] : []),
+      ...(allowSkillRef ? ['verdor-skill'] : []),
       ...(allowAlert ? ['verdor-alert'] : []),
       ...(allowEntityRef ? ['verdor-entity-ref'] : []),
     ];
@@ -1438,6 +1706,9 @@ function buildVerdorRehypePlugins({
       abbr: Array.from(new Set([...(existingAttrs.abbr ?? []), 'title'])),
       ...(allowInlineRef
         ? { 'verdor-ref': ['dataKey', 'dataLabel', 'data-key', 'data-label'] }
+        : {}),
+      ...(allowSkillRef
+        ? { 'verdor-skill': ['dataKey', 'dataLabel', 'data-key', 'data-label'] }
         : {}),
       ...(allowAlert
         ? { 'verdor-alert': ['dataKind', 'dataTitle', 'data-kind', 'data-title'] }

@@ -9,9 +9,15 @@
 import * as React from 'react';
 import { m } from 'motion/react';
 import { ArrowLeft, ChevronsRight, ExternalLink, RefreshCw } from 'lucide-react';
+import type { PluginViewNodeDto } from '@shared/types/index';
+import { ResizeHandle } from '@/components/ui/resize-handle';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { useActivePluginDaemonKey } from '@/features/plugins/sdui/primitives/context';
 import { useEffectivePluginScope } from '@/features/plugins/sdui/primitives/effectivePluginScope';
+import { useSduiBlurTransition } from '@/features/plugins/sdui/primitives/SduiBlurTransition';
+import { evaluateSafeBool } from '@/features/plugins/sdui/safeExpr';
+import { parseSduiProps } from '@/features/plugins/sdui/sduiStyles';
 import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
@@ -25,11 +31,15 @@ import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
+  PLUGIN_RAIL_WIDTH_DEFAULT,
+  PLUGIN_RAIL_WIDTH_MAX,
+  PLUGIN_RAIL_WIDTH_MIN,
   useUiStore,
   type RightPaneState,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
 import { RightPluginIcon } from './RightModuleIcon';
+import { RightPluginViewTabList } from './RightPluginViewTabList';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
@@ -60,6 +70,27 @@ export interface RightPluginSlotPaneProps {
 
   /** 当前插件槽位是否处于真实可见态（综合右侧栏展开、Keep-Alive 活动态与退场动画，缺省 `true`）。 */
   isSlotVisible?: boolean;
+}
+
+/**
+ * 探测当前激活的 Sheet 视图树中是否存在可见的镜像双栏 `git_graph` 原语（零插件 ID 特判）：
+ * 当命中时，由该 `git_graph` 统一接管左右两栏（左侧提交信息表 + 右侧 `:rail` 顶栏与泳道图/短哈希），
+ * 1:1 对齐原生 `RightGitPane` 历史镜像双栏工艺，避免右侧再叠一层空轨。
+ */
+function hasActiveMirroredGitGraph(
+  node: PluginViewNodeDto | undefined,
+  state: Record<string, unknown>,
+): boolean {
+  if (!node) return false;
+  if (!evaluateSafeBool(node.visibleWhen, state, true)) return false;
+  if (node.kind === 'git_graph') {
+    const parsed = parseSduiProps(node.propsJson);
+    return parsed.mode === 'mirrored';
+  }
+  for (const ch of node.children ?? []) {
+    if (hasActiveMirroredGitGraph(ch, state)) return true;
+  }
+  return false;
 }
 
 // ==============================
@@ -98,6 +129,12 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const pluginRailWidthPx = useUiStore((s) => s.pluginRailWidthPx);
+  const setPluginRailWidthPx = useUiStore((s) => s.setPluginRailWidthPx);
+  const resetPluginRailWidthPx = useUiStore((s) => s.resetPluginRailWidthPx);
+  const paneRootRef = React.useRef<HTMLDivElement | null>(null);
+  const [dragRailWidthPx, setDragRailWidthPx] = React.useState<number | null>(null);
+  const railDragCleanupRef = React.useRef<(() => void) | null>(null);
   const {
     workspaceRoot,
     sessionId: activeSessionId,
@@ -112,6 +149,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   React.useEffect(
     () => () => {
       mountedRef.current = false;
+      railDragCleanupRef.current?.();
+      railDragCleanupRef.current = null;
     },
     [],
   );
@@ -234,10 +273,210 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const hideCompactList = isMobileViewport && showSheet;
   const showContextualRail = showSheet && isEdgeChrome && hasSelectedDetail;
   const [railFellBackToMain, setRailFellBackToMain] = React.useState(false);
+  const [compactSubView, setCompactSubView] = React.useState<'browse' | 'tabs'>('browse');
 
   React.useEffect(() => {
     setRailFellBackToMain(false);
   }, [sheetViewId, showContextualRail]);
+
+  // 展开详情 Sheet 时顶部横向标签栏恢复可见，紧凑栏自动回到主列表视图
+  React.useEffect(() => {
+    if (showSheet) {
+      setCompactSubView('browse');
+    }
+  }, [showSheet]);
+
+  const visiblePluginViewTabs = React.useMemo(
+    () => (pane.openPluginViewTabs ?? []).filter((tab) => tab.pluginId === slot.pluginId),
+    [pane.openPluginViewTabs, slot.pluginId],
+  );
+  const showCollapsedModeSwitcher =
+    !showSheet && allowSheet && isEdgeChrome && hasLivePlugin;
+  const compactToolbarSwitcher = React.useMemo(() => {
+    if (!showCollapsedModeSwitcher) return undefined;
+    const tabsCount = visiblePluginViewTabs.length;
+    return (
+      <SegmentedControl<'browse' | 'tabs'>
+        value={compactSubView}
+        onChange={setCompactSubView}
+        ariaLabel={t('shell.pluginCompactModeAria')}
+        role="tablist"
+        tone="default"
+        size="xs"
+        layout="inline"
+        dataSlot="right-plugin-compact-mode-switch"
+        className="shrink-0 flex-nowrap"
+        options={[
+          {
+            value: 'browse',
+            label: slot.title,
+            dataAttributes: { 'data-plugin-compact-mode': 'browse' },
+          },
+          {
+            value: 'tabs',
+            label:
+              tabsCount > 0 ? (
+                <span className="inline-flex items-center gap-1">
+                  <span>{t('shell.pluginCompactTabsSegment')}</span>
+                  <span className="font-mono text-[10px] opacity-70 tabular-nums">
+                    {tabsCount}
+                  </span>
+                </span>
+              ) : (
+                t('shell.pluginCompactTabsSegment')
+              ),
+            dataAttributes: { 'data-plugin-compact-mode': 'tabs' },
+          },
+        ]}
+      />
+    );
+  }, [compactSubView, showCollapsedModeSwitcher, slot.title, t, visiblePluginViewTabs.length]);
+
+  const compactTabsOverlay =
+    showCollapsedModeSwitcher && compactSubView === 'tabs' ? (
+      <RightPluginViewTabList
+        paneIdx={paneIdx}
+        slot={slot}
+        tabs={visiblePluginViewTabs}
+        isMobileViewport={isMobileViewport}
+      />
+    ) : null;
+
+  const isUnifiedMirroredSplit = React.useMemo(
+    () =>
+      Boolean(
+        showSheet &&
+          showContextualRail &&
+          !railFellBackToMain &&
+          !hideCompactList &&
+          hasLivePlugin &&
+          hasActiveMirroredGitGraph(sheetDoc?.root, sheetCachedEntry?.state ?? {}),
+      ),
+    [
+      hasLivePlugin,
+      hideCompactList,
+      railFellBackToMain,
+      sheetCachedEntry?.state,
+      sheetDoc?.root,
+      showContextualRail,
+      showSheet,
+    ],
+  );
+
+  const mirroredSplitRightHeader = React.useMemo(() => {
+    if (!isUnifiedMirroredSplit) return undefined;
+    return (
+      <PluginPaneContent
+        key={`rail-header:${sheetViewId}`}
+        pluginId={slot.pluginId}
+        slot="compact"
+        viewId={`${sheetViewId}:rail`}
+        sharedStateViewId={sheetViewId}
+        paneIdx={paneIdx}
+        edgeChrome
+        isSlotVisible={isSlotVisible && showSheet}
+        railHeaderOnly
+      />
+    );
+  }, [isSlotVisible, isUnifiedMirroredSplit, paneIdx, sheetViewId, showSheet, slot.pluginId]);
+
+  const isResizingRail = dragRailWidthPx !== null;
+  const canResizeRail = showSheet && !hideCompactList && !isMobileViewport;
+  const defaultRailWidthPx = isEdgeChrome ? PLUGIN_RAIL_WIDTH_DEFAULT : 292;
+  const resolveRailMaxWidth = React.useCallback(() => {
+    const paneWidth = paneRootRef.current?.getBoundingClientRect().width ?? 0;
+    if (paneWidth <= 0) return PLUGIN_RAIL_WIDTH_MAX;
+    return Math.max(
+      PLUGIN_RAIL_WIDTH_MIN,
+      Math.min(PLUGIN_RAIL_WIDTH_MAX, Math.floor(paneWidth - 360)),
+    );
+  }, []);
+  const effectiveRailWidthPx = Math.max(
+    PLUGIN_RAIL_WIDTH_MIN,
+    Math.min(
+      PLUGIN_RAIL_WIDTH_MAX,
+      dragRailWidthPx ??
+        (pluginRailWidthPx !== PLUGIN_RAIL_WIDTH_DEFAULT
+          ? pluginRailWidthPx
+          : defaultRailWidthPx),
+    ),
+  );
+
+  const handleRailResizeMouseDown = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !canResizeRail) return;
+      event.preventDefault();
+      railDragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startWidth = effectiveRailWidthPx;
+      const maxWidth = resolveRailMaxWidth();
+      let latestWidth = startWidth;
+      setDragRailWidthPx(startWidth);
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const delta = startX - moveEvent.clientX;
+        latestWidth = Math.max(
+          PLUGIN_RAIL_WIDTH_MIN,
+          Math.min(maxWidth, Math.round(startWidth + delta)),
+        );
+        setDragRailWidthPx(latestWidth);
+      };
+
+      const finish = () => {
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', finish);
+        window.removeEventListener('blur', finish);
+        railDragCleanupRef.current = null;
+        if (mountedRef.current) {
+          setDragRailWidthPx(null);
+        }
+        setPluginRailWidthPx(latestWidth, { persist: true });
+      };
+
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', finish);
+      window.addEventListener('blur', finish);
+      railDragCleanupRef.current = () => {
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', finish);
+        window.removeEventListener('blur', finish);
+      };
+    },
+    [canResizeRail, effectiveRailWidthPx, resolveRailMaxWidth, setPluginRailWidthPx],
+  );
+
+  const handleRailResizeDoubleClick = React.useCallback(() => {
+    resetPluginRailWidthPx();
+  }, [resetPluginRailWidthPx]);
+
+  const handleRailResizeKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!canResizeRail) return;
+      if (event.key === 'Home') {
+        event.preventDefault();
+        resetPluginRailWidthPx();
+        return;
+      }
+      const delta =
+        event.key === 'ArrowLeft' ? 16 : event.key === 'ArrowRight' ? -16 : 0;
+      if (delta === 0) return;
+      event.preventDefault();
+      const maxWidth = resolveRailMaxWidth();
+      const nextWidth = Math.max(
+        PLUGIN_RAIL_WIDTH_MIN,
+        Math.min(maxWidth, effectiveRailWidthPx + delta),
+      );
+      setPluginRailWidthPx(nextWidth, { persist: true });
+    },
+    [
+      canResizeRail,
+      effectiveRailWidthPx,
+      resetPluginRailWidthPx,
+      resolveRailMaxWidth,
+      setPluginRailWidthPx,
+    ],
+  );
 
   const requiresSelectionForDetail = isEdgeChrome || slot.sheet.policy === 'sheet-on-select';
   const showEmptySheetState =
@@ -253,6 +492,38 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const shouldSpinNarrowRefresh = narrowRefreshing && effectiveMotionMode === 'full';
+
+  // 右侧语境轨在主列表与实体语境轨之间切换（含跨实体 Tab 切轨与回退主列表）时触发局部瞬态高斯模糊，消除硬闪。
+  const railTransitionKey = hasLivePlugin
+    ? showContextualRail
+      ? railFellBackToMain
+        ? 'compact:main'
+        : `rail:${sheetViewId}`
+      : 'compact:main'
+    : 'compact:fallback';
+  const railBlurRef = useSduiBlurTransition<HTMLDivElement>(railTransitionKey, {
+    enabled: !hideCompactList,
+    radiusPx: 2.6,
+    yPx: 3,
+    fromOpacity: 0.34,
+    durationMs: 200,
+  });
+
+  // 左侧详情槽位在空态/准备态与实时视图之间切态时柔焦衔接（实体间切换已由 RightSideCard 分层模糊承接，零重复模糊）。
+  const sheetSlotTransitionKey = showEmptySheetState
+    ? 'empty'
+    : !contentReady
+      ? 'loading'
+      : hasLivePlugin
+        ? 'live'
+        : 'fallback';
+  const sheetSlotBlurRef = useSduiBlurTransition<HTMLDivElement>(sheetSlotTransitionKey, {
+    enabled: showSheet,
+    radiusPx: 2.4,
+    yPx: 3,
+    fromOpacity: 0.36,
+    durationMs: 200,
+  });
 
   const handleNarrowSheetRefresh = React.useCallback(() => {
     if (narrowRefreshingRef.current) return;
@@ -297,13 +568,15 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 
   return (
     <div
+      ref={paneRootRef}
       data-slot="right-plugin-pane"
       data-plugin-id={slot.pluginId}
       data-chrome-mode={isEdgeChrome ? 'edge' : 'default'}
       data-plugin-sheet-policy={slot.sheet.policy}
       data-plugin-locked-compact={allowSheet ? 'false' : 'true'}
       data-inline-detail={inlineDetail && allowSheet ? 'true' : 'false'}
-      className="flex min-h-0 flex-1 overflow-hidden"
+      data-unified-mirrored-split={isUnifiedMirroredSplit ? 'true' : undefined}
+      className="relative flex min-h-0 flex-1 overflow-hidden"
     >
       {showSheet ? (
         <m.div
@@ -450,6 +723,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           ) : null}
 
           <div
+            ref={sheetSlotBlurRef}
             data-plugin-view-slot="sheet"
             className={cn(
               'min-h-0 flex-1 text-[12.5px]',
@@ -480,6 +754,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 paneIdx={paneIdx}
                 edgeChrome={isEdgeChrome}
                 isSlotVisible={isSlotVisible && showSheet}
+                mirroredSplitRightWidthPx={isUnifiedMirroredSplit ? effectiveRailWidthPx : undefined}
+                mirroredSplitRightHeader={mirroredSplitRightHeader}
               />
             ) : (
               <div className={cn('space-y-3 rounded-lg border border-border bg-card p-4', isEdgeChrome && 'm-3')}>
@@ -497,20 +773,64 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
         </m.div>
       ) : null}
 
-      {!hideCompactList ? (
+      {canResizeRail && isUnifiedMirroredSplit ? (
+        <div
+          style={{ right: effectiveRailWidthPx }}
+          className="pointer-events-none absolute top-0 bottom-0 z-[var(--z-local-float)] w-0"
+        >
+          <ResizeHandle
+            orientation="vertical"
+            active={isResizingRail}
+            tabIndex={0}
+            data-slot="right-plugin-rail-resize-handle"
+            aria-label={t('shell.pluginRailResizeAria')}
+            aria-valuemin={PLUGIN_RAIL_WIDTH_MIN}
+            aria-valuemax={PLUGIN_RAIL_WIDTH_MAX}
+            aria-valuenow={effectiveRailWidthPx}
+            title={t('shell.pluginRailResizeTitle', { width: defaultRailWidthPx })}
+            onMouseDown={handleRailResizeMouseDown}
+            onDoubleClick={handleRailResizeDoubleClick}
+            onKeyDown={handleRailResizeKeyDown}
+            className="pointer-events-auto absolute top-3 bottom-3 -left-[3px] w-[7px]"
+          />
+        </div>
+      ) : null}
+
+      {canResizeRail && !isUnifiedMirroredSplit ? (
+        <div className="relative z-[var(--z-local-float)] w-0 shrink-0 self-stretch">
+          <ResizeHandle
+            orientation="vertical"
+            active={isResizingRail}
+            tabIndex={0}
+            data-slot="right-plugin-rail-resize-handle"
+            aria-label={t('shell.pluginRailResizeAria')}
+            aria-valuemin={PLUGIN_RAIL_WIDTH_MIN}
+            aria-valuemax={PLUGIN_RAIL_WIDTH_MAX}
+            aria-valuenow={effectiveRailWidthPx}
+            title={t('shell.pluginRailResizeTitle', { width: defaultRailWidthPx })}
+            onMouseDown={handleRailResizeMouseDown}
+            onDoubleClick={handleRailResizeDoubleClick}
+            onKeyDown={handleRailResizeKeyDown}
+            className="absolute top-3 bottom-3 -left-[3px] w-[7px]"
+          />
+        </div>
+      ) : null}
+
+      {!hideCompactList && !isUnifiedMirroredSplit ? (
         <div
           data-slot="right-plugin-list"
           data-contextual-rail={showContextualRail ? 'true' : undefined}
+          data-rail-width={showSheet ? String(effectiveRailWidthPx) : undefined}
+          style={showSheet ? { width: effectiveRailWidthPx } : undefined}
           className={cn(
             'flex min-h-0 min-w-0 flex-col bg-background',
             isEdgeChrome ? 'overflow-hidden' : 'overflow-y-auto p-3',
-            showSheet
-              ? cn(isEdgeChrome ? 'w-[280px]' : 'w-[292px]', 'shrink-0 border-l border-border')
-              : 'w-full flex-1',
+            showSheet ? 'shrink-0 border-l border-border' : 'w-full flex-1',
           )}
         >
           {hasLivePlugin ? (
             <div
+              ref={railBlurRef}
               data-plugin-view-slot="compact"
               className={cn(
                 'min-h-0 min-w-0 flex-1 text-[12px]',
@@ -539,6 +859,9 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   paneIdx={paneIdx}
                   edgeChrome={isEdgeChrome}
                   isSlotVisible={isSlotVisible && !hideCompactList}
+                  toolbarTrailing={compactToolbarSwitcher}
+                  compactBodyOverlay={compactTabsOverlay}
+                  compactBodyModeKey={showCollapsedModeSwitcher ? compactSubView : undefined}
                 />
               )}
               {showLegacyExpandTrigger ? (

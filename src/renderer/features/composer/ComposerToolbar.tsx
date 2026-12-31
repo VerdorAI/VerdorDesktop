@@ -20,6 +20,7 @@ import {
   Plus,
   SlashSquare,
   Square,
+  SquareTerminal,
 } from 'lucide-react';
 import type { DeviceRecord, MentionCandidate__Output } from '@shared/types/index';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
@@ -152,6 +153,10 @@ export interface ComposerToolbarProps {
   submitDisabled: boolean;
   /** 点击主发送按钮回调。 */
   onSubmit: () => void;
+  /** 是否允许进入「终端直跑」模式（决定 `+` 菜单是否显示快捷入口，`design/0104`）。 */
+  canEnterQuickShell?: boolean;
+  /** 从 `+` 菜单点击进入「终端直跑」模式的回调。 */
+  onEnterQuickShellMode?: () => void;
 }
 
 type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
@@ -253,6 +258,8 @@ export function ComposerToolbar({
   onInterrupt,
   submitDisabled,
   onSubmit,
+  canEnterQuickShell = false,
+  onEnterQuickShellMode,
 }: ComposerToolbarProps) {
   const { t } = useAppTranslation('composer');
   const { t: tCommon } = useAppTranslation('common');
@@ -508,6 +515,36 @@ export function ComposerToolbar({
                         /
                       </span>
                     </button>
+
+                    {canEnterQuickShell && onEnterQuickShellMode ? (
+                      <button
+                        type="button"
+                        data-slot="plus-item-quick-shell"
+                        onClick={() => {
+                          handlePlusOpenChange(false);
+                          onEnterQuickShellMode();
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <SquareTerminal
+                            className="size-4 shrink-0 text-emphasis"
+                            strokeWidth={1.75}
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-foreground">
+                              {t('quickShell.enterMenuLabel')}
+                            </span>
+                            <span className="block truncate text-[11px] text-muted-foreground">
+                              {t('quickShell.enterMenuHint')}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                          !
+                        </span>
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

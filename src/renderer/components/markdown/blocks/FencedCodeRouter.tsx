@@ -13,6 +13,12 @@ import { cn } from '@/lib/utils';
 import { decodeFenceMetaPayload, VERDOR_FENCE_META_DELIMITER } from '../preprocessor';
 import type { CodeFenceMeta, MarkdownProfileConfig, MarkdownProfileId } from '../types';
 import { FencedMarkdownBlock } from './FencedMarkdownBlock';
+import {
+  QuickShellCodeBlockHeaderActions,
+  QuickShellInlineDrawer,
+  isQuickShellLanguageSupported,
+  isQuickShellProfileTrusted,
+} from './QuickShellInlineDrawer';
 import { useMarkdownPreviewContext } from './markdownPreviewContext';
 
 // ==============================
@@ -35,6 +41,28 @@ export interface FencedCodeRouterProps {
   readonly enableMermaid: boolean;
   /** 可选行级代码引用回调（仅 `codeBlockMode === 'full'` 透传）。 */
   readonly onQuoteCodeLines?: (startLine: number, endLine: number, snippet: string) => void;
+  /** 可选快捷终端目标节点 ID。 */
+  readonly nodeId?: string;
+  /** 可选快捷终端关联会话 ID。 */
+  readonly sessionId?: string;
+  /** 可选快捷终端关联消息 ID。 */
+  readonly sourceMessageId?: string;
+  /** 可选快捷终端运行工作目录。 */
+  readonly workingDir?: string;
+  /** 可选工作区根目录。 */
+  readonly workspaceRoot?: string;
+  /** 可选当前文档/消息作用域键（拼接抗虚拟化卸载槽位键）。 */
+  readonly scopeDocKey?: string;
+  /** 可选确定性围栏索引解析函数。 */
+  readonly resolveFenceIndex?: (language: string | undefined, code: string) => number;
+  /** 当前会话是否允许写入/运行快捷命令。 */
+  readonly isSessionWritable?: boolean;
+  /** 节点是否支持 `quick_shell.v1` 能力位。 */
+  readonly supportsQuickShell?: boolean;
+  /** 当前 Markdown 块是否仍处于流式生成态。 */
+  readonly isStreamingBlock?: boolean;
+  /** 内联抽屉开合或拖拽落定时通知外层刷新虚拟化测高。 */
+  readonly onBlockLayoutSettled?: () => void;
 }
 
 const RAW_TEXT_LANGUAGES = new Set(['text', 'txt', 'ascii', 'plaintext', 'diagram']);
@@ -483,6 +511,15 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
 // 导出围栏代码块路由组件
 // ==============================
 
+function quickHashString(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 /**
  * `[Renderer]` 统一接管 Markdown `<pre>` 围栏渲染，按语言与流式状态智能路由至对应富块视图。
  */
@@ -493,9 +530,21 @@ export function FencedCodeRouter({
   routeDiffFences,
   enableMermaid,
   onQuoteCodeLines,
+  nodeId,
+  sessionId,
+  sourceMessageId,
+  workingDir,
+  workspaceRoot,
+  scopeDocKey,
+  resolveFenceIndex,
+  isSessionWritable,
+  supportsQuickShell,
+  isStreamingBlock,
+  onBlockLayoutSettled,
 }: FencedCodeRouterProps) {
   const isFenceIncomplete = useIsCodeFenceIncomplete();
   const previewCtx = useMarkdownPreviewContext();
+  const [isCodeFolded, setIsCodeFolded] = React.useState(false);
   const { code, language, meta } = extractCodeFenceData(children);
   const isFileReader = profileId === 'file-reader';
   const isChatProse = profileId === 'chat-prose';
@@ -503,6 +552,24 @@ export function FencedCodeRouter({
     meta.title || meta.startLine !== undefined || (meta.highlightLines && meta.highlightLines.length > 0),
   );
   const hasMarkdownFileTitle = Boolean(meta.title && MARKDOWN_TITLE_EXT_RE.test(meta.title.trim()));
+
+  const fenceIndex = React.useMemo(
+    () => (resolveFenceIndex ? resolveFenceIndex(language, code) : 0),
+    [resolveFenceIndex, language, code],
+  );
+  const blockKey = React.useMemo(
+    () =>
+      `${scopeDocKey || profileId || 'md'}::f${fenceIndex}::${quickHashString(`${language ?? ''}\0${code.trim()}`)}`,
+    [scopeDocKey, profileId, fenceIndex, language, code],
+  );
+  const canRenderQuickShell =
+    Boolean(supportsQuickShell) &&
+    !isFenceIncomplete &&
+    !isStreamingBlock &&
+    previewCtx.depth === 0 &&
+    isQuickShellProfileTrusted(profileId) &&
+    isQuickShellLanguageSupported(language);
+  const quickShellSource = 'QUICK_SHELL_SOURCE_CODE_BLOCK' as const;
 
   if (language && RAW_TEXT_LANGUAGES.has(language) && !hasRichMeta) {
     return (
@@ -585,6 +652,39 @@ export function FencedCodeRouter({
       scrollableLineThreshold={12}
       collapseThreshold={isFileReader ? Number.POSITIVE_INFINITY : codeBlockMode === 'full' ? 80 : 32}
       onQuoteLines={codeBlockMode === 'full' ? onQuoteCodeLines : undefined}
+      onFoldedChange={canRenderQuickShell ? setIsCodeFolded : undefined}
+      headerActions={
+        canRenderQuickShell ? (
+          <QuickShellCodeBlockHeaderActions
+            blockKey={blockKey}
+            code={code}
+            language={language}
+            isFolded={isCodeFolded}
+            nodeId={nodeId}
+            sessionId={sessionId}
+            workingDir={workingDir}
+            workspaceRoot={workspaceRoot}
+            source={quickShellSource}
+            sourceMessageId={sourceMessageId}
+            sourceBlockIndex={fenceIndex}
+            isSessionWritable={isSessionWritable}
+            supportsQuickShell={supportsQuickShell}
+            isStreamingBlock={Boolean(isStreamingBlock || isFenceIncomplete)}
+            compact={codeBlockMode !== 'full'}
+          />
+        ) : undefined
+      }
+      footerSlot={
+        canRenderQuickShell ? (
+          <QuickShellInlineDrawer
+            blockKey={blockKey}
+            nodeId={nodeId}
+            sessionId={sessionId}
+            isSessionWritable={isSessionWritable}
+            onLayoutSettled={onBlockLayoutSettled}
+          />
+        ) : undefined
+      }
       className="my-3.5"
     />
   );

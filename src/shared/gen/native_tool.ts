@@ -40,6 +40,7 @@ export interface ProtoGrpcType {
         PluginToolBadge: MessageTypeDefinition
         PluginToolDetail: MessageTypeDefinition
         PluginToolField: MessageTypeDefinition
+        QuickShellReadToolDetail: MessageTypeDefinition
         SessionMetaToolDetail: MessageTypeDefinition
         SkillToolDetail: MessageTypeDefinition
         SubsessionToolDetail: MessageTypeDefinition

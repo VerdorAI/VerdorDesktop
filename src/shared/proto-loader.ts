@@ -217,6 +217,50 @@ export type { StoredMessage, StoredMessage__Output } from './gen/verdor/core/v1/
 export type { ContentBlock, ContentBlock__Output } from './gen/verdor/core/v1/ContentBlock';
 export type { PendingApproval, PendingApproval__Output } from './gen/verdor/core/v1/PendingApproval';
 export type { SessionServerFrame, SessionServerFrame__Output } from './gen/verdor/core/v1/SessionServerFrame';
+export type {
+  QuickShellSource,
+  QuickShellSource__Output,
+} from './gen/verdor/core/v1/QuickShellSource';
+export type {
+  QuickShellContinuationState,
+  QuickShellContinuationState__Output,
+} from './gen/verdor/core/v1/QuickShellContinuationState';
+export type {
+  QuickShellContentBlock,
+  QuickShellContentBlock__Output,
+} from './gen/verdor/core/v1/QuickShellContentBlock';
+export type {
+  QuickShellUpdatedEvent,
+  QuickShellUpdatedEvent__Output,
+} from './gen/verdor/core/v1/QuickShellUpdatedEvent';
+export type {
+  RunQuickShellCommand,
+  RunQuickShellCommand__Output,
+} from './gen/verdor/core/v1/RunQuickShellCommand';
+export type {
+  ContinueQuickShellCommand,
+  ContinueQuickShellCommand__Output,
+} from './gen/verdor/core/v1/ContinueQuickShellCommand';
+export type {
+  RunQuickShellRequest,
+  RunQuickShellRequest__Output,
+} from './gen/verdor/core/v1/RunQuickShellRequest';
+export type {
+  RunQuickShellResponse,
+  RunQuickShellResponse__Output,
+} from './gen/verdor/core/v1/RunQuickShellResponse';
+export type {
+  GetQuickShellTranscriptRequest,
+  GetQuickShellTranscriptRequest__Output,
+} from './gen/verdor/core/v1/GetQuickShellTranscriptRequest';
+export type {
+  GetQuickShellTranscriptResponse,
+  GetQuickShellTranscriptResponse__Output,
+} from './gen/verdor/core/v1/GetQuickShellTranscriptResponse';
+export type {
+  QuickShellReadToolDetail,
+  QuickShellReadToolDetail__Output,
+} from './gen/verdor/core/v1/QuickShellReadToolDetail';
 export type { ToolInvocationMeta, ToolInvocationMeta__Output } from './gen/verdor/core/v1/ToolInvocationMeta';
 export type { NativeToolUpdatedEvent, NativeToolUpdatedEvent__Output } from './gen/verdor/core/v1/NativeToolUpdatedEvent';
 export type { ToolOrigin } from './gen/verdor/core/v1/ToolOrigin';

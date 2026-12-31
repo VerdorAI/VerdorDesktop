@@ -80,6 +80,7 @@ export function collectOrderedEntranceTargets(scrollEl: HTMLElement): HTMLElemen
     const subTargets: HTMLElement[] = [];
     for (const child of Array.from(subagentColumnEl.children)) {
       if (!(child instanceof HTMLElement)) continue;
+      if (child.dataset.slot === 'timeline-hover-plate') continue;
       if (child.dataset.slot === 'message-turn') {
         for (const turnBlock of Array.from(child.children)) {
           if (turnBlock instanceof HTMLElement) {
@@ -116,6 +117,7 @@ export function collectOrderedEntranceTargets(scrollEl: HTMLElement): HTMLElemen
   if (footerEl) {
     for (const child of Array.from(footerEl.children)) {
       if (!(child instanceof HTMLElement)) continue;
+      if (child.dataset.slot === 'timeline-hover-plate') continue;
       if (child.dataset.slot === 'active-turn-tail') {
         for (const tailChild of Array.from(child.children)) {
           if (!(tailChild instanceof HTMLElement)) continue;

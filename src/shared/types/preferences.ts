@@ -1588,6 +1588,10 @@ export interface DesktopPreferences {
   realtimeDeliveryEnabled?: boolean;
   /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循默认 `740px` 基线）。 */
   chatContentMaxWidthPx?: number | null;
+  /** 插件详情页（如 GitHub PR/Issue 讨论流与回复坞）自定义内容列最大宽度像素值（`560`–`1600`；`null` 时遵循默认 `840px` 基线）。 */
+  pluginDetailContentMaxWidthPx?: number | null;
+  /** 插件详情双栏展开态右侧语境导航轨自定义宽度像素值（`220`–`480`；缺省遵循默认 `280px` 基线）。 */
+  pluginRailWidthPx?: number;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
   fonts?: DesktopFontPreferences;
   /** 持久化更新频道偏好（`'stable' | 'beta' | 'nightly'`；未保存时按版本号预发布段推导默认值）。 */

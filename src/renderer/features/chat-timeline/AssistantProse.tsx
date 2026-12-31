@@ -26,6 +26,21 @@ export interface AssistantProseProps {
    * @defaultValue false
    */
   isStreaming?: boolean;
+  /**
+   * 挂载当帧已存在的初始正文是否来自快照/历史水合；为 `true` 时跳过已有文字与已有富块的高斯模糊，
+   * 仅对其后实时流式追加的新字符与新块启用高斯模糊揭示。
+   *
+   * @defaultValue false
+   */
+  skipInitialStreamingMotion?: boolean;
+  /** 快照水合代次（递增时同步 flush 并静默落定快照补齐的已有正文，避免整篇重播高斯模糊）。 */
+  hydratedSyncEpoch?: number;
+  /** 可选当前消息块的稳定作用域键（供代码围栏内联快捷终端持久化状态）。 */
+  scopeDocKey?: string;
+  /** 可选关联消息 ID。 */
+  sourceMessageId?: string;
+  /** 内联代码块抽屉展开/拖拽落稳后通知虚拟列表重测高度。 */
+  onBlockLayoutSettled?: () => void;
 }
 
 // ==============================
@@ -46,6 +61,11 @@ export interface AssistantProseProps {
 export const AssistantProse = React.memo(function AssistantProse({
   text,
   isStreaming = false,
+  skipInitialStreamingMotion = false,
+  hydratedSyncEpoch,
+  scopeDocKey,
+  sourceMessageId,
+  onBlockLayoutSettled,
 }: AssistantProseProps) {
   const workspaceRoot = useSessionEffectiveWorkspaceRoot();
 
@@ -61,7 +81,12 @@ export const AssistantProse = React.memo(function AssistantProse({
         profile="chat-prose"
         content={text}
         isStreaming={isStreaming}
+        skipInitialStreamingMotion={skipInitialStreamingMotion}
+        hydratedSyncEpoch={hydratedSyncEpoch}
         workspaceRoot={workspaceRoot}
+        scopeDocKey={scopeDocKey}
+        sourceMessageId={sourceMessageId}
+        onBlockLayoutSettled={onBlockLayoutSettled}
       />
     </div>
   );

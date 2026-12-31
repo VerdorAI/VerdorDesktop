@@ -46,3 +46,49 @@ export const MarkdownPreviewContext = React.createContext<MarkdownPreviewContext
 export function useMarkdownPreviewContext(): MarkdownPreviewContextValue {
   return React.useContext(MarkdownPreviewContext);
 }
+
+// ==============================
+// 导出 Markdown 宿主运行态只读上下文（快捷终端与虚拟化布局同步，`design/0104`）
+// ==============================
+
+/**
+ * 由对话时间线或文件精读视图向下透传给 `<VerdorMarkdown />` 的纯数据宿主运行态上下文（P0-12）。
+ *
+ * @remarks
+ * 仅携带纯数据标识、工作目录与只读能力位，不破坏 `getStableMarkdownComponents` 的模块级引用稳定；
+ * `<VerdorMarkdown />` 支持通过直接 Props 显式覆写本上下文中的同名字段。
+ */
+export interface MarkdownHostRuntimeContextValue {
+  /** 目标节点 ID（多设备定向路由）。 */
+  readonly nodeId?: string;
+  /** 关联会话 ID（存在时允许将快捷运行结果接续或引用至对话）。 */
+  readonly sessionId?: string;
+  /** 关联消息 ID（用于在聊天消息内标识代码围栏来源）。 */
+  readonly sourceMessageId?: string;
+  /** 执行命令时的工作目录（外部文件须为文件所在父目录，严禁传入 `EXTERNAL_WORKSPACE_ROOT` 哨兵）。 */
+  readonly workingDir?: string;
+  /** 当前文档或消息块的确定性作用域键（用于拼接抗虚拟列表卸载的 `blockKey`）。 */
+  readonly scopeDocKey?: string;
+  /** 当前会话是否处于可写状态（归档、托管中或待核对态时为 `false`）。 */
+  readonly isSessionWritable?: boolean;
+  /** 当前已连接节点是否支持 `quick_shell.v1` 能力位；缺省时由 `<VerdorMarkdown />` 查连接状态推导。 */
+  readonly supportsQuickShell?: boolean;
+  /** 内联抽屉展开或高度落定后通知外层虚拟列表刷新测高的回调。 */
+  readonly onBlockLayoutSettled?: () => void;
+}
+
+/** 默认空宿主运行态上下文值。 */
+export const DEFAULT_MARKDOWN_HOST_RUNTIME_CONTEXT: MarkdownHostRuntimeContextValue =
+  Object.freeze({});
+
+/** Markdown 宿主运行态上下文。 */
+export const MarkdownHostRuntimeContext = React.createContext<MarkdownHostRuntimeContextValue>(
+  DEFAULT_MARKDOWN_HOST_RUNTIME_CONTEXT,
+);
+
+/**
+ * 读取当前 Markdown 宿主运行态上下文。
+ */
+export function useMarkdownHostRuntimeContext(): MarkdownHostRuntimeContextValue {
+  return React.useContext(MarkdownHostRuntimeContext);
+}

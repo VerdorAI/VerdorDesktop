@@ -19,6 +19,8 @@ vi.mock('react', async () => {
       hookBridge.current ? hookBridge.current.useRef(...a) : actual.useRef(...a)) as typeof actual.useRef,
     useEffect: ((...a: Parameters<typeof actual.useEffect>) =>
       hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useEffect(...a)) as typeof actual.useEffect,
+    useLayoutEffect: ((...a: Parameters<typeof actual.useLayoutEffect>) =>
+      hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useLayoutEffect(...a)) as typeof actual.useLayoutEffect,
     useContext: ((...a: Parameters<typeof actual.useContext>) =>
       hookBridge.current ? hookBridge.current.useContext(...a) : actual.useContext(...a)) as typeof actual.useContext,
   };
@@ -52,10 +54,16 @@ import type { TimelineTurn } from '@/entities/timeline/index';
 import {
   SessionRecapBar,
   buildSessionRecapIdentityKey,
+  computeRecapExitCompensateYPx,
   computeRevertedTagIds,
   hasSessionRecapContent,
   shouldShowTimelineSessionRecap,
 } from '@/features/chat-timeline/SessionRecapBar';
+import {
+  SESSION_RECAP_EXIT_REDUCED_SETTLE_MS,
+  SESSION_RECAP_EXIT_SETTLE_MS,
+  SESSION_RECAP_EXIT_X_PX,
+} from '@/lib/motion';
 import { SessionRecapCard } from '@/features/sidebar/SessionRecapCard';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -166,6 +174,7 @@ function makeSessionSummary(overrides: Partial<SessionSummary__Output> = {}): Se
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   hookBridge.current = null;
   vi.restoreAllMocks();
   resetVerdorClientForTests();
@@ -478,18 +487,28 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
     expect(refreshedHtml).toContain('已完成全量回归');
     expect(refreshedHtml).toContain('启动实机验收');
 
-    // 点击清除 -> 调 clearSessionRecap 并回到 null 零占位态
+    // 点击清除 -> 调 clearSessionRecap，full 档先向左轻拂柔焦渐出，结束后回到 null 零占位态
+    vi.useFakeTimers();
     const clearBtn = findElement(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'session-recap-clear-btn',
     );
     await (clearBtn!.props.onClick as () => Promise<void>)();
     expect(clearSessionRecap).toHaveBeenCalledWith('sess-ready');
+    const clearExitingTree = harness.rerender();
+    expect(clearExitingTree).not.toBeNull();
+    const clearExitingBar = findElement(
+      clearExitingTree,
+      (el) => el.props['data-slot'] === 'session-recap-bar',
+    );
+    expect(clearExitingBar?.props['data-recap-state']).toBe('exiting');
+    expect(clearExitingBar?.props['data-recap-exit-direction']).toBe('left');
+    vi.advanceTimersByTime(SESSION_RECAP_EXIT_SETTLE_MS + 80);
     expect(harness.rerender()).toBeNull();
 
     harness.unmount();
 
-    // 独立验证点击「下一步推荐」按钮 -> 直接发送并立刻隐匿旧回顾与推荐按钮
+    // 独立验证点击「下一步推荐」按钮 -> 直接发送并触发整块向左轻拂渐出，收敛后归 null
     beginRecapSelection('sess-ready-send')(SAMPLE_RECAP, {
       state: 'SESSION_RECAP_STATE_READY',
       updatedUnixMs: '1734500000000',
@@ -521,8 +540,24 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
     expect(nextActionBtn!.props['data-recommended']).toBe('true');
     await (nextActionBtn!.props.onClick as () => Promise<void>)();
     expect(onSendSuggestedPrompt).toHaveBeenCalledWith('补充后端单次合并单测');
+    const sendExitingTree = sendHarness.rerender();
+    const sendExitingBar = findElement(
+      sendExitingTree,
+      (el) => el.props['data-slot'] === 'session-recap-bar',
+    );
+    expect(sendExitingBar?.props['data-recap-state']).toBe('exiting');
+    expect(sendExitingBar?.props['data-recap-exit-direction']).toBe('left');
+    expect((sendExitingBar?.props.animate as Record<string, unknown>)?.x).toBe(
+      SESSION_RECAP_EXIT_X_PX,
+    );
+    expect(
+      findElement(sendExitingTree, (el) => el.props['data-slot'] === 'session-next-action-btn')
+        ?.props.disabled,
+    ).toBe(true);
+    vi.advanceTimersByTime(SESSION_RECAP_EXIT_SETTLE_MS + 80);
     expect(sendHarness.rerender()).toBeNull();
     sendHarness.unmount();
+    vi.useRealTimers();
   });
 
   it('关闭自动回顾时支持独立展示下一步推荐按钮与带轻虚线外框的标签变更轻反馈', () => {
@@ -575,7 +610,8 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
     harness.unmount();
   });
 
-  it('用户发送下一句内容时虚线回顾框立即消失，且新轮次落稳前不回闪旧回顾', () => {
+  it('用户发送下一句内容时虚线回顾框整块向左轻拂渐出并归 null，新轮次落稳前不回闪旧回顾，且三档降级与短对话防下跳补偿正确', () => {
+    vi.useFakeTimers();
     setVerdorClientForTests({
       getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
     } as unknown as VerdorClient);
@@ -600,10 +636,34 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
     expect(harness.rerender()).not.toBeNull();
     expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
 
-    // 1. 用户按下发送下一句：userSendScrollNonce 递增 -> 虚线框立刻消失
+    // 1. 用户按下发送下一句：userSendScrollNonce 递增 -> 立即通知不可见，并保持快照整块向左轻拂柔焦退场
     useSessionStore.setState({ userSendScrollNonce: 1 });
-    expect(harness.rerender()).toBeNull();
+    const exitingTree = harness.rerender();
     expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+    const exitingShell = findElement(
+      exitingTree,
+      (el) => el.props['data-slot'] === 'session-recap-shell',
+    );
+    const exitingBar = findElement(
+      exitingTree,
+      (el) => el.props['data-slot'] === 'session-recap-bar',
+    );
+    expect(exitingShell?.props['data-recap-exiting']).toBe('true');
+    expect(exitingShell?.props.className).toContain('pointer-events-none');
+    expect(exitingBar?.props['data-recap-state']).toBe('exiting');
+    expect(exitingBar?.props['data-recap-exit-direction']).toBe('left');
+    expect(exitingBar?.props['aria-hidden']).toBe(true);
+    expect((exitingBar?.props.animate as Record<string, unknown>)?.x).toBe(
+      SESSION_RECAP_EXIT_X_PX,
+    );
+    expect((exitingBar?.props.animate as Record<string, unknown>)?.y).toBe(0);
+    const exitingHtml = renderToStaticMarkup(exitingTree as React.ReactElement);
+    expect(exitingHtml).toContain('完成底座参数净化');
+    expect(exitingHtml).toContain('补充后端单次合并单测');
+
+    // 退场完成后彻底卸载归 null
+    vi.advanceTimersByTime(SESSION_RECAP_EXIT_SETTLE_MS + 80);
+    expect(harness.rerender()).toBeNull();
 
     // 2. 新轮次 turn-4 结算落入 committedTurns，仍持有旧 turn-3 回顾 -> 绝不回闪
     useSessionStore.setState({
@@ -637,7 +697,79 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
     expect(reappearedHtml).toContain('已完成 turn-4 验证');
     expect(reappearedHtml).not.toContain('准备双主题实机复核');
 
+    // 4. reduced 档退场收敛为原地纯透明淡出（零左移），off 档瞬时归 null
+    useUiStore.setState({ resolvedMotionMode: 'reduced' });
+    harness.rerender();
+    useSessionStore.setState({ userSendScrollNonce: 2 });
+    const reducedExiting = harness.rerender();
+    const reducedBar = findElement(
+      reducedExiting,
+      (el) => el.props['data-slot'] === 'session-recap-bar',
+    );
+    expect(reducedBar?.props['data-recap-state']).toBe('exiting');
+    expect(reducedBar?.props['data-recap-exit-direction']).toBeUndefined();
+    expect(reducedBar?.props.animate).toEqual({ opacity: 0 });
+    vi.advanceTimersByTime(SESSION_RECAP_EXIT_REDUCED_SETTLE_MS + 80);
+    expect(harness.rerender()).toBeNull();
+
+    useUiStore.setState({ resolvedMotionMode: 'off' });
+    beginRecapSelection('sess-dismiss')(
+      {
+        ...SAMPLE_RECAP,
+        throughTurnId: 'turn-4',
+        generatedUnixMs: '1734500240000',
+      },
+      {
+        state: 'SESSION_RECAP_STATE_READY',
+        updatedUnixMs: '1734500240000',
+        errorCode: '',
+        errorMessage: '',
+      },
+    );
+    expect(harness.rerender()).not.toBeNull();
+    useSessionStore.setState({ userSendScrollNonce: 3 });
+    expect(harness.rerender()).toBeNull();
+
+    // 5. 短对话/临界对话防下跳补偿与长对话/清除零补偿校验
+    expect(
+      computeRecapExitCompensateYPx({
+        beforeTop: 220,
+        afterTop: 220,
+        scrollTop: 0,
+        afterMaxScroll: 0,
+        expectScrollToBottom: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeRecapExitCompensateYPx({
+        beforeTop: 520,
+        afterTop: 568,
+        scrollTop: 400,
+        afterMaxScroll: 448,
+        expectScrollToBottom: true,
+      }),
+    ).toBe(0);
+    expect(
+      computeRecapExitCompensateYPx({
+        beforeTop: 220,
+        afterTop: 268,
+        scrollTop: 0,
+        afterMaxScroll: 0,
+        expectScrollToBottom: true,
+      }),
+    ).toBe(48);
+    expect(
+      computeRecapExitCompensateYPx({
+        beforeTop: 520,
+        afterTop: 568,
+        scrollTop: 0,
+        afterMaxScroll: 20,
+        expectScrollToBottom: true,
+      }),
+    ).toBe(28);
+
     harness.unmount();
+    vi.useRealTimers();
   });
 
   it('FAILED 态静默仅写日志：无回顾返回 null，有旧回顾保留旧内容且不渲染更新失败角标、错误文本或重试按钮', async () => {

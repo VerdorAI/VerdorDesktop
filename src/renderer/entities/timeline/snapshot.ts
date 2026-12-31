@@ -83,6 +83,9 @@ function canonicalTurnItemDedupKey(item: TimelineItem): string {
   if (item.kind === 'tool_call') {
     return `tool:${item.toolCallId}`;
   }
+  if (item.kind === 'quick_shell') {
+    return `quick_shell:${item.block.taskId || item.messageId || item.id}`;
+  }
   return `${item.kind}:${item.id}`;
 }
 
@@ -370,7 +373,8 @@ export function hydrateSessionSnapshot(
             item.kind === 'assistant' ||
             item.kind === 'thinking' ||
             item.kind === 'tool_call' ||
-            item.kind === 'approval_resolved',
+            item.kind === 'approval_resolved' ||
+            item.kind === 'quick_shell',
         );
       const resolvedStatus: TimelineTurn['status'] =
         settledMeta && settledMeta.status !== 'running'
@@ -574,7 +578,8 @@ export function hydrateSessionSnapshot(
           item.kind === 'assistant' ||
           item.kind === 'thinking' ||
           item.kind === 'tool_call' ||
-          item.kind === 'approval_resolved',
+          item.kind === 'approval_resolved' ||
+          item.kind === 'quick_shell',
       );
       if (
         !hasNonUserContent &&
@@ -679,6 +684,16 @@ export function hydrateSessionSnapshot(
         // 回补的早期子代理时间线（seq < oldestMessageSeq）及跨回合异步子代理事件完整还原。
         if (isExternalSubagentFrame(frame)) {
           state = applySessionFrame(state, frame, true);
+          continue;
+        }
+        if (frame.event === 'quickShellUpdated') {
+          const isBeforeWindow =
+            oldestMessageSeq !== '0' &&
+            frameSeq !== '0' &&
+            compareSeq(frameSeq, oldestMessageSeq) < 0;
+          if (!isBeforeWindow) {
+            state = applySessionFrame(state, frame, true);
+          }
           continue;
         }
 

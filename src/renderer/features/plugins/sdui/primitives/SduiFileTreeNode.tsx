@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import { parseSduiPollingConfig } from './pollingScheduler';
 import { SDUI_DIFF_JUMP_EVENT, type SduiDiffJumpEventDetail } from './SduiDiffViewerNode';
 
@@ -618,6 +619,15 @@ export const SduiFileTreeNode: React.FC<SduiFileTreeNodeProps> = ({
       trimmedQuery,
     ],
   );
+
+  const fileTreePhase = flatRows.length > 0 ? 'ready' : loading ? 'loading' : 'empty';
+  useSduiBlurTransition<HTMLDivElement>(fileTreePhase, {
+    externalRef: scrollRef,
+    radiusPx: 2.2,
+    yPx: 2,
+    fromOpacity: 0.38,
+    durationMs: 180,
+  });
 
   return (
     <div

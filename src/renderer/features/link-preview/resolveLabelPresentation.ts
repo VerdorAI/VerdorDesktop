@@ -52,6 +52,7 @@ const LOCAL_WORKSPACE_LABEL_KINDS: ReadonlySet<InlineLabelKind> = new Set([
   'folder',
   'diff',
   'image',
+  'skill',
 ]);
 
 /**
@@ -465,6 +466,7 @@ function defaultToneForKind(kind: InlineLabelKind): InlineLabelTone {
     case 'image':
       return 'image';
     case 'session':
+    case 'shell':
       return 'session';
     case 'plugin':
       return 'plugin';
@@ -688,6 +690,8 @@ export function createInlineLabelPresentation(
     session: 'message-square',
     link: 'globe',
     plugin: 'puzzle',
+    shell: 'square-terminal',
+    skill: 'sparkles',
   };
   const defaultTrailingMap: Record<InlineLabelKind, InlineLabelTrailing> = {
     file: null,
@@ -697,6 +701,8 @@ export function createInlineLabelPresentation(
     session: { kind: 'icon', icon: 'arrow-up-right' },
     link: { kind: 'icon', icon: 'external-link' },
     plugin: { kind: 'icon', icon: 'arrow-up-right' },
+    shell: null,
+    skill: null,
   };
 
   const rawTrailing =

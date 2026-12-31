@@ -27,8 +27,14 @@ import {
   parseStateJsonSafe,
   sharedPluginDataSliceCache,
   sharedPluginViewCache,
+  type CachedPluginDataSliceEntry,
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
+import {
+  buildLiveSnapshotsFromBoardItems,
+  emitLivePluginEntitySnapshots,
+} from '@/features/link-preview/pluginEntitySync';
+import { linkPreviewCache } from '@/features/link-preview/useLinkPreviewCache';
 import { clearSduiAvatarCaches } from '@/features/plugins/sdui/primitives/SduiUserAvatar';
 import { clearSduiRemoteImageCaches } from '@/features/plugins/sdui/primitives/SduiRemoteImageResolver';
 import { clearSduiEntityRefCaches } from '@/features/plugins/sdui/primitives/SduiEntityRefProvider';
@@ -363,6 +369,73 @@ function resolvePluginDaemonId(nodeKey?: string | null): string {
   return key && key !== 'default' ? key : 'local';
 }
 
+function resolveLinkPreviewSyncHostIds(explicit?: string | null): string[] {
+  const conn = useConnectionStore.getState();
+  const target = resolvePluginNodeKey(explicit);
+  const hosts = new Set<string>([target]);
+  const isFocusedOrDefault =
+    !explicit ||
+    target === conn.focusedNodeId ||
+    target === conn.activeNodeId ||
+    (target === 'default' && !conn.activeNodeId);
+  if (isFocusedOrDefault) {
+    const activeSmartHost =
+      (conn.activeNodeId || conn.connection.endpointAddress || 'default').trim() || 'default';
+    hosts.add(activeSmartHost);
+    if (conn.focusedNodeId?.trim()) {
+      hosts.add(conn.focusedNodeId.trim());
+    }
+    if (conn.activeNodeId?.trim()) {
+      hosts.add(conn.activeNodeId.trim());
+    }
+  }
+  return Array.from(hosts);
+}
+
+const ENTITY_MUTATING_PLUGIN_ACTION_RE =
+  /(?:^|_)(?:merge|close|reopen|draft|state|rerun|cancel|approve|dismiss|update|edit|label|assign|review|submit|create|delete)(?:_|$)/i;
+
+/**
+ * 解析指定参数对应的插件数据切片五元组缓存键（供内联胶囊订阅共享切片缓存更新）。
+ */
+export function resolveCachedPluginDataSliceKey(input: {
+  readonly pluginId: string;
+  readonly dataKey: string;
+  readonly paramsJson?: string;
+  readonly workspaceRoot?: string;
+  readonly nodeId?: string;
+}): string | null {
+  const cleanPluginId = input.pluginId.trim();
+  const cleanDataKey = input.dataKey.trim();
+  if (!cleanPluginId || !cleanDataKey) return null;
+  const targetNodeKey = resolvePluginNodeKey(input.nodeId);
+  const daemonId = resolvePluginDaemonId(targetNodeKey);
+  const wsScope = normalizePluginWorkspaceScope(input.workspaceRoot);
+  const canonicalParams = canonicalizeSliceParamsJson(input.paramsJson);
+  return buildPluginDataSliceCacheKey({
+    nodeKey: daemonId,
+    workspaceScope: wsScope,
+    pluginId: cleanPluginId,
+    dataKey: cleanDataKey,
+    paramsJson: canonicalParams,
+  });
+}
+
+/**
+ * 同步窥探当前节点与工作区下已缓存的 `QueryPluginData` 完整切片条目（零网络请求）。
+ */
+export function peekCachedPluginDataSliceEntry(input: {
+  readonly pluginId: string;
+  readonly dataKey: string;
+  readonly paramsJson?: string;
+  readonly workspaceRoot?: string;
+  readonly nodeId?: string;
+}): CachedPluginDataSliceEntry | undefined {
+  const sliceKey = resolveCachedPluginDataSliceKey(input);
+  if (!sliceKey) return undefined;
+  return sharedPluginDataSliceCache.get(sliceKey);
+}
+
 /**
  * 同步窥探当前节点与工作区下已缓存的 `QueryPluginData` 切片 JSON 载荷（零网络请求）。
  *
@@ -377,22 +450,7 @@ export function peekCachedPluginDataSlice(input: {
   readonly workspaceRoot?: string;
   readonly nodeId?: string;
 }): string | null {
-  const cleanPluginId = input.pluginId.trim();
-  const cleanDataKey = input.dataKey.trim();
-  if (!cleanPluginId || !cleanDataKey) return null;
-  const targetNodeKey = resolvePluginNodeKey(input.nodeId);
-  const daemonId = resolvePluginDaemonId(targetNodeKey);
-  const wsScope = normalizePluginWorkspaceScope(input.workspaceRoot);
-  const canonicalParams = canonicalizeSliceParamsJson(input.paramsJson);
-  const sliceKey = buildPluginDataSliceCacheKey({
-    nodeKey: daemonId,
-    workspaceScope: wsScope,
-    pluginId: cleanPluginId,
-    dataKey: cleanDataKey,
-    paramsJson: canonicalParams,
-  });
-  const cached = sharedPluginDataSliceCache.get(sliceKey);
-  return cached?.payloadJson ?? null;
+  return peekCachedPluginDataSliceEntry(input)?.payloadJson ?? null;
 }
 
 function getScopedPluginClient(nodeKey?: string | null) {
@@ -935,6 +993,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         commitNodeBucket(targetNodeKey, (bucket) =>
           writeSessionBoardStatus(bucket, targetNodeKey, parsed.sessionId, items),
         );
+        const liveSnapshots = buildLiveSnapshotsFromBoardItems(items);
+        if (liveSnapshots.length > 0) {
+          emitLivePluginEntitySnapshots(resolveLinkPreviewSyncHostIds(targetNodeKey), liveSnapshots);
+        }
         return items;
       } catch {
         // 若当前连接的守护进程未启用看板状态接口则静默降级忽略。
@@ -1098,6 +1160,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       commitNodeBucket(targetNodeKey, (bucket) =>
         writeSessionBoardStatus(bucket, targetNodeKey, effectiveSessionId, reconciled),
       );
+      const liveSnapshots = buildLiveSnapshotsFromBoardItems(reconciled);
+      if (liveSnapshots.length > 0) {
+        emitLivePluginEntitySnapshots(resolveLinkPreviewSyncHostIds(targetNodeKey), liveSnapshots);
+      }
       return res;
     } catch (err) {
       commitNodeBucket(targetNodeKey, (bucket) =>
@@ -1903,14 +1969,20 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         (bridgeSessionAtStart === '' && currentBridgeSession === '');
       const canRunForegroundUiEffect = isSameActiveNode && isSameActiveSession;
 
+      const syncHostIds = resolveLinkPreviewSyncHostIds(targetNodeKey);
       if (actionId.startsWith('auth_')) {
         clearSduiAvatarCaches({ accountOnly: true });
         clearSduiRemoteImageCaches();
         clearSduiEntityRefCaches();
+        linkPreviewCache.invalidatePlugin(syncHostIds, pluginId, { revalidateActive: true });
       } else if (isRefreshAction) {
         clearSduiAvatarCaches({ accountOnly: true });
         clearSduiRemoteImageCaches({ failuresOnly: true });
-        clearSduiEntityRefCaches({ failuresOnly: true });
+        clearSduiEntityRefCaches({ entityOnly: true });
+        linkPreviewCache.invalidatePlugin(syncHostIds, pluginId, { revalidateActive: true });
+      } else if (res.ok && ENTITY_MUTATING_PLUGIN_ACTION_RE.test(actionId)) {
+        clearSduiEntityRefCaches({ entityOnly: true });
+        linkPreviewCache.invalidatePlugin(syncHostIds, pluginId, { revalidateActive: true });
       }
 
       if (res.updatedDocument && canRunForegroundUiEffect) {
@@ -2155,6 +2227,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       loadBoardStatus: get().loadBoardStatus,
       markBoardSessionDirty,
       markPluginDirty: markPluginScopeDirty,
+      onPluginDataInvalidated: (nodeKey, invalidatedPluginId) => {
+        clearSduiEntityRefCaches({ entityOnly: true });
+        linkPreviewCache.invalidatePlugin(
+          resolveLinkPreviewSyncHostIds(nodeKey),
+          invalidatedPluginId,
+          { revalidateActive: true },
+        );
+      },
       updateState: (updater) => {
         commitNodeBucket(noticeNodeKey, (bucket) => {
           const synthetic = { ...get(), ...bucket } as PluginStoreState;
@@ -2242,6 +2322,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     clearSduiAvatarCaches();
     clearSduiRemoteImageCaches();
     clearSduiEntityRefCaches();
+    linkPreviewCache.clearHost(clean);
     sharedPluginDataSliceCache.invalidateByNode(resolvePluginDaemonId(clean));
     const wasActive = get().activeNodeId === clean;
     if (wasActive) {
@@ -2296,6 +2377,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     clearSduiAvatarCaches();
     clearSduiRemoteImageCaches();
     clearSduiEntityRefCaches();
+    linkPreviewCache.clear();
     sharedPluginDataSliceCache.clear();
     syncRightSideSlots([]);
     set({

@@ -329,6 +329,10 @@ export function applySessionFrame(
 
   // seq=0 的后台任务旁路快照更新不属于对话输出进展：不刷新 lastFrameReceivedUnixMs 与 lastMainActivityUnixMs，
   // 仅在活跃回合下观测到非持久定时任务时标记本轮已派发异步等待物，其余情况零分配原引用返回（守住 design/0081 引用恒等契约）。
+  if (frame.event === 'quickShellUpdated') {
+    return next;
+  }
+
   if (frame.event === 'backgroundTaskUpdated') {
     const task = frame.backgroundTaskUpdated;
     if (next.activeTurn?.status === 'running' && task && !next.turnDispatchedAsyncWaiter) {

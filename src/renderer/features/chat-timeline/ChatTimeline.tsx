@@ -25,6 +25,10 @@ import {
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useHasBlockingMagicSendGenie } from '@/components/ui/magic-send-genie';
 import { VerdorBrandIcon } from '@/components/icons/index';
+import {
+  MarkdownHostRuntimeContext,
+  type MarkdownHostRuntimeContextValue,
+} from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -47,13 +51,16 @@ import {
 import {
   createViewSwitchMotionPreset,
   resolveEffectiveMotionMode,
+  resolveStreamScrollTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+  createSmoothBottomScrollController,
   evaluateAtBottomTransition,
   readScrollViewportMetrics,
   type ScrollViewportMetrics,
+  type SmoothBottomScrollController,
 } from '@/lib/autoScroll';
 import { isAskUserQuestionToolName, turnStartsWithAskQuestionReply } from '@/features/approval/index';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
@@ -100,6 +107,8 @@ import {
   TIMELINE_SEQUENTIAL_ENTER_CAP_MS,
 } from './sequentialTimelineEntrance';
 import { buildProviderCatalog } from '../composer/providerCatalog';
+import { subscribeJumpToQuickShellTask } from '../composer/quickShellBridge';
+import { useSessionEffectiveWorkspaceRoot } from './sessionWorkspaceRootContext';
 
 // ==============================
 // 导出常量、属性契约与主时间轴画布
@@ -277,8 +286,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       harnessCapabilities: s.view.session?.harnessCapabilities,
       title: s.view.session?.title,
       modelId: s.view.session?.modelId,
+      controlMode: s.view.session?.controlMode,
+      continuationState: s.view.session?.continuationState,
     })),
   );
+  const activeNodeIdForQuickShell = useConnectionStore(
+    (s) => s.focusedNodeId || s.activeNodeId || undefined,
+  );
+  const sessionEffectiveWorkspaceRoot = useSessionEffectiveWorkspaceRoot();
   const archived = Boolean(
     useArchivedSession(
       activeSessionId,
@@ -635,6 +650,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const layoutTransitionUntilRef = React.useRef(0);
   const lastTouchYRef = React.useRef<number | null>(null);
   const settleRafRef = React.useRef<number | null>(null);
+  const forceSettlePendingRef = React.useRef(false);
+  const smoothMotionModeRef = React.useRef(resolvedMotionMode);
+  smoothMotionModeRef.current = resolvedMotionMode;
+  const smoothWindowVisibleRef = React.useRef(isWindowVisible);
+  smoothWindowVisibleRef.current = isWindowVisible;
+  const smoothFollowerRef = React.useRef<SmoothBottomScrollController | null>(null);
+  if (smoothFollowerRef.current === null) {
+    smoothFollowerRef.current = createSmoothBottomScrollController({
+      onProgress: (metrics) => {
+        prevViewportMetricsRef.current = metrics;
+      },
+      onUserInterrupted: (el) => {
+        prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        if (atBottomRef.current) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        }
+      },
+    });
+  }
   const pendingScrollArrivalCleanupRef = React.useRef<(() => void) | null>(null);
   const pendingScrollArrivalActiveRef = React.useRef(false);
   const onScrollToBottomSettledRef = React.useRef(onScrollToBottomSettled);
@@ -663,10 +698,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
 
   const cancelScheduledSettle = React.useCallback(() => {
+    forceSettlePendingRef.current = false;
     if (settleRafRef.current !== null) {
       window.cancelAnimationFrame(settleRafRef.current);
       settleRafRef.current = null;
     }
+    smoothFollowerRef.current?.cancel();
   }, []);
 
   React.useEffect(
@@ -679,9 +716,34 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   React.useEffect(() => {
     cancelPendingScrollArrival();
+    smoothFollowerRef.current?.cancel();
   }, [activeSessionId, cancelPendingScrollArrival]);
 
+  // 动效降级为 reduced / off、窗口离屏或进入滚动锁定态时，立刻中止在途平滑追底避免悬停半路或离屏耗电。
+  React.useEffect(() => {
+    const follower = smoothFollowerRef.current;
+    if (!follower) return;
+    if (scrollLocked) {
+      follower.cancel();
+      return;
+    }
+    if (effectiveMotionMode !== 'full' && follower.isChasing()) {
+      follower.cancel();
+      const viewport = viewportRef.current?.getScrollElement();
+      if (
+        viewport &&
+        atBottomRef.current &&
+        !viewport.dataset.timelinePositioning &&
+        performance.now() > userScrollUpUntilRef.current
+      ) {
+        viewportRef.current?.scrollToBottom('auto');
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+      }
+    }
+  }, [effectiveMotionMode, scrollLocked]);
+
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
+    smoothFollowerRef.current?.cancel();
     userScrollUpUntilRef.current = 0;
     viewportRef.current?.scrollToBottom(behavior);
     const el = viewportRef.current?.getScrollElement();
@@ -756,6 +818,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       };
 
       if (force) {
+        forceSettlePendingRef.current = true;
         userScrollUpUntilRef.current = 0;
         if (!atBottomRef.current) {
           atBottomRef.current = true;
@@ -770,17 +833,60 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       let remaining = passes;
       const step = () => {
         settleRafRef.current = null;
-        if (performance.now() <= userScrollUpUntilRef.current) return;
-        if (!atBottomRef.current) return;
+        if (performance.now() <= userScrollUpUntilRef.current) {
+          forceSettlePendingRef.current = false;
+          return;
+        }
+        if (!atBottomRef.current) {
+          forceSettlePendingRef.current = false;
+          return;
+        }
         applyBottom();
         remaining -= 1;
         if (remaining > 0) {
           settleRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          forceSettlePendingRef.current = false;
         }
       };
       settleRafRef.current = window.requestAnimationFrame(step);
     },
     [cancelScheduledSettle],
+  );
+
+  // 流式打字自动换行与增量内容撑高专用丝绒平滑追底：
+  // full 档按实际增量叠加位移，reduced / off / 窗口离屏自动降级同步贴底。
+  const followBottomSmoothly = React.useCallback(
+    (viewport: HTMLDivElement, preReadMetrics?: ScrollViewportMetrics) => {
+      if (!atBottomRef.current || scrollLocked || viewport.dataset.timelinePositioning) {
+        return;
+      }
+      if (performance.now() <= userScrollUpUntilRef.current) {
+        return;
+      }
+      if (corridorWidthAnim.isAnimating()) {
+        smoothFollowerRef.current?.cancel();
+        viewport.scrollTop = viewport.scrollHeight;
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+        return;
+      }
+      if (settleRafRef.current !== null) {
+        window.cancelAnimationFrame(settleRafRef.current);
+        settleRafRef.current = null;
+      }
+      const metrics = preReadMetrics ?? readScrollViewportMetrics(viewport);
+      const startedSmooth = smoothFollowerRef.current?.followToBottom(viewport, {
+        mode: smoothMotionModeRef.current,
+        isWindowVisible: smoothWindowVisibleRef.current,
+        metrics,
+      });
+      if (startedSmooth) {
+        prevViewportMetricsRef.current = metrics;
+      } else {
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+      }
+    },
+    [corridorWidthAnim, scrollLocked],
   );
 
   const lastSequentialEnterEpochRef = React.useRef(0);
@@ -856,18 +962,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     scheduleSettleBottom({ force: true, passes: 3 });
   }, [firstMessage, scheduleSettleBottom]);
 
-  // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动滚动定位而不触发 ChatTimeline 重渲染；
-  // 新轮次启动或轮次内新增用户发言时携带 force=true 强制恢复吸底并沉降置底。
+  // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动平滑追底而不触发 ChatTimeline 重渲染；
+  // 新轮次启动或轮次内新增用户发言时携带 force=true 强制恢复吸底并同步沉降置底（保证 MagicSendGenie 目标在屏）。
   const handleTailUpdate = React.useCallback(
     (options?: { force?: boolean }) => {
       if (options?.force) {
         scheduleSettleBottom({ force: true, passes: 4 });
         return;
       }
-      if (!atBottomRef.current) return;
-      scheduleSettleBottom({ immediate: true, passes: 1 });
+      // token 到达不等于 pacedText 已换行。只由布局后的观察器驱动，避免提交中强制测高。
+      if (typeof ResizeObserver !== 'undefined' || !atBottomRef.current) return;
+      if (forceSettlePendingRef.current) {
+        scheduleSettleBottom({ immediate: true, passes: 1 });
+        return;
+      }
+      const viewport = viewportRef.current?.getScrollElement();
+      if (!viewport) return;
+      followBottomSmoothly(viewport);
     },
-    [scheduleSettleBottom],
+    [followBottomSmoothly, scheduleSettleBottom],
   );
 
   const getActiveScrollElement = React.useCallback((): HTMLDivElement | null => {
@@ -875,6 +988,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, []);
 
   // BUG 0118：轻量监听唯一滚动容器与内容列高度变化，在吸底态且无用户上滑意图时自动压底。
+  // 流式打字自动换行与增量内容撑高走丝绒平滑追底；输入框增高压缩视口高度、切会话/发信强沉降与走廊动画保持同步紧贴。
   // 必须使用 useLayoutEffect（且依赖 isTimelineLiveVisible）：确保本观察器严格早于子组件
   // ScrollEdgeBlurFade（useEffect）创建，防止边缘 mask-image 抢在压底前读到旧 scrollTop 引发帧闪。
   React.useLayoutEffect(() => {
@@ -887,10 +1001,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       if (!atBottomRef.current || viewport.dataset.timelinePositioning) return;
       if (performance.now() <= userScrollUpUntilRef.current) return;
       if (corridorWidthAnim.isAnimating()) {
+        smoothFollowerRef.current?.cancel();
         viewport.scrollTop = viewport.scrollHeight;
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
         return;
       }
-      scheduleSettleBottom({ immediate: true, passes: 1 });
+      const prevMetrics = prevViewportMetricsRef.current;
+      const nextMetrics = readScrollViewportMetrics(viewport);
+      const clientShrank =
+        prevMetrics !== null && nextMetrics.clientHeight < prevMetrics.clientHeight - 1;
+      if (forceSettlePendingRef.current) {
+        // 保留发送/切会话剩余的沉降帧，不因首个 observer 通知重置为一帧。
+        viewportRef.current?.scrollToBottom('auto');
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+        return;
+      }
+      if (clientShrank) {
+        scheduleSettleBottom({ immediate: true, passes: 1 });
+        return;
+      }
+      followBottomSmoothly(viewport, nextMetrics);
     });
     observer.observe(viewport);
     if (contentEl) {
@@ -900,6 +1030,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [
     activeSessionId,
     corridorWidthAnim,
+    followBottomSmoothly,
     getActiveScrollElement,
     isTimelineLiveVisible,
     scheduleSettleBottom,
@@ -1131,6 +1262,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       const rect = el.getBoundingClientRect();
       // 命中右侧滚动条轨道区域时立刻撤除布局过渡护栏，确保手动拖拽滚动条随时拥有最高优先级。
       if (event.clientX >= rect.right - 16 && event.clientX <= rect.right) {
+        userScrollUpUntilRef.current = performance.now() + 260;
         layoutTransitionUntilRef.current = 0;
         cancelScheduledSettle();
       }
@@ -1172,11 +1304,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   const handleViewportScroll = React.useCallback(
     (el: HTMLDivElement) => {
-      const nextMetrics = readScrollViewportMetrics(el);
       const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+      // O(1) 零重排快路径：本控制器平滑追底写入引发的自身 scroll 事件直接放行，
+      // 避免每帧重复读取 scrollHeight / clientHeight 触发 Forced Reflow；
+      // 一旦用户向上滚轮或拖离当前位置（isOwnScrollPosition 返回 false），立即回落完整裁决。
+      if (
+        !userScrollUpIntent &&
+        atBottomRef.current &&
+        !pendingScrollArrivalActiveRef.current &&
+        !pendingScrollAnchorRef.current &&
+        smoothFollowerRef.current?.isOwnScrollPosition(el.scrollTop)
+      ) {
+        return;
+      }
+
+      const nextMetrics = readScrollViewportMetrics(el);
       const isLayoutTransitioning =
         !userScrollUpIntent &&
         (corridorWidthAnim.isAnimating() || performance.now() <= layoutTransitionUntilRef.current);
+      const isSmoothChasingBottom =
+        !userScrollUpIntent && Boolean(smoothFollowerRef.current?.isChasing());
       const transition = evaluateAtBottomTransition({
         prevAtBottom: atBottomRef.current,
         prevMetrics: prevViewportMetricsRef.current,
@@ -1184,15 +1331,37 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
         userScrollUpIntent,
         isLayoutTransitioning,
+        isSmoothChasingBottom,
       });
+
+      if (userScrollUpIntent || !transition.atBottom) {
+        smoothFollowerRef.current?.cancel();
+      }
 
       if (
         transition.shouldReassertBottom &&
         !el.dataset.timelinePositioning &&
         !pendingScrollAnchorRef.current
       ) {
-        el.scrollTop = el.scrollHeight;
-        prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        const canSmoothReassert =
+          !isLayoutTransitioning &&
+          !corridorWidthAnim.isAnimating() &&
+          !forceSettlePendingRef.current &&
+          resolveStreamScrollTransition(
+            smoothMotionModeRef.current,
+            smoothWindowVisibleRef.current,
+          ) !== null;
+        if (canSmoothReassert) {
+          smoothFollowerRef.current?.followToBottom(el, {
+            mode: smoothMotionModeRef.current,
+            isWindowVisible: smoothWindowVisibleRef.current,
+          });
+          prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        } else {
+          smoothFollowerRef.current?.cancel();
+          el.scrollTop = el.scrollHeight;
+          prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        }
       } else {
         prevViewportMetricsRef.current = nextMetrics;
       }
@@ -1249,6 +1418,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   React.useEffect(() => {
     return corridorWidthAnim.subscribe((animating) => {
       if (animating) {
+        smoothFollowerRef.current?.cancel();
         layoutTransitionUntilRef.current = Math.max(
           layoutTransitionUntilRef.current,
           performance.now() + 450,
@@ -1258,6 +1428,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       if (atBottomRef.current && !scrollLocked) {
         const viewport = getActiveScrollElement();
         if (viewport) {
+          smoothFollowerRef.current?.cancel();
           viewportRef.current?.scrollToBottom('auto');
           prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
         }
@@ -1546,6 +1717,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       layoutTransitionUntilRef.current,
       performance.now() + TURN_SETTLE_LAYOUT_WINDOW_MS,
     );
+    smoothFollowerRef.current?.cancel();
     viewportRef.current?.scrollToBottom('auto');
     prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
     scheduleSettleBottom({ passes: turnJustSettled ? 4 : 2 });
@@ -1580,6 +1752,70 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
 
   const getBlockKey = React.useCallback((block: TimelineRenderBlock) => block.key, []);
+
+  const isSessionWritableForQuickShell = React.useMemo(() => {
+    if (!activeSessionId || archived) return false;
+    if (sessionMeta.controlMode === 'SESSION_CONTROL_MODE_AI_MANAGED') return false;
+    if (sessionMeta.continuationState === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') return false;
+    return true;
+  }, [activeSessionId, archived, sessionMeta.continuationState, sessionMeta.controlMode]);
+
+  const [highlightedQuickShellTaskId, setHighlightedQuickShellTaskId] = React.useState<
+    string | null
+  >(null);
+  const quickShellHighlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const committedBlocksRef = React.useRef(committedBlocks);
+  committedBlocksRef.current = committedBlocks;
+
+  React.useEffect(() => {
+    const unsubscribe = subscribeJumpToQuickShellTask((taskId) => {
+      const cleanId = taskId.trim();
+      if (!cleanId) return;
+      const targetBlock = committedBlocksRef.current.find(
+        (b) => b.kind === 'quick_shell_card' && b.item.block.taskId === cleanId,
+      );
+      if (targetBlock) {
+        viewportRef.current?.scrollToKey(targetBlock.key, 'smooth');
+      } else {
+        const escaped =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(cleanId)
+            : cleanId.replace(/"/g, '\\"');
+        const el = document.querySelector<HTMLElement>(`[data-quick-shell-task-id="${escaped}"]`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedQuickShellTaskId(cleanId);
+      if (quickShellHighlightTimerRef.current) {
+        clearTimeout(quickShellHighlightTimerRef.current);
+      }
+      quickShellHighlightTimerRef.current = setTimeout(() => {
+        setHighlightedQuickShellTaskId((prev) => (prev === cleanId ? null : prev));
+      }, 2200);
+    });
+    return () => {
+      unsubscribe();
+      if (quickShellHighlightTimerRef.current) {
+        clearTimeout(quickShellHighlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const chatMarkdownHostRuntime = React.useMemo<MarkdownHostRuntimeContextValue>(
+    () => ({
+      nodeId: activeNodeIdForQuickShell,
+      sessionId: activeSessionId || undefined,
+      workingDir: sessionEffectiveWorkspaceRoot || undefined,
+      isSessionWritable: isSessionWritableForQuickShell,
+      onBlockLayoutSettled: handleBlockSettled,
+    }),
+    [
+      activeNodeIdForQuickShell,
+      activeSessionId,
+      handleBlockSettled,
+      isSessionWritableForQuickShell,
+      sessionEffectiveWorkspaceRoot,
+    ],
+  );
 
   const errorPresentation = React.useMemo(
     () =>
@@ -1644,6 +1880,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           onOpenCheckpoints={onOpenCheckpoints}
           insideRecentConveyor={timelineDisplayMode === 'recent' && block.kind === 'activity_step'}
           markTurnAnchor={firstBlockKeyByTurnId.get(block.turnId) === block.key}
+          highlightedQuickShellTaskId={highlightedQuickShellTaskId}
+          activeSessionId={activeSessionId}
+          activeNodeId={activeNodeIdForQuickShell}
+          isSessionWritable={isSessionWritableForQuickShell}
           errorPresentationMode={errorPresentationMode}
         />
       );
@@ -1667,6 +1907,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       handleToggleBlockSegment,
       handleToggleBlockToolGroup,
       hasActiveTurn,
+      highlightedQuickShellTaskId,
+      isSessionWritableForQuickShell,
+      activeNodeIdForQuickShell,
+      activeSessionId,
       lastCommittedTurnId,
       onOpenCheckpoints,
       onOpenDiff,
@@ -1897,6 +2141,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
               }}
               className="flex min-h-0 flex-1 flex-col"
             >
+              <MarkdownHostRuntimeContext.Provider value={chatMarkdownHostRuntime}>
               <FlowTimelineViewport
                 viewportRef={viewportRef}
                 resetKey={displaySessionKey}
@@ -1926,7 +2171,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   ) : null
                 }
                 footer={
-                  <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
+                  <div
+                    data-slot="chat-timeline-footer"
+                    className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}
+                  >
                     {firstMessage ? <FirstMessage {...firstMessage} /> : null}
                     {tailElement}
                     {/* BUG 0207 (P1-2): 用纯 <div> 包裹内部根为 <m.div> 的底部报错卡与对话回顾，
@@ -1955,6 +2203,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   </div>
                 }
               />
+              </MarkdownHostRuntimeContext.Provider>
             </m.div>
           ) : (
             <div

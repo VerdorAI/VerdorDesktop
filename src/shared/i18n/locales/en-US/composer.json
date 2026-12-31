@@ -616,6 +616,10 @@
     "scopeProject": "Project",
     "scopePlugin": "Plugin",
     "scopeGlobal": "Global",
+    "scopeEngine": "Skill",
+    "hoverNoDescription": "Invokes this skill to guide the current task workflow",
+    "hoverOpenDoc": "View skill instructions",
+    "hoverDisabledHint": "Disabled in the current conversation",
     "enabledToast": "Enabled skill \"{{name}}\"",
     "disabledToast": "Disabled skill \"{{name}}\"",
     "triggerTitleDraft": "Pre-selected skills for new chat ({{enabled}} / {{total}} selected)",
@@ -674,5 +678,22 @@
     "kindReviewBadge": "Review",
     "kindCodeBadge": "Snippet",
     "kindBrowserBadge": "Web note"
+  },
+  "quickShell": {
+    "modeBadge": "Quick Run",
+    "placeholder": "Run a local command ({{shell}})…",
+    "placeholderDefault": "Run a local command…",
+    "autoContinueLabel": "Continue with assistant after run",
+    "localOnlyLabel": "Run locally without sending to assistant",
+    "runButton": "Run",
+    "exitModeAria": "Exit Quick Run and return to chat",
+    "enterMenuLabel": "Run terminal command",
+    "enterMenuHint": "Type ! to switch",
+    "cwdLabel": "Working directory",
+    "historyHint": "↑↓ History · Esc to return",
+    "shellRefChipLabel": "Command output",
+    "shellRefHoverRunning": "Running",
+    "shellRefHoverExited": "Exit {{code}} · {{lines}} lines",
+    "shellRefHoverOpen": "Open full output in terminal"
   }
 }

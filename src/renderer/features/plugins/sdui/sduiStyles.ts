@@ -38,6 +38,8 @@ export interface SduiActionContext {
 export interface SduiNodeProps {
   /** 待渲染的单个 SDUI 视图节点定义。 */
   node: PluginViewNodeDto;
+  /** 是否为当前视图文档的根节点（仅根节点承接宿主顶栏下方的覆盖切换层）。 */
+  isRoot?: boolean;
   /** 当前视图关联的扁平或嵌套局部状态字典。 */
   state: Record<string, unknown>;
   /** 当输入、选项卡或折叠节点修改局部状态时的回调。 */
