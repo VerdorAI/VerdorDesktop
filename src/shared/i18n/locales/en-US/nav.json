@@ -475,6 +475,7 @@
       "keybindingEscapeStack": "Dismiss Topmost Overlay",
       "toastProjectsNoRightSide": "This canvas supports direct chat only. Open a chat on Home to use the right panel.",
       "toastNeedSessionForRightSide": "Start a chat to use the right collaboration panel",
+      "toastUnavailableInCurrentPage": "Open the welcome page or a chat to use the right panel",
       "collapseSidebar": "Collapse Sidebar",
       "expandSidebar": "Expand Sidebar",
       "mobileDrawerTitle": "Verdor Navigation Sidebar"

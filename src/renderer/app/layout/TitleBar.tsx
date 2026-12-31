@@ -17,6 +17,7 @@ import { ProjectMountCapsule } from '@/features/project-library';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName } from '@/lib/format';
 import { isMacPlatform } from '@/lib/keybindings';
+import { isWelcomeNodeRoute } from './welcomeFocusBridge';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -123,6 +124,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const isWorkspaceRoute = pathname.endsWith('/workspace');
   const isConnectRoute = pathname === '/connect';
   const isSessionRoute = pathname.includes('/sessions/');
+  const isWelcomeRoute = isWelcomeNodeRoute(pathname);
+  const canUseRightSide = isSessionRoute || isWelcomeRoute;
 
   const parentSessionId = (session?.parentSessionId || '').trim();
   const isSubSession = Boolean(parentSessionId);
@@ -235,18 +238,18 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [activeNodeId, activeSessionNodeId, navigate, parentSessionId]);
 
   const handleOpenFiles = React.useCallback(() => {
-    if (!isSessionRoute) return;
+    if (!canUseRightSide) return;
     useWorkspaceStore.getState().openRightSideForFile(null, 0);
-  }, [isSessionRoute]);
+  }, [canUseRightSide]);
 
   const handleToggleRight = React.useCallback(() => {
-    if (!isSessionRoute) return;
+    if (!canUseRightSide) return;
     toggleRight();
-  }, [isSessionRoute, toggleRight]);
+  }, [canUseRightSide, toggleRight]);
 
   const showRightActions = !isWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
   const boardLabel = board?.expanded ? t('app.titleBar.hideBoard') : t('app.titleBar.showBoard');
-  const rightActionsDisabled = !isSessionRoute;
+  const rightActionsDisabled = !canUseRightSide;
   const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
 
   // 仅 macOS 非全屏存在左上角红绿灯时，固定折叠键位于 x=92..124，留 8px 间隔并扣除 header 自带 16px 左内边距。

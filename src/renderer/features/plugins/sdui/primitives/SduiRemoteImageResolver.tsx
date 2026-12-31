@@ -17,6 +17,7 @@ import {
   type ResolvedRemoteImageAsset,
 } from '@/components/markdown';
 import { usePluginStore } from '@/stores/plugin.store';
+import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import { useActivePluginDaemonKey, useSduiHostContext } from './context';
 
 // ==============================
@@ -145,10 +146,11 @@ async function resolveRemoteImageViaPlugin(params: {
   readonly pluginId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly repoIds?: readonly string[];
   readonly resolveDataKey: string;
   readonly rawUrl: string;
 }): Promise<ResolvedRemoteImageAsset | null> {
-  const { scopeKey, pluginId, workspaceRoot, sessionId, resolveDataKey, rawUrl } = params;
+  const { scopeKey, pluginId, workspaceRoot, sessionId, repoIds, resolveDataKey, rawUrl } = params;
   const trimmed = rawUrl.trim();
   if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
 
@@ -169,6 +171,7 @@ async function resolveRemoteImageViaPlugin(params: {
         pluginId,
         workspaceRoot,
         sessionId,
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
         dataKey: resolveDataKey,
         paramsJson: JSON.stringify({ url: trimmed }),
       });
@@ -254,13 +257,17 @@ export function extractImageResolveDataKey(propsJson: string | undefined | null)
 export function useSduiRemoteImageResolverValue(
   resolveDataKey?: string,
 ): RemoteImageResolverContextValue | null {
-  const { pluginId, workspaceRoot, sessionId } = useSduiHostContext();
+  const { pluginId, workspaceRoot, sessionId, repoIds } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const cleanKey = (resolveDataKey ?? '').trim();
+  const wsScope = React.useMemo(
+    () => buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
+    [repoIds, sessionId, workspaceRoot],
+  );
 
   return React.useMemo<RemoteImageResolverContextValue | null>(() => {
     if (!pluginId || !cleanKey) return null;
-    const scopeKey = buildImageScopeKey(daemonKey, workspaceRoot, pluginId, cleanKey);
+    const scopeKey = buildImageScopeKey(daemonKey, wsScope, pluginId, cleanKey);
     return {
       autoLoad: true,
       peekRemoteImage: (rawUrl: string) => {
@@ -274,11 +281,12 @@ export function useSduiRemoteImageResolverValue(
           pluginId,
           workspaceRoot,
           sessionId,
+          ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
           resolveDataKey: cleanKey,
           rawUrl,
         }),
     };
-  }, [cleanKey, daemonKey, pluginId, sessionId, workspaceRoot]);
+  }, [cleanKey, daemonKey, pluginId, repoIds, sessionId, workspaceRoot, wsScope]);
 }
 
 /**

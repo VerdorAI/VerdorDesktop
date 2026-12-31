@@ -1521,7 +1521,10 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   ariaLabel={t('git.pane.subViewAria')}
                   value={splitHeader.subView}
                   onChange={splitHeader.onChangeSubView}
-                  className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
+                  className={cn(
+                    splitHeader.tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3',
+                    'gap-0.5 bg-muted/60 text-xs',
+                  )}
                   itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11.5px] font-medium"
                   options={splitHeader.tabs.map(([id, label]) => ({
                     value: id,

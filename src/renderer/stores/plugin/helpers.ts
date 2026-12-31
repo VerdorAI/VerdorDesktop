@@ -28,6 +28,15 @@ import {
 import { useUiStore, type PluginTabId } from '../ui.store';
 import type { PluginStoreState } from './types';
 
+let activationInvalidator: ((pluginId?: string) => void) | null = null;
+
+/** 注册右侧栏激活评估缓存失效回调，避免 `plugin/helpers` 与 `right-side-activation` 产生跨 Store 循环依赖。 */
+export function registerPluginActivationInvalidator(
+  fn: ((pluginId?: string) => void) | null,
+): void {
+  activationInvalidator = fn;
+}
+
 // ==============================
 // 内部槽位同步与通知分发辅助
 // ==============================
@@ -70,6 +79,7 @@ export function syncRightSideSlots(plugins: readonly PluginInfoDto[]): void {
         supportsBoardTracking: Boolean(
           p.supportsBoardTracking || p.abilitiesProvides.includes('board.status@v1'),
         ),
+        ...(rs.activation ? { activation: rs.activation } : {}),
       });
     } else if (providesRightSide && rs?.register && p.state === 'untrusted') {
       // 将未信任工作区插件以待审批卡片形态暴露在右侧栏，后端仍严格禁止执行直至用户确认。
@@ -229,6 +239,10 @@ export function dispatchPluginNoticeFrame(
   ) {
     const effect = normalizePluginUiEffectNotice(f.pluginUiEffect ?? f.plugin_ui_effect);
     const ui = useUiStore.getState();
+
+    if (effect.refreshActivation === true) {
+      activationInvalidator?.(effect.pluginId || undefined);
+    }
 
     if (effect.refreshBoardStatus === true) {
       const activeSessionId = (deps.getActiveSessionId?.() ?? '').trim();

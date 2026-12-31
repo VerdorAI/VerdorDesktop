@@ -28,12 +28,14 @@ import {
   getPluginViewLastValidatedAt,
   usePluginStore,
 } from '@/stores/plugin.store';
-import { useSessionStore } from '@/stores/session.store';
 import { derivePluginViewTabInitialState, useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
 import { PluginIframeHost } from './PluginIframeHost';
 import { PluginTrustCard } from './PluginTrustCard';
-import { useActivePluginDaemonKey, type SduiHostContextValue } from './sdui/primitives/context';
+import {
+  useActivePluginDaemonKey,
+  type SduiHostContextValue,
+} from './sdui/primitives/context';
+import { useEffectivePluginScope } from './sdui/primitives/effectivePluginScope';
 import {
   isMatchingJumpView,
   peekPendingSduiThreadJump,
@@ -173,10 +175,20 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   }
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const daemonKey = useActivePluginDaemonKey();
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
+  const {
+    workspaceRoot,
+    sessionId: activeSessionId,
+    repoIds,
+    repoIdsKey,
+    workspaceScope,
+  } = useEffectivePluginScope();
   const isEntranceDeferred = useConversationEntranceGateSelector((snap) =>
-    Boolean(activeSessionId && snap.active && snap.sessionId === activeSessionId),
+    Boolean(
+      activeSessionId &&
+        snap.active &&
+        snap.mode !== 'welcome-handoff' &&
+        snap.sessionId === activeSessionId,
+    ),
   );
   const effectiveSlotVisible = isSlotVisible && !isEntranceDeferred;
 
@@ -193,14 +205,16 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const plugin = usePluginStore((s) => s.plugins.find((p) => p.pluginId === pluginId));
   const scopedCacheKey = buildPluginViewCacheKey({
     nodeKey: daemonKey,
-    workspaceScope: workspaceRoot,
+    workspaceScope,
     pluginId,
     viewId: effectiveViewId,
     slot,
   });
   const compatCacheKey = buildPluginViewCacheKey(pluginId, effectiveViewId, slot);
   const cachedView = usePluginStore(
-    (s) => s.views[scopedCacheKey] ?? (!workspaceRoot ? s.views[compatCacheKey] : undefined),
+    (s) =>
+      s.views[scopedCacheKey] ??
+      (workspaceScope === '__global__' ? s.views[compatCacheKey] : undefined),
   );
   const deferredCachedView = useSafeDeferredValue(cachedView);
 
@@ -219,7 +233,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const sharedSheetScopedKey = activeSharedSheetId
     ? buildPluginViewCacheKey({
         nodeKey: daemonKey,
-        workspaceScope: workspaceRoot,
+        workspaceScope,
         pluginId,
         viewId: activeSharedSheetId,
         slot: 'sheet',
@@ -231,14 +245,14 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const sharedSheetView = usePluginStore((s) =>
     activeSharedSheetId
       ? (s.views[sharedSheetScopedKey] ??
-        (!workspaceRoot ? s.views[sharedSheetCompatKey] : undefined))
+        (workspaceScope === '__global__' ? s.views[sharedSheetCompatKey] : undefined))
       : undefined,
   );
 
   const isRevalidating = usePluginStore((s) =>
     Boolean(
       s.revalidatingByViewKey[scopedCacheKey] ||
-        (!workspaceRoot && s.revalidatingByViewKey[compatCacheKey]),
+        (workspaceScope === '__global__' && s.revalidatingByViewKey[compatCacheKey]),
     ),
   );
   const optimisticSheet = usePluginStore((s) => s.optimisticSheetByPlugin[pluginId] ?? null);
@@ -272,9 +286,9 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     if (pendingEntries.length === 0) return;
     pendingSharedStateRef.current = {};
     for (const [k, v] of pendingEntries) {
-      updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', k, v, workspaceRoot);
+      updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', k, v, workspaceScope);
     }
-  }, [activeSharedSheetId, pluginId, sharedSheetView, updateLocalViewState, workspaceRoot]);
+  }, [activeSharedSheetId, pluginId, sharedSheetView, updateLocalViewState, workspaceScope]);
 
   const handleOpenPluginDetail = React.useCallback(() => {
     if (onOpenPluginDetail) {
@@ -317,6 +331,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           pluginId,
           workspaceRoot,
           sessionId: activeSessionId,
+          ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
           viewId: effectiveViewId,
           slot,
           force,
@@ -356,6 +371,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       loadPluginView,
       plugin,
       pluginId,
+      repoIds,
       slot,
       viewId,
       workspaceRoot,
@@ -403,7 +419,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       cancelScheduled();
       loadGenRef.current += 1;
     };
-  }, [activeSessionId, daemonKey, doLoad, effectiveSlotVisible, effectiveViewId, refreshNonce, scopedCacheKey, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeSessionId, daemonKey, doLoad, effectiveSlotVisible, effectiveViewId, refreshNonce, repoIdsKey, scopedCacheKey, workspaceRoot, workspaceScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep-Alive 切回可见或对话入场门禁释放（false -> true）：无缓存首次拉取已由主加载 Effect 独占处理，
   // 本 Effect 仅负责已有缓存的脏态/超期 SWR 静默重验，杜绝同 commit 双发 GetPluginView（P1-3）。
@@ -420,7 +436,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       cachedView.updatedAt ?? 0,
       getPluginViewLastValidatedAt(scopedCacheKey),
     );
-    const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceRoot, pluginId);
+    const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceScope, pluginId);
     if (pendingNonce !== null || (dirtyAt > 0 && dirtyAt > lastCheck)) {
       void doLoad(true, pendingNonce ?? undefined);
       return;
@@ -432,14 +448,14 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         : 30_000;
     if (lastCheck > 0 && Date.now() - lastCheck < staleMs) return;
     void doLoad(false);
-  }, [cachedView, daemonKey, doLoad, effectiveSlotVisible, isSduiMode, plugin, pluginId, scopedCacheKey, workspaceRoot]);
+  }, [cachedView, daemonKey, doLoad, effectiveSlotVisible, isSduiMode, plugin, pluginId, scopedCacheKey, workspaceScope]);
 
   const handleStateChange = React.useCallback(
     (stateKey: string, value: unknown) => {
-      updateLocalViewState(pluginId, effectiveViewId, slot, stateKey, value, workspaceRoot);
+      updateLocalViewState(pluginId, effectiveViewId, slot, stateKey, value, workspaceScope);
       if (activeSharedSheetId) {
         if (sharedSheetView) {
-          updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', stateKey, value, workspaceRoot);
+          updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', stateKey, value, workspaceScope);
         } else {
           pendingSharedStateRef.current[stateKey] = value;
         }
@@ -452,11 +468,11 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           'compact',
           stateKey,
           value,
-          workspaceRoot,
+          workspaceScope,
         );
       }
     },
-    [activeSharedSheetId, effectiveViewId, pluginId, sharedSheetView, slot, updateLocalViewState, workspaceRoot],
+    [activeSharedSheetId, effectiveViewId, pluginId, sharedSheetView, slot, updateLocalViewState, workspaceScope],
   );
 
   // 当携带评论/审查锚点的外部链接定位到当前 Sheet 时，若当前停留在变更/提交/检查子页，自动切回概览页以挂载讨论流并滚动落位。
@@ -637,6 +653,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           pluginId,
           workspaceRoot,
           sessionId: activeSessionId,
+          ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
           viewId: effectiveViewId,
           slot,
           paneIdx,
@@ -666,6 +683,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       invokePluginAction,
       paneIdx,
       pluginId,
+      repoIds,
       setPendingComposeQuote,
       slot,
       workspaceRoot,
@@ -686,6 +704,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       pluginId,
       workspaceRoot,
       sessionId: activeSessionId,
+      ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       viewId: effectiveViewId,
       ...(activeSharedSheetId ? { sharedStateViewId: activeSharedSheetId } : {}),
       slot,
@@ -707,6 +726,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       isSlotVisible,
       paneIdx,
       pluginId,
+      repoIds,
       reportInlineEditing,
       slot,
       workspaceRoot,

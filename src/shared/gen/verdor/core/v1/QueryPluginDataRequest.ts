@@ -9,6 +9,7 @@ export interface QueryPluginDataRequest {
   'paramsJson'?: (string);
   'knownEtag'?: (string);
   'locale'?: (string);
+  'repoIds'?: (string)[];
 }
 
 export interface QueryPluginDataRequest__Output {
@@ -19,4 +20,5 @@ export interface QueryPluginDataRequest__Output {
   'paramsJson': (string);
   'knownEtag': (string);
   'locale': (string);
+  'repoIds': (string)[];
 }

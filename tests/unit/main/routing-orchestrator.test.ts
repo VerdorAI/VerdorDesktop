@@ -36,7 +36,7 @@ function makeFakeHandshake(daemonId: string): HandshakeResponse__Output {
     capabilities: [], ephemeral: false, daemonVersion: '0.3.0', daemonOs: 'darwin',
     daemonArch: 'arm64', releaseChannel: 'stable', installKind: 'DAEMON_INSTALL_KIND_MANAGED_LOCAL',
     updatable: true, updateBlockedReason: '', remoteUpdateAllowed: true,
-    activeTurnCount: 0, runningTaskCount: 0,
+    activeTurnCount: 0, runningTaskCount: 0, homeDir: '',
   };
 }
 

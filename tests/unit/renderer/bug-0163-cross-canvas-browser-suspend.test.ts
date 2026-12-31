@@ -120,15 +120,16 @@ describe('BUG 0163: cross-canvas browser surface suspension and lossless reveal'
     expect(bridge.commitOccludedHidden).not.toHaveBeenCalled();
   });
 
-  it('explicitly excludes usage, market, workspace, settings, connect, welcome & archive routes from rightSideRouteVisible', () => {
+  it('explicitly excludes usage, market, workspace, settings, connect & archive routes from rightSideRouteVisible while allowing welcome route (design/0102)', () => {
     expect(isRightSideRouteVisible('/nodes/n1/sessions/s1', false)).toBe(true);
     expect(isRightSideRouteVisible('/nodes/n1/sessions/s1', true)).toBe(false);
+    expect(isRightSideRouteVisible('/nodes/n1', false)).toBe(true);
+    expect(isRightSideRouteVisible('/nodes/n1/', false)).toBe(true);
     expect(isRightSideRouteVisible('/nodes/n1/usage', false)).toBe(false);
     expect(isRightSideRouteVisible('/nodes/n1/market', false)).toBe(false);
     expect(isRightSideRouteVisible('/nodes/n1/workspace', false)).toBe(false);
     expect(isRightSideRouteVisible('/nodes/n1/settings', false)).toBe(false);
     expect(isRightSideRouteVisible('/nodes/n1/sessions/s1/usage', false)).toBe(false);
     expect(isRightSideRouteVisible('/connect', false)).toBe(false);
-    expect(isRightSideRouteVisible('/nodes/n1', false)).toBe(false);
   });
 });

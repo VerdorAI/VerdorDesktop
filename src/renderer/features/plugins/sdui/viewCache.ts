@@ -13,6 +13,7 @@ import type {
 import {
   PluginDataSliceCache,
   buildPluginDataSliceCacheKey,
+  buildPluginWorkspaceScope,
   canonicalizeSliceParamsJson,
   normalizePluginNodeScope,
   normalizePluginWorkspaceScope,
@@ -24,6 +25,7 @@ import {
 export {
   PluginDataSliceCache,
   buildPluginDataSliceCacheKey,
+  buildPluginWorkspaceScope,
   canonicalizeSliceParamsJson,
   normalizePluginNodeScope,
   normalizePluginWorkspaceScope,

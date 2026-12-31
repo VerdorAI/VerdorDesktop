@@ -24,6 +24,7 @@ import type {
   PersistedRightPaneState,
   PluginChromeModeDto,
   PluginRegisteredViewDto,
+  PluginSurfaceActivationDto,
   PluginUiNavigateTargetDto,
   RightSideFsViewMode,
   RightSideModuleId,
@@ -260,6 +261,8 @@ export interface RightSidePluginSlot {
   readonly registeredViews?: readonly PluginRegisteredViewDto[];
   /** 插件是否支持实况看板「状态」分组会话级登记（归一化默认 `false`，`design/0078`）。 */
   readonly supportsBoardTracking?: boolean;
+  /** 可选右侧栏声明式激活规则（未下发表示旧版守护进程，消费者默认仅对话内可用，`design/0102`）。 */
+  readonly activation?: PluginSurfaceActivationDto;
 }
 
 /** {@link RightSidePluginSlot} 的同义导出别名。 */
@@ -289,6 +292,8 @@ export interface RightSidePluginSlotInput {
   readonly registeredViews?: readonly PluginRegisteredViewDto[];
   /** 可选是否支持实况看板状态登记（缺省 `false`）。 */
   readonly supportsBoardTracking?: boolean;
+  /** 可选右侧栏声明式激活规则（`design/0102`）。 */
+  readonly activation?: PluginSurfaceActivationDto;
 }
 
 /**
@@ -516,6 +521,8 @@ export interface UiStoreState {
 
   /** 已注册的 `ui.right_side@v1` 插件槽位字典，键为 `plugin:<plugin-id>`。 */
   rightSidePluginSlots: Record<string, RightSidePluginSlot>;
+  /** 右侧栏当前所处的宿主路由语境（`'welcome'` 欢迎首页或 `'session'` 对话会话，`design/0102`）。 */
+  rightSideContextKind: 'session' | 'welcome';
   /** 最近一次由插件 `ui:navigate` 触发的原生 `files` / `git` 面板安全跳转记录（不持久化）。 */
   lastPluginNavigateTarget: ExecutedPluginNavigateRecord | null;
 

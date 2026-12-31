@@ -66,6 +66,7 @@ function createConnectedState(mode: 'ephemeral' | 'persistent'): ConnectionState
       remoteUpdateAllowed: false,
       activeTurnCount: 0,
       runningTaskCount: 0,
+      homeDir: '',
     },
     harnesses: [],
     error: null,

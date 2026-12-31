@@ -49,6 +49,8 @@ export interface FileTreeSearchControlsProps {
   readonly syntaxError?: string | null;
   /** 是否因严格匹配无结果而回退至模糊匹配。 */
   readonly usedFuzzyFallback?: boolean;
+  /** 可选自定义搜索框占位文案（如主目录本地筛选提示）。 */
+  readonly placeholder?: string;
 }
 
 // ==============================
@@ -74,6 +76,7 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
   disabled = false,
   syntaxError = null,
   usedFuzzyFallback = false,
+  placeholder,
 }) => {
   const { t } = useAppTranslation(['rightSide', 'common']);
   const [filterOpen, setFilterOpen] = React.useState(false);
@@ -233,7 +236,7 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
           value={value}
           disabled={disabled}
           aria-label={t('files.tree.searchAria')}
-          placeholder={t('files.tree.searchPlaceholder')}
+          placeholder={placeholder ?? t('files.tree.searchPlaceholder')}
           onChange={(event) => updateValue(event.target.value)}
           onKeyDown={(event) => {
             if (!event.defaultPrevented && event.key === 'Escape' && value.length > 0) {

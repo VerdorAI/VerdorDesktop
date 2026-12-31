@@ -88,6 +88,8 @@ import type {
   ContinuationSummaryStreamEnvelope,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
+  EvaluatePluginActivationsInput,
+  EvaluatePluginActivationsResult,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -324,7 +326,11 @@ import { pickDefaultDeviceColor } from '@/components/ui/device-color-registry';
 import * as artifactRpc from './artifact-rpc';
 import { WebArtifactBlobCache } from './artifact-rpc';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
-import { establishWebConnection, redialWebHubRelaySession } from './connection';
+import {
+  establishWebConnection,
+  normalizeHandshakeResponse,
+  redialWebHubRelaySession,
+} from './connection';
 import { WebHubClient } from './hub-client';
 import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
 import { WebNotificationsBridge } from './notifications';
@@ -502,7 +508,7 @@ export class WebConnectAdapter implements VerdorClient {
 
   /**
    * 纯静态 Web 运行时不持有 Electron 原生 `WebContentsView`（`canEmbedNativeBrowser === false`），
-   * 诚实降级为 `undefined`；多会话浏览器的 `setActiveSession` / `suspendSessionSurfaces` / `disposeSessionSurfaces`
+   * 诚实降级为 `undefined`；多会话浏览器的 `setActiveSession` / `suspendSessionSurfaces` / `disposeSessionSurfaces` / `rebindSessionSurfaces`
    * 在 Web 端由 `useBrowserStore.bySession` 内存分桶与 `RightSideBrowserTab` 懒加载 `<iframe>` 无缝承接。
    */
   readonly browser: undefined = undefined;
@@ -1667,6 +1673,16 @@ export class WebConnectAdapter implements VerdorClient {
   /** 列出插件信息列表；未连接或未实现时安全降级为空结果。 */
   listPlugins(req?: ListPluginsInput): Promise<ListPluginsResult> {
     return pluginRpc.listPluginsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 批量评估需守护进程参与的插件激活态规则与可选动态检查（支持 `req.nodeId` 定向路由，`design/0102`）。 */
+  evaluatePluginActivations(
+    req: EvaluatePluginActivationsInput,
+  ): Promise<EvaluatePluginActivationsResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    return pluginRpc.evaluatePluginActivationsViaConnect(endpoint, req);
   }
 
   /** 更新插件的信任、启用开关与已授予权限集合。 */
@@ -3625,7 +3641,10 @@ export class WebConnectAdapter implements VerdorClient {
     let task: Promise<boolean> | null = null;
     task = (async (): Promise<boolean> => {
       try {
-        const freshHs = await invokeConnectUnary<Record<string, unknown>, HandshakeResponse__Output>(
+        const rawFreshHs = await invokeConnectUnary<
+          Record<string, unknown>,
+          Partial<HandshakeResponse__Output>
+        >(
           ep,
           'verdor.core.v1.NodeService',
           'Handshake',
@@ -3637,6 +3656,7 @@ export class WebConnectAdapter implements VerdorClient {
           },
           { timeoutMs: WEB_LIVENESS_PROBE_TIMEOUT_MS },
         );
+        const freshHs = normalizeHandshakeResponse(rawFreshHs);
         if (slot.generation !== expectedGen || slot.connectionState.status !== 'connected') {
           return false;
         }
@@ -3714,10 +3734,10 @@ export class WebConnectAdapter implements VerdorClient {
     if (!ep.baseUrl) return;
     slot.epochRefreshInFlight = true;
     try {
-      const [freshHs, freshHarnesses] = await Promise.all([
+      const [rawFreshHs, freshHarnesses] = await Promise.all([
         preFetchedHs
           ? Promise.resolve(preFetchedHs)
-          : invokeConnectUnary<Record<string, unknown>, HandshakeResponse__Output>(
+          : invokeConnectUnary<Record<string, unknown>, Partial<HandshakeResponse__Output>>(
               ep,
               'verdor.core.v1.NodeService',
               'Handshake',
@@ -3731,6 +3751,7 @@ export class WebConnectAdapter implements VerdorClient {
             ),
         serviceRpc.listHarnessesViaConnect(ep, false).catch(() => slot.connectionState.harnesses),
       ]);
+      const freshHs = normalizeHandshakeResponse(rawFreshHs);
       if (slot.generation !== expectedGen || slot.connectionState.status !== 'connected') {
         return;
       }

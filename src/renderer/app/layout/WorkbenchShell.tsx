@@ -48,6 +48,10 @@ import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
+import {
+  enterWelcomeStage,
+  leaveWelcomeStage,
+} from '@/stores/right-side-session.coordinator';
 import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import {
   ACTIVITY_BAR_WIDTH,
@@ -60,6 +64,7 @@ import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { WorkbenchAmbientCanvas, useHasRootAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { CorridorMotion } from './CorridorMotion';
+import { isWelcomeNodeRoute } from './welcomeFocusBridge';
 import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
 import {
   beginConversationEntrance,
@@ -288,8 +293,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             useUiStore.getState().pushToast(t('app.workbench.toastProjectsNoRightSide'));
             return;
           }
-          if (!pathnameRef.current.includes('/sessions/')) {
-            useUiStore.getState().pushToast(t('app.workbench.toastNeedSessionForRightSide'));
+          if (
+            !pathnameRef.current.includes('/sessions/') &&
+            !isWelcomeNodeRoute(pathnameRef.current)
+          ) {
+            useUiStore.getState().pushToast(t('app.workbench.toastUnavailableInCurrentPage'));
             return;
           }
           useUiStore.getState().toggleRight();
@@ -446,15 +454,41 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const hasOwnTitleBar =
     isMarketRoute || isUsageRoute || isProjectsRoute || isArtifactsRoute || isAutomationsRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
-  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
-  // 对话优先入场编排（spec/0020）：非对话页进入与新建对话先保持右侧待命，待对话内容与入场动画 / Genie
-  // 落稳后再展开并加载 RightSideStack 与 FloatingBoardOverlay；会话 A→B 切换保持已有壳体占列不动防抖动。
+  const isWelcomeRoute = isWelcomeNodeRoute(location.pathname);
+  const routeNodeId = React.useMemo(
+    () => extractNodeIdFromPath(location.pathname),
+    [location.pathname],
+  );
+  // 欢迎路由（/nodes/$nodeId/?）与活跃对话路由均放行右侧协作面板；独立全屏管理页与归档查看态禁止挂载（design/0102）。
   const rightSideRouteVisible = isRightSideRouteVisible(location.pathname, viewingHistory);
 
   // 窄订阅对话优先门禁模式切片：仅在当前会话的门禁激活/模式跃迁时重渲染，忽略无关 `dataReady` 噪声（BUG 0207）。
   const activeEntranceMode = useConversationEntranceGateSelector((snap) =>
     activeSessionId && snap.active && snap.sessionId === activeSessionId ? snap.mode : null,
   );
+  const browserActiveSessionId = useBrowserStore((s) => s.activeSessionId);
+  const effectiveBrowserBucketId =
+    activeSessionId ??
+    (browserActiveSessionId && browserActiveSessionId !== '__default__'
+      ? browserActiveSessionId
+      : null);
+
+  // 进入/离开欢迎舞台时激活或挂起该节点的内存右侧栏槽与欢迎浏览器桶（design/0102）。
+  React.useEffect(() => {
+    if (isWelcomeRoute && !activeSessionId) {
+      const targetNode =
+        routeNodeId ||
+        useConnectionStore.getState().focusedNodeId ||
+        useConnectionStore.getState().activeNodeId;
+      if (targetNode) {
+        enterWelcomeStage(targetNode);
+      }
+      return;
+    }
+    if (!isWelcomeRoute && !isSessionRoute) {
+      leaveWelcomeStage();
+    }
+  }, [isWelcomeRoute, isSessionRoute, activeSessionId, routeNodeId]);
 
   const prevRightSideVisibleRef = React.useRef(rightSideRouteVisible);
   const prevSessionIdForRightSideRef = React.useRef<string | null>(null);
@@ -464,22 +498,21 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       useUiStore.getState().exitFilePreviewMaximize();
     }
   }, [rightSideRouteVisible, isMobileViewport]);
-  // 跨画布离开对话时（如切到「用量」「市场」「工作区」「设置」「连接页」或欢迎页），
-  // 主动挂起该会话原生浏览器表面：手动视图隐藏零截帧，受控活跃表面迁入离屏宿主保活（BUG 0163）；
-  // 同轮卸载的 useBrowserOcclusion useLayoutEffect cleanup 已在绘制前同步触发隐藏，确保零一帧残影。
+  // 跨画布离开右侧栏可用舞台时（如切到「用量」「市场」「工作区」「设置」「连接页」），
+  // 主动挂起当前会话或欢迎桶原生浏览器表面：手动视图隐藏零截帧，受控活跃表面迁入离屏宿主保活（BUG 0163 / design/0102）。
   React.useEffect(() => {
-    const currentSessionId = activeSessionId ?? useBrowserStore.getState().activeSessionId;
+    const currentBucketId = effectiveBrowserBucketId;
     if (rightSideRouteVisible) {
-      prevSessionIdForRightSideRef.current = currentSessionId || null;
+      prevSessionIdForRightSideRef.current = currentBucketId || null;
     } else if (prevRightSideVisibleRef.current) {
-      const sidToSuspend = prevSessionIdForRightSideRef.current ?? currentSessionId;
+      const sidToSuspend = prevSessionIdForRightSideRef.current ?? currentBucketId;
       if (sidToSuspend) {
         void getVerdorClient().browser?.suspendSessionSurfaces?.(sidToSuspend)?.catch(() => {});
       }
       prevSessionIdForRightSideRef.current = null;
     }
     prevRightSideVisibleRef.current = rightSideRouteVisible;
-  }, [rightSideRouteVisible, activeSessionId]);
+  }, [rightSideRouteVisible, effectiveBrowserBucketId]);
 
   // 仅在 useLayoutEffect 中同步全局舞台探针与跨路由门禁开关（严禁在 Render 期调用 notifyListeners 或写 ref），
   // 成对 setup/cleanup 彻底免疫 React 19 <StrictMode> 模拟卸载导致舞台探针误清零与 Keep-Alive 销毁（P0-1）。
@@ -521,8 +554,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       effectiveMotionMode !== 'off' &&
       isBrowserAsyncRenderRuntime(),
   );
+  // welcome-handoff 模式下右侧栏自欢迎态无缝延续，绝不隐匿闪断（design/0102）。
   const holdRightSideUntilConversationSettled =
-    holdForPendingRouteEnterCommit ||
+    (holdForPendingRouteEnterCommit && activeEntranceMode !== 'welcome-handoff') ||
     (isEntranceGateActiveForSession &&
       (activeEntranceMode === 'route-enter' || activeEntranceMode === 'new-session'));
   const isRouteEnterHold =
@@ -994,19 +1028,22 @@ WorkbenchShell.displayName = 'WorkbenchShell';
 // 私有视口读取与路径解析辅助
 // ==============================
 
-/** 判断当前路由是否允许展示并挂载右侧协作面板（显式排除用量、市场、项目管理、工作区、设置、连接页及欢迎/归档查看态）。 */
+export { isWelcomeNodeRoute };
+
+/** 判断当前路由是否允许展示并挂载右侧协作面板（放行活跃对话路由与首页欢迎路由，排除管理子页与归档查看态，`design/0102`）。 */
 export function isRightSideRouteVisible(pathname: string, viewingHistory: boolean): boolean {
+  const clean = (pathname || '').split(/[?#]/)[0] ?? '';
   return (
-    pathname.includes('/sessions/') &&
+    (clean.includes('/sessions/') || isWelcomeNodeRoute(clean)) &&
     !viewingHistory &&
-    !pathname.endsWith('/workspace') &&
-    !pathname.endsWith('/settings') &&
-    !pathname.endsWith('/market') &&
-    !pathname.endsWith('/usage') &&
-    !pathname.endsWith('/projects') &&
-    !pathname.endsWith('/artifacts') &&
-    !pathname.endsWith('/automations') &&
-    pathname !== '/connect'
+    !clean.endsWith('/workspace') &&
+    !clean.endsWith('/settings') &&
+    !clean.endsWith('/market') &&
+    !clean.endsWith('/usage') &&
+    !clean.endsWith('/projects') &&
+    !clean.endsWith('/artifacts') &&
+    !clean.endsWith('/automations') &&
+    clean !== '/connect'
   );
 }
 

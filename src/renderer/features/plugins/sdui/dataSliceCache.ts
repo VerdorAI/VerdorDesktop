@@ -40,6 +40,32 @@ export function normalizePluginWorkspaceScope(workspaceScope?: string | null): s
 }
 
 /**
+ * 构造插件视图与切片共用的工作区隔离键（`design/0102`）。
+ *
+ * @remarks
+ * 欢迎态草稿多仓（`!sessionId && repoIds.length > 0`）统一使用
+ * `draft:${repoIds.join(',')}::${normalizePluginWorkspaceScope(workspaceRoot)}` 隔离，
+ * 杜绝草稿多仓与单仓会话缓存互相覆盖污染。
+ */
+export function buildPluginWorkspaceScope(
+  workspaceRoot?: string | null,
+  sessionId?: string | null,
+  repoIds?: readonly string[] | null,
+): string {
+  const baseScope = normalizePluginWorkspaceScope(workspaceRoot);
+  if ((sessionId ?? '').trim()) {
+    return baseScope;
+  }
+  const cleanRepoIds = Array.isArray(repoIds)
+    ? repoIds.map((id) => id.trim()).filter(Boolean)
+    : [];
+  if (cleanRepoIds.length === 0) {
+    return baseScope;
+  }
+  return `draft:${cleanRepoIds.join(',')}::${baseScope}`;
+}
+
+/**
  * 将切片查询附加参数 JSON 字符串规范化为键序稳定的确定性字符串（缺省 `'{}'`）。
  *
  * @param rawParamsJson - 原始参数 JSON 字符串

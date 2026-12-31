@@ -11,6 +11,7 @@ import {
   LINK_CARD_LIMITS,
   normalizeExternalPluginCandidate,
   normalizeExternalPluginInspection,
+  normalizeEvaluatePluginActivationsResponse,
   normalizeListPluginBoardStatusInput,
   normalizeMarketInspection,
   normalizeMarketListingDetail,
@@ -39,6 +40,8 @@ import {
   type CompletePluginMentionResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
+  type EvaluatePluginActivationsInput,
+  type EvaluatePluginActivationsResult,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
   type GetPluginSecretStatusInput,
@@ -245,6 +248,59 @@ export async function listPluginsViaConnect(
   }
 }
 
+function sanitizeRepoIds(repoIds?: readonly string[]): string[] {
+  if (!Array.isArray(repoIds) || repoIds.length === 0) return [];
+  return repoIds
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+}
+
+/**
+ * 通过 Connect-Web 批量评估需守护进程参与的插件激活态规则与可选动态检查（`design/0102`）；
+ * 未连接时返回空结果，远端旧版守护进程返回 HTTP 404/501 或 `unimplemented` 时优雅降级。
+ *
+ * @internal
+ */
+export async function evaluatePluginActivationsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: EvaluatePluginActivationsInput,
+): Promise<EvaluatePluginActivationsResult> {
+  if (!endpoint.baseUrl) {
+    return { results: [] };
+  }
+  const pluginIds = Array.isArray(req.pluginIds)
+    ? req.pluginIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean)
+    : [];
+  const repoIds = sanitizeRepoIds(req.context?.repoIds);
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'EvaluatePluginActivations',
+      {
+        context: {
+          surface: req.context?.surface || 'right_side',
+          contextKind: req.context?.contextKind || 'session',
+          sessionId: req.context?.sessionId?.trim() ?? '',
+          workspaceRoot: req.context?.workspaceRoot?.trim() ?? '',
+          ...(repoIds.length > 0 ? { repoIds } : {}),
+          isArchivedSession: Boolean(req.context?.isArchivedSession),
+        },
+        ...(pluginIds.length > 0 ? { pluginIds } : {}),
+        locale: req.locale?.trim() || getActiveRendererLocale(),
+      },
+    );
+    return normalizeEvaluatePluginActivationsResponse(raw);
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { results: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
 /**
  * 通过 Connect-Web 更新指定插件的信任状态、启用开关与已授予权限集合。
  *
@@ -344,6 +400,7 @@ export async function getPluginViewViaConnect(
   endpoint: ConnectEndpointConfig,
   req: GetPluginViewInput,
 ): Promise<GetPluginViewResult> {
+  const repoIds = sanitizeRepoIds(req.repoIds);
   const raw = await invokeConnectUnary<
     Record<string, unknown>,
     { notModified?: boolean; layoutUnchanged?: boolean; document?: unknown; patches?: unknown[] }
@@ -357,6 +414,7 @@ export async function getPluginViewViaConnect(
     slot: req.slot ?? 'compact',
     cursor: req.cursor ?? '',
     pageSize: req.pageSize ?? 30,
+    ...(repoIds.length > 0 ? { repoIds } : {}),
   });
   return {
     notModified: Boolean(raw.notModified),
@@ -378,6 +436,7 @@ export async function queryPluginDataViaConnect(
   endpoint: ConnectEndpointConfig,
   req: QueryPluginDataInput,
 ): Promise<QueryPluginDataResult> {
+  const repoIds = sanitizeRepoIds(req.repoIds);
   try {
     const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
       endpoint,
@@ -391,6 +450,7 @@ export async function queryPluginDataViaConnect(
         paramsJson: req.paramsJson ?? '{}',
         knownEtag: req.knownEtag ?? '',
         locale: req.locale?.trim() || getActiveRendererLocale(),
+        ...(repoIds.length > 0 ? { repoIds } : {}),
       },
     );
     return normalizeQueryPluginDataResponse(raw);
@@ -421,6 +481,7 @@ export async function invokePluginActionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: InvokePluginActionInput,
 ): Promise<InvokePluginActionResult> {
+  const repoIds = sanitizeRepoIds(req.repoIds);
   const raw = await invokeConnectUnary<
     Record<string, unknown>,
     {
@@ -457,6 +518,7 @@ export async function invokePluginActionViaConnect(
     stateJson: req.stateJson ?? '{}',
     cursor: req.cursor ?? '',
     pageSize: req.pageSize ?? 30,
+    ...(repoIds.length > 0 ? { repoIds } : {}),
   });
   const errorReason = (raw.errorReason ?? raw.error_reason ?? '').trim();
   const rawMeta = raw.errorMetadata ?? raw.error_metadata;

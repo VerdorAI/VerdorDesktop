@@ -331,6 +331,8 @@ export interface PluginStoreState {
     cursor?: string;
     pageSize?: number;
     force?: boolean;
+    /** 欢迎态草稿多仓仓库 ID 列表（`design/0102`）。 */
+    repoIds?: readonly string[];
   }) => Promise<CachedPluginViewEntry | null>;
   /**
    * 预埋目标视图的初始局部状态（供时间线动作卡 `OPEN_VIEW` 传入 `initialState`，如 `{ detail_tab: 'checks' }`）；
@@ -370,6 +372,8 @@ export interface PluginStoreState {
     payloadJson?: string;
     cursor?: string;
     pageSize?: number;
+    /** 欢迎态草稿多仓仓库 ID 列表（`design/0102`）。 */
+    repoIds?: readonly string[];
   }) => Promise<InvokePluginActionResult | null>;
   /**
    * 消费守护进程推送的插件相关通知帧（`pluginStateChanged`、`pluginUiEffect`、`pluginViewPatched`）。

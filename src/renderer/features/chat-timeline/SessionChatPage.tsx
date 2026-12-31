@@ -535,7 +535,12 @@ export function SessionChatPage({
   const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
   const isRightSideDeferred = useConversationEntranceGateSelector((snap) =>
-    Boolean(sessionKey && snap.active && snap.sessionId === sessionKey),
+    Boolean(
+      sessionKey &&
+        snap.active &&
+        snap.mode !== 'welcome-handoff' &&
+        snap.sessionId === sessionKey,
+    ),
   );
   const {
     owningNodeId,

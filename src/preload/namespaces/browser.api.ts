@@ -58,6 +58,8 @@ export const browserApi: DesktopBrowserBridge = {
     ipcRenderer.invoke(IPC_INVOKE.browserSuspendSessionSurfaces, sessionId),
   disposeSessionSurfaces: (sessionId) =>
     ipcRenderer.invoke(IPC_INVOKE.browserDisposeSessionSurfaces, sessionId),
+  rebindSessionSurfaces: (fromSessionKey, toSessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserRebindSessionSurfaces, fromSessionKey, toSessionId),
   onControlStateChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserControlStateChanged, cb),
   onTabMaterializeRequest: (cb) => subscribeIpcEvent(IPC_EVENTS.browserTabMaterialize, cb),
   onElementAnnotated: (cb) => subscribeIpcEvent(IPC_EVENTS.browserElementAnnotated, cb),

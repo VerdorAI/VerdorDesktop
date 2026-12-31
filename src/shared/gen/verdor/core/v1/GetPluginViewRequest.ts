@@ -12,6 +12,7 @@ export interface GetPluginViewRequest {
   'slot'?: (string);
   'cursor'?: (string);
   'pageSize'?: (number);
+  'repoIds'?: (string)[];
 }
 
 export interface GetPluginViewRequest__Output {
@@ -24,4 +25,5 @@ export interface GetPluginViewRequest__Output {
   'slot': (string);
   'cursor': (string);
   'pageSize': (number);
+  'repoIds': (string)[];
 }

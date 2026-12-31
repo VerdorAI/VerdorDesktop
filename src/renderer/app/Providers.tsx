@@ -5,6 +5,7 @@
 import React, { useEffect } from 'react';
 import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { hasArtifactsV1Capability } from '@shared/types/artifact';
+import { isWelcomeBrowserSessionId } from '@shared/types/browser';
 import type { DeviceRecord } from '@shared/types/connection';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveMotionConfigReduced } from '@/lib/motion';
@@ -19,6 +20,7 @@ import { useBrowserStore } from '@/stores/browser.store';
 import { useComputerStore } from '@/stores/computer.store';
 import {
   isDeviceLive,
+  resolveNodeHomeDir,
   useConnectionStore,
 } from '@/stores/connection.store';
 import { useMarketStore } from '@/stores/market.store';
@@ -32,8 +34,10 @@ import {
 import { usePluginToolProgressStore } from '@/stores/plugin-tool-progress.store';
 import {
   buildPluginViewCacheKey,
+  buildPluginWorkspaceScope,
   sharedPluginDataSliceCache,
 } from '@/features/plugins/sdui/viewCache';
+import { useRightSideActivationStore } from '@/stores/right-side-activation';
 import {
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,
@@ -49,6 +53,7 @@ import {
   resanitizeActiveSession,
   resetCoordinatorForNode,
   resetCoordinatorForNodeSwitch,
+  sanitizeWelcomeRightSideForNode,
   startRightSideStoreAutoSync,
 } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
@@ -440,24 +445,44 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         });
     });
 
-    const reportCurrentSession = (sessionId: string | null) => {
-      void nativeBrowser.reportActiveSession?.(sessionId ?? '').catch(() => {});
+    const resolveEffectiveBrowserSessionId = () => {
+      const sid = useSessionStore.getState().activeSessionId;
+      if (sid) return sid;
+      const browserSid = useBrowserStore.getState().activeSessionId;
+      return isWelcomeBrowserSessionId(browserSid) ? browserSid : '';
     };
-    reportCurrentSession(useSessionStore.getState().activeSessionId);
+    const reportCurrentSession = (sessionId: string) => {
+      void nativeBrowser.reportActiveSession?.(sessionId).catch(() => {});
+    };
+    let lastReportedBrowserSid = resolveEffectiveBrowserSessionId();
+    reportCurrentSession(lastReportedBrowserSid);
+    const syncEffectiveBrowserSession = () => {
+      const next = resolveEffectiveBrowserSessionId();
+      if (next !== lastReportedBrowserSid) {
+        lastReportedBrowserSid = next;
+        reportCurrentSession(next);
+      }
+    };
     const unsubSession = useSessionStore.subscribe((state, prev) => {
       if (state.activeSessionId !== prev.activeSessionId) {
-        reportCurrentSession(state.activeSessionId);
+        syncEffectiveBrowserSession();
+      }
+    });
+    const unsubBrowserActiveSid = useBrowserStore.subscribe((state, prev) => {
+      if (state.activeSessionId !== prev.activeSessionId) {
+        syncEffectiveBrowserSession();
       }
     });
 
-    // 将各会话已打开的全部内置浏览器标签页增量同步给主进程，供智能体自动列举与免交接控制。
+    // 将各会话已打开的全部内置浏览器标签页增量同步给主进程，供智能体自动列举与免交接控制；
+    // 严格跳过欢迎态专用桶（__welcome__::*）以隔绝 AI Browser Use（design/0102）。
     const syncedFingerprints = new Map<string, string>();
     const syncAllSessionTabs = () => {
       if (typeof nativeBrowser.syncSessionTabs !== 'function') return;
       const { bySession } = useBrowserStore.getState();
       const aliveSessionIds = new Set<string>();
       for (const [sid, bucket] of Object.entries(bySession)) {
-        if (!sid || sid === '__default__') continue;
+        if (!sid || sid === '__default__' || isWelcomeBrowserSessionId(sid)) continue;
         aliveSessionIds.add(sid);
         const summaries = (['pane-0', 'pane-1'] as const).flatMap((paneKey) => {
           const pane = bucket.byPane[paneKey];
@@ -503,6 +528,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubAnnotated?.();
       unsubOpenLinkInTab?.();
       unsubSession();
+      unsubBrowserActiveSid();
       unsubBrowserTabs();
     };
   }, [activeNodeKey, connectionStatus]);
@@ -895,10 +921,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         // Tier 2：非阻塞延后拉取其余重型模块
         const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
         const activeSid = useSessionStore.getState().activeSessionId;
+        const nodeHomeDir = resolveNodeHomeDir(useConnectionStore.getState(), activeNode);
+        const effectiveTerminalRoot = activeWsRoot || (!activeSid ? nodeHomeDir : '');
         void useProjectStore.getState().loadRegisteredRepos('', activeNode);
         const terminalStore = useTerminalStore.getState();
-        if (activeWsRoot) {
-          void terminalStore.refreshWorkspaceTasks(activeWsRoot);
+        if (effectiveTerminalRoot) {
+          void terminalStore.refreshWorkspaceTasks(effectiveTerminalRoot);
         } else {
           void terminalStore.refreshTasks({
             scope: 'TASK_SCOPE_WORKSPACE',
@@ -994,6 +1022,27 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
 
       const effectiveSessionId = targetSessionId || activeSessionId;
+      const projectState = useProjectStore.getState();
+      const draftRepoIds = !effectiveSessionId ? projectState.draftRepoIds : [];
+      const effectiveDraftRoot =
+        !effectiveSessionId && draftRepoIds.length > 0
+          ? (() => {
+              const preferredMountId = projectState.activeDraftMountIdByNode[activeNodeKey] ?? '';
+              const preferredRepoId = preferredMountId.startsWith('draft:')
+                ? preferredMountId.slice('draft:'.length)
+                : draftRepoIds[0];
+              const matched =
+                projectState.registeredRepos.find((r) => r.repoId === preferredRepoId) ??
+                projectState.registeredRepos.find((r) => draftRepoIds.includes(r.repoId));
+              return matched?.originRootPath?.trim() ?? '';
+            })()
+          : '';
+      const effectivePluginWsRoot = effectiveSessionId ? wsRoot : effectiveDraftRoot;
+      const effectivePluginWsScope = buildPluginWorkspaceScope(
+        effectivePluginWsRoot,
+        effectiveSessionId,
+        draftRepoIds,
+      );
       const visiblePanes = ui.rightOpen ? (ui.rightSplit ? ui.panes : [ui.panes[0]]) : [];
       const isBoardVisible =
         (ui.boardPlacement === 'floating' && ui.floatingBoardVisible) ||
@@ -1047,7 +1096,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         for (const tgt of targets) {
           const viewKey = buildPluginViewCacheKey({
             nodeKey: daemonId,
-            workspaceScope: wsRoot,
+            workspaceScope: effectivePluginWsScope,
             pluginId,
             viewId: tgt.viewId,
             slot: tgt.slot,
@@ -1056,11 +1105,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           if (reason === 'turnSettled') {
             void pluginStore.loadPluginView({
               pluginId,
-              workspaceRoot: wsRoot,
+              workspaceRoot: effectivePluginWsRoot,
               sessionId: effectiveSessionId,
               viewId: tgt.viewId,
               slot: tgt.slot,
               force: true,
+              ...(draftRepoIds.length > 0 ? { repoIds: draftRepoIds } : {}),
             });
           } else {
             const staleMs =
@@ -1074,11 +1124,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             if (!cached || now - lastValidated >= staleMs) {
               void pluginStore.loadPluginView({
                 pluginId,
-                workspaceRoot: wsRoot,
+                workspaceRoot: effectivePluginWsRoot,
                 sessionId: effectiveSessionId,
                 viewId: tgt.viewId,
                 slot: tgt.slot,
                 force: false,
+                ...(draftRepoIds.length > 0 ? { repoIds: draftRepoIds } : {}),
               });
             }
           }
@@ -1088,7 +1139,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         // 严禁风暴重拉历史已关闭详情、不可变 commit 切片或 avatars:resolve。
         const subscribedSlices = sharedPluginDataSliceCache.listSubscribedByPlugin(pluginId, {
           nodeKey: daemonId,
-          workspaceScope: wsRoot,
+          workspaceScope: effectivePluginWsScope,
         });
         for (const slice of subscribedSlices) {
           if (slice.dataKey === 'avatars:resolve' || slice.dataKey.startsWith('commit:')) continue;
@@ -1096,12 +1147,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void pluginStore
             .queryPluginData({
               pluginId,
-              workspaceRoot: wsRoot,
+              workspaceRoot: effectivePluginWsRoot,
               sessionId: effectiveSessionId,
               dataKey: slice.dataKey,
               paramsJson: slice.paramsJson,
               revalidateMode: 'conditional',
               conditionalHintKey: '__verdor_revalidate',
+              ...(draftRepoIds.length > 0 ? { repoIds: draftRepoIds } : {}),
             })
             .catch(() => {});
         }
@@ -1422,6 +1474,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           frame.projectTopologyChanged?.action !== 'renamed') ||
         frame.payload === 'pluginStateChanged'
       ) {
+        if (frame.payload === 'pluginStateChanged') {
+          useRightSideActivationStore.getState().invalidatePlugin();
+        }
         const sessionState = useSessionStore.getState();
         const activeSid = sessionState.activeSessionId;
         if (activeSid) {
@@ -1430,6 +1485,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
               ? sessionState.view.session
               : sessionState.sessions.find((s) => s.sessionId === activeSid) ?? null;
           resanitizeActiveSession(activeSid, buildSessionRightSideSanitizeContext(activeSummary));
+        } else if (frame.payload === 'pluginStateChanged') {
+          sanitizeWelcomeRightSideForNode(frame.nodeId);
         }
       }
       if (frame.payload === 'noticeGap') {
@@ -1462,12 +1519,18 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             void terminalStore.refreshActiveSessionTasks(frame.nodeId);
           }
         } else if (notice?.scope === 'TASK_SCOPE_WORKSPACE' || noticeRoot) {
+          const nodeHomeDir = resolveNodeHomeDir(useConnectionStore.getState(), frame.nodeId);
+          const effectiveWsRoot = activeWsRoot || (!activeSid ? nodeHomeDir : '');
+          const canonicalEffectiveWsRoot = effectiveWsRoot
+            ? (wsState.canonicalRoots[effectiveWsRoot] ?? effectiveWsRoot)
+            : '';
           const matchesActiveWs =
-            !activeWsRoot ||
+            !effectiveWsRoot ||
             !noticeRoot ||
-            noticeRoot === activeWsRoot ||
-            noticeRoot === canonicalActiveWsRoot;
-          const targetRoot = noticeRoot || activeWsRoot;
+            noticeRoot === effectiveWsRoot ||
+            noticeRoot === canonicalEffectiveWsRoot ||
+            (Boolean(nodeHomeDir) && noticeRoot === nodeHomeDir);
+          const targetRoot = noticeRoot || effectiveWsRoot;
           if (matchesActiveWs && targetRoot) {
             void terminalStore.refreshWorkspaceTasks(targetRoot);
           }
@@ -1504,6 +1567,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           'default';
         invalidateModelMetadataCatalog(currentNodeKey);
         invalidateModelRegistryOverview(currentNodeKey);
+        useRightSideActivationStore.getState().invalidatePlugin();
         void useConnectionStore
           .getState()
           .refreshConfigSummary(frame.nodeId || undefined)
@@ -1534,6 +1598,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         useUsageStore.getState().handleNotice(frame);
         void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
       } else if (frame.payload === 'repoLibraryChanged') {
+        useRightSideActivationStore.getState().invalidatePlugin();
         void useProjectStore.getState().loadRegisteredRepos('', frame.nodeId).catch(() => {});
       } else if (frame.payload === 'artifactChanged' && frame.artifactChanged) {
         useArtifactStore.getState().handleArtifactChangedNotice(frame.artifactChanged);

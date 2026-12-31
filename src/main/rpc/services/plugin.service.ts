@@ -8,6 +8,7 @@ import {
   LINK_CARD_LIMITS,
   normalizeExternalPluginCandidate,
   normalizeExternalPluginInspection,
+  normalizeEvaluatePluginActivationsResponse,
   normalizeMarketInspection,
   normalizeMarketListingDetail,
   normalizeMarketListingSummary,
@@ -36,6 +37,8 @@ import {
   type CompletePluginMentionResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
+  type EvaluatePluginActivationsInput,
+  type EvaluatePluginActivationsResult,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
   type GetPluginSecretStatusInput,
@@ -146,6 +149,13 @@ function buildUnimplementedResult(): PreviewLinkResult {
     unimplemented: true,
     failureReason: 'UNIMPLEMENTED',
   };
+}
+
+function sanitizeRepoIds(repoIds?: readonly string[]): string[] {
+  if (!Array.isArray(repoIds) || repoIds.length === 0) return [];
+  return repoIds
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
 }
 
 // ==============================
@@ -316,6 +326,60 @@ export class PluginRpcService {
   }
 
   /**
+   * 批量评估需守护进程参与的插件激活态规则与可选动态检查（`design/0102`）。
+   *
+   * @remarks
+   * 未连接时返回 `{ results: [] }`；当旧版守护进程返回 gRPC `UNIMPLEMENTED`（状态码 12）时，
+   * 优雅降级返回 `{ results: [], unimplemented: true }`。
+   */
+  public evaluatePluginActivations(
+    req: EvaluatePluginActivationsInput,
+    nodeId?: string,
+  ): Promise<EvaluatePluginActivationsResult> {
+    const effectiveNodeId = req.nodeId?.trim() || nodeId;
+    const conn = this.pool.get(effectiveNodeId);
+    if (!conn) {
+      return Promise.resolve({ results: [] });
+    }
+    const locale = req.locale?.trim() || this.pool.getClientLocale();
+    const pluginIds = Array.isArray(req.pluginIds)
+      ? req.pluginIds
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter(Boolean)
+      : [];
+    const repoIds = sanitizeRepoIds(req.context?.repoIds);
+    return new Promise((resolve, reject) => {
+      conn.plugin.evaluatePluginActivations(
+        {
+          context: {
+            surface: req.context?.surface || 'right_side',
+            contextKind: req.context?.contextKind || 'session',
+            sessionId: req.context?.sessionId?.trim() ?? '',
+            workspaceRoot: req.context?.workspaceRoot?.trim() ?? '',
+            repoIds,
+            isArchivedSession: Boolean(req.context?.isArchivedSession),
+          },
+          pluginIds,
+          locale,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ results: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeEvaluatePluginActivationsResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
    * 更新指定插件的信任状态、启用开关与已授予权限清单。
    *
    * @param req - 插件信任与权限变更请求
@@ -447,6 +511,7 @@ export class PluginRpcService {
     if (!conn) {
       return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
+    const repoIds = sanitizeRepoIds(req.repoIds);
     return new Promise((resolve, reject) => {
       conn.plugin.getPluginView(
         {
@@ -459,6 +524,7 @@ export class PluginRpcService {
           slot: req.slot ?? 'compact',
           cursor: req.cursor ?? '',
           pageSize: req.pageSize ?? 30,
+          ...(repoIds.length > 0 ? { repoIds } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
@@ -499,6 +565,7 @@ export class PluginRpcService {
       return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
     const locale = req.locale?.trim() || this.pool.getClientLocale();
+    const repoIds = sanitizeRepoIds(req.repoIds);
     return new Promise((resolve, reject) => {
       conn.plugin.queryPluginData(
         {
@@ -509,6 +576,7 @@ export class PluginRpcService {
           paramsJson: req.paramsJson ?? '{}',
           knownEtag: req.knownEtag ?? '',
           locale,
+          ...(repoIds.length > 0 ? { repoIds } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
@@ -550,6 +618,7 @@ export class PluginRpcService {
     if (!conn) {
       return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
+    const repoIds = sanitizeRepoIds(req.repoIds);
     return new Promise((resolve, reject) => {
       conn.plugin.invokePluginAction(
         {
@@ -562,6 +631,7 @@ export class PluginRpcService {
           stateJson: req.stateJson ?? '{}',
           cursor: req.cursor ?? '',
           pageSize: req.pageSize ?? 30,
+          ...(repoIds.length > 0 ? { repoIds } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),

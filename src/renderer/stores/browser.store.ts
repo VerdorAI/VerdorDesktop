@@ -218,6 +218,14 @@ export interface BrowserStoreState {
   markTabActivated: (paneKey: BrowserPaneKey, tabId: string, sessionId?: string | null) => void;
   /** 彻底清理指定会话的浏览器分桶与导航缓存（仅在删除会话时调用）。 */
   clearSessionBucket: (sessionId: string) => void;
+  /**
+   * 欢迎态无缝接力至新会话时，将源会话桶（如 `__welcome__::<nodeId>`）完整过户至目标会话，
+   * 原地重写全部 `surfaceKey` / `navState.paneKey` 并迁移导航问题缓存（`design/0102`）。
+   */
+  adoptSessionBucket: (
+    fromSessionId: string,
+    toSessionId: string,
+  ) => ReadonlyMap<BrowserSurfaceKey, BrowserSurfaceKey>;
   /** 归档会话时清理该会话的 AI 专属隔离标签，并将已移交手动标签复位为 `idle` 只读查看态。 */
   clearSessionControlledTabs: (sessionId: string) => void;
   /** 返回指定会话当前处于活跃受控态（`controlState !== 'idle'`）的标签总数。 */
@@ -439,6 +447,28 @@ export function sessionSurfaceKey(
     return `${paneKey}::${tabId}`;
   }
   return formatSessionBrowserSurfaceKey(trimmed, paneKey, tabId);
+}
+
+/** 计算欢迎态过户至新会话时所有标签页的旧表面键 → 新表面键映射（不修改 Store，供 FIFO 重绑前置使用）。 */
+export function computeReboundSurfaceKeyMap(
+  fromSessionId: string,
+  toSessionId: string,
+): Map<BrowserSurfaceKey, BrowserSurfaceKey> {
+  const map = new Map<BrowserSurfaceKey, BrowserSurfaceKey>();
+  const from = fromSessionId.trim();
+  const to = toSessionId.trim();
+  if (!from || !to || from === to) return map;
+  const bucket = useBrowserStore.getState().bySession[from];
+  if (!bucket) return map;
+  for (const paneKey of ['pane-0', 'pane-1'] as const) {
+    for (const tab of bucket.byPane[paneKey].tabs) {
+      const nextKey = sessionSurfaceKey(to, paneKey, tab.id);
+      if (tab.surfaceKey !== nextKey) {
+        map.set(tab.surfaceKey, nextKey);
+      }
+    }
+  }
+  return map;
 }
 
 /** 构造标签页绑定的主进程原生表面键（可选传入 `sessionId` 生成会话命名空间键）。 */
@@ -1166,6 +1196,85 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         remoteControlBySession: nextRemote,
       };
     });
+  },
+
+  adoptSessionBucket: (fromSessionId, toSessionId) => {
+    const from = fromSessionId.trim();
+    const to = toSessionId.trim();
+    const keyMap = new Map<BrowserSurfaceKey, BrowserSurfaceKey>();
+    if (!from || !to || from === to) return keyMap;
+
+    set((prev) => {
+      const source = prev.bySession[from];
+      if (!source) {
+        const empty = prev.bySession[to] ?? createEmptySessionBrowserState();
+        return {
+          activeSessionId: to,
+          bySession: { ...prev.bySession, [to]: empty },
+          byPane: empty.byPane,
+          detectedLocalUrls: empty.detectedLocalUrls,
+        };
+      }
+
+      const rebindPane = (paneKey: BrowserPaneKey): BrowserPaneRecord => {
+        const pane = source.byPane[paneKey];
+        const nextTabs = pane.tabs.map((tab) => {
+          const nextSurfaceKey = sessionSurfaceKey(to, paneKey, tab.id);
+          if (tab.surfaceKey !== nextSurfaceKey) {
+            keyMap.set(tab.surfaceKey, nextSurfaceKey);
+            const prevCleared = clearedNavigationIssues.get(tab.surfaceKey);
+            if (prevCleared) {
+              clearedNavigationIssues.delete(tab.surfaceKey);
+              clearedNavigationIssues.set(nextSurfaceKey, {
+                ...prevCleared,
+                paneKey: nextSurfaceKey,
+              });
+            }
+            const prevLatest = latestNavigationIssues.get(tab.surfaceKey);
+            if (prevLatest) {
+              latestNavigationIssues.delete(tab.surfaceKey);
+              latestNavigationIssues.set(nextSurfaceKey, {
+                ...prevLatest,
+                paneKey: nextSurfaceKey,
+              });
+            }
+          }
+          return {
+            ...tab,
+            surfaceKey: nextSurfaceKey,
+            ...(tab.navState ? { navState: { ...tab.navState, paneKey: nextSurfaceKey } } : {}),
+            ...(tab.ownerSessionId === from ? { ownerSessionId: to } : {}),
+          };
+        });
+        return buildPaneRecord(nextTabs, pane.activeTabId, pane.preset);
+      };
+
+      const nextBucket: SessionBrowserState = {
+        byPane: {
+          'pane-0': rebindPane('pane-0'),
+          'pane-1': rebindPane('pane-1'),
+        },
+        detectedLocalUrls: [...source.detectedLocalUrls],
+      };
+
+      const nextBySession = { ...prev.bySession };
+      delete nextBySession[from];
+      nextBySession[to] = nextBucket;
+
+      const nextAnnotating = prev.annotatingSurfaceKey
+        ? (keyMap.get(prev.annotatingSurfaceKey) ?? prev.annotatingSurfaceKey)
+        : null;
+
+      return {
+        activeSessionId: to,
+        bySession: nextBySession,
+        byPane: nextBucket.byPane,
+        detectedLocalUrls: nextBucket.detectedLocalUrls,
+        annotatingSurfaceKey: nextAnnotating,
+      };
+    });
+
+    return keyMap;
   },
 
   clearSessionControlledTabs: (sessionId) => {
@@ -2217,6 +2326,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
 // 关闭或跨栏迁移当前活跃会话的浏览器标签页模块时同步维护对应分栏的标签与表面状态。
 // 注意：已彻底移除旧版 workspaceRoot 变更 reset()（design/0063 §3.1），且跨会话投影期间通过
 // runWithBrowserUiSyncSuppressed 跳过联动，避免误清会话浏览器分桶。
+if (typeof useUiStore.subscribe === 'function') {
 useUiStore.subscribe((state, previous) => {
   if (uiSyncSuppressDepth > 0) return;
 
@@ -2273,3 +2383,4 @@ useUiStore.subscribe((state, previous) => {
     }
   }
 });
+}

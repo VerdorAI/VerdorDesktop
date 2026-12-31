@@ -8,6 +8,8 @@ import type { CheckMarketUpdatesRequest as _verdor_core_v1_CheckMarketUpdatesReq
 import type { CheckMarketUpdatesResponse as _verdor_core_v1_CheckMarketUpdatesResponse, CheckMarketUpdatesResponse__Output as _verdor_core_v1_CheckMarketUpdatesResponse__Output } from '../../../verdor/core/v1/CheckMarketUpdatesResponse';
 import type { CompletePluginMentionRequest as _verdor_core_v1_CompletePluginMentionRequest, CompletePluginMentionRequest__Output as _verdor_core_v1_CompletePluginMentionRequest__Output } from '../../../verdor/core/v1/CompletePluginMentionRequest';
 import type { CompletePluginMentionResponse as _verdor_core_v1_CompletePluginMentionResponse, CompletePluginMentionResponse__Output as _verdor_core_v1_CompletePluginMentionResponse__Output } from '../../../verdor/core/v1/CompletePluginMentionResponse';
+import type { EvaluatePluginActivationsRequest as _verdor_core_v1_EvaluatePluginActivationsRequest, EvaluatePluginActivationsRequest__Output as _verdor_core_v1_EvaluatePluginActivationsRequest__Output } from '../../../verdor/core/v1/EvaluatePluginActivationsRequest';
+import type { EvaluatePluginActivationsResponse as _verdor_core_v1_EvaluatePluginActivationsResponse, EvaluatePluginActivationsResponse__Output as _verdor_core_v1_EvaluatePluginActivationsResponse__Output } from '../../../verdor/core/v1/EvaluatePluginActivationsResponse';
 import type { GetMarketItemRequest as _verdor_core_v1_GetMarketItemRequest, GetMarketItemRequest__Output as _verdor_core_v1_GetMarketItemRequest__Output } from '../../../verdor/core/v1/GetMarketItemRequest';
 import type { GetMarketItemResponse as _verdor_core_v1_GetMarketItemResponse, GetMarketItemResponse__Output as _verdor_core_v1_GetMarketItemResponse__Output } from '../../../verdor/core/v1/GetMarketItemResponse';
 import type { GetPluginSecretStatusRequest as _verdor_core_v1_GetPluginSecretStatusRequest, GetPluginSecretStatusRequest__Output as _verdor_core_v1_GetPluginSecretStatusRequest__Output } from '../../../verdor/core/v1/GetPluginSecretStatusRequest';
@@ -108,6 +110,15 @@ export interface PluginServiceClient extends grpc.Client {
   completePluginMention(argument: _verdor_core_v1_CompletePluginMentionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_CompletePluginMentionResponse__Output>): grpc.ClientUnaryCall;
   completePluginMention(argument: _verdor_core_v1_CompletePluginMentionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CompletePluginMentionResponse__Output>): grpc.ClientUnaryCall;
   completePluginMention(argument: _verdor_core_v1_CompletePluginMentionRequest, callback: grpc.requestCallback<_verdor_core_v1_CompletePluginMentionResponse__Output>): grpc.ClientUnaryCall;
+  
+  EvaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  EvaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  EvaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  EvaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  evaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  evaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  evaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
+  evaluatePluginActivations(argument: _verdor_core_v1_EvaluatePluginActivationsRequest, callback: grpc.requestCallback<_verdor_core_v1_EvaluatePluginActivationsResponse__Output>): grpc.ClientUnaryCall;
   
   GetMarketItem(argument: _verdor_core_v1_GetMarketItemRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetMarketItemResponse__Output>): grpc.ClientUnaryCall;
   GetMarketItem(argument: _verdor_core_v1_GetMarketItemRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetMarketItemResponse__Output>): grpc.ClientUnaryCall;
@@ -442,6 +453,8 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   
   CompletePluginMention: grpc.handleUnaryCall<_verdor_core_v1_CompletePluginMentionRequest__Output, _verdor_core_v1_CompletePluginMentionResponse>;
   
+  EvaluatePluginActivations: grpc.handleUnaryCall<_verdor_core_v1_EvaluatePluginActivationsRequest__Output, _verdor_core_v1_EvaluatePluginActivationsResponse>;
+  
   GetMarketItem: grpc.handleUnaryCall<_verdor_core_v1_GetMarketItemRequest__Output, _verdor_core_v1_GetMarketItemResponse>;
   
   GetPluginSecretStatus: grpc.handleUnaryCall<_verdor_core_v1_GetPluginSecretStatusRequest__Output, _verdor_core_v1_GetPluginSecretStatusResponse>;
@@ -520,6 +533,7 @@ export interface PluginServiceDefinition extends grpc.ServiceDefinition {
   BrowserImportCookies: MethodDefinition<_verdor_core_v1_BrowserImportCookiesRequest, _verdor_core_v1_BrowserImportCookiesResponse, _verdor_core_v1_BrowserImportCookiesRequest__Output, _verdor_core_v1_BrowserImportCookiesResponse__Output>
   CheckMarketUpdates: MethodDefinition<_verdor_core_v1_CheckMarketUpdatesRequest, _verdor_core_v1_CheckMarketUpdatesResponse, _verdor_core_v1_CheckMarketUpdatesRequest__Output, _verdor_core_v1_CheckMarketUpdatesResponse__Output>
   CompletePluginMention: MethodDefinition<_verdor_core_v1_CompletePluginMentionRequest, _verdor_core_v1_CompletePluginMentionResponse, _verdor_core_v1_CompletePluginMentionRequest__Output, _verdor_core_v1_CompletePluginMentionResponse__Output>
+  EvaluatePluginActivations: MethodDefinition<_verdor_core_v1_EvaluatePluginActivationsRequest, _verdor_core_v1_EvaluatePluginActivationsResponse, _verdor_core_v1_EvaluatePluginActivationsRequest__Output, _verdor_core_v1_EvaluatePluginActivationsResponse__Output>
   GetMarketItem: MethodDefinition<_verdor_core_v1_GetMarketItemRequest, _verdor_core_v1_GetMarketItemResponse, _verdor_core_v1_GetMarketItemRequest__Output, _verdor_core_v1_GetMarketItemResponse__Output>
   GetPluginSecretStatus: MethodDefinition<_verdor_core_v1_GetPluginSecretStatusRequest, _verdor_core_v1_GetPluginSecretStatusResponse, _verdor_core_v1_GetPluginSecretStatusRequest__Output, _verdor_core_v1_GetPluginSecretStatusResponse__Output>
   GetPluginView: MethodDefinition<_verdor_core_v1_GetPluginViewRequest, _verdor_core_v1_GetPluginViewResponse, _verdor_core_v1_GetPluginViewRequest__Output, _verdor_core_v1_GetPluginViewResponse__Output>

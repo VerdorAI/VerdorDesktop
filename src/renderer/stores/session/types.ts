@@ -173,11 +173,11 @@ export interface SessionEntranceOptions {
    * - `'new-session'`：由欢迎页或输入舱发起的新会话，等待首条消息与 `MagicSendGenie` 落稳后再展右侧；
    * - `'none'`：豁免门禁（如 `/projects` 页内嵌直聊 `WorkspaceInlineChatPane`）。
    */
-  readonly entranceMode?: 'auto' | 'new-session' | 'none';
+  readonly entranceMode?: 'auto' | 'new-session' | 'welcome-handoff' | 'none';
   /** 首条乐观消息关联的 `clientCmdId`，供 `<FirstMessage />` 精确认领 `MagicSendGenie` 飞行（P0-3）。 */
   readonly firstMessageClientCmdId?: string;
-  /** 新建会话在切换 `activeSessionId` 与 `selectSession` 之前同步执行的前置登记回调（P0-3）。 */
-  readonly beforeSelectCreated?: (created: SessionSummary__Output) => void;
+  /** 新建会话在切换 `activeSessionId` 与 `selectSession` 之前执行的前置登记回调（支持异步以承载欢迎态右侧栏原子接力，design/0102）。 */
+  readonly beforeSelectCreated?: (created: SessionSummary__Output) => void | Promise<void>;
 }
 
 export interface SessionStoreState {

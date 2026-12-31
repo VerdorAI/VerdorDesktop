@@ -62,7 +62,8 @@ export function isExternalWindowFullyExpanded(
   );
 }
 
-interface BaseOverlaySlot<TContext> {
+interface BaseOverlaySlot<TContext, K extends string = string> {
+  key: K;
   context: TContext;
   mode: InwardDofOverlayMode;
   occluded: boolean;
@@ -118,16 +119,30 @@ function normalizeCornerRadiusPx(value: number | undefined): number {
  * 每个实例持有独立的 `slots` 容器与窗口生命周期，互不串扰。
  */
 class BaseDofOverlayManager<K extends string, TContext> {
-  private readonly slots = new Map<K, BaseOverlaySlot<TContext>>();
+  private readonly slots = new Map<K, BaseOverlaySlot<TContext, K>>();
 
   public constructor(private readonly adapter: DofOverlayHostAdapter<K, TContext>) {}
 
-  public getSlot(key: K): BaseOverlaySlot<TContext> | undefined {
+  public getSlot(key: K): BaseOverlaySlot<TContext, K> | undefined {
     return this.slots.get(key);
   }
 
-  public getSlots(): IterableIterator<[K, BaseOverlaySlot<TContext>]> {
+  public getSlots(): IterableIterator<[K, BaseOverlaySlot<TContext, K>]> {
     return this.slots.entries();
+  }
+
+  /** 将已存在的覆盖层槽位原地重绑定至新键，保留窗口与挂起脚本队列（`design/0102`）。 */
+  public rebindKey(oldKey: K, newKey: K): boolean {
+    if (oldKey === newKey) return false;
+    const slot = this.slots.get(oldKey);
+    if (!slot) return false;
+    if (this.slots.has(newKey)) {
+      this.dispose(newKey);
+    }
+    this.slots.delete(oldKey);
+    slot.key = newKey;
+    this.slots.set(newKey, slot);
+    return true;
   }
 
   public setSlotState(
@@ -140,6 +155,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     let slot = this.slots.get(key);
     if (!slot) {
       slot = {
+        key,
         context,
         mode: 'idle',
         occluded,
@@ -307,7 +323,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     });
   }
 
-  public destroySlotWindow(slot: BaseOverlaySlot<TContext>): void {
+  public destroySlotWindow(slot: BaseOverlaySlot<TContext, K>): void {
     if (slot.idleDestroyTimer !== null) {
       clearTimeout(slot.idleDestroyTimer);
       slot.idleDestroyTimer = null;
@@ -323,7 +339,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     slot.window = null;
   }
 
-  private resolveReadyWaiters(slot: BaseOverlaySlot<TContext>, ready: boolean): void {
+  private resolveReadyWaiters(slot: BaseOverlaySlot<TContext, K>, ready: boolean): void {
     if (slot.readyWaiters.length === 0) return;
     const waiters = slot.readyWaiters.splice(0, slot.readyWaiters.length);
     for (const cb of waiters) {
@@ -331,7 +347,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     }
   }
 
-  public syncSlot(key: K, slot: BaseOverlaySlot<TContext>): void {
+  public syncSlot(key: K, slot: BaseOverlaySlot<TContext, K>): void {
     const embedded = this.adapter.embedded?.(slot.context);
     if (embedded) {
       embedded.sync(slot.occluded ? 'idle' : slot.mode);
@@ -416,7 +432,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     this.adapter.onDisposeAll?.();
   }
 
-  private runOverlayScript(slot: BaseOverlaySlot<TContext>, script: string): void {
+  private runOverlayScript(slot: BaseOverlaySlot<TContext, K>, script: string): void {
     const embedded = this.adapter.embedded?.(slot.context);
     if (embedded) {
       embedded.run(script);
@@ -432,7 +448,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     slot.pendingScripts.push(script);
   }
 
-  private flushPendingScripts(slot: BaseOverlaySlot<TContext>): void {
+  private flushPendingScripts(slot: BaseOverlaySlot<TContext, K>): void {
     if (!slot.ready || !slot.window || slot.window.isDestroyed()) return;
     if (slot.pendingScripts.length === 0) return;
     const batch = slot.pendingScripts.splice(0, slot.pendingScripts.length);
@@ -443,7 +459,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
 
   private createOverlayWindow(
     key: K,
-    slot: BaseOverlaySlot<TContext>,
+    slot: BaseOverlaySlot<TContext, K>,
     initialRect: Electron.Rectangle,
   ): void {
     slot.creating = true;
@@ -468,7 +484,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     void overlay
       .loadURL(htmlUrl)
       .then(() => {
-        if (this.slots.get(key) !== slot || slot.window !== overlay) {
+        if (this.slots.get(slot.key) !== slot || slot.window !== overlay) {
           if (!overlay.isDestroyed()) overlay.destroy();
           return;
         }
@@ -479,14 +495,14 @@ class BaseDofOverlayManager<K extends string, TContext> {
           return;
         }
         slot.ready = true;
-        this.syncSlot(key, slot);
+        this.syncSlot(slot.key, slot);
         this.resolveReadyWaiters(
           slot,
           !slot.occluded && slot.mode !== 'idle' && this.adapter.canCreateOverlay(slot.context),
         );
       })
       .catch(() => {
-        if (this.slots.get(key) !== slot || slot.window !== overlay) {
+        if (this.slots.get(slot.key) !== slot || slot.window !== overlay) {
           if (!overlay.isDestroyed()) overlay.destroy();
           return;
         }
@@ -497,7 +513,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
       });
   }
 
-  private applyCornerRadiusToWindow(slot: BaseOverlaySlot<TContext>): void {
+  private applyCornerRadiusToWindow(slot: BaseOverlaySlot<TContext, K>): void {
     const overlay = slot.window;
     if (!overlay || overlay.isDestroyed()) return;
     if (slot.lastAppliedCornerRadius === slot.cornerRadius) return;
@@ -509,7 +525,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
       .catch(() => {});
   }
 
-  private applyModeToWindow(slot: BaseOverlaySlot<TContext>): void {
+  private applyModeToWindow(slot: BaseOverlaySlot<TContext, K>): void {
     const overlay = slot.window;
     if (!overlay || overlay.isDestroyed() || slot.mode === 'idle') return;
     if (slot.lastAppliedMode === slot.mode) return;
@@ -716,6 +732,11 @@ export class NativeDofOverlayManager {
   /** 销毁单个表面的覆盖层资源。 */
   public dispose(paneKey: BrowserSurfaceKey): void {
     this.core.dispose(paneKey);
+  }
+
+  /** 将指定表面的景深覆盖层原地重绑定至新表面键（`design/0102`）。 */
+  public rebindKey(oldKey: BrowserSurfaceKey, newKey: BrowserSurfaceKey): boolean {
+    return this.core.rebindKey(oldKey, newKey);
   }
 
   /** 销毁全部覆盖层并注销主窗口监听器。 */

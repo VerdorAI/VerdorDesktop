@@ -19,6 +19,8 @@ import type {
   DaemonBrowserImportCookiesResult,
   DockPluginWindowInput,
   DockPluginWindowResult,
+  EvaluatePluginActivationsInput,
+  EvaluatePluginActivationsResult,
   ExternalPluginInspectionDto,
   GetMarketItemInput,
   GetPluginSecretStatusInput,
@@ -145,6 +147,17 @@ export interface PluginPreviewBridge {
    * @returns 插件列表与全局插件开关状态
    */
   listPlugins?(req?: ListPluginsInput): Promise<ListPluginsResult>;
+
+  /**
+   * 批量评估需守护进程参与的插件激活态规则（文件/配置/凭据及可选动态检查，design/0102）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginEvaluateActivations}；远端旧版守护进程返回 `UNIMPLEMENTED`
+   * 时，适配器优雅降级返回 `{ results: [], unimplemented: true }`。
+   */
+  evaluatePluginActivations?(
+    req: EvaluatePluginActivationsInput,
+  ): Promise<EvaluatePluginActivationsResult>;
 
   /**
    * 更新插件的用户信任状态、启用开关及已授予权限集合。

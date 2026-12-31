@@ -7,13 +7,14 @@
 
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type {
-  BrowserOccludedOptions,
-  BrowserSessionTabSummary,
-  BrowserSurfaceKey,
-  BrowserTabControlAction,
-  BrowserViewportBounds,
-  OverlayPortalBounds,
+import {
+  isWelcomeBrowserSessionId,
+  type BrowserOccludedOptions,
+  type BrowserSessionTabSummary,
+  type BrowserSurfaceKey,
+  type BrowserTabControlAction,
+  type BrowserViewportBounds,
+  type OverlayPortalBounds,
 } from '../../shared/types/browser';
 import type { WindowManager } from '../app';
 import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
@@ -37,9 +38,10 @@ export function registerBrowserIpc(
   const applyActiveSession = (rawSessionId: string | null | undefined): void => {
     const normalized = typeof rawSessionId === 'string' ? rawSessionId.trim() : '';
     const nextSessionId = normalized || null;
+    const isWelcome = isWelcomeBrowserSessionId(nextSessionId);
     manager.setActiveSession(nextSessionId);
-    automation?.setActiveSession(nextSessionId);
-    connections?.reportActiveBrowserSession(normalized);
+    automation?.setActiveSession(isWelcome ? null : nextSessionId);
+    connections?.reportActiveBrowserSession(isWelcome ? '' : normalized);
   };
 
   const handlers: Record<string, (...args: never[]) => unknown> = {
@@ -87,7 +89,11 @@ export function registerBrowserIpc(
       sessionId: string,
       tabs: readonly BrowserSessionTabSummary[],
     ) => {
-      if (typeof sessionId === 'string' && Array.isArray(tabs)) {
+      if (
+        typeof sessionId === 'string' &&
+        !isWelcomeBrowserSessionId(sessionId.trim()) &&
+        Array.isArray(tabs)
+      ) {
         automation?.syncSessionTabs(sessionId, tabs);
       }
     }) as (...args: never[]) => unknown,
@@ -135,9 +141,25 @@ export function registerBrowserIpc(
     [IPC_INVOKE.browserDisposeSessionSurfaces]: ((sessionId: string) => {
       if (typeof sessionId === 'string' && sessionId.trim()) {
         const sid = sessionId.trim();
-        automation?.revokeSession(sid, 'session_disposed');
+        if (!isWelcomeBrowserSessionId(sid)) {
+          automation?.revokeSession(sid, 'session_disposed');
+        }
         manager.disposeSessionSurfaces(sid);
       }
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserRebindSessionSurfaces]: ((
+      fromSessionKey: string,
+      toSessionId: string,
+    ) => {
+      if (
+        !manager ||
+        typeof manager.rebindSessionSurfaces !== 'function' ||
+        typeof fromSessionKey !== 'string' ||
+        typeof toSessionId !== 'string'
+      ) {
+        return { reboundCount: 0 };
+      }
+      return manager.rebindSessionSurfaces(fromSessionKey, toSessionId);
     }) as (...args: never[]) => unknown,
   };
 

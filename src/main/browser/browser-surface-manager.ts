@@ -21,6 +21,7 @@ import contextMenu from 'electron-context-menu';
 import { tMain } from '../i18n';
 import {
   VALID_BROWSER_SURFACE_KEY_RE,
+  formatSessionBrowserSurfaceKey,
   parseBrowserSurfaceKey,
   toSafeBrowserSessionKey,
   type BrowserConsoleIssue,
@@ -543,6 +544,85 @@ export class BrowserSurfaceManager {
   }
 
   /**
+   * 欢迎态无缝接力至新建会话时，将归属 `fromSessionKey` 的存活原生浏览器表面原地重绑定至 `toSessionId`，
+   * 绝不销毁 `webContents` 或触发页面重载（`design/0102`）。
+   */
+  public rebindSessionSurfaces(
+    fromSessionKey: string,
+    toSessionId: string,
+  ): { reboundCount: number } {
+    const trimmedFrom = typeof fromSessionKey === 'string' ? fromSessionKey.trim() : '';
+    const trimmedTo = typeof toSessionId === 'string' ? toSessionId.trim() : '';
+    if (!trimmedFrom || !trimmedTo) {
+      return { reboundCount: 0 };
+    }
+    const fromSafe = toSafeBrowserSessionKey(trimmedFrom);
+    const toSafe = toSafeBrowserSessionKey(trimmedTo);
+    if (fromSafe === toSafe) {
+      return { reboundCount: 0 };
+    }
+
+    let reboundCount = 0;
+    const reboundSurfaces: BrowserSurface[] = [];
+    for (const [oldKey, surface] of [...this.surfaces.entries()]) {
+      if (this.surfaces.get(oldKey) !== surface) continue;
+      if (!this.matchesSession(oldKey, surface, trimmedFrom, fromSafe)) continue;
+
+      const hadPendingFreeze = surface.pendingFreezeToken !== undefined;
+      this.clearPendingFreeze(surface);
+      surface.snapshot = undefined;
+
+      if (surface.view.webContents.isDestroyed()) {
+        this.cleanupDestroyedSurface(oldKey, surface);
+        continue;
+      }
+
+      const parsed = parseBrowserSurfaceKey(oldKey);
+      if (!parsed) {
+        continue;
+      }
+      const newKey = formatSessionBrowserSurfaceKey(trimmedTo, parsed.paneKey, parsed.tabId);
+      if (newKey !== oldKey && this.surfaces.has(newKey)) {
+        this.disposeView(newKey, 'manual');
+      }
+
+      this.surfaces.delete(oldKey);
+      surface.key = newKey;
+      surface.ownerSessionId = trimmedTo;
+      surface.ownerSessionSafeKey = toSafe;
+      surface.lastActiveAt = Date.now();
+      this.surfaces.set(newKey, surface);
+
+      if (this.occludedPanes.has(oldKey)) {
+        this.occludedPanes.delete(oldKey);
+        this.occludedPanes.add(newKey);
+      }
+      this.dofOverlays.rebindKey(oldKey, newKey);
+
+      if (hadPendingFreeze && this.occludedPanes.has(newKey) && surface.hostKind === 'main') {
+        surface.view.setVisible(false);
+        this.applyHiddenThrottlingIfIdle(newKey, surface);
+      }
+
+      reboundSurfaces.push(surface);
+      reboundCount += 1;
+    }
+
+    if (this.activeSessionSafeKey === fromSafe || this.activeSessionId === trimmedFrom) {
+      this.activeSessionId = trimmedTo;
+      this.activeSessionSafeKey = toSafe;
+    }
+
+    for (const surface of reboundSurfaces) {
+      if (surface.desiredDofMode !== 'idle' && !surface.view.webContents.isDestroyed()) {
+        this.syncEffectiveDofOverlay(surface.key, surface);
+      }
+    }
+
+    return { reboundCount };
+  }
+
+  /**
    * 批量销毁归属指定会话的全部原生浏览器表面（含离屏宿主内与主窗口内视图），供会话删除/归档时调用。
    */
   public disposeSessionSurfaces(sessionId: string): void {
@@ -800,17 +880,18 @@ export class BrowserSurfaceManager {
         this.clearPendingFreeze(surface);
         surface.pendingFreezeToken = freezeToken;
         surface.pendingFreezeTimer = setTimeout(() => {
+          const currentKey = surface.key;
           if (
-            this.surfaces.get(paneKey) === surface &&
+            this.surfaces.get(currentKey) === surface &&
             surface.pendingFreezeToken === freezeToken &&
-            this.occludedPanes.has(paneKey) &&
+            this.occludedPanes.has(currentKey) &&
             surface.hostKind === 'main' &&
             !surface.view.webContents.isDestroyed()
           ) {
             surface.pendingFreezeTimer = undefined;
             surface.pendingFreezeToken = undefined;
             surface.view.setVisible(false);
-            this.applyHiddenThrottlingIfIdle(paneKey, surface);
+            this.applyHiddenThrottlingIfIdle(currentKey, surface);
           }
         }, BrowserSurfaceManager.DEFERRED_HIDE_TIMEOUT_MS);
 
@@ -822,9 +903,10 @@ export class BrowserSurfaceManager {
           tMain('notifications:shell.browserErrors.captureTimeout'),
         ).then(
           (image) => {
+            const currentKey = surface.key;
             if (
-              this.surfaces.get(paneKey) !== surface ||
-              !this.occludedPanes.has(paneKey) ||
+              this.surfaces.get(currentKey) !== surface ||
+              !this.occludedPanes.has(currentKey) ||
               surface.pendingFreezeToken !== freezeToken
             ) {
               return {};
@@ -834,22 +916,23 @@ export class BrowserSurfaceManager {
               this.clearPendingFreeze(surface);
               if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
                 surface.view.setVisible(false);
-                this.applyHiddenThrottlingIfIdle(paneKey, surface);
+                this.applyHiddenThrottlingIfIdle(currentKey, surface);
               }
               return {};
             }
             return { ...encoded, freezeToken };
           },
           () => {
+            const currentKey = surface.key;
             if (
-              this.surfaces.get(paneKey) === surface &&
+              this.surfaces.get(currentKey) === surface &&
               surface.pendingFreezeToken === freezeToken &&
-              this.occludedPanes.has(paneKey)
+              this.occludedPanes.has(currentKey)
             ) {
               this.clearPendingFreeze(surface);
               if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
                 surface.view.setVisible(false);
-                this.applyHiddenThrottlingIfIdle(paneKey, surface);
+                this.applyHiddenThrottlingIfIdle(currentKey, surface);
               }
             }
             return {};
@@ -870,13 +953,14 @@ export class BrowserSurfaceManager {
             () => ({}),
           )
           .finally(() => {
+            const currentKey = surface.key;
             if (
-              this.surfaces.get(paneKey) === surface &&
-              this.occludedPanes.has(paneKey) &&
+              this.surfaces.get(currentKey) === surface &&
+              this.occludedPanes.has(currentKey) &&
               surface.hostKind === 'main' &&
               !surface.view.webContents.isDestroyed()
             ) {
-              this.applyHiddenThrottlingIfIdle(paneKey, surface);
+              this.applyHiddenThrottlingIfIdle(currentKey, surface);
             }
           });
         if (!surface.view.webContents.isDestroyed()) {
@@ -889,13 +973,14 @@ export class BrowserSurfaceManager {
       if (!surface.view.webContents.isDestroyed()) {
         surface.view.setVisible(false);
         void surface.snapshot.finally(() => {
+          const currentKey = surface.key;
           if (
-            this.surfaces.get(paneKey) === surface &&
-            this.occludedPanes.has(paneKey) &&
+            this.surfaces.get(currentKey) === surface &&
+            this.occludedPanes.has(currentKey) &&
             surface.hostKind === 'main' &&
             !surface.view.webContents.isDestroyed()
           ) {
-            this.applyHiddenThrottlingIfIdle(paneKey, surface);
+            this.applyHiddenThrottlingIfIdle(currentKey, surface);
           }
         });
       }
@@ -903,7 +988,7 @@ export class BrowserSurfaceManager {
 
     const snapshot = surface.snapshot;
     const result = await snapshot;
-    return this.surfaces.get(paneKey) === surface && surface.snapshot === snapshot ? result : {};
+    return this.surfaces.get(surface.key) === surface && surface.snapshot === snapshot ? result : {};
   }
 
   /**
@@ -1096,7 +1181,7 @@ export class BrowserSurfaceManager {
 
   /** 语言切换后为全部存活的内嵌浏览器表面重新挂载本地化右键上下文菜单。 */
   public refreshLocale(): void {
-    for (const [paneKey, surface] of this.surfaces.entries()) {
+    for (const surface of this.surfaces.values()) {
       const contents = surface.view.webContents;
       if (contents.isDestroyed()) continue;
       try {
@@ -1104,7 +1189,7 @@ export class BrowserSurfaceManager {
       } catch {
         // 忽略旧菜单卸载异常
       }
-      surface.disposeMenu = this.installSurfaceContextMenu(paneKey, contents);
+      surface.disposeMenu = this.installSurfaceContextMenu(surface, contents);
     }
   }
 
@@ -1344,13 +1429,13 @@ export class BrowserSurfaceManager {
   }
 
   private installSurfaceContextMenu(
-    paneKey: BrowserSurfaceKey,
+    surface: BrowserSurface,
     contents: Electron.WebContents,
   ): () => void {
     return this.host.installContextMenu({
       window: contents,
       showInspectElement: true,
-      shouldShowMenu: () => !this.hooks.isSurfaceControlled?.(paneKey),
+      shouldShowMenu: () => !this.hooks.isSurfaceControlled?.(surface.key),
       labels: {
         cut: tMain('notifications:shell.contextMenu.cut'),
         copy: tMain('notifications:shell.contextMenu.copy'),
@@ -1368,7 +1453,7 @@ export class BrowserSurfaceManager {
         {
           ...actions.inspect(),
           click: () => {
-            this.openDevTools(paneKey);
+            this.openDevTools(surface.key);
             contents.inspectElement(params.x, params.y);
           },
         },
@@ -1426,6 +1511,7 @@ export class BrowserSurfaceManager {
           }
         : undefined;
     const surface: BrowserSurface = {
+      key: paneKey,
       window: window && !window.isDestroyed() ? window : null,
       view,
       hostKind: 'main',
@@ -1438,14 +1524,16 @@ export class BrowserSurfaceManager {
       bounds: initialBounds,
       consoleIssues: [],
       faviconFetchSeq: 0,
-      disposeMenu: this.installSurfaceContextMenu(paneKey, contents),
+      disposeMenu: () => undefined,
     };
+    surface.disposeMenu = this.installSurfaceContextMenu(surface, contents);
     this.surfaces.set(paneKey, surface);
 
     const emit = () => {
-      if (this.surfaces.get(paneKey) !== surface || contents.isDestroyed()) return;
+      const currentKey = surface.key;
+      if (this.surfaces.get(currentKey) !== surface || contents.isDestroyed()) return;
       this.onNavigationState({
-        paneKey,
+        paneKey: currentKey,
         url: contents.getURL(),
         title: contents.getTitle(),
         ...(surface.faviconUrl ? { faviconUrl: surface.faviconUrl } : {}),
@@ -1462,11 +1550,12 @@ export class BrowserSurfaceManager {
     ) => {
       try {
         const safeUrl = validateAllowedBrowserUrl(event.url);
+        const currentKey = surface.key;
         if (
           event.isMainFrame &&
-          this.hooks.isSurfaceControlled?.(paneKey) &&
+          this.hooks.isSurfaceControlled?.(currentKey) &&
           this.hooks.isControlledNavigationAllowed &&
-          !this.hooks.isControlledNavigationAllowed(paneKey, safeUrl, { isRedirect })
+          !this.hooks.isControlledNavigationAllowed(currentKey, safeUrl, { isRedirect })
         ) {
           event.preventDefault();
           surface.lastError = tMain('notifications:shell.browserErrors.externalNavBlocked', {
@@ -1486,24 +1575,25 @@ export class BrowserSurfaceManager {
     contents.on('will-frame-navigate', (ev) => guardNavigation(ev, false));
     contents.on('will-redirect', (ev) => guardNavigation(ev, true));
     contents.on('context-menu', (event) => {
-      if (this.hooks.isSurfaceControlled?.(paneKey)) {
+      if (this.hooks.isSurfaceControlled?.(surface.key)) {
         event.preventDefault();
       }
     });
     contents.setWindowOpenHandler(({ url, disposition }) => {
+      const currentKey = surface.key;
       // 智能体受控标签页严禁唤起外部系统应用（shell.openExternal）或逃逸至用户 Cookie 分区；
       // 仅当挂载了自动化控制器 onControlledWindowOpen 且目标域名通过受控导航守卫时，才在当前会话隔离内置浏览器创建新标签页（design/0090）。
-      if (this.hooks.isSurfaceControlled?.(paneKey)) {
+      if (this.hooks.isSurfaceControlled?.(currentKey)) {
         const safeControlledUrl = allowedUrl(url);
         if (
           safeControlledUrl &&
           this.hooks.onControlledWindowOpen &&
           (!this.hooks.isControlledNavigationAllowed ||
-            this.hooks.isControlledNavigationAllowed(paneKey, safeControlledUrl, {
+            this.hooks.isControlledNavigationAllowed(currentKey, safeControlledUrl, {
               isRedirect: false,
             }))
         ) {
-          this.hooks.onControlledWindowOpen(paneKey, safeControlledUrl, disposition);
+          this.hooks.onControlledWindowOpen(currentKey, safeControlledUrl, disposition);
         }
         return { action: 'deny' };
       }
@@ -1516,7 +1606,7 @@ export class BrowserSurfaceManager {
           disposition === 'new-window';
         if (this.onOpenLinkInTab && shouldOpenInInternalTab) {
           this.onOpenLinkInTab({
-            sourceSurfaceKey: paneKey,
+            sourceSurfaceKey: currentKey,
             url: safeUrl,
             activate: disposition !== 'background-tab',
           });
@@ -1550,7 +1640,7 @@ export class BrowserSurfaceManager {
     contents.on('did-navigate-in-page', emit);
     contents.on('page-title-updated', emit);
     contents.on('page-favicon-updated', (_event, favicons) => {
-      void this.handlePageFaviconUpdated(paneKey, surface, contents, favicons, emit);
+      void this.handlePageFaviconUpdated(surface, contents, favicons, emit);
     });
     contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // Chromium 的 ERR_ABORTED 表示导航被替换或取消。
@@ -1567,11 +1657,11 @@ export class BrowserSurfaceManager {
 
     if (typeof contents.once === 'function') {
       contents.once('destroyed', () => {
-        this.cleanupDestroyedSurface(paneKey, surface);
+        this.cleanupDestroyedSurface(surface.key, surface);
       });
     } else {
       contents.on('destroyed', () => {
-        this.cleanupDestroyedSurface(paneKey, surface);
+        this.cleanupDestroyedSurface(surface.key, surface);
       });
     }
 
@@ -1589,7 +1679,6 @@ export class BrowserSurfaceManager {
   }
 
   private async handlePageFaviconUpdated(
-    paneKey: BrowserSurfaceKey,
     surface: BrowserSurface,
     contents: Electron.WebContents,
     favicons: readonly string[],
@@ -1602,7 +1691,7 @@ export class BrowserSurfaceManager {
     const currentOrigin = extractOriginSafe(contents.getURL());
     const cached = this.getCachedFavicon(candidate);
     if (cached) {
-      if (this.surfaces.get(paneKey) !== surface || contents.isDestroyed()) return;
+      if (this.surfaces.get(surface.key) !== surface || contents.isDestroyed()) return;
       surface.faviconUrl = cached;
       surface.faviconSourceUrl = candidate;
       surface.faviconOrigin = currentOrigin;
@@ -1614,7 +1703,7 @@ export class BrowserSurfaceManager {
     const dataUrl = await resolveFaviconToDataUrl(contents, candidate);
     if (!dataUrl) return;
     if (
-      this.surfaces.get(paneKey) !== surface ||
+      this.surfaces.get(surface.key) !== surface ||
       contents.isDestroyed() ||
       surface.faviconFetchSeq !== seq
     ) {
@@ -1652,6 +1741,7 @@ export class BrowserSurfaceManager {
 // ==============================
 
 interface BrowserSurface {
+  key: BrowserSurfaceKey;
   window: BrowserWindow | null;
   readonly view: WebContentsView;
   hostKind: 'main' | 'offscreen';

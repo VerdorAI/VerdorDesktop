@@ -42,10 +42,9 @@ import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
-  resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
-  resolveSessionMounts,
   sanitizeWorkspaceRpcRoot,
+  useEffectiveMounts,
   useProjectStore,
 } from '@/stores/project.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -291,16 +290,25 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation(['rightSide', 'common']);
+  const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const session = useSessionStore((state) => state.view.session);
+  const hasSession = Boolean(activeSessionId);
+  // 欢迎态无会话时隐藏「检查（checkpoints）」分段，并将历史残留的 checkpoints 状态安全派生回退为 changes（design/0102）。
+  const visibleTabIds = React.useMemo<readonly GitSubView[]>(
+    () => (hasSession ? tabIds : ['changes', 'history']),
+    [hasSession],
+  );
   const tabs = React.useMemo<readonly [GitSubView, string][]>(
-    () => tabIds.map((id) => [id, t(`git.tabs.${id}`)]),
-    [t],
+    () => visibleTabIds.map((id) => [id, t(`git.tabs.${id}`)]),
+    [t, visibleTabIds],
   );
   const filters = React.useMemo<readonly [GitDiffFilter, string][]>(
     () => filterIds.map((id) => [id, t(`git.filters.${id}`)]),
     [t],
   );
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
-  const subView = useWorkspaceStore((state) => state.gitSubView);
+  const rawSubView = useWorkspaceStore((state) => state.gitSubView);
+  const subView: GitSubView = !hasSession && rawSubView === 'checkpoints' ? 'changes' : rawSubView;
   const filter = useWorkspaceStore((state) => state.diffFilter);
   const reviewQueue = useWorkspaceStore((state) => state.pendingReviewComments);
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
@@ -308,8 +316,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const codeFontSizePx = useUiStore((state) => state.resolvedFonts.codeFontSizePx);
-  const activeSessionId = useSessionStore((state) => state.activeSessionId);
-  const session = useSessionStore((state) => state.view.session);
   const hasBuiltinCommitAssist = useConnectionStore((state) => {
     const nodeKey =
       state.activeNodeId ||
@@ -360,19 +366,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [committedTurns, activeTurnToolSig]);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
-  const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
-  const mounts = React.useMemo(
-    () => resolveSessionMounts(session, projectsById),
-    [projectsById, session],
-  );
-  const activeMount = React.useMemo(
-    () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
-    [activeMountIdBySession, projectsById, session],
-  );
-  // 仅当存在活跃会话且聚焦到真实挂载仓（或兼容旧单仓）时才允许读取 Git 状态，0 挂载与无会话一律为空态。
+  const { mounts, activeMount, setActiveMountId } = useEffectiveMounts();
+  // 有会话走会话聚焦挂载/旧单仓；欢迎态走已选草稿项目（design/0102）。
   const home = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
-    : '';
+    : sanitizeWorkspaceRpcRoot(activeMount?.activeTargetPath || activeMount?.originRootPath);
   const root = home ? sanitizeWorkspaceRpcRoot(gitTarget) || home : '';
   const activeGitScope = `${root}::${session?.projectId ?? ''}::${activeMount?.mountId ?? ''}`;
   activeGitScopeRef.current = activeGitScope;
@@ -758,8 +756,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       ? mountRepos.find((m) => m.root === pending.workspaceRoot)
       : undefined;
     if (!matchesCurrentRoot && !matchedMount) return;
-    if (!matchesCurrentRoot && matchedMount && session?.sessionId) {
-      setActiveMountForSession(session.sessionId, matchedMount.mountId);
+    if (!matchesCurrentRoot && matchedMount) {
+      setActiveMountId(matchedMount.mountId);
       return;
     }
     const match =
@@ -776,7 +774,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       sequence: (prev?.sequence ?? 0) + 1,
       comment: pending.comment,
     }));
-  }, [externalGitJumpSeq, files, mountRepos, root, session?.sessionId, setActiveMountForSession]);
+  }, [externalGitJumpSeq, files, mountRepos, root, setActiveMountId]);
 
   const activateRef = React.useRef<(id: string) => void>(() => {});
   const activate = React.useCallback((id: string) => {
@@ -785,8 +783,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const jumpInRoot = (targetRoot: string, mountId: string | undefined, file: EnrichedGitFile, comment?: PendingReviewComment) => {
     clearPendingGitCommentJump();
-    if (mountId && session?.sessionId && mountId !== activeMount?.mountId) {
-      setActiveMountForSession(session.sessionId, mountId);
+    if (mountId && mountId !== activeMount?.mountId) {
+      setActiveMountId(mountId);
     }
     const id = gitFileId(file);
     ws().selectFile(file.path);
@@ -854,9 +852,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     setInfoCardOpen(false);
     setScrollToCommitRequest(null);
     ws().selectGitCommit(null);
-    if (session?.sessionId) {
-      setActiveMountForSession(session.sessionId, mountId);
-    }
+    setActiveMountId(mountId);
   };
 
   const handleSelectCommit = (
@@ -1468,7 +1464,10 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             ariaLabel={t('git.pane.subViewAria')}
             value={subView}
             onChange={changeTab}
-            className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
+            className={cn(
+              tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3',
+              'gap-0.5 bg-muted/60 text-xs',
+            )}
             itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11.5px] font-medium"
             options={tabs.map(([id, label]) => ({
               value: id,
@@ -1496,7 +1495,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             onCloseInfoCard={() => setInfoCardOpen(false)}
           />
         )}
-        {subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
+        {hasSession && subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
         {subView === 'changes' && (
           <>
             <div className="flex shrink-0 items-center gap-0.5 px-2 py-1 text-xs">
@@ -1593,8 +1592,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                     else next.add(m.mountId);
                                     return next;
                                   });
-                                  if (session?.sessionId && m.mountId !== activeMount?.mountId) {
-                                    setActiveMountForSession(session.sessionId, m.mountId);
+                                  if (m.mountId !== activeMount?.mountId) {
+                                    setActiveMountId(m.mountId);
                                   }
                                 }}
                                 className="sticky left-0 flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
@@ -1828,8 +1827,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                 else next.add(m.mountId);
                                 return next;
                               });
-                              if (session?.sessionId && m.mountId !== activeMount?.mountId) {
-                                setActiveMountForSession(session.sessionId, m.mountId);
+                              if (m.mountId !== activeMount?.mountId) {
+                                setActiveMountId(m.mountId);
                               }
                             }}
                             className="sticky left-2 flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"

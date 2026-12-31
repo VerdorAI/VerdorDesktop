@@ -15,6 +15,7 @@ import type {
   CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
   DockPluginWindowInput,
+  EvaluatePluginActivationsInput,
   GetMarketItemInput,
   GetPluginSecretStatusInput,
   GetPluginViewInput,
@@ -85,6 +86,8 @@ export function createPluginApi(
   return {
     previewLink: (req: PreviewLinkInput) => invoke(IPC_INVOKE.pluginPreviewLink, req),
     listPlugins: (req?: ListPluginsInput) => invoke(IPC_INVOKE.pluginListPlugins, req),
+    evaluatePluginActivations: (req: EvaluatePluginActivationsInput) =>
+      invoke(IPC_INVOKE.pluginEvaluateActivations, req),
     setPluginTrust: (req: SetPluginTrustInput) => invoke(IPC_INVOKE.pluginSetTrust, req),
     readPluginAsset: (req: ReadPluginAssetInput) => invoke(IPC_INVOKE.pluginReadAsset, req),
     readPluginBundleFile: (req: ReadPluginBundleFileInput) =>

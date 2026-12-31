@@ -11,6 +11,7 @@ export interface InvokePluginActionRequest {
   'stateJson'?: (string);
   'cursor'?: (string);
   'pageSize'?: (number);
+  'repoIds'?: (string)[];
 }
 
 export interface InvokePluginActionRequest__Output {
@@ -23,4 +24,5 @@ export interface InvokePluginActionRequest__Output {
   'stateJson': (string);
   'cursor': (string);
   'pageSize': (number);
+  'repoIds': (string)[];
 }

@@ -12,8 +12,11 @@ import { AlertTriangle, FilePlus2, FolderGit2, FolderPlus, GitBranch, Settings }
 import type { ProjectMount__Output } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { requestFocusWelcomeProjectPicker } from '@/app/layout/welcomeFocusBridge';
 import { useOpenProjectsHub } from '@/features/projects';
 import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出挂载仓切换器 Props 与组件
@@ -152,6 +155,8 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
 }) => {
   const { t } = useAppTranslation('rightSide');
   const requestOpenMountPopover = useProjectStore((s) => s.requestOpenMountPopover);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const isWelcomeMode = useUiStore((s) => s.rightSideContextKind === 'welcome') && !activeSessionId;
   const openProjectsHub = useOpenProjectsHub();
 
   const handleOpenLibrary = () => {
@@ -160,6 +165,13 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
       return;
     }
     openProjectsHub({ view: 'library' });
+  };
+
+  const handlePrimaryProjectAction = () => {
+    if (isWelcomeMode) {
+      if (requestFocusWelcomeProjectPicker()) return;
+    }
+    requestOpenMountPopover();
   };
 
   return (
@@ -174,19 +186,23 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">
-        <p className="text-[13px] font-medium text-foreground">{t('mount.emptyTitle')}</p>
+        <p className="text-[13px] font-medium text-foreground">
+          {isWelcomeMode ? t('mount.welcomeEmptyTitle') : t('mount.emptyTitle')}
+        </p>
         <p className="text-[12px] leading-relaxed text-muted-foreground">
-          {t('mount.emptyDescription', { module: moduleLabel })}
+          {isWelcomeMode
+            ? t('mount.welcomeEmptyDescription', { module: moduleLabel })
+            : t('mount.emptyDescription', { module: moduleLabel })}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
-          onClick={() => requestOpenMountPopover()}
+          onClick={handlePrimaryProjectAction}
           className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} />
-          <span>{t('mount.linkProject')}</span>
+          <span>{isWelcomeMode ? t('mount.selectProject') : t('mount.linkProject')}</span>
         </button>
         <button
           type="button"

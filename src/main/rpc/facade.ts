@@ -63,6 +63,8 @@ import type {
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
   DirectCredentialSummaryDto,
+  EvaluatePluginActivationsInput,
+  EvaluatePluginActivationsResult,
   ExportDiagnosticLogsRequest,
   ExportDiagnosticLogsResponse__Output,
   ExternalPluginInspectionDto,
@@ -1892,6 +1894,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 列举工作区或全局已发现插件，详见 {@link PluginRpcService.listPlugins}。 */
   public listPlugins(req?: ListPluginsInput, nodeId?: string): Promise<ListPluginsResult> {
     return this.pluginService.listPlugins(req, nodeId);
+  }
+
+  /** 批量评估需守护进程参与的插件激活态规则与可选动态检查，详见 {@link PluginRpcService.evaluatePluginActivations}。 */
+  public evaluatePluginActivations(
+    req: EvaluatePluginActivationsInput,
+    nodeId?: string,
+  ): Promise<EvaluatePluginActivationsResult> {
+    return this.pluginService.evaluatePluginActivations(req, nodeId);
   }
 
   /** 更新插件信任状态、启用开关与授权权限，详见 {@link PluginRpcService.setPluginTrust}。 */

@@ -252,6 +252,39 @@ export function resolvePreferredTargetNodeId(
 }
 
 /** 将 `DeviceRecord` 投影为兼容的顶层 `ConnectionState`。 */
+/**
+ * 解析指定（或当前聚焦）节点的宿主机规范化主目录（`design/0102`）。
+ *
+ * @remarks
+ * 优先取对应设备握手响应 `handshake.homeDir`，次选 `homeDirByNode`（老版本服务首次 Home 终端回填）。
+ */
+export function resolveNodeHomeDir(
+  state: Pick<
+    ConnectionStoreState,
+    'devicesById' | 'focusedNodeId' | 'activeNodeId' | 'connection' | 'homeDirByNode'
+  >,
+  nodeId?: string | null,
+): string {
+  const cleanNode = (nodeId ?? '').trim() || state.focusedNodeId || state.activeNodeId || '';
+  if (cleanNode) {
+    const devHome = state.devicesById[cleanNode]?.handshake?.homeDir?.trim();
+    if (devHome) return devHome;
+    const cachedHome = state.homeDirByNode[cleanNode]?.trim();
+    if (cachedHome) return cachedHome;
+  }
+  const activeHandshakeHome = state.connection.handshake?.homeDir?.trim();
+  if (
+    activeHandshakeHome &&
+    (!cleanNode ||
+      cleanNode === state.focusedNodeId ||
+      cleanNode === state.activeNodeId ||
+      cleanNode === state.connection.handshake?.daemonId)
+  ) {
+    return activeHandshakeHome;
+  }
+  return '';
+}
+
 export function projectDeviceToConnectionState(
   device: DeviceRecord,
   fallbackClientId = '',
@@ -306,6 +339,8 @@ export interface ConnectionStoreState {
   lastNewSessionDeviceId: string | null;
   /** 按 `nodeId` 分桶缓存的各设备脱敏配置摘要。 */
   configSummaryByNode: Record<string, GetConfigSummaryResponse__Output | null>;
+  /** 按 `nodeId` 缓存的宿主机主目录兜底值（供老版服务首次 Home 终端回填，`design/0102`）。 */
+  homeDirByNode: Record<string, string>;
 
   /** 已记录的历史与当前连接节点条目列表（由 `devices` 派生并向后兼容单节点模式）。 */
   nodes: NodeConnectionEntry[];
@@ -407,6 +442,8 @@ export interface ConnectionStoreState {
   setStartupHydrating: (hydrating: boolean, splashHint?: boolean) => void;
   setBundledDaemonSync: (info: BundledDaemonInfo | null) => void;
   dismissBundledSyncBusyGate: () => void;
+  /** 记录指定节点的宿主机主目录兜底缓存（老版服务 Home 终端创建后回填，`design/0102`）。 */
+  rememberNodeHomeDir: (nodeId: string | null | undefined, homeDir: string) => void;
   setConfigSummary: (
     summary: GetConfigSummaryResponse__Output | null,
     targetNodeId?: string,
@@ -525,6 +562,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   focusedNodeId: null,
   lastNewSessionDeviceId: null,
   configSummaryByNode: {},
+  homeDirByNode: {},
 
   nodes: [],
   activeNodeId: null,
@@ -1208,6 +1246,16 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     set({ bundledSyncDismissedBusy: true });
   },
 
+  rememberNodeHomeDir: (nodeId, homeDir) => {
+    const cleanDir = homeDir.trim();
+    if (!cleanDir) return;
+    const key = (nodeId ?? '').trim() || resolveConfigSummaryNodeKey(get()) || 'default-node';
+    if (get().homeDirByNode[key] === cleanDir) return;
+    set((prev) => ({
+      homeDirByNode: { ...prev.homeDirByNode, [key]: cleanDir },
+    }));
+  },
+
   setConfigSummary: (summary, targetNodeId) => {
     configSummaryGen += 1;
     const nodeKey = targetNodeId?.trim() || resolveConfigSummaryNodeKey(get());
@@ -1279,6 +1327,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       focusedNodeId: null,
       lastNewSessionDeviceId: null,
       configSummaryByNode: {},
+      homeDirByNode: {},
       nodes: [],
       activeNodeId: null,
       connection: INITIAL_CONNECTION_STATE,

@@ -27,8 +27,12 @@ import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
 // 导出类型契约与安全上限常量
 // ==============================
 
-/** 会话入场编排模式。 */
-export type ConversationEntranceMode = 'route-enter' | 'session-switch' | 'new-session';
+/** 会话入场编排模式（`'welcome-handoff'` 用于欢迎态右侧栏零重载无缝接力，`design/0102`）。 */
+export type ConversationEntranceMode =
+  | 'route-enter'
+  | 'session-switch'
+  | 'new-session'
+  | 'welcome-handoff';
 
 /** {@link beginConversationEntrance} 可选配置。 */
 export interface BeginConversationEntranceOptions {
@@ -216,12 +220,14 @@ export function beginConversationEntrance(
     return snapshot.epoch;
   }
 
-  // 若同一会话已由新建流开启 'new-session' 门禁，后续 selectSession / WorkbenchShell 挂载不得降级或清空其挂起动作。
+  // 若同一会话已处于 'new-session' 或 'welcome-handoff' 门禁中，不得被后续常规进入降级，
+  // 但显式允许 'new-session' -> 'welcome-handoff' 升级以支持欢迎态右侧栏无缝接力（design/0102）。
   if (
     options.preserveExistingNewSession !== false &&
     snapshot.active &&
     snapshot.sessionId === cleanId &&
-    snapshot.mode === 'new-session'
+    (snapshot.mode === 'welcome-handoff' ||
+      (snapshot.mode === 'new-session' && options.mode !== 'welcome-handoff'))
   ) {
     return snapshot.epoch;
   }
@@ -295,7 +301,7 @@ export function notifyConversationDataReady(
       2000,
       Math.round(
         options?.maxSettleMs ??
-          (snapshot.mode === 'new-session'
+          (snapshot.mode === 'new-session' || snapshot.mode === 'welcome-handoff'
             ? GENIE_CONVERSATION_SETTLE_CAP_MS
             : DEFAULT_CONVERSATION_SETTLE_CAP_MS),
       ),
@@ -412,7 +418,7 @@ export function getConversationEntranceSnapshot(): ConversationEntranceSnapshot 
  * 同步查询指定会话（或当前任意活跃会话）的右侧面板与悬浮看板是否正处于对话优先门禁延后态。
  */
 export function isRightSideDeferredForSession(sessionId?: string | null): boolean {
-  if (!snapshot.active) return false;
+  if (!snapshot.active || snapshot.mode === 'welcome-handoff') return false;
   if (sessionId === undefined) return true;
   const cleanId = (sessionId ?? '').trim();
   return Boolean(cleanId) && snapshot.sessionId === cleanId;

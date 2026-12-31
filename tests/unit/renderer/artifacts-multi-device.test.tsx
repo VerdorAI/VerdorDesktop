@@ -122,6 +122,7 @@ function makeDevice(
       remoteUpdateAllowed: false,
       activeTurnCount: 0,
       runningTaskCount: 0,
+      homeDir: '',
     },
     harnesses: [],
   };

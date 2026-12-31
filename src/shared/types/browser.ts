@@ -39,6 +39,20 @@ export interface ParsedBrowserSurfaceKey {
 export const VALID_BROWSER_SURFACE_KEY_RE =
   /^(?:s:([a-zA-Z0-9_-]{1,64})::)?(pane-[01])(?:::([a-zA-Z0-9_-]{1,64}))?$/;
 
+/** 欢迎态独立浏览器会话桶前缀（绝不透传至 AI Browser Use 或持久化会话表，design/0102）。 */
+export const WELCOME_BROWSER_SESSION_PREFIX = '__welcome__::' as const;
+
+/** 构造指定节点欢迎态专用浏览器会话桶标识。 */
+export function formatWelcomeBrowserSessionId(nodeId: string): string {
+  const cleanNode = nodeId.trim() || 'local';
+  return `${WELCOME_BROWSER_SESSION_PREFIX}${cleanNode}`;
+}
+
+/** 判断浏览器会话桶标识是否为欢迎态专用桶（用于主进程自动化隔离与心跳过滤）。 */
+export function isWelcomeBrowserSessionId(sessionId: string | null | undefined): boolean {
+  return typeof sessionId === 'string' && sessionId.startsWith(WELCOME_BROWSER_SESSION_PREFIX);
+}
+
 const SAFE_SESSION_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /**

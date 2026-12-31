@@ -765,6 +765,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             remoteUpdateAllowed: false,
             activeTurnCount: 0,
             runningTaskCount: 0,
+            homeDir: '',
           },
           harnesses: [
             normalizeHarnessInfo({
@@ -1150,6 +1151,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             remoteUpdateAllowed: false,
             activeTurnCount: 0,
             runningTaskCount: 0,
+            homeDir: '',
           },
           harnesses: [],
           error: null,

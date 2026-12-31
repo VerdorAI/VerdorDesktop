@@ -23,6 +23,7 @@ function makeHandshake(overrides: Partial<HandshakeResponse__Output> = {}): Hand
     remoteUpdateAllowed: false,
     activeTurnCount: 0,
     runningTaskCount: 0,
+    homeDir: '',
     ...overrides,
   };
 }

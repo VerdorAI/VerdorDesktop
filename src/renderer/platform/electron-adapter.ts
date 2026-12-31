@@ -109,6 +109,8 @@ import {
   type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
+  type EvaluatePluginActivationsInput,
+  type EvaluatePluginActivationsResult,
   type CreateAutomationResultDto,
   type DeleteAutomationInputDto,
   type DeleteAutomationResultDto,
@@ -436,6 +438,10 @@ export class ElectronIpcAdapter implements VerdorClient {
         typeof raw.disposeSessionSurfaces === 'function'
           ? raw.disposeSessionSurfaces(sessionId)
           : Promise.resolve(),
+      rebindSessionSurfaces: (fromSessionKey, toSessionId) =>
+        typeof raw.rebindSessionSurfaces === 'function'
+          ? raw.rebindSessionSurfaces(fromSessionKey, toSessionId)
+          : Promise.resolve({ reboundCount: 0 }),
     };
     this.cachedRawBrowser = raw;
     this.cachedBrowserBridge = wrapped;
@@ -1804,6 +1810,27 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.resolve({ plugins: [], pluginsEnabled: false, unimplemented: true });
     }
     return this.bridge.listPlugins(req);
+  }
+
+  /**
+   * 批量评估需守护进程参与的插件激活态规则与可选动态检查（支持 `req.nodeId` 定向路由，`design/0102`）；
+   * 旧版 Preload 缺少该方法时降级返回 `{ results: [], unimplemented: true }`。
+   */
+  evaluatePluginActivations(
+    req: EvaluatePluginActivationsInput,
+  ): Promise<EvaluatePluginActivationsResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.evaluatePluginActivations === 'function') {
+        return scoped.evaluatePluginActivations(rest);
+      }
+    }
+    if (typeof this.bridge.evaluatePluginActivations !== 'function') {
+      return Promise.resolve({ results: [], unimplemented: true });
+    }
+    return this.bridge.evaluatePluginActivations(req);
   }
 
   /**

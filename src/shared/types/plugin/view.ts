@@ -134,6 +134,8 @@ export interface GetPluginViewInput {
   readonly cursor?: string;
   /** 分页大小限制；主进程默认 `30`。 */
   readonly pageSize?: number;
+  /** 欢迎态草稿多仓场景下已登记仓库 ID 列表（`design/0102`）。 */
+  readonly repoIds?: readonly string[];
 }
 
 /**
@@ -172,6 +174,8 @@ export interface InvokePluginActionInput {
   readonly cursor?: string;
   /** 分页大小限制；主进程默认 `30`。 */
   readonly pageSize?: number;
+  /** 欢迎态草稿多仓场景下已登记仓库 ID 列表（`design/0102`）。 */
+  readonly repoIds?: readonly string[];
 }
 
 /**
@@ -250,6 +254,8 @@ export interface PluginUiEffectNoticeDto {
   readonly refreshBoardStatus?: boolean;
   /** 关联的会话 ID（用于看板状态按会话精准刷新）。 */
   readonly sessionId?: string;
+  /** 是否指示前端失效该插件激活态缓存并重算可用状态（`design/0102`）。 */
+  readonly refreshActivation?: boolean;
 }
 
 /** 插件看板状态条目的生命周期分组枚举（`design/0011`、`design/0078`）。 */
@@ -337,6 +343,8 @@ export interface QueryPluginDataInput {
   readonly locale?: string;
   /** 可选定向设备节点 ID。 */
   readonly nodeId?: string;
+  /** 欢迎态草稿多仓场景下已登记仓库 ID 列表（`design/0102`）。 */
+  readonly repoIds?: readonly string[];
 }
 
 /**

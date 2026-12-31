@@ -3764,11 +3764,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         cancelConversationEntrance();
       } else if (options?.entranceMode !== 'none') {
         const entranceMode =
-          options?.entranceMode === 'new-session'
-            ? 'new-session'
-            : isRightSideStageMounted()
-              ? 'session-switch'
-              : 'route-enter';
+          options?.entranceMode === 'welcome-handoff'
+            ? 'welcome-handoff'
+            : options?.entranceMode === 'new-session'
+              ? 'new-session'
+              : isRightSideStageMounted()
+                ? 'session-switch'
+                : 'route-enter';
         beginConversationEntrance(sessionId, { mode: entranceMode });
       }
     }
@@ -4334,10 +4336,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (resolvedRoot) {
       void client.updatePreferences({ lastWorkspaceRoot: resolvedRoot }).catch(() => {});
     }
-    if (options?.entranceMode === 'new-session') {
-      beginConversationEntrance(created.sessionId, { mode: 'new-session' });
+    if (options?.entranceMode === 'new-session' || options?.entranceMode === 'welcome-handoff') {
+      beginConversationEntrance(created.sessionId, { mode: options.entranceMode });
     }
-    options?.beforeSelectCreated?.(created);
+    if (options?.beforeSelectCreated) {
+      await options.beforeSelectCreated(created);
+    }
     set((prev) => {
       const nextSessionsByNode = isSubSessionSummary(created)
         ? prev.sessionsByNode
@@ -4378,7 +4382,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
     await get().selectSession(created.sessionId, resolvedNodeId, options);
     const cachedAfterCreate = getCachedSessionRightSide(created.sessionId, resolvedNodeId);
-    if (!cachedAfterCreate || cachedAfterCreate.revision === 0) {
+    if (!cachedAfterCreate || (!cachedAfterCreate.hydratedFromServer && cachedAfterCreate.revision === 0)) {
       const sanitizeCtx = buildSessionRightSideSanitizeContext(created);
       hydrateSessionFromServer(created.sessionId, null, sanitizeCtx, {
         nodeId: resolvedNodeId,

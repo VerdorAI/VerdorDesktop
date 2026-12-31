@@ -20,6 +20,8 @@ export interface ProtoGrpcType {
         CommandAckStatus: EnumTypeDefinition
         CompletePluginMentionRequest: MessageTypeDefinition
         CompletePluginMentionResponse: MessageTypeDefinition
+        EvaluatePluginActivationsRequest: MessageTypeDefinition
+        EvaluatePluginActivationsResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
@@ -92,6 +94,9 @@ export interface ProtoGrpcType {
         MarketplaceLiveMetrics: MessageTypeDefinition
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
+        PluginActivationClause: MessageTypeDefinition
+        PluginActivationContext: MessageTypeDefinition
+        PluginActivationResult: MessageTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginBundleComponent: MessageTypeDefinition
         PluginEnabledMode: EnumTypeDefinition
@@ -108,6 +113,7 @@ export interface ProtoGrpcType {
         PluginService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_PluginServiceClient> & { service: _verdor_core_v1_PluginServiceDefinition }
         PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
+        PluginSurfaceActivationInfo: MessageTypeDefinition
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
         PluginUiNavigateTarget: MessageTypeDefinition

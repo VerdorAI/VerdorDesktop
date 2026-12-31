@@ -213,7 +213,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   // 对话优先入场门禁查询：对话内容与入场动画不再等待右侧面板/悬浮看板，
   // 而是在对话加载且入场动画（或首条消息 MagicSendGenie 飞行）落稳后再释放右侧与悬浮看板加载（spec/0020）。
   const isEntranceGatedForSession = activeEntranceMode !== null;
-  const isNewSessionEntrance = activeEntranceMode === 'new-session';
+  const isNewSessionEntrance =
+    activeEntranceMode === 'new-session' || activeEntranceMode === 'welcome-handoff';
 
   // 切会话首帧、入场门禁期、向上前置加载更早历史（首轮 turnId 变更）或同会话增量追加（1~2 轮）时同步直通 committedTurns：
   // 1) 切会话首帧确保历史时间线块与底部活跃轮次/回顾区在同一提交帧原子齐步滑入；

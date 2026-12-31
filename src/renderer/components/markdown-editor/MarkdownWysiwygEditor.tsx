@@ -91,6 +91,8 @@ export interface MarkdownWysiwygEditorProps {
   readonly onRevealHandled?: (nonce: number) => void;
   /** 附加外层容器类名。 */
   readonly className?: string;
+  /** 是否禁用内联审阅批注（如 Welcome 主目录模式无关联会话时）。 */
+  readonly disableReviewComments?: boolean;
 }
 
 // ==============================
@@ -177,6 +179,7 @@ export function MarkdownWysiwygEditor({
   revealRequest = null,
   onRevealHandled,
   className,
+  disableReviewComments = false,
 }: MarkdownWysiwygEditorProps) {
   const { t } = useAppTranslation('rightSide');
   const blockDoc = React.useMemo(() => parseMarkdownToBlocks(value), [value]);
@@ -699,7 +702,7 @@ export function MarkdownWysiwygEditor({
         )}
       >
         {/* 划选文本浮层评论触发胶囊（独立浮层，零挤压正文流） */}
-        {selectionBadge ? (
+        {!disableReviewComments && selectionBadge ? (
           <div
             data-slot="markdown-selection-comment-pill"
             style={{ top: `${selectionBadge.top}px`, left: `${selectionBadge.left}px` }}
@@ -718,7 +721,7 @@ export function MarkdownWysiwygEditor({
         ) : null}
 
         {/* 锚定浮层：段落/划选批注草稿框（绝对定位，绝不挤压正文） */}
-        {draftTarget ? (
+        {!disableReviewComments && draftTarget ? (
           <div
             data-slot="markdown-review-floating-anchor"
             style={{ top: `${resolveBlockAnchorTop(draftTarget.startBlock)}px` }}
@@ -924,16 +927,18 @@ export function MarkdownWysiwygEditor({
                       {BLOCK_KIND_LABELS[liveVisual.kind]}
                     </span>
                     <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
-                    <button
-                      type="button"
-                      title={t('markdownEditor.commentCurrentParagraphTitle')}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => handleRequestGutterComment(block.blockIndex, false)}
-                      className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    >
-                      <MessageSquarePlus className="size-3" strokeWidth={1.75} />
-                      <span>{t('markdownEditor.comment')}</span>
-                    </button>
+                    {!disableReviewComments ? (
+                      <button
+                        type="button"
+                        title={t('markdownEditor.commentCurrentParagraphTitle')}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleRequestGutterComment(block.blockIndex, false)}
+                        className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+                        <span>{t('markdownEditor.comment')}</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       title={t('markdownEditor.insertParagraphBelowTitle')}
@@ -1213,24 +1218,26 @@ export function MarkdownWysiwygEditor({
                           </button>
                         ) : null}
 
-                        <button
-                          type="button"
-                          data-slot="markdown-block-add-comment"
-                          aria-label={t('markdownEditor.addBlockCommentAria', {
-                            index: block.blockIndex,
-                          })}
-                          title={t('markdownEditor.addBlockCommentTitle')}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRequestGutterComment(block.blockIndex, e.shiftKey);
-                          }}
-                          className={cn(
-                            'pointer-events-auto inline-flex size-5 items-center justify-center rounded-md border border-border/80 bg-popover/95 text-[var(--verdor-lapis)] shadow-[var(--shadow-subtle)] transition-opacity duration-120 ease-out cursor-pointer hover:bg-accent',
-                            isHovered ? 'opacity-100' : 'opacity-0 pointer-events-none',
-                          )}
-                        >
-                          <MessageSquarePlus className="size-3" strokeWidth={1.75} />
-                        </button>
+                        {!disableReviewComments ? (
+                          <button
+                            type="button"
+                            data-slot="markdown-block-add-comment"
+                            aria-label={t('markdownEditor.addBlockCommentAria', {
+                              index: block.blockIndex,
+                            })}
+                            title={t('markdownEditor.addBlockCommentTitle')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRequestGutterComment(block.blockIndex, e.shiftKey);
+                            }}
+                            className={cn(
+                              'pointer-events-auto inline-flex size-5 items-center justify-center rounded-md border border-border/80 bg-popover/95 text-[var(--verdor-lapis)] shadow-[var(--shadow-subtle)] transition-opacity duration-120 ease-out cursor-pointer hover:bg-accent',
+                              isHovered ? 'opacity-100' : 'opacity-0 pointer-events-none',
+                            )}
+                          >
+                            <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+                          </button>
+                        ) : null}
 
                         <button
                           type="button"

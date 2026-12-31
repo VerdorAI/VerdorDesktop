@@ -154,10 +154,12 @@ export {
 // ==============================
 
 export {
+  hasActiveRightSideSession,
   matchPluginRegisteredView,
   registerOptimisticPluginSheetSink,
   setFileTabLeaveGuard,
   setRightSideActiveSessionProbe,
+  setRightSideWelcomeManagedProbe,
   type FileTabLeaveGuard,
   type FileTabLeaveReason,
   type OptimisticPluginSheetSink,

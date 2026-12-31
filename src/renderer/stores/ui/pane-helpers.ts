@@ -168,6 +168,7 @@ export function normalizePluginSlot(input: RightSidePluginSlotInput): RightSideP
     keepAlive: Boolean(input.keepAlive),
     registeredViews: input.registeredViews ? [...input.registeredViews] : [],
     supportsBoardTracking: Boolean(input.supportsBoardTracking),
+    ...(input.activation ? { activation: input.activation } : {}),
   };
 }
 

@@ -3635,6 +3635,7 @@ function normalizeMainHandshakeResponse(
     remoteUpdateAllowed: Boolean(raw.remoteUpdateAllowed),
     activeTurnCount: typeof raw.activeTurnCount === 'number' ? raw.activeTurnCount : 0,
     runningTaskCount: typeof raw.runningTaskCount === 'number' ? raw.runningTaskCount : 0,
+    homeDir: typeof raw.homeDir === 'string' ? raw.homeDir : '',
   };
 }
 

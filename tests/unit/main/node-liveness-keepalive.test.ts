@@ -49,6 +49,7 @@ function makeHandshake(daemonId: string, daemonEpoch = 'ep-1'): HandshakeRespons
     remoteUpdateAllowed: false,
     activeTurnCount: 0,
     runningTaskCount: 0,
+    homeDir: '',
   };
 }
 

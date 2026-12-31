@@ -96,6 +96,7 @@ function makeHandshake(capabilities: string[]): HandshakeResponse__Output {
     remoteUpdateAllowed: false,
     activeTurnCount: 0,
     runningTaskCount: 0,
+    homeDir: '',
   };
 }
 

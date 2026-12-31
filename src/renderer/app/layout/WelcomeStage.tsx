@@ -87,10 +87,22 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { WelcomeProjectCard } from '@/features/project-library';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import { projectNodeStoresForFocus } from '@/app/Providers';
 import {
   buildSessionRightSideSanitizeContext,
+  enterWelcomeStage,
+  handleSessionDeleted,
+  handoffWelcomeRightSideToSession,
   hydrateSessionFromServer,
+  resetWelcomeRightSide,
+  restoreWelcomeRightSideFromBackup,
+  shouldHandoffWelcomeRightSide,
+  snapshotWelcomeRightSideForRollback,
 } from '@/stores/right-side-session.coordinator';
+import {
+  onFocusWelcomeComposer,
+  onFocusWelcomeProjectPicker,
+} from './welcomeFocusBridge';
 import {
   runSessionBootstrapStream,
   useSessionStore,
@@ -293,10 +305,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       if (!clean) return;
       setSelectedTargetNodeId(clean);
       setLastNewSessionDeviceId(clean);
+      projectNodeStoresForFocus(clean);
+      enterWelcomeStage(clean);
       const projectStore = useProjectStore.getState();
-      if (typeof projectStore.projectNode === 'function') {
-        projectStore.projectNode(clean);
-      }
       if (!projectStore.byNode?.[clean]?.loaded && typeof projectStore.loadForNode === 'function') {
         void projectStore.loadForNode(clean).catch(() => {});
       }
@@ -306,6 +317,36 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     },
     [refreshConfigSummary, setLastNewSessionDeviceId],
   );
+
+  // 响应右侧栏引导态的「选择项目」/「开始对话」轻聚焦请求（design/0102）。
+  const projectCardSlotRef = React.useRef<HTMLDivElement | null>(null);
+  const [highlightProjectPicker, setHighlightProjectPicker] = React.useState(false);
+  React.useEffect(() => {
+    let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubPicker = onFocusWelcomeProjectPicker(() => {
+      const el = projectCardSlotRef.current;
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      const btn = el?.querySelector?.('button') as HTMLElement | null;
+      btn?.focus?.();
+      setHighlightProjectPicker(true);
+      if (highlightTimer !== null) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        highlightTimer = null;
+        setHighlightProjectPicker(false);
+      }, 1400);
+    });
+    const unsubComposer = onFocusWelcomeComposer(() => {
+      const editor = composerDockRef.current?.querySelector?.(
+        '[data-slot="composer-inline-editor"]',
+      ) as HTMLElement | null;
+      editor?.focus?.();
+    });
+    return () => {
+      unsubPicker();
+      unsubComposer();
+      if (highlightTimer !== null) clearTimeout(highlightTimer);
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!effectiveTargetNodeId || connectionStatus !== 'connected') return;
@@ -946,6 +987,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
             void (async () => {
               let sessionFinalized = false;
+              const handoffNodeId = bootstrapTargetNodeId || effectiveTargetNodeId || 'default-node';
+              const welcomeBackup = snapshotWelcomeRightSideForRollback(handoffNodeId);
+              const draftRepoIdsSnapshot = [...useProjectStore.getState().draftRepoIds];
+              const willHandoff = shouldHandoffWelcomeRightSide(handoffNodeId);
               const clientCmdId =
                 typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
                   ? crypto.randomUUID()
@@ -966,10 +1011,26 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   frozen.workspaceRoot,
                   frozen.firstMessage,
                   bootstrapTargetNodeId || undefined,
-                  { entranceMode: 'new-session', firstMessageClientCmdId: clientCmdId },
+                  {
+                    entranceMode: willHandoff ? 'welcome-handoff' : 'new-session',
+                    firstMessageClientCmdId: clientCmdId,
+                    beforeSelectCreated: async (createdSummary) => {
+                      if (willHandoff) {
+                        await handoffWelcomeRightSideToSession(
+                          handoffNodeId,
+                          createdSummary,
+                          draftRepoIdsSnapshot,
+                        );
+                      } else {
+                        resetWelcomeRightSide(handoffNodeId);
+                      }
+                    },
+                  },
                 );
                 sessionFinalized = true;
                 if (activeTokenRef.current !== token) {
+                  handleSessionDeleted(created.sessionId, handoffNodeId);
+                  restoreWelcomeRightSideFromBackup(welcomeBackup);
                   useSessionStore
                     .getState()
                     .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
@@ -1106,30 +1167,35 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
                 const enterChat = () => {
                   if (activeTokenRef.current !== token) return;
-                  // 保证新建会话处于 'new-session' 对话优先门禁（保留已由 finalizeCreatedSession 开启的门禁），
-                  // 将 RightSide 初始化投影与 applySessionStartBoard 延后至首条消息与 MagicSendGenie 落稳后执行（spec/0020 · P0-1）。
-                  beginConversationEntrance(created.sessionId, { mode: 'new-session' });
-                  const initialSanitizeCtx = buildSessionRightSideSanitizeContext(created);
-                  hydrateSessionFromServer(created.sessionId, null, initialSanitizeCtx, {
-                    nodeId: targetNodeId,
-                    isCurrentActive: true,
-                    persistIfDefaultCreated: true,
+                  // 欢迎态接力下使用 'welcome-handoff' 保持右侧栏零闪烁并跳过默认 session-start-board 覆盖（design/0102）。
+                  beginConversationEntrance(created.sessionId, {
+                    mode: willHandoff ? 'welcome-handoff' : 'new-session',
                   });
+                  if (!willHandoff) {
+                    const initialSanitizeCtx = buildSessionRightSideSanitizeContext(created);
+                    hydrateSessionFromServer(created.sessionId, null, initialSanitizeCtx, {
+                      nodeId: targetNodeId,
+                      isCurrentActive: true,
+                      persistIfDefaultCreated: true,
+                    });
+                  }
                   // 若 390ms FLIP 期间首轮发送已失败回滚，绝不再推入无气泡的幽灵 Genie 记录导致空等 900ms（P0-3）。
                   if (!initialTurnSubmitFailed) {
                     markPendingGenieMessage(created.sessionId, frozen.firstMessage, {
                       messageId: clientCmdId,
                     });
                   }
-                  registerDeferredRightSideAction(
-                    created.sessionId,
-                    'session-start-board',
-                    () => {
-                      if (useSessionStore.getState().activeSessionId === created.sessionId) {
-                        useUiStore.getState().applySessionStartBoard();
-                      }
-                    },
-                  );
+                  if (!willHandoff) {
+                    registerDeferredRightSideAction(
+                      created.sessionId,
+                      'session-start-board',
+                      () => {
+                        if (useSessionStore.getState().activeSessionId === created.sessionId) {
+                          useUiStore.getState().applySessionStartBoard();
+                        }
+                      },
+                    );
+                  }
                   void navigate({
                     to: '/nodes/$nodeId/sessions/$sessionId',
                     params: { nodeId: targetNodeId, sessionId: created.sessionId },
@@ -1153,6 +1219,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 setBootstrapPhase('entering');
               } catch (dispatchErr) {
                 if (activeTokenRef.current !== token) return;
+                handleSessionDeleted(created.sessionId, handoffNodeId);
+                restoreWelcomeRightSideFromBackup(welcomeBackup);
                 useSessionStore
                   .getState()
                   .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
@@ -1532,6 +1600,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         <AnimatePresence mode="popLayout" initial={playStartupIntro}>
           {!isEnteringChatLayout ? (
             <m.div
+              ref={projectCardSlotRef}
               key="welcome-project-card-slot"
               initial={
                 playStartupIntro && effectiveMotionMode !== 'off'
@@ -1543,7 +1612,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={heroExitAnim}
               transition={composerIntroTransition}
-              className="mt-7 w-full"
+              className={cn(
+                'mt-7 w-full rounded-xl tx-fast',
+                highlightProjectPicker && 'ring-2 ring-emphasis/45 ring-offset-2 ring-offset-background',
+              )}
             >
               <WelcomeProjectCard
                 targetNodeId={effectiveTargetNodeId || undefined}

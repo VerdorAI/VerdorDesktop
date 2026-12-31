@@ -1,6 +1,7 @@
 // Original file: proto/verdor/core/v1/plugin.proto
 
 import type { PluginRegisteredView as _verdor_core_v1_PluginRegisteredView, PluginRegisteredView__Output as _verdor_core_v1_PluginRegisteredView__Output } from '../../../verdor/core/v1/PluginRegisteredView';
+import type { PluginSurfaceActivationInfo as _verdor_core_v1_PluginSurfaceActivationInfo, PluginSurfaceActivationInfo__Output as _verdor_core_v1_PluginSurfaceActivationInfo__Output } from '../../../verdor/core/v1/PluginSurfaceActivationInfo';
 
 export interface PluginRightSideInfo {
   'register'?: (boolean);
@@ -16,6 +17,7 @@ export interface PluginRightSideInfo {
   'chromeMode'?: (string);
   'keepAlive'?: (boolean);
   'registeredViews'?: (_verdor_core_v1_PluginRegisteredView)[];
+  'activation'?: (_verdor_core_v1_PluginSurfaceActivationInfo | null);
 }
 
 export interface PluginRightSideInfo__Output {
@@ -32,4 +34,5 @@ export interface PluginRightSideInfo__Output {
   'chromeMode': (string);
   'keepAlive': (boolean);
   'registeredViews': (_verdor_core_v1_PluginRegisteredView__Output)[];
+  'activation': (_verdor_core_v1_PluginSurfaceActivationInfo__Output | null);
 }

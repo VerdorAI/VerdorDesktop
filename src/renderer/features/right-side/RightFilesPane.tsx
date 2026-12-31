@@ -53,12 +53,12 @@ import {
   useCanOpenLocalFiles,
 } from '@/lib/localFileActions';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import { resolveNodeHomeDir, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
-  resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
-  resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
+  useEffectiveMounts,
   useProjectStore,
 } from '@/stores/project.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
@@ -402,9 +402,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 }) => {
   const { t } = useAppTranslation(['rightSide', 'common']);
   const session = useSessionStore((state) => state.view.session);
+  const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const storeWorkspaceRoot = useWorkspaceStore((state) => state.workspaceRoot);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
-  const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
+  const { mounts, activeMount, setActiveMountId } = useEffectiveMounts();
+  const activeNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const targetLocalNodeId = activeNodeId ?? focusedNodeId;
+  const nodeHomeDir = useConnectionStore((s) => resolveNodeHomeDir(s, targetLocalNodeId));
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
@@ -452,18 +458,19 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     setZenTreeOverrideOpen(false);
   }, [isPaneMaximized]);
 
-  const mounts = React.useMemo(
-    () => resolveSessionMounts(session, projectsById),
-    [projectsById, session],
-  );
-  const activeMount = React.useMemo(
-    () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
-    [activeMountIdBySession, projectsById, session],
-  );
-  // 仅当存在活跃会话且聚焦到真实挂载仓（或兼容旧单仓）时才允许读取文件系统，0 挂载与无会话一律为空态。
-  const root = session
+  // 有挂载/工作区的会话读取活跃项目；无挂载自由对话与 Welcome 未选项目时均自动回落至节点主目录（$HOME，单层懒加载）；
+  // 切入新项目会话且 `view.session` 尚未水合的瞬时窗口禁止误闪 `$HOME`（design/0102）。
+  const projectRoot = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
-    : '';
+    : activeSessionId
+      ? sanitizeWorkspaceRpcRoot(storeWorkspaceRoot)
+      : sanitizeWorkspaceRpcRoot(activeMount?.activeTargetPath || activeMount?.originRootPath || '');
+  const isHomeRoot =
+    (!activeSessionId || session !== null) &&
+    !projectRoot &&
+    mounts.length === 0 &&
+    Boolean(nodeHomeDir);
+  const root = projectRoot || (isHomeRoot ? nodeHomeDir : '');
 
   const mountItems = React.useMemo<MountTreeItem[]>(() => {
     const out: MountTreeItem[] = [];
@@ -637,9 +644,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const mentionsCache = useWorkspaceStore((state) => (flat ? state.mentionsCache : EMPTY_MENTIONS_CACHE));
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
-  const activeNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
-  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
-  const targetLocalNodeId = activeNodeId ?? focusedNodeId;
   const canOpenLocalFiles = useCanOpenLocalFiles(targetLocalNodeId);
   const isRemoteNode = useConnectionStore((s) => {
     const nid = (targetLocalNodeId ?? '').trim();
@@ -743,29 +747,41 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   }, [pane.openFileTabs, root, selected, selectedWorkspaceRoot]);
 
   // 为全部挂载项目注册监听并在面板展开时错帧异步拉取 Git 状态与工作区文件校验，避免与切页首帧争抢主线程。
+  // 离开主目录（$HOME）浏览态或面板卸载时立即释放 $HOME watcher（design/0102 §2.2）。
   const activeRootsKey = activeRoots.join('\n');
   React.useEffect(() => {
     if (activeRoots.length === 0) return;
+    const homeRootToCleanup = isHomeRoot && root ? root : '';
     for (const targetRoot of activeRoots) {
       ws().ensureWorkspaceWatch(targetRoot);
     }
-    if (!rightOpen) return;
-    const triggerRefresh = () => {
-      for (const targetRoot of activeRoots) {
-        const isPrimary = targetRoot === root;
-        void ws().loadWorkspaceGit(targetRoot, {
-          silent: Boolean(ws().gitStatusByRoot[targetRoot]),
-          background: !isPrimary,
-        });
-        void ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []);
+    let cancelScheduled: (() => void) | undefined;
+    if (rightOpen) {
+      const triggerRefresh = () => {
+        for (const targetRoot of activeRoots) {
+          const isPrimary = targetRoot === root;
+          if (!isHomeRoot) {
+            void ws().loadWorkspaceGit(targetRoot, {
+              silent: Boolean(ws().gitStatusByRoot[targetRoot]),
+              background: !isPrimary,
+            });
+          }
+          void ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []);
+        }
+      };
+      if (!isBrowserAsyncRenderRuntime()) {
+        triggerRefresh();
+      } else {
+        cancelScheduled = scheduleAfterPaintTransition(triggerRefresh, 1);
+      }
+    }
+    return () => {
+      cancelScheduled?.();
+      if (homeRootToCleanup) {
+        ws().unwatchWorkspaceRoot(homeRootToCleanup);
       }
     };
-    if (!isBrowserAsyncRenderRuntime()) {
-      triggerRefresh();
-      return;
-    }
-    return scheduleAfterPaintTransition(triggerRefresh, 1);
-  }, [activeRootsKey, rightOpen, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeRootsKey, isHomeRoot, rightOpen, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // BUG 0050 / 0087：前台可见且文件面板展开时，低频兜底静默对账可见目录（无变动零重渲染、不清 mentionsCache），
   // 兜底深层未监听目录或外部进程新建文件，同时在窗口隐藏/最小化时立即暂停。
@@ -899,6 +915,23 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 
   React.useEffect(() => {
     if (activeRoots.length === 0 || !rightOpen || !flat || isDebouncePending) {
+      return;
+    }
+
+    // 主目录模式下严禁调用 CompleteMention 或递归穿透扫描，仅基于当前已展开并缓存的目录项执行本地过滤（防 macOS TCC 弹窗）。
+    if (isHomeRoot) {
+      const localEntries = root
+        ? collectSearchEntriesForRoot({
+            root,
+            term: normalizedSearchTerm,
+            candidates: [],
+            directoryCache,
+            includeAllCachedEntries: true,
+          })
+        : [];
+      setRawFoundEntries(localEntries);
+      setSearching(false);
+      setSearchError(null);
       return;
     }
 
@@ -1051,6 +1084,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     explicitExcludedDirsKey,
     flat,
     isDebouncePending,
+    isHomeRoot,
     isMultiMount,
     limit,
     mentionEvictionSeq,
@@ -1060,6 +1094,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     parsedSearchQuery,
     resolveQueriesForRoot,
     rightOpen,
+    root,
     search,
     searchAttempt,
     searchOptions.excludeIgnoredAndDeps,
@@ -1087,8 +1122,12 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         effectiveOptions: searchOptions,
       };
     }
-    return evaluateWorkspaceFileSearch(rawFoundEntries, normalizedSearchTerm, searchOptions);
-  }, [isDebouncePending, normalizedSearchTerm, parsedSearchQuery, rawFoundEntries, search, searchOptions]);
+    return evaluateWorkspaceFileSearch(
+      rawFoundEntries,
+      normalizedSearchTerm,
+      isHomeRoot ? { ...searchOptions, excludeIgnoredAndDeps: false } : searchOptions,
+    );
+  }, [isDebouncePending, isHomeRoot, normalizedSearchTerm, parsedSearchQuery, rawFoundEntries, search, searchOptions]);
   const foundEntries = searchEvaluation.entries;
   const effectiveSearching = searching || isDebouncePending;
 
@@ -1247,8 +1286,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       lastClickedTreeTargetRef.current = `${targetRoot}::${relPath}`;
     }
     const matchedMount = mountByRoot.get(targetRoot);
-    if (matchedMount && session?.sessionId && matchedMount.mountId !== activeMount?.mountId) {
-      setActiveMountForSession(session.sessionId, matchedMount.mountId);
+    if (matchedMount && matchedMount.mountId !== activeMount?.mountId) {
+      setActiveMountId(matchedMount.mountId);
     }
     void ui()
       .openFileTabGuarded(paneIdx, targetRoot, relPath, { pinned, mode: resolvedMode })
@@ -1271,7 +1310,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     void Promise.allSettled(
       activeRoots.flatMap((targetRoot) => [
         ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? [], { clearMentions: true }),
-        ws().loadWorkspaceGit(targetRoot, { silent: true, background: targetRoot !== root }),
+        ...(isHomeRoot
+          ? []
+          : [ws().loadWorkspaceGit(targetRoot, { silent: true, background: targetRoot !== root })]),
       ]),
     ).finally(() => setRefreshing(false));
   };
@@ -1952,10 +1993,11 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             root={activeSheetRoot}
             path={activeSheetPath}
             isExternal={isExternalSheet}
+            disableReviewComments={isHomeRoot || !session}
             paneIdx={paneIdx}
             mode={pane.fsViewMode}
-            hasDiff={isExternalSheet ? false : hasSelectedDiff}
-            staged={!isExternalSheet && selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
+            hasDiff={isExternalSheet || isHomeRoot ? false : hasSelectedDiff}
+            staged={!isExternalSheet && !isHomeRoot && selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
             onQuote={() =>
               quote(
                 activeSheetPath,
@@ -2042,7 +2084,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           >
             {isMultiMount
               ? t('files.tree.workspaceProjectsCount', { count: mountItems.length })
-              : activeMount?.mountAlias || getFileBasename(root) || t('files.tree.unmountedProject')}
+              : isHomeRoot
+                ? t('files.tree.homeRootLabel')
+                : activeMount?.mountAlias || getFileBasename(root) || t('files.tree.unmountedProject')}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
             {canPickLocalFile ? (
@@ -2130,6 +2174,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               onOptionsChange={setSearchOptions}
               syntaxError={searchEvaluation.syntaxError}
               usedFuzzyFallback={searchEvaluation.usedFuzzyFallback}
+              placeholder={isHomeRoot ? t('files.tree.homeFilterPlaceholder') : undefined}
               onChange={(value) => {
                 const hadSearch = Boolean(pane.fsFilter.trim());
                 const willSearch = Boolean(value.trim());

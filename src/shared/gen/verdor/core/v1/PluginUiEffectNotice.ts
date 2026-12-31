@@ -16,6 +16,7 @@ export interface PluginUiEffectNotice {
   'navigateTarget'?: (_verdor_core_v1_PluginUiNavigateTarget | null);
   'refreshBoardStatus'?: (boolean);
   'sessionId'?: (string);
+  'refreshActivation'?: (boolean);
 }
 
 export interface PluginUiEffectNotice__Output {
@@ -32,4 +33,5 @@ export interface PluginUiEffectNotice__Output {
   'navigateTarget': (_verdor_core_v1_PluginUiNavigateTarget__Output | null);
   'refreshBoardStatus': (boolean);
   'sessionId': (string);
+  'refreshActivation': (boolean);
 }

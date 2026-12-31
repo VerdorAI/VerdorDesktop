@@ -102,6 +102,7 @@ import {
   type TerminalOpenPortEntry,
 } from './browser/terminalOpenPorts';
 import { SheetContentLoading } from './SheetContentLoading';
+import { MountRepoSwitcher } from './MountRepoSwitcher';
 
 // ==============================
 // 导出属性、纯辅助与常量
@@ -414,7 +415,15 @@ export function RightSideTerminalTab({
 }: RightSideTerminalTabProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
-  const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
+  const {
+    workspaceRoot,
+    canonicalRoot,
+    sessionId,
+    isHomeFallback,
+    mounts,
+    activeMount,
+    setActiveMountId,
+  } = useTerminalTasks();
   const sessionSummary = useSessionStore((state) => state.view.session);
   const archivedSession = useArchivedSession(sessionId, sessionSummary);
   const sessionWritable = isSessionWritableForTaskControl(
@@ -976,7 +985,7 @@ export function RightSideTerminalTab({
     try {
       const created = await useTerminalStore
         .getState()
-        .createUserTerminal({ workspaceRoot, cols: 80, rows: 24 });
+        .createUserTerminal({ workspaceRoot: isHomeFallback ? '' : workspaceRoot, cols: 80, rows: 24 });
       useUiStore.getState().selectItemForSheet(paneIdx, created.taskId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('terminal.tab.createFailed'));
@@ -2120,7 +2129,13 @@ export function RightSideTerminalTab({
               <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                 <SquareTerminal className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </span>
-              <p>{workspaceRoot ? t('terminal.tab.emptyWithRoot') : t('terminal.tab.emptyNoRoot')}</p>
+              <p>
+                {isHomeFallback
+                  ? t('terminal.tab.emptyHomeHint')
+                  : workspaceRoot
+                    ? t('terminal.tab.emptyWithRoot')
+                    : t('terminal.tab.emptyNoRoot')}
+              </p>
             </div>
           ) : null}
           {waitingSelectedViewport ? (
@@ -2154,7 +2169,7 @@ export function RightSideTerminalTab({
                 sessionWritable={sessionWritable}
                 visible={shown && showTerminalView && isSelectedAnsiStream && task.taskId === selectedId}
                 proxyStale={staleProxyTaskIds.has(task.taskId)}
-                onCreateTerminal={canAttach && workspaceRoot ? () => void create() : undefined}
+                onCreateTerminal={canAttach ? () => void create() : undefined}
                 onDismissProxyStale={() =>
                   setStaleProxyTaskIds((current) => {
                     const next = new Set(current);
@@ -2219,6 +2234,9 @@ export function RightSideTerminalTab({
                 <span className="truncate text-[12px] font-medium text-foreground">
                   {t('terminal.tab.defaultTitle')}
                 </span>
+                {isHomeFallback ? (
+                  <StatusMicroBadge tone="muted">{t('terminal.tab.homeScopeBadge')}</StatusMicroBadge>
+                ) : null}
                 {tasks.length > 0 ? (
                   <StatusMicroBadge tone="muted" className="tabular-nums">
                     {tasks.length}
@@ -2256,6 +2274,15 @@ export function RightSideTerminalTab({
           )}
         </div>
 
+        {/* 多项目挂载切换器（欢迎态已选多仓或会话多挂载下支持原地切换目标终端根目录，design/0102） */}
+        {!isCompactRail && mounts.length >= 2 ? (
+          <MountRepoSwitcher
+            mounts={mounts}
+            activeMountId={activeMount?.mountId ?? null}
+            onSelectMount={(mountId) => setActiveMountId(mountId)}
+          />
+        ) : null}
+
         {/* 未连接或纯 Web 轻提示（不占大屏视口行高，仅在列表区温和提示） */}
         {!isCompactRail && !canAttachPty ? (
           <p className="shrink-0 border-b border-border/60 bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
@@ -2282,7 +2309,7 @@ export function RightSideTerminalTab({
                   data-slot="right-terminal-new-btn"
                   aria-label={t('terminal.tab.newUserTerminal')}
                   title={t('terminal.tab.newUserTerminal')}
-                  disabled={!canAttach || !workspaceRoot || creating}
+                  disabled={!canAttach || creating}
                   onClick={() => void create()}
                   className="flex size-[34px] items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -2302,15 +2329,17 @@ export function RightSideTerminalTab({
                     {t('terminal.tab.emptyWithRoot')}
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {workspaceRoot
-                      ? t('terminal.tab.emptyHintWithRoot')
-                      : t('terminal.tab.emptyListNoRoot')}
+                    {isHomeFallback
+                      ? t('terminal.tab.emptyHomeHint')
+                      : workspaceRoot
+                        ? t('terminal.tab.emptyHintWithRoot')
+                        : t('terminal.tab.emptyListNoRoot')}
                   </p>
                 </div>
                 <button
                   type="button"
                   data-slot="right-terminal-new-btn"
-                  disabled={!canAttach || !workspaceRoot || creating}
+                  disabled={!canAttach || creating}
                   onClick={() => void create()}
                   className="mt-0.5 inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-md bg-accent text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 >

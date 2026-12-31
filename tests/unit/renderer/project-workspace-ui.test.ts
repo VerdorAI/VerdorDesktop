@@ -527,7 +527,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(watchWorkspaceDirs).not.toHaveBeenCalled();
   });
 
-  it('未开启对话（欢迎态）禁用 TitleBar 右侧栏/文件系统入口并隐藏 WelcomeStage 置灰 Git 死胡同，进入对话后恢复可用', async () => {
+  it('欢迎态允许展开 TitleBar 右侧栏/文件系统入口并隐藏 WelcomeStage 置灰 Git 死胡同，进入对话后展示会话看板（design/0102）', async () => {
     const prevConn = useConnectionStore.getState().connection;
     useConnectionStore.setState({
       activeNodeId: 'local-default',
@@ -544,8 +544,8 @@ describe('Virtual Project Workspace UI components & route guards', () => {
         children: React.createElement(TitleBar),
       }),
     );
-    expect(welcomeTitleHtml).toContain('title="开启对话后可用"');
-    expect(welcomeTitleHtml).toContain('aria-disabled="true"');
+    expect(welcomeTitleHtml).not.toContain('title="开启对话后可用"');
+    expect(welcomeTitleHtml).not.toContain('aria-disabled="true"');
 
     const welcomeStageHtml = renderToStaticMarkup(
       React.createElement(RouterContextProvider, {

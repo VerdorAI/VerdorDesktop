@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useRightSideActivationMap } from '@/stores/right-side-activation';
 import {
   selectVisibleRightSideModules,
   useUiStore,
@@ -95,6 +96,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
   const adjustPopoverOpenCount = useUiStore((s) => s.adjustPopoverOpenCount);
   const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
   const visibleModules = selectVisibleRightSideModules(daemonCapabilities);
+  const { getDecision } = useRightSideActivationMap();
 
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const popoverCountedRef = React.useRef(false);
@@ -176,29 +178,47 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
           {visibleModules.map((mod) => {
             const isOpen = pane.openTabs.includes(mod.id);
             const isActive = effectiveActiveTab === mod.id;
+            const decision = getDecision(mod.id);
+            const disabled = !decision.active;
             return (
               <button
                 key={mod.id}
                 type="button"
                 role="menuitem"
+                disabled={disabled}
+                aria-disabled={disabled || undefined}
                 data-module-id={mod.id}
-                onClick={() => handleOpenModuleFromMenu(mod.id)}
+                data-activation-state={disabled ? 'inactive' : 'active'}
+                title={disabled ? decision.reasonMessage : undefined}
+                onClick={() => {
+                  if (disabled) return;
+                  handleOpenModuleFromMenu(mod.id);
+                }}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
-                  isActive
-                    ? 'bg-accent font-medium text-foreground'
-                    : 'text-foreground/90 hover:bg-accent/65',
+                  'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast',
+                  disabled
+                    ? 'cursor-not-allowed text-muted-foreground opacity-55'
+                    : isActive
+                      ? 'cursor-pointer bg-accent font-medium text-foreground'
+                      : 'cursor-pointer text-foreground/90 hover:bg-accent/65',
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <RightModuleIcon
-                    moduleId={mod.id}
-                    className={cn(
-                      'size-3.5 shrink-0',
-                      isActive ? 'text-emphasis' : 'text-muted-foreground',
-                    )}
-                  />
-                  <span className="truncate">{t(`modules.${mod.id}`)}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <RightModuleIcon
+                      moduleId={mod.id}
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        !disabled && isActive ? 'text-emphasis' : 'text-muted-foreground',
+                      )}
+                    />
+                    <span className="truncate">{t(`modules.${mod.id}`)}</span>
+                  </span>
+                  {disabled && decision.reasonMessage ? (
+                    <span className="truncate pl-5.5 text-[10.5px] text-muted-foreground">
+                      {decision.reasonMessage}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {isOpen ? (
@@ -223,29 +243,47 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
               {registeredPluginSlots.map((slot) => {
                 const isOpen = pane.openPluginTabs.includes(slot.tabId);
                 const isActive = effectiveActiveTab === slot.tabId;
+                const decision = getDecision(slot.tabId);
+                const disabled = !decision.active;
                 return (
                   <button
                     key={slot.tabId}
                     type="button"
                     role="menuitem"
+                    disabled={disabled}
+                    aria-disabled={disabled || undefined}
                     data-menu-plugin-id={slot.pluginId}
-                    onClick={() => handleOpenPluginFromMenu(slot.tabId)}
+                    data-activation-state={disabled ? 'inactive' : 'active'}
+                    title={disabled ? decision.reasonMessage : undefined}
+                    onClick={() => {
+                      if (disabled) return;
+                      handleOpenPluginFromMenu(slot.tabId);
+                    }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
-                      isActive
-                        ? 'bg-accent font-medium text-foreground'
-                        : 'text-foreground/90 hover:bg-accent/65',
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast',
+                      disabled
+                        ? 'cursor-not-allowed text-muted-foreground opacity-55'
+                        : isActive
+                          ? 'cursor-pointer bg-accent font-medium text-foreground'
+                          : 'cursor-pointer text-foreground/90 hover:bg-accent/65',
                     )}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <RightPluginIcon
-                        icon={slot.icon}
-                        className={cn(
-                          'size-3.5 shrink-0',
-                          isActive ? 'text-emphasis' : 'text-muted-foreground',
-                        )}
-                      />
-                      <span className="truncate">{slot.title}</span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <RightPluginIcon
+                          icon={slot.icon}
+                          className={cn(
+                            'size-3.5 shrink-0',
+                            !disabled && isActive ? 'text-emphasis' : 'text-muted-foreground',
+                          )}
+                        />
+                        <span className="truncate">{slot.title}</span>
+                      </span>
+                      {disabled && decision.reasonMessage ? (
+                        <span className="truncate pl-5.5 text-[10.5px] text-muted-foreground">
+                          {decision.reasonMessage}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       {isOpen ? (

@@ -227,6 +227,7 @@ describe('app/routes capability & connection guards', () => {
         remoteUpdateAllowed: false,
         activeTurnCount: 0,
         runningTaskCount: 0,
+        homeDir: '',
       },
       harnesses: [],
       error: null,

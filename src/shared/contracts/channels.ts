@@ -302,6 +302,8 @@ export const IPC_INVOKE = {
   browserSuspendSessionSurfaces: 'verdor:browser:suspend-session-surfaces',
   /** BrowserSurfaceManager：删除/归档会话时批量销毁该会话全部原生浏览器视图与受控租约。 */
   browserDisposeSessionSurfaces: 'verdor:browser:dispose-session-surfaces',
+  /** BrowserSurfaceManager：欢迎态无刷新接力至新会话时原地重绑活跃原生浏览器表面键（design/0102）。 */
+  browserRebindSessionSurfaces: 'verdor:browser:rebind-session-surfaces',
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
@@ -387,6 +389,8 @@ export const IPC_INVOKE = {
   pluginPreviewLink: 'verdor:plugin:preview-link',
   /** PluginService：列出已发现的全局、工作区及内置插件信息与信任状态。 */
   pluginListPlugins: 'verdor:plugin:list-plugins',
+  /** PluginService：批量评估需守护进程参与的插件激活态规则与可选动态检查（design/0102）。 */
+  pluginEvaluateActivations: 'verdor:plugin:evaluate-activations',
   /** PluginService：更新插件信任状态、启用开关与已授予权限列表。 */
   pluginSetTrust: 'verdor:plugin:set-trust',
   /** PluginService：按插件声明目录安全读取静态 UI 资源并支持 ETag 协商。 */

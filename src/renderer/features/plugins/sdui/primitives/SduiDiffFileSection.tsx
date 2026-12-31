@@ -33,11 +33,12 @@ import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
+import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import {
   buildPluginDataSliceCacheKey,
   sharedPluginDataSliceCache,
 } from '../viewCache';
-import type { SduiActionHandler } from './context';
+import { useSduiHostContext, type SduiActionHandler } from './context';
 import {
   findMatchingDiffLineElement,
   SduiDiffLineThread,
@@ -260,18 +261,23 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const allowSpinnerAnimation =
     resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible) !== 'reduced';
+  const { repoIds } = useSduiHostContext();
+  const wsScope = React.useMemo(
+    () => buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
+    [repoIds, sessionId, workspaceRoot],
+  );
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const patchKey = file.patchDataKey ?? '';
   const sliceCacheKey = React.useMemo(() => {
     if (!pluginId || !patchKey) return '';
     return buildPluginDataSliceCacheKey({
       nodeKey: daemonKey,
-      workspaceScope: workspaceRoot,
+      workspaceScope: wsScope,
       pluginId,
       dataKey: patchKey,
       paramsJson: '{}',
     });
-  }, [daemonKey, patchKey, pluginId, workspaceRoot]);
+  }, [daemonKey, patchKey, pluginId, wsScope]);
 
   const refreshNonce = usePluginStore((s) =>
     pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
@@ -346,6 +352,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
         pluginId,
         workspaceRoot,
         sessionId,
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
         dataKey: patchKey,
         paramsJson: '{}',
         force: mustForce || loadRetryTick > 0,
@@ -379,6 +386,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     patchKey,
     pluginId,
     refreshNonce,
+    repoIds,
     sessionId,
     sliceCacheKey,
     workspaceRoot,
@@ -780,6 +788,7 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
   props: SduiDiffFileSectionProps,
 ) {
   const { t } = useAppTranslation('rightSide');
+  const { repoIds } = useSduiHostContext();
   const {
     file,
     mode,
@@ -832,7 +841,7 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
     if (!diffSource && pluginId && file.patchDataKey) {
       const cacheKey = buildPluginDataSliceCacheKey({
         nodeKey: daemonKey,
-        workspaceScope: workspaceRoot,
+        workspaceScope: buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
         pluginId,
         dataKey: file.patchDataKey,
         paramsJson: '{}',

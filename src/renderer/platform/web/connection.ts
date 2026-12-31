@@ -454,9 +454,11 @@ async function probeHarnesses(endpoint: {
   }
 }
 
-function normalizeHandshakeResponse(
+export function normalizeHandshakeResponse(
   raw: Partial<HandshakeResponse__Output>,
 ): HandshakeResponse__Output {
+  const rawRecord = raw as Record<string, unknown>;
+  const rawHomeDir = raw.homeDir ?? rawRecord.home_dir;
   return {
     protocolVersion: typeof raw.protocolVersion === 'number' ? raw.protocolVersion : 1,
     daemonId: typeof raw.daemonId === 'string' ? raw.daemonId : '',
@@ -474,6 +476,7 @@ function normalizeHandshakeResponse(
     remoteUpdateAllowed: Boolean(raw.remoteUpdateAllowed),
     activeTurnCount: typeof raw.activeTurnCount === 'number' ? raw.activeTurnCount : 0,
     runningTaskCount: typeof raw.runningTaskCount === 'number' ? raw.runningTaskCount : 0,
+    homeDir: typeof rawHomeDir === 'string' ? rawHomeDir : '',
   };
 }
 

@@ -475,6 +475,7 @@
       "keybindingEscapeStack": "逐层关闭当前最顶层浮层",
       "toastProjectsNoRightSide": "当前画板仅支持直接对话，右侧面板请在首页对话中使用",
       "toastNeedSessionForRightSide": "开启对话后可使用右侧协作面板",
+      "toastUnavailableInCurrentPage": "请在欢迎页或对话中使用右侧协作面板",
       "collapseSidebar": "折叠侧边栏",
       "expandSidebar": "展开侧边栏",
       "mobileDrawerTitle": "幽篁导航侧边栏"

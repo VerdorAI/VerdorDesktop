@@ -51,10 +51,12 @@ import { cn } from '@/lib/utils';
 import { detectRuntime } from '@/platform/runtime';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useBrowserStore } from '@/stores/browser.store';
+import { resolveNodeHomeDir, useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
   resolveSessionFocusWorkspaceRoot,
-  resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
+  useEffectiveMounts,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -121,6 +123,9 @@ export interface RightSideCardHeaderProps {
   /** 当前面板是否正处于应用内文件预览最大化（禅模式）全宽展示态（BUG 0178）。 */
   isFilePreviewMaximized?: boolean;
 
+  /** 当前激活标签是否处于上下文不可激活态（为 `true` 时临时隐藏二级子标签栏、Sheet 展收钮与独立窗口拆出钮，`design/0102`）。 */
+  activeTabInactive?: boolean;
+
   /**
    * Windows / Linux 无边框桌面端是否在本卡片右上角渲染窗口控制三键
    * （全高 RSide 展开时由占据窗口右上角的卡片承接）。
@@ -161,6 +166,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   isMobileFullscreenSheet,
   inlineDetail = false,
   isFilePreviewMaximized = false,
+  activeTabInactive = false,
   showWindowControls = false,
   headerTitleRef,
 }) => {
@@ -270,27 +276,42 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const session = useSessionStore((s) => s.view.session);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
-  const activeFilesRoot = React.useMemo(
-    () =>
-      session
-        ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
-        : '',
-    [activeMountIdBySession, projectsById, session],
-  );
+  const { mounts: effectiveMounts, activeMount } = useEffectiveMounts();
+  const sessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const headerNodeId = sessionNodeId ?? focusedNodeId;
+  const nodeHomeDir = useConnectionStore((s) => resolveNodeHomeDir(s, headerNodeId));
+  const activeSessionIdForHeader = useSessionStore((s) => s.activeSessionId);
+  const activeFilesRoot = React.useMemo(() => {
+    const resolvedProjectRoot = session
+      ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
+      : sanitizeWorkspaceRpcRoot(
+          activeMount?.activeTargetPath || activeMount?.originRootPath || '',
+        );
+    if (resolvedProjectRoot) return resolvedProjectRoot;
+    if ((!activeSessionIdForHeader || session !== null) && effectiveMounts.length === 0) {
+      return nodeHomeDir;
+    }
+    return '';
+  }, [
+    activeMount,
+    activeMountIdBySession,
+    activeSessionIdForHeader,
+    effectiveMounts.length,
+    nodeHomeDir,
+    projectsById,
+    session,
+  ]);
 
-  const sessionMounts = React.useMemo(
-    () => resolveSessionMounts(session, projectsById),
-    [projectsById, session],
-  );
   const sessionMountRootSet = React.useMemo(() => {
     const roots = new Set<string>();
-    for (const mount of sessionMounts) {
+    for (const mount of effectiveMounts) {
       const r = (mount.activeTargetPath || mount.originRootPath || '').trim();
       if (r) roots.add(r);
     }
     if (activeFilesRoot) roots.add(activeFilesRoot);
     return roots;
-  }, [activeFilesRoot, sessionMounts]);
+  }, [activeFilesRoot, effectiveMounts]);
 
   const visibleFileTabs = React.useMemo(() => {
     if (activePluginSlot || effectiveActiveTab !== 'files') return [];
@@ -329,7 +350,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const terminalSessionTasks = useTerminalStore((s) => s.sessionTasksBySessionId);
   const terminalActiveTaskId = useTerminalStore((s) => s.activeTaskId);
   const activeSessionIdForTerminal = useSessionStore((s) => s.activeSessionId);
-  const activeFilesRootForTerminal = useWorkspaceStore((s) => s.workspaceRoot);
+  const storeWorkspaceRootForTerminal = useWorkspaceStore((s) => s.workspaceRoot);
+  const activeFilesRootForTerminal = activeFilesRoot || storeWorkspaceRootForTerminal;
   const activeTerminalTask = React.useMemo(() => {
     if (!isTerminalTabActive) return null;
     const merged = selectMergedTasksForContext(
@@ -407,6 +429,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       activePluginSlot.sheet.policy !== 'locked-compact',
   );
   const showDesktopFilesTabsBar =
+    !activeTabInactive &&
     !isMobileViewport &&
     (isOverlaySheet || inlineDetail) &&
     !activePluginSlot &&
@@ -435,6 +458,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     return counts;
   }, [visiblePluginViewTabs]);
   const showDesktopPluginViewTabsBar =
+    !activeTabInactive &&
     !isMobileViewport &&
     Boolean(activePluginSlot && allowPluginDetail && visiblePluginViewTabs.length > 0);
   const pluginTabsBarRef = React.useRef<HTMLDivElement | null>(null);
@@ -496,6 +520,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     }
   }, [activePluginEntityKey, showDesktopPluginViewTabsBar]);
   const showDesktopDetailTitleBar =
+    !activeTabInactive &&
     !isMobileViewport &&
     !showDesktopFilesTabsBar &&
     !showDesktopPluginViewTabsBar &&
@@ -868,7 +893,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               placement="trailing"
             />
 
-            {!isMobileViewport && activePluginSlot && popOutBlueprint ? (
+            {!activeTabInactive && !isMobileViewport && activePluginSlot && popOutBlueprint ? (
               <button
                 type="button"
                 data-slot="right-plugin-pop-out-btn"
@@ -882,7 +907,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               </button>
             ) : null}
 
-            {!isMobileViewport &&
+            {!activeTabInactive &&
+            !isMobileViewport &&
             isOverlaySheet &&
             !isFilePreviewMaximized &&
             !(
@@ -964,11 +990,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 tabDraft && (tabDraft.saveState === 'conflict' || tabDraft.saveState === 'deleted'),
               );
               const hasDuplicateName = (duplicateFileBasenames.get(fileName) ?? 0) > 1;
-              const matchedMount = sessionMounts.find(
+              const matchedMount = effectiveMounts.find(
                 (m) => (m.activeTargetPath || m.originRootPath) === fileTab.root,
               );
               const duplicateLabel =
-                sessionMounts.length >= 2 && matchedMount?.mountAlias
+                effectiveMounts.length >= 2 && matchedMount?.mountAlias
                   ? dirPath
                     ? `${matchedMount.mountAlias}/${dirPath}`
                     : matchedMount.mountAlias
@@ -1026,7 +1052,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                               filePath: fileTab.path,
                               workspaceRoot: isExternal ? undefined : fileTab.root,
                               mountAlias:
-                                !isExternal && sessionMounts.length >= 2
+                                !isExternal && effectiveMounts.length >= 2
                                   ? matchedMount?.mountAlias
                                   : undefined,
                               isDir: false,

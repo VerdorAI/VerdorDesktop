@@ -355,7 +355,8 @@ export const RightSideBrowserTab: React.FC<{
 
   const bridge = getNativeBrowserBridge();
   const { contentReady: expandContentReady, isExpanding } = useSheetExpandPhaseContext();
-  const activeFrameKey = activeTab ? `${activeTab.surfaceKey}::${activeTab.reloadToken}` : '';
+  // Web SPA iframe key 绑定稳定 tab.id 与显式 reloadToken，确保欢迎态无缝接力换 surfaceKey 时零重载（design/0102）。
+  const activeFrameKey = activeTab ? `${activeTab.id}::${activeTab.reloadToken}` : '';
   const mountedFramesRef = React.useRef<Set<string>>(new Set());
   const isAlreadyMountedFrame = Boolean(activeFrameKey && mountedFramesRef.current.has(activeFrameKey));
   const tabFrameReady = useDeferredMount(activeFrameKey || 'empty', {
@@ -373,7 +374,7 @@ export const RightSideBrowserTab: React.FC<{
     const liveKeys = new Set<string>();
     for (const tab of sessionScopedTabs) {
       if (!tab.url) continue;
-      const key = `${tab.surfaceKey}::${tab.reloadToken}`;
+      const key = `${tab.id}::${tab.reloadToken}`;
       liveKeys.add(key);
       const isActiveTab = tab.id === activeTab?.id;
       const canMountLazy = !tab.hydratedLazy || (showBrowserView && isActiveTab);
@@ -942,7 +943,7 @@ export const RightSideBrowserTab: React.FC<{
               ? sessionScopedTabs.map((tab) => {
                   if (!tab.url) return null;
                   const isActiveTab = tab.id === activeTab?.id;
-                  const frameKey = `${tab.surfaceKey}::${tab.reloadToken}`;
+                  const frameKey = `${tab.id}::${tab.reloadToken}`;
                   if (tab.hydratedLazy && (!showBrowserView || !isActiveTab) && !mountedFramesRef.current.has(frameKey)) {
                     return null;
                   }

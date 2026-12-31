@@ -106,6 +106,48 @@ export interface SanitizedSessionRightSideResult {
 // ==============================
 
 /**
+ * 为首页欢迎态生成干净的默认空「启动台」Right Side 状态（`design/0102`）。
+ *
+ * @remarks
+ * 冷启动始终默认收起（`right_open: false`）；首次手动展开呈现空白启动台
+ * （`open_tabs: []`、`open_plugin_tabs: []`、`active_tab: ''`），零预开噪音。
+ */
+export function createDefaultWelcomeRightSide(
+  fallbackBaseWidth?: number,
+): SessionRightSideStatePayload {
+  const baseWidth = clampBaseWidth(fallbackBaseWidth ?? RIGHT_BASE_WIDTH_DEFAULT);
+  return {
+    right_open: false,
+    right_base_width: baseWidth,
+    right_split: false,
+    split_ratio: SPLIT_RATIO_DEFAULT,
+    panes: [
+      createEmptyPersistedPane({
+        open_tabs: [],
+        active_tab: '',
+        fs_view_mode: 'source',
+      }),
+      createEmptyPersistedPane(),
+    ],
+    git: {
+      sub_view: 'changes',
+      diff_filter: 'all',
+      diff_view_mode: 'auto',
+    },
+    terminal: {
+      active_task_id: '',
+    },
+    workspace_context: {
+      active_mount_id: '',
+    },
+    browser: {
+      'pane-0': createEmptyPersistedBrowserPane(),
+      'pane-1': createEmptyPersistedBrowserPane(),
+    },
+  };
+}
+
+/**
  * 为尚未落盘的新会话或迁移后的历史存量会话生成干净的默认 Right Side 状态。
  *
  * @remarks

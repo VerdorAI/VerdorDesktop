@@ -73,6 +73,7 @@ export type FileTabLeaveGuard = (
 
 let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
 let activeSessionProbe: (() => boolean) | null = null;
+let welcomeManagedProbe: (() => boolean) | null = null;
 let rightBaseWidthDirtyDuringDrag = false;
 let splitRatioDirtyDuringDrag = false;
 
@@ -211,10 +212,40 @@ export function setRightSideActiveSessionProbe(probe: (() => boolean) | null): v
   activeSessionProbe = probe;
 }
 
+/**
+ * 注册用于判断当前是否处于欢迎态协调器内存托管期的只读探针（`design/0102`）。
+ *
+ * @remarks
+ * 欢迎态展开、分栏与标签变更仅驻留节点内存槽，严禁写入本机 `desktop-store` 的 `rightOpen`/`rightPanes`
+ * 导致下次冷启动误展开。
+ */
+export function setRightSideWelcomeManagedProbe(probe: (() => boolean) | null): void {
+  welcomeManagedProbe = probe;
+}
+
+/** 查询当前是否存在活跃会话（供 `hydrateFromPreferences` 冷启动阻断无会话恢复 `rightOpen: true`）。 */
+export function hasActiveRightSideSession(): boolean {
+  return Boolean(activeSessionProbe?.());
+}
+
 function persistRightSideFallbackPreferences(
   patch: Parameters<ReturnType<typeof getVerdorClient>['updatePreferences']>[0],
 ): void {
   if (activeSessionProbe?.()) {
+    return;
+  }
+  if (welcomeManagedProbe?.()) {
+    const filtered = { ...patch } as Record<string, unknown>;
+    delete filtered.rightOpen;
+    delete filtered.inspectorOpen;
+    delete filtered.rightPanes;
+    delete filtered.rightSplit;
+    if (Object.keys(filtered).length === 0) {
+      return;
+    }
+    void getVerdorClient()
+      .updatePreferences?.(filtered as Parameters<ReturnType<typeof getVerdorClient>['updatePreferences']>[0])
+      ?.catch(() => {});
     return;
   }
   void getVerdorClient().updatePreferences?.(patch)?.catch(() => {});

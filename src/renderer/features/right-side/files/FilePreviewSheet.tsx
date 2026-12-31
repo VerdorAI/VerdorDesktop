@@ -137,6 +137,8 @@ interface FilePreviewSheetProps {
   isMaximized?: boolean;
   /** 点击进入或退出应用内最大化浏览按钮回调（移动视口不传以自动隐藏）。 */
   onToggleMaximize?: () => void;
+  /** 是否禁用内联审阅批注（Welcome 主目录或无关联会话时关闭批注，但保留常规编辑与保存）。 */
+  disableReviewComments?: boolean;
 }
 
 /** `[Renderer]` 右侧栏多模态文件精读 Sheet（统一一体化代码编辑、Git Diff、Markdown 精读与安全图片预览）。 */
@@ -154,9 +156,11 @@ export function FilePreviewSheet({
   onExpandTree,
   isMaximized = false,
   onToggleMaximize,
+  disableReviewComments = false,
 }: FilePreviewSheetProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
+  const reviewDisabled = isExternal || disableReviewComments;
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
   const effectiveHasDiff = !isExternal && hasDiff;
@@ -233,9 +237,9 @@ export function FilePreviewSheet({
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const activeSessionObj = useSessionStore((state) => state.view.session);
   const connectionState = useConnectionStore((state) => state.connection);
-  const targetLocalNodeId =
-    useSessionStore((state) => state.activeSessionKey?.nodeId ?? null) ??
-    useConnectionStore((state) => state.focusedNodeId ?? state.activeNodeId);
+  const sessionNodeId = useSessionStore((state) => state.activeSessionKey?.nodeId ?? null);
+  const focusedNodeId = useConnectionStore((state) => state.focusedNodeId ?? state.activeNodeId);
+  const targetLocalNodeId = sessionNodeId ?? focusedNodeId;
   const canOpenLocalFiles = useCanOpenLocalFiles(targetLocalNodeId);
   const projectsById = useProjectStore((state) => state.projectsById);
   const registeredRepos = useProjectStore((state) => state.registeredRepos);
@@ -279,7 +283,7 @@ export function FilePreviewSheet({
 
   const isMarkdownFile = kind === 'markdown';
   const unifiedCommentsSupported = Boolean(
-    !isExternal &&
+    !reviewDisabled &&
       isMarkdownFile &&
       connectionState.status === 'connected' &&
       hasArtifactsV1Capability(connectionState.handshake?.capabilities) &&
@@ -871,7 +875,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView && !isExternal ? (
+          {isUnifiedSourceView && !reviewDisabled ? (
             <ToolbarActionSlide
               key="source-comment-btn"
               motionMode={effectiveMotionMode}
@@ -1315,7 +1319,8 @@ export function FilePreviewSheet({
                       filePath={path}
                       workspaceRoot={root}
                       scale={markdownScale}
-                      comments={filePendingReviews}
+                      comments={reviewDisabled ? [] : filePendingReviews}
+                      disableReviewComments={reviewDisabled}
                       onChange={handleDraftChange}
                       onSave={() => void handleSaveFile()}
                       onAddComment={handleAddParagraphComment}
@@ -1337,7 +1342,8 @@ export function FilePreviewSheet({
                       filePath={path}
                       workspaceRoot={isExternal ? undefined : root}
                       scale={markdownScale}
-                      comments={filePendingReviews}
+                      comments={reviewDisabled ? [] : filePendingReviews}
+                      disableReviewComments={reviewDisabled}
                       onAddComment={handleAddParagraphComment}
                       onUpdateComment={handleUpdateSourceComment}
                       onRemoveComment={handleRemoveSourceComment}
@@ -1365,7 +1371,7 @@ export function FilePreviewSheet({
                 <div
                   data-slot="unified-code-editor-host"
                   data-readonly={canWrite ? 'false' : 'true'}
-                  data-can-review={!isExternal ? 'true' : 'false'}
+                  data-can-review={!reviewDisabled ? 'true' : 'false'}
                   className="flex min-h-0 flex-1 flex-col overflow-hidden"
                 >
                   <React.Suspense
@@ -1390,14 +1396,14 @@ export function FilePreviewSheet({
                       readOnly={!canWrite}
                       wrapLines={globalCodeWrap}
                       saving={effectiveSaving}
-                      canAddPendingReview={!isExternal}
-                      comments={filePendingReviews}
+                      canAddPendingReview={!reviewDisabled}
+                      comments={reviewDisabled ? [] : filePendingReviews}
                       onChange={canWrite ? handleDraftChange : undefined}
                       onSave={canWrite ? () => void handleSaveFile() : undefined}
-                      onAddComment={!isExternal ? handleAddSourceComment : undefined}
-                      onUpdateComment={!isExternal ? handleUpdateSourceComment : undefined}
+                      onAddComment={!reviewDisabled ? handleAddSourceComment : undefined}
+                      onUpdateComment={!reviewDisabled ? handleUpdateSourceComment : undefined}
                       onQuoteLines={handleQuoteCodeLines}
-                      onRemoveComment={handleRemoveSourceComment}
+                      onRemoveComment={!reviewDisabled ? handleRemoveSourceComment : undefined}
                       revealLineRequest={matchingSourceRevealRequest}
                       openCommentRequest={openCommentSeq}
                       findHandleRef={codeFindHandleRef}
@@ -1442,7 +1448,7 @@ export function FilePreviewSheet({
         </div>
       ) : null}
 
-      {rootPendingReviews.length > 0 || hasUnsentArtifactReviews ? (
+      {!reviewDisabled && (rootPendingReviews.length > 0 || hasUnsentArtifactReviews) ? (
         <div className="shrink-0 border-t border-border/70 bg-background/95 p-2">
           <PendingReview
             comments={rootPendingReviews}

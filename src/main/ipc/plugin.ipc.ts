@@ -16,6 +16,7 @@ import {
   type CompletePluginMentionInput,
   type DaemonBrowserCookieEntry,
   type DockPluginWindowInput,
+  type EvaluatePluginActivationsInput,
   type GetMarketItemInput,
   type GetPluginSecretStatusInput,
   type GetPluginViewInput,
@@ -105,6 +106,13 @@ export function registerPluginIpc(
     const res = await bridge.listPlugins(req as ListPluginsInput | undefined);
     pluginWindows?.syncPluginCatalog(nodeId, res?.plugins);
     return res;
+  });
+  handleScoped(IPC_INVOKE.pluginEvaluateActivations, (bridge, [req]) => {
+    const input = req as EvaluatePluginActivationsInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.evaluatePluginActivations(input);
   });
   handleScoped(IPC_INVOKE.pluginSetTrust, async (bridge, [req], nodeId) => {
     const res = await bridge.setPluginTrust(req as SetPluginTrustInput);
@@ -351,6 +359,7 @@ export function registerPluginIpc(
   return [
     IPC_INVOKE.pluginPreviewLink,
     IPC_INVOKE.pluginListPlugins,
+    IPC_INVOKE.pluginEvaluateActivations,
     IPC_INVOKE.pluginSetTrust,
     IPC_INVOKE.pluginReadAsset,
     IPC_INVOKE.pluginReadBundleFile,

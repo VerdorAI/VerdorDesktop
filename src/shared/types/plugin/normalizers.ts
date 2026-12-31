@@ -13,16 +13,21 @@ import type {
   ExternalPluginEcosystemDto,
   ExternalPluginInspectionDto,
   ExternalPluginSourceKindDto,
+  EvaluatePluginActivationsResult,
   ImportCompatibilityItemDto,
   ImportCompatibilityStatusDto,
   ImportEnvRequirementDto,
   ImportedPluginOriginDto,
   PluginActionApprovalDto,
   PluginActionApprovalStateDto,
+  PluginActivationClauseDto,
+  PluginActivationContextKindDto,
+  PluginActivationResultDto,
   PluginBundleComponentDto,
   PluginChromeModeDto,
   PluginEnabledModeDto,
   PluginEnabledOverrideOpDto,
+  PluginInactiveActionDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginMentionCandidateDto,
@@ -36,6 +41,7 @@ import type {
   PluginSemanticTone,
   PluginSlashCommandDescriptorDto,
   PluginSourceKindDto,
+  PluginSurfaceActivationDto,
 } from './manifest';
 import { normalizeMarketPluginOrigin } from './market';
 import type {
@@ -311,6 +317,11 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
         ? rawPolicy
         : 'locked-compact';
     const rawViews = rsRaw.registeredViews ?? rsRaw.registered_views;
+    const rawActivation = rsRaw.activation;
+    const activation =
+      rawActivation && typeof rawActivation === 'object'
+        ? normalizePluginSurfaceActivation(rawActivation)
+        : undefined;
     rightSide = {
       register: Boolean(rsRaw.register),
       title: asStr(rsRaw.title) || asStr(r.displayName ?? r.display_name) || asStr(r.pluginId ?? r.plugin_id),
@@ -327,6 +338,7 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
       registeredViews: Array.isArray(rawViews)
         ? rawViews.map(normalizePluginRegisteredView).filter((v) => Boolean(v.viewId))
         : [],
+      ...(activation ? { activation } : {}),
     };
   }
 
@@ -1008,6 +1020,7 @@ export function normalizePluginUiEffectNotice(raw: unknown): PluginUiEffectNotic
     r.navigateTarget ?? r.navigate_target,
   );
   const rawRefreshBoard = r.refreshBoardStatus ?? r.refresh_board_status;
+  const rawRefreshActivation = r.refreshActivation ?? r.refresh_activation;
   const sessionId = asStr(r.sessionId ?? r.session_id).trim();
   return {
     pluginId: asStr(r.pluginId ?? r.plugin_id).trim(),
@@ -1023,7 +1036,129 @@ export function normalizePluginUiEffectNotice(raw: unknown): PluginUiEffectNotic
     ...(navigateTarget ? { navigateTarget } : {}),
     ...(typeof rawRefreshBoard === 'boolean' ? { refreshBoardStatus: rawRefreshBoard } : {}),
     ...(sessionId ? { sessionId } : {}),
+    ...(typeof rawRefreshActivation === 'boolean'
+      ? { refreshActivation: rawRefreshActivation }
+      : {}),
   };
+}
+
+// ==============================
+// 导出开放插件激活规则与批量评估归一化函数（design/0102）
+// ==============================
+
+/** 归一化插件不可用快捷动作白名单枚举。 */
+export function normalizePluginInactiveAction(raw: unknown): PluginInactiveActionDto {
+  const s = asStr(raw).trim().toLowerCase();
+  if (s === 'select_project' || s === 'start_session' || s === 'open_settings') {
+    return s;
+  }
+  return '';
+}
+
+/** 归一化单条静态激活条件子句（用于顶层规则与 `anyOf` 分支）。 */
+export function normalizePluginActivationClause(raw: unknown): PluginActivationClauseDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const gitHostKinds = asStringArray(r.gitHostKinds ?? r.git_host_kinds);
+  const anyWorkspaceFiles = asStringArray(r.anyWorkspaceFiles ?? r.any_workspace_files);
+  const allWorkspaceFiles = asStringArray(r.allWorkspaceFiles ?? r.all_workspace_files);
+  const requiredSettings = asStringArray(r.requiredSettings ?? r.required_settings);
+  const requiredSecrets = asStringArray(r.requiredSecrets ?? r.required_secrets);
+  const requiresGitRepo =
+    Boolean(r.requiresGitRepo ?? r.requires_git_repo) || gitHostKinds.length > 0;
+  const requiresWorkspace =
+    Boolean(r.requiresWorkspace ?? r.requires_workspace) ||
+    requiresGitRepo ||
+    anyWorkspaceFiles.length > 0 ||
+    allWorkspaceFiles.length > 0;
+  return {
+    requiresWorkspace,
+    requiresGitRepo,
+    gitHostKinds,
+    anyWorkspaceFiles,
+    allWorkspaceFiles,
+    requiredSettings,
+    requiredSecrets,
+  };
+}
+
+/**
+ * 归一化 `PluginSurfaceActivationInfo`（`design/0102`）。
+ *
+ * @remarks
+ * `allowArchivedSession` 对应 Proto `optional bool`，显式 `false` 精确保留，仅在字段缺失时回退 `true`。
+ */
+export function normalizePluginSurfaceActivation(raw: unknown): PluginSurfaceActivationDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const clause = normalizePluginActivationClause(r);
+  const rawContexts = asStringArray(r.contexts);
+  const contexts: PluginActivationContextKindDto[] = [];
+  for (const item of rawContexts) {
+    const normalized = item.toLowerCase();
+    if (
+      (normalized === 'session' || normalized === 'welcome') &&
+      !contexts.includes(normalized)
+    ) {
+      contexts.push(normalized);
+    }
+  }
+  if (contexts.length === 0) {
+    contexts.push('session');
+  }
+  const rawAllowArchived = r.allowArchivedSession ?? r.allow_archived_session;
+  const allowArchivedSession =
+    typeof rawAllowArchived === 'boolean' ? rawAllowArchived : true;
+  const rawAnyOf = r.anyOf ?? r.any_of;
+  const anyOf = Array.isArray(rawAnyOf)
+    ? rawAnyOf.map(normalizePluginActivationClause)
+    : [];
+  const dynamicCheck = Boolean(r.dynamicCheck ?? r.dynamic_check);
+  const needsDaemonByClause = (c: PluginActivationClauseDto): boolean =>
+    c.anyWorkspaceFiles.length > 0 ||
+    c.allWorkspaceFiles.length > 0 ||
+    c.requiredSettings.length > 0 ||
+    c.requiredSecrets.length > 0;
+  const requiresDaemonEvaluation =
+    Boolean(r.requiresDaemonEvaluation ?? r.requires_daemon_evaluation) ||
+    dynamicCheck ||
+    needsDaemonByClause(clause) ||
+    anyOf.some(needsDaemonByClause);
+  return {
+    ...clause,
+    contexts,
+    allowArchivedSession,
+    anyOf,
+    dynamicCheck,
+    inactiveHint: asStr(r.inactiveHint ?? r.inactive_hint).trim(),
+    inactiveAction: normalizePluginInactiveAction(r.inactiveAction ?? r.inactive_action),
+    requiresDaemonEvaluation,
+  };
+}
+
+/** 归一化单条 `PluginActivationResult` 评估响应。 */
+export function normalizePluginActivationResult(raw: unknown): PluginActivationResultDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    pluginId: asStr(r.pluginId ?? r.plugin_id).trim(),
+    active: Boolean(r.active),
+    reasonCode: asStr(r.reasonCode ?? r.reason_code).trim(),
+    reasonMessage: asStr(r.reasonMessage ?? r.reason_message).trim(),
+    inactiveAction: normalizePluginInactiveAction(r.inactiveAction ?? r.inactive_action),
+    ttlMs: Math.max(0, Math.trunc(asNum(r.ttlMs ?? r.ttl_ms))),
+    degraded: Boolean(r.degraded),
+  };
+}
+
+/** 归一化 `EvaluatePluginActivationsResponse` 批量响应。 */
+export function normalizeEvaluatePluginActivationsResponse(
+  raw: unknown,
+): EvaluatePluginActivationsResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const results = Array.isArray(r.results)
+    ? r.results
+        .map(normalizePluginActivationResult)
+        .filter((item) => Boolean(item.pluginId))
+    : [];
+  return { results };
 }
 
 /**
@@ -1360,6 +1495,12 @@ export function normalizePluginWindowCommandNotice(
 // 安全提取字符串值，非字符串统一收敛为空字符串。
 function asStr(v: unknown): string {
   return typeof v === 'string' ? v : '';
+}
+
+// 安全提取非空去空白字符串列表，自动过滤非字符串项。
+function asStringArray(v: unknown): readonly string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((item) => asStr(item).trim()).filter(Boolean);
 }
 
 // 安全提取有限数值（兼容 proto3 uint64 字符串表示），非法或 NaN/Infinity 收敛为 0。

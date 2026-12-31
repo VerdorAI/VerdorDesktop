@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import {
   buildPluginDataSliceCacheKey,
   canonicalizeSliceParamsJson,
@@ -46,6 +47,8 @@ export interface SduiHostContextValue {
   readonly workspaceRoot: string;
   /** 当前激活对话会话 ID（无活跃会话时为空串）。 */
   readonly sessionId: string;
+  /** Welcome 态草稿选中仓库 ID 列表（仅无会话时传递，用于多仓作用域隔离与远端查询）。 */
+  readonly repoIds?: readonly string[];
   /** 当前声明式视图 ID。 */
   readonly viewId: string;
   /** 可选共享状态与草稿的主 Sheet 视图 ID（如 `:rail` 绑定左侧主详情 `viewId`）。 */
@@ -170,11 +173,16 @@ export function useSduiDataSlice<T = unknown>(
     pluginId,
     workspaceRoot,
     sessionId,
+    repoIds,
     isSlotVisible = true,
     isInlineEditing = false,
   } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const cleanDataKey = (dataKey ?? '').trim();
+  const wsScope = React.useMemo(
+    () => buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
+    [repoIds, sessionId, workspaceRoot],
+  );
   const paramsJson = React.useMemo(() => {
     if (!rawParams) return '{}';
     if (typeof rawParams === 'string') return canonicalizeSliceParamsJson(rawParams);
@@ -189,12 +197,12 @@ export function useSduiDataSlice<T = unknown>(
     if (!pluginId || !cleanDataKey) return '';
     return buildPluginDataSliceCacheKey({
       nodeKey: daemonKey,
-      workspaceScope: workspaceRoot,
+      workspaceScope: wsScope,
       pluginId,
       dataKey: cleanDataKey,
       paramsJson,
     });
-  }, [cleanDataKey, daemonKey, paramsJson, pluginId, workspaceRoot]);
+  }, [cleanDataKey, daemonKey, paramsJson, pluginId, wsScope]);
 
   const refreshNonce = usePluginStore((s) =>
     pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
@@ -278,6 +286,7 @@ export function useSduiDataSlice<T = unknown>(
         dataKey: cleanDataKey,
         paramsJson,
         revalidateMode: reloadTick > 0 || refreshBumped ? 'force' : 'default',
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       })
       .then((res) => {
         if (cancelled) return;
@@ -318,6 +327,7 @@ export function useSduiDataSlice<T = unknown>(
     pluginId,
     refreshNonce,
     reloadTick,
+    repoIds,
     sessionId,
     sliceCacheKey,
     workspaceRoot,
@@ -331,7 +341,7 @@ export function useSduiDataSlice<T = unknown>(
     const hadPendingRefresh = pendingHiddenRefreshRef.current;
     pendingHiddenRefreshRef.current = false;
     const entry = sharedPluginDataSliceCache.get(sliceCacheKey);
-    const dirtyAt = getPluginScopeDirtyAt(daemonKey, workspaceRoot, pluginId);
+    const dirtyAt = getPluginScopeDirtyAt(daemonKey, wsScope, pluginId);
     const isDirtyForSlice = dirtyAt > 0 && dirtyAt > (entry?.fetchedAtMs ?? 0);
     if (!hadPendingRefresh && !isDirtyForSlice && entry && sharedPluginDataSliceCache.isFresh(entry)) {
       return;
@@ -346,6 +356,7 @@ export function useSduiDataSlice<T = unknown>(
         paramsJson,
         revalidateMode: hadPendingRefresh ? 'force' : 'conditional',
         conditionalHintKey: '__verdor_revalidate',
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       })
       .catch(() => {});
   }, [
@@ -354,9 +365,11 @@ export function useSduiDataSlice<T = unknown>(
     isSlotVisible,
     paramsJson,
     pluginId,
+    repoIds,
     sessionId,
     sliceCacheKey,
     workspaceRoot,
+    wsScope,
   ]);
 
   // 显式 Opt-in 前台自适应条件轮询（单作用域聚合 + 独立焦点六重门控）。
@@ -378,6 +391,7 @@ export function useSduiDataSlice<T = unknown>(
       pluginId,
       workspaceRoot,
       sessionId,
+      ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       dataKey: cleanDataKey,
       paramsJson,
       polling: {
@@ -402,6 +416,7 @@ export function useSduiDataSlice<T = unknown>(
     pollingEnabled,
     pollingIntervalMs,
     pollingMinIntervalMs,
+    repoIds,
     sessionId,
     sliceCacheKey,
     workspaceRoot,
@@ -414,6 +429,7 @@ export function useSduiDataSlice<T = unknown>(
       pluginId,
       workspaceRoot,
       sessionId,
+      ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       dataKey: cleanDataKey,
       paramsJson,
       polling: {
@@ -433,6 +449,7 @@ export function useSduiDataSlice<T = unknown>(
     pollingIntervalMs,
     pollingMinIntervalMs,
     refreshNonce,
+    repoIds,
     sessionId,
     sliceCacheKey,
     workspaceRoot,

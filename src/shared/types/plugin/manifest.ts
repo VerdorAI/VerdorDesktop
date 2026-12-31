@@ -96,6 +96,45 @@ export interface PluginRegisteredViewDto {
   readonly optimisticSubtitleTemplate: string;
 }
 
+/** 插件右侧栏激活规则允许声明的宿主上下文类型（`design/0102`）。 */
+export type PluginActivationContextKindDto = 'session' | 'welcome';
+
+/** 插件不可激活时声明的宿主内置快捷引导动作白名单（`design/0102`）。 */
+export type PluginInactiveActionDto = '' | 'select_project' | 'start_session' | 'open_settings';
+
+/**
+ * 插件右侧栏静态激活规则单条条件子句（用于 `anyOf` 分支，`design/0102`）。
+ */
+export interface PluginActivationClauseDto {
+  readonly requiresWorkspace: boolean;
+  readonly requiresGitRepo: boolean;
+  readonly gitHostKinds: readonly string[];
+  readonly anyWorkspaceFiles: readonly string[];
+  readonly allWorkspaceFiles: readonly string[];
+  readonly requiredSettings: readonly string[];
+  readonly requiredSecrets: readonly string[];
+}
+
+/**
+ * 插件右侧栏声明式激活规则元信息（对齐 `verdor.core.v1.PluginSurfaceActivationInfo`，`design/0102`）。
+ */
+export interface PluginSurfaceActivationDto extends PluginActivationClauseDto {
+  /** 允许激活的宿主上下文列表（归一化非空，缺省 `['session']`）。 */
+  readonly contexts: readonly PluginActivationContextKindDto[];
+  /** 是否允许在已归档只读对话中激活（缺省 `true`；通过 Proto `optional bool` 精确保真 `false`）。 */
+  readonly allowArchivedSession: boolean;
+  /** 可选逻辑或分支（与顶层前提合取，严禁嵌套）。 */
+  readonly anyOf: readonly PluginActivationClauseDto[];
+  /** 是否显式启用插件进程内动态评估逃生舱 `EvaluateActivation`。 */
+  readonly dynamicCheck: boolean;
+  /** 按当前请求语种投影的静态不可用提示文案（<= 120 Unicode 字符）。 */
+  readonly inactiveHint: string;
+  /** 不可用时的可选宿主引导动作标识。 */
+  readonly inactiveAction: PluginInactiveActionDto;
+  /** 派生标记：存在文件/配置/凭据规则或 `dynamicCheck=true` 需要守护进程批量求值。 */
+  readonly requiresDaemonEvaluation: boolean;
+}
+
 /**
  * 插件向工作台右侧扩展面板（Right Side）注册的视图与弹出 Sheet 元信息。
  */
@@ -126,6 +165,8 @@ export interface PluginRightSideInfoDto {
   readonly keepAlive?: boolean;
   /** 插件清单预声明的紧凑与 Sheet 视图蓝图列表（归一化默认 `[]`，`design/0078`）。 */
   readonly registeredViews?: readonly PluginRegisteredViewDto[];
+  /** 可选右侧栏声明式激活规则（未下发表示旧版守护进程，消费者默认仅对话内可用，`design/0102`）。 */
+  readonly activation?: PluginSurfaceActivationDto;
 }
 
 /**
@@ -733,4 +774,43 @@ export interface SetPluginSecretsInput {
 /** 更新插件隔离凭据后返回的最新配置状态（永不回传明文）。 */
 export interface SetPluginSecretsResult {
   readonly keys: readonly PluginSecretKeyStatusDto[];
+}
+
+// ==============================
+// 开放插件激活态批量评估请求与响应 DTO（design/0102）
+// ==============================
+
+/** 批量激活评估传入的脱敏宿主上下文。 */
+export interface PluginActivationContextInput {
+  readonly surface: 'right_side';
+  readonly contextKind: PluginActivationContextKindDto;
+  readonly sessionId?: string;
+  readonly workspaceRoot?: string;
+  readonly repoIds?: readonly string[];
+  readonly isArchivedSession?: boolean;
+}
+
+/** `PluginService.EvaluatePluginActivations` 请求参数。 */
+export interface EvaluatePluginActivationsInput {
+  readonly context: PluginActivationContextInput;
+  readonly pluginIds?: readonly string[];
+  readonly locale?: string;
+  readonly nodeId?: string;
+}
+
+/** 单个插件在当前上下文下的激活评估结论。 */
+export interface PluginActivationResultDto {
+  readonly pluginId: string;
+  readonly active: boolean;
+  readonly reasonCode: string;
+  readonly reasonMessage: string;
+  readonly inactiveAction: PluginInactiveActionDto;
+  readonly ttlMs: number;
+  readonly degraded: boolean;
+}
+
+/** `PluginService.EvaluatePluginActivations` 归一化响应结果。 */
+export interface EvaluatePluginActivationsResult {
+  readonly results: readonly PluginActivationResultDto[];
+  readonly unimplemented?: boolean;
 }

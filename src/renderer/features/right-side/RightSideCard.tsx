@@ -33,6 +33,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useRightSideActivationDecision } from '@/stores/right-side-activation';
 import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -53,6 +54,7 @@ import {
 import { RightArtifactsPane } from './artifacts/RightArtifactsPane';
 import { RightFilesPane } from './RightFilesPane';
 import { RightGitPane } from './RightGitPane';
+import { RightInactiveSurfaceGate } from './RightInactiveSurfaceGate';
 import { RightModuleLaunchpad } from './RightModuleLaunchpad';
 import { RightPluginSlotPane } from './RightPluginSlotPane';
 import { RightSideBoardTab } from './RightSideBoardTab';
@@ -295,6 +297,15 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     [isWindowVisible, resolvedMotionMode],
   );
   const effectiveActiveTab = getEffectiveActiveTab(pane);
+  const activeTabDecision = useRightSideActivationDecision(effectiveActiveTab);
+  const activeTabInactive = Boolean(effectiveActiveTab && !activeTabDecision.active);
+
+  // 已打开页签因上下文变化转为不可激活态时，自动收起悬浮 Sheet（保留页签与 Keep-Alive 实例，design/0102）。
+  React.useEffect(() => {
+    if (activeTabInactive && pane.sheetOpen) {
+      collapsePaneSheet(paneIdx);
+    }
+  }, [activeTabInactive, pane.sheetOpen, collapsePaneSheet, paneIdx]);
 
   const registeredPluginSlots = React.useMemo(
     () => Object.values(rightSidePluginSlots).filter((slot) => slot.register),
@@ -326,8 +337,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     sidebarWidth,
   });
   const isInlineDetail =
-    !isMobileViewport && isRightInlineDetailWidth(effectiveBaseWidth, effectiveViewportWidth);
-  const isOverlaySheet = pane.sheetOpen && !isInlineDetail;
+    !isMobileViewport &&
+    !activeTabInactive &&
+    isRightInlineDetailWidth(effectiveBaseWidth, effectiveViewportWidth);
+  const isOverlaySheet = pane.sheetOpen && !isInlineDetail && !activeTabInactive;
   const siblingOverlaySheetOpen = Boolean(rightSplit && siblingPaneSheetOpen && !isInlineDetail);
   const isFilePreviewMaximized = !isMobileViewport && filePreviewMaximizedPane === paneIdx;
   const isSiblingFilePreviewMaximized =
@@ -910,15 +923,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       document.body.classList.remove('resizing-col');
       useUiStore.getState().setRightDragging(false);
       if (lastDraggedWidth !== null) {
-        const activeSid = useSessionStore.getState().activeSessionId;
-        if (activeSid) {
-          if (isSheetDrag) {
-            recordActiveDragGeometry(activeSid, {
-              customSheetWidth: { paneIdx, width: lastDraggedWidth },
-            });
-          } else {
-            recordActiveDragGeometry(activeSid, { rightBaseWidth: lastDraggedWidth });
-          }
+        const activeSid = useSessionStore.getState().activeSessionId ?? '';
+        if (isSheetDrag) {
+          recordActiveDragGeometry(activeSid, {
+            customSheetWidth: { paneIdx, width: lastDraggedWidth },
+          });
+        } else {
+          recordActiveDragGeometry(activeSid, { rightBaseWidth: lastDraggedWidth });
         }
       }
       window.removeEventListener('mousemove', handleMouseMove);
@@ -1048,6 +1059,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         isMobileFullscreenSheet={isMobileFullscreenSheet}
         inlineDetail={isInlineDetail}
         isFilePreviewMaximized={isFilePreviewMaximized}
+        activeTabInactive={activeTabInactive}
         showWindowControls={ownsWindowControls}
         headerTitleRef={headerTitleRef}
       />
@@ -1070,6 +1082,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           {shouldMountBoard ? (
             <React.Activity
               mode={
+                !activeTabInactive &&
                 effectiveActiveTab === 'board' &&
                 paneContentActive &&
                 ((isBoardKeepAliveMounted && deferred) ||
@@ -1078,31 +1091,34 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                   : 'hidden'
               }
             >
-              <RightSideBoardTab paneIdx={paneIdx} deferred={deferred || !paneContentActive} />
+              <RightSideBoardTab paneIdx={paneIdx} deferred={deferred || !paneContentActive || activeTabInactive} />
             </React.Activity>
           ) : null}
           {shouldMountTerminal ? (
             <RightSideTerminalTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'terminal' && paneContentActive && isPaneLiveVisible && !deferred}
+              visible={!activeTabInactive && effectiveActiveTab === 'terminal' && paneContentActive && isPaneLiveVisible && !deferred}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {shouldMountBrowser ? (
             <RightSideBrowserTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'browser' && paneContentActive && isPaneLiveVisible && !deferred}
+              visible={!activeTabInactive && effectiveActiveTab === 'browser' && paneContentActive && isPaneLiveVisible && !deferred}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {keepAlivePluginSlotsToMount.map((pluginSlot) => {
             const isPluginVisible =
+              !activeTabInactive &&
               !deferred &&
               paneContentActive &&
               activePluginSlot?.tabId === pluginSlot.tabId &&
               (!browserRuntime || isPaneLiveVisible);
             const isolatedPane =
-              pane.activePluginTabId === pluginSlot.tabId ? pane : hiddenKeepAlivePluginPane;
+              !activeTabInactive && pane.activePluginTabId === pluginSlot.tabId
+                ? pane
+                : hiddenKeepAlivePluginPane;
             return (
               <React.Activity
                 key={pluginSlot.tabId}
@@ -1131,6 +1147,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           })}
           {effectiveActiveTab === null && !isPaneExiting ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
+          ) : activeTabInactive && effectiveActiveTab !== null ? (
+            <RightInactiveSurfaceGate
+              tabId={effectiveActiveTab}
+              pluginSlot={activePluginSlot}
+              decision={activeTabDecision}
+            />
           ) : renderedNonKeepAlive ? (
             <m.div
               key={`right-pane-stage:${renderedNonKeepAlive.key}`}
@@ -1199,7 +1221,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           {/* 满 1s 仍未就绪时才柔和淡入结构化无转圈骨架屏；常规 < 1s 切换全程零 Loading 闪烁（BUG 0166）。
               session-switch 门禁期内（deferred=true）或右侧栏隐藏态保持静默空白不误显骨架屏（P1-4）。 */}
           <AnimatePresence>
-            {effectiveActiveTab !== null && paneContentActive && !deferred && paneTransition.showSkeleton ? (
+            {effectiveActiveTab !== null && !activeTabInactive && paneContentActive && !deferred && paneTransition.showSkeleton ? (
               <m.div
                 key={`right-pane-skeleton:${paneTransitionKey}`}
                 data-slot="right-pane-skeleton-layer"

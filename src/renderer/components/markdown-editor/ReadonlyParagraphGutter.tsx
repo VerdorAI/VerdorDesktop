@@ -53,6 +53,8 @@ export interface ReadonlyParagraphGutterProps {
   readonly highlightBlock?: number | null;
   /** 可选待定位段落的原文摘录（已发送批注无底部卡片时用于在只读正文中精准回退定位，BUG 0176）。 */
   readonly highlightQuoteText?: string | null;
+  /** 是否禁用内联审阅批注（如 Welcome 主目录模式无关联会话时）。 */
+  readonly disableReviewComments?: boolean;
 }
 
 // ==============================
@@ -86,6 +88,7 @@ export function ReadonlyParagraphGutter({
   onMetaChange,
   highlightBlock = null,
   highlightQuoteText = null,
+  disableReviewComments = false,
 }: ReadonlyParagraphGutterProps) {
   const { t } = useAppTranslation('rightSide');
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -129,7 +132,7 @@ export function ReadonlyParagraphGutter({
   }, [highlightBlock, highlightQuoteText, handleFocusComment]);
 
   const handleMouseUp = React.useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (disableReviewComments || typeof window === 'undefined') return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) {
       setSelectionBadge(null);
@@ -155,7 +158,7 @@ export function ReadonlyParagraphGutter({
       endBlock: 1,
       selectedText: text.slice(0, 240),
     });
-  }, []);
+  }, [disableReviewComments]);
 
   const handleRequestSelectionComment = React.useCallback(() => {
     if (!selectionBadge) return;
@@ -188,7 +191,7 @@ export function ReadonlyParagraphGutter({
   return (
     <div data-slot="readonly-markdown-with-gutter" className="relative flex flex-col">
       <div ref={containerRef} onMouseUp={handleMouseUp} className="relative">
-        {selectionBadge ? (
+        {!disableReviewComments && selectionBadge ? (
           <div
             data-slot="markdown-selection-comment-pill"
             style={{ top: `${selectionBadge.top}px`, left: `${selectionBadge.left}px` }}
@@ -206,7 +209,7 @@ export function ReadonlyParagraphGutter({
           </div>
         ) : null}
 
-        {draftTarget ? (
+        {!disableReviewComments && draftTarget ? (
           <div
             data-slot="markdown-review-floating-anchor"
             style={{ top: `${draftAnchorTop}px` }}

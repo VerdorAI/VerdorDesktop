@@ -82,6 +82,7 @@ class FakeConnManager extends EventEmitter {
             remoteUpdateAllowed: false,
             activeTurnCount: 0,
             runningTaskCount: 0,
+            homeDir: '',
           }
         : null,
       harnesses: [],

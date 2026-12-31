@@ -41,6 +41,7 @@ import {
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { changeRendererLanguage, getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
+import { hasActiveRightSideSession } from './right-panes.slice';
 import {
   DEFAULT_OPEN_TASK_MANAGER_COMBO,
   OPEN_TASK_MANAGER_SHORTCUT_ID,
@@ -667,17 +668,21 @@ export const createPreferencesSidebarSlice: StateCreator<
       );
       void client.setAppLocale?.(resolvedLocale).catch(() => {});
 
-      const rightOpen = prefs.rightOpen ?? prefs.inspectorOpen ?? false;
+      // design/0102：冷启动无活跃会话（欢迎页）强制保持收起且不从 desktop-store 恢复历史 rightPanes，
+      // 仅保留几何基础宽度偏好，确保首次手动展开进入干净的空启动台。
+      const hasSession = hasActiveRightSideSession();
+      const rightOpen = hasSession ? (prefs.rightOpen ?? prefs.inspectorOpen ?? false) : false;
       const rawRightWidth =
         prefs.rightBaseWidth ?? prefs.inspectorWidth ?? RIGHT_BASE_WIDTH_DEFAULT;
       const rightBaseWidth = clamp(rawRightWidth, RIGHT_MIN_WIDTH, RIGHT_BASE_WIDTH_MAX);
       const defaultPanes = createInitialRightPanes();
-      const panes: [RightPaneState, RightPaneState] = prefs.rightPanes
-        ? [
-            hydratePaneFromPersisted(prefs.rightPanes[0], defaultPanes[0]),
-            hydratePaneFromPersisted(prefs.rightPanes[1], defaultPanes[1]),
-          ]
-        : defaultPanes;
+      const panes: [RightPaneState, RightPaneState] =
+        hasSession && prefs.rightPanes
+          ? [
+              hydratePaneFromPersisted(prefs.rightPanes[0], defaultPanes[0]),
+              hydratePaneFromPersisted(prefs.rightPanes[1], defaultPanes[1]),
+            ]
+          : defaultPanes;
 
       const webPreviewEnabled =
         prefs.webPreviewEnabled ?? prefs.webLinkPreviewEnabled ?? INITIAL_WEB_PREVIEW_ENABLED;

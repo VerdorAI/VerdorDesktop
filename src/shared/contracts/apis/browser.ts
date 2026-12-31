@@ -150,6 +150,12 @@ export interface DesktopBrowserBridge {
   /** 仅在删除/归档会话或显式重置时，批量回收该会话下全部原生视图与受控租约。 */
   disposeSessionSurfaces?(sessionId: string): Promise<void>;
 
+  /** 欢迎态无缝接力至新会话时，原地重绑原生浏览器表面键而不销毁或重载页面（design/0102）。 */
+  rebindSessionSurfaces?(
+    fromSessionKey: string,
+    toSessionId: string,
+  ): Promise<{ reboundCount: number }>;
+
   /** 订阅主进程推送的受控状态变更（浏览中/人工接管/DevTools 占用/销毁）。 */
   onControlStateChanged?(cb: (event: BrowserControlStateEvent) => void): () => void;
 

@@ -191,6 +191,8 @@ export interface ProtoGrpcType {
         DirectCredentialSummary: MessageTypeDefinition
         DirectEndpointInfo: MessageTypeDefinition
         DirectEndpointsChangedNotice: MessageTypeDefinition
+        EvaluatePluginActivationsRequest: MessageTypeDefinition
+        EvaluatePluginActivationsResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
@@ -359,6 +361,9 @@ export interface ProtoGrpcType {
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalNotice: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
+        PluginActivationClause: MessageTypeDefinition
+        PluginActivationContext: MessageTypeDefinition
+        PluginActivationResult: MessageTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginBundleComponent: MessageTypeDefinition
         PluginEnabledMode: EnumTypeDefinition
@@ -376,6 +381,7 @@ export interface ProtoGrpcType {
         PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
         PluginStateChangedNotice: MessageTypeDefinition
+        PluginSurfaceActivationInfo: MessageTypeDefinition
         PluginToolAction: MessageTypeDefinition
         PluginToolActionKind: EnumTypeDefinition
         PluginToolBadge: MessageTypeDefinition

@@ -11,6 +11,7 @@ import { m } from 'motion/react';
 import { ArrowLeft, ChevronsRight, ExternalLink, RefreshCw } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { useActivePluginDaemonKey } from '@/features/plugins/sdui/primitives/context';
+import { useEffectivePluginScope } from '@/features/plugins/sdui/primitives/effectivePluginScope';
 import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
@@ -23,13 +24,11 @@ import {
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
-import { useSessionStore } from '@/stores/session.store';
 import {
   useUiStore,
   type RightPaneState,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
 import { RightPluginIcon } from './RightModuleIcon';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
@@ -99,8 +98,12 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
+  const {
+    workspaceRoot,
+    sessionId: activeSessionId,
+    repoIds,
+    workspaceScope,
+  } = useEffectivePluginScope();
   const daemonKey = useActivePluginDaemonKey();
   const [narrowRefreshing, setNarrowRefreshing] = React.useState(false);
   const narrowRefreshingRef = React.useRef(false);
@@ -164,25 +167,29 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const sheetViewId = hasSelectedDetail ? rawSelectedViewId : 'main';
   const scopedSheetKey = buildPluginViewCacheKey({
     nodeKey: daemonKey,
-    workspaceScope: workspaceRoot,
+    workspaceScope,
     pluginId: slot.pluginId,
     viewId: sheetViewId,
     slot: 'sheet',
   });
   const compatSheetKey = buildPluginViewCacheKey(slot.pluginId, sheetViewId, 'sheet');
   const sheetCachedEntry = usePluginStore(
-    (s) => s.views[scopedSheetKey] ?? (!workspaceRoot ? s.views[compatSheetKey] : undefined),
+    (s) =>
+      s.views[scopedSheetKey] ??
+      (workspaceScope === '__global__' ? s.views[compatSheetKey] : undefined),
   );
   const scopedCompactKey = buildPluginViewCacheKey({
     nodeKey: daemonKey,
-    workspaceScope: workspaceRoot,
+    workspaceScope,
     pluginId: slot.pluginId,
     viewId: 'main',
     slot: 'compact',
   });
   const compatCompactKey = buildPluginViewCacheKey(slot.pluginId, 'main', 'compact');
   const compactCachedEntry = usePluginStore(
-    (s) => s.views[scopedCompactKey] ?? (!workspaceRoot ? s.views[compatCompactKey] : undefined),
+    (s) =>
+      s.views[scopedCompactKey] ??
+      (workspaceScope === '__global__' ? s.views[compatCompactKey] : undefined),
   );
   const optimisticSheet = usePluginStore(
     (s) => s.optimisticSheetByPlugin[slot.pluginId] ?? null,
@@ -257,6 +264,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
         pluginId: slot.pluginId,
         workspaceRoot,
         sessionId: activeSessionId,
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
         viewId: sheetViewId,
         slot: 'sheet',
         paneIdx,
@@ -285,7 +293,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           setNarrowRefreshing(false);
         }
       });
-  }, [activeSessionId, paneIdx, sheetViewId, slot.pluginId, workspaceRoot]);
+  }, [activeSessionId, paneIdx, repoIds, sheetViewId, slot.pluginId, workspaceRoot]);
 
   return (
     <div

@@ -35,7 +35,7 @@ interface BrowserSurfaceOptions {
 }
 
 interface TabSurfaceEntry {
-  readonly sessionId: string;
+  sessionId: string;
   hasSurface: boolean;
   hidden?: boolean;
   pendingDeferredHide?: boolean;
@@ -51,6 +51,44 @@ const preservedSurfacesByBridge = new WeakMap<
   DesktopBrowserBridge,
   Map<BrowserSurfaceKey, number | undefined>
 >();
+
+interface LiveBrowserSurfaceRebinder {
+  rebindKeys: (
+    keyMap: ReadonlyMap<BrowserSurfaceKey, BrowserSurfaceKey>,
+    toSessionId: string,
+  ) => void;
+}
+
+const liveBrowserSurfaceRebinders = new Set<LiveBrowserSurfaceRebinder>();
+
+/**
+ * 欢迎态无缝接力至新会话时，在主进程 `rebindSessionSurfaces` 之后、渲染层 `adoptSessionBucket` 之前，
+ * 同步原地重绑全部活跃 `connectBrowserSurface` 实例的 `entries` / `activeBlobUrls` 与跨挂载 `preservedSurfaces`，
+ * 确保零 `loadURL` 重载（`design/0102`）。
+ */
+export function rebindLiveBrowserSurfaceKeys(
+  keyMap: ReadonlyMap<BrowserSurfaceKey, BrowserSurfaceKey>,
+  toSessionId: string,
+  explicitBridge?: DesktopBrowserBridge,
+): void {
+  if (keyMap.size === 0) return;
+  const cleanTo = toSessionId.trim();
+  for (const controller of liveBrowserSurfaceRebinders) {
+    controller.rebindKeys(keyMap, cleanTo);
+  }
+  const bridge = explicitBridge ?? getNativeBrowserBridge();
+  if (bridge) {
+    const preserved = preservedSurfacesByBridge.get(bridge);
+    if (preserved) {
+      for (const [oldKey, newKey] of keyMap) {
+        if (oldKey === newKey || !preserved.has(oldKey)) continue;
+        const token = preserved.get(oldKey);
+        preserved.delete(oldKey);
+        preserved.set(newKey, token);
+      }
+    }
+  }
+}
 
 function getPreservedSurfaces(bridge: DesktopBrowserBridge): Map<BrowserSurfaceKey, number | undefined> {
   let map = preservedSurfacesByBridge.get(bridge);
@@ -460,6 +498,31 @@ export function connectBrowserSurface({
       refresh();
     }
   });
+
+  const rebinder: LiveBrowserSurfaceRebinder = {
+    rebindKeys(keyMap, toSessionId) {
+      for (const [oldKey, newKey] of keyMap) {
+        if (oldKey === newKey) continue;
+        const entry = entries.get(oldKey);
+        if (entry) {
+          entries.delete(oldKey);
+          entry.sessionId = toSessionId;
+          entries.set(newKey, entry);
+        }
+        const blobUrl = activeBlobUrls.get(oldKey);
+        if (blobUrl !== undefined) {
+          activeBlobUrls.delete(oldKey);
+          activeBlobUrls.set(newKey, blobUrl);
+        }
+        if (preservedSurfaces.has(oldKey)) {
+          const token = preservedSurfaces.get(oldKey);
+          preservedSurfaces.delete(oldKey);
+          preservedSurfaces.set(newKey, token);
+        }
+      }
+    },
+  };
+  liveBrowserSurfaceRebinders.add(rebinder);
   refresh();
 
   return {
@@ -472,6 +535,7 @@ export function connectBrowserSurface({
     dispose(options?: { readonly preserveLiveTabs?: boolean }) {
       if (disposed) return;
       disposed = true;
+      liveBrowserSurfaceRebinders.delete(rebinder);
       unsubscribeNavigation();
       unsubscribeDisposed?.();
       unsubscribeStore();

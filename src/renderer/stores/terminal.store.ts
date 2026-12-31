@@ -26,9 +26,10 @@ import {
   type TaskStatus,
   type TaskTimelineEvent__Output,
 } from '@shared/types/index';
+import { rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 import { getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from './connection.store';
+import { resolveNodeHomeDir, useConnectionStore } from './connection.store';
 import { useWorkspaceStore } from './workspace.store';
 
 // ==============================
@@ -1302,11 +1303,24 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const client = getScopedTerminalClient(targetNodeId);
     const generation = terminalGeneration;
+    const rawRoot = (req.workspaceRoot ?? '').trim();
+    const nodeHomeDir = resolveNodeHomeDir(useConnectionStore.getState(), targetNodeId)
+      .trim()
+      .replace(/[\\/]+$/, '');
+    const normalizedRoot = rawRoot.replace(/[\\/]+$/, '');
+    const isHomeRoot = !rawRoot || (Boolean(nodeHomeDir) && normalizedRoot === nodeHomeDir);
+    const defaultTitle = isHomeRoot
+      ? rendererI18n.t('rightSide:terminal.tab.homeRootTitle')
+      : `Shell · ${extractProjectName(rawRoot)}`;
     const rawTask = await client.createUserTerminal({
       ...req,
-      title: req.title ?? `Shell · ${extractProjectName(req.workspaceRoot)}`,
+      title: req.title ?? defaultTitle,
     });
     const task = normalizeBackgroundTaskSummary(rawTask);
+    if (!rawRoot && task.workspaceRoot.trim()) {
+      // 老版服务 Handshake 未返回 home_dir 时，经首次无项目终端回填宿主机主目录缓存（design/0102）。
+      useConnectionStore.getState().rememberNodeHomeDir(targetNodeId, task.workspaceRoot);
+    }
     if (terminalGeneration !== generation || !isSameTerminalNode(get().activeNodeId, targetNodeId)) return task;
     useWorkspaceStore.getState().rememberCanonicalRoot(req.workspaceRoot, task.workspaceRoot);
     clearTaskRecentlyDeleted(targetNodeId, task.taskId);

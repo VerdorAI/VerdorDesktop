@@ -12,6 +12,7 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
+import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import { useActivePluginDaemonKey, useSduiHostContext } from './context';
 
 // ==============================
@@ -63,6 +64,7 @@ interface BatchQueueScope {
   readonly pluginId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly repoIds?: readonly string[];
   readonly resolveDataKey: string;
   readonly pendingUrls: Set<string>;
   timer: ReturnType<typeof setTimeout> | null;
@@ -167,6 +169,7 @@ function flushBatchQueue(scopeKey: string): void {
         pluginId: queue.pluginId,
         workspaceRoot: queue.workspaceRoot,
         sessionId: queue.sessionId,
+        ...(queue.repoIds && queue.repoIds.length > 0 ? { repoIds: queue.repoIds } : {}),
         dataKey: queue.resolveDataKey,
         paramsJson: JSON.stringify({ urls: batch }),
       })
@@ -220,10 +223,11 @@ function enqueueAvatarResolve(params: {
   readonly pluginId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly repoIds?: readonly string[];
   readonly resolveDataKey: string;
   readonly rawUrl: string;
 }): void {
-  const { scopeKey, pluginId, workspaceRoot, sessionId, resolveDataKey, rawUrl } = params;
+  const { scopeKey, pluginId, workspaceRoot, sessionId, repoIds, resolveDataKey, rawUrl } = params;
   const ek = buildAvatarEntryKey(scopeKey, rawUrl);
   if (resolvedAvatarCache.has(ek) || inFlightUrls.has(ek)) return;
   const failedUntil = failedUntilCache.get(ek);
@@ -236,6 +240,7 @@ function enqueueAvatarResolve(params: {
       pluginId,
       workspaceRoot,
       sessionId,
+      ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
       resolveDataKey,
       pendingUrls: new Set(),
       timer: null,
@@ -299,10 +304,14 @@ export function useSduiResolvedAvatar(
   resolveDataKey?: string,
   inlineAvatarMap?: Readonly<Record<string, string>>,
 ): string | undefined {
-  const { pluginId, workspaceRoot, sessionId } = useSduiHostContext();
+  const { pluginId, workspaceRoot, sessionId, repoIds } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const cleanRaw = (rawAvatarUrl ?? '').trim();
   const cleanKey = (resolveDataKey ?? '').trim();
+  const wsScope = React.useMemo(
+    () => buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
+    [repoIds, sessionId, workspaceRoot],
+  );
 
   const directSafe = React.useMemo(() => {
     if (!cleanRaw) return undefined;
@@ -315,9 +324,9 @@ export function useSduiResolvedAvatar(
   const scopeKey = React.useMemo(
     () =>
       pluginId && cleanKey
-        ? buildAvatarScopeKey(daemonKey, workspaceRoot, pluginId, cleanKey)
+        ? buildAvatarScopeKey(daemonKey, wsScope, pluginId, cleanKey)
         : '',
-    [cleanKey, daemonKey, pluginId, workspaceRoot],
+    [cleanKey, daemonKey, pluginId, wsScope],
   );
   const entryKey = scopeKey && cleanRaw ? buildAvatarEntryKey(scopeKey, cleanRaw) : '';
 
@@ -346,12 +355,13 @@ export function useSduiResolvedAvatar(
         pluginId,
         workspaceRoot,
         sessionId,
+        ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
         resolveDataKey: cleanKey,
         rawUrl: cleanRaw,
       });
     }
     return unsub;
-  }, [cleanKey, cleanRaw, directSafe, entryKey, pluginId, scopeKey, sessionId, workspaceRoot]);
+  }, [cleanKey, cleanRaw, directSafe, entryKey, pluginId, repoIds, scopeKey, sessionId, workspaceRoot]);
 
   if (directSafe) return directSafe;
   if (!entryKey) return undefined;

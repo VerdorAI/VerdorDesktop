@@ -16,6 +16,7 @@ import {
   type ResolvedEntityUserHoverInfo,
 } from '@/components/markdown';
 import { usePluginStore } from '@/stores/plugin.store';
+import { buildPluginWorkspaceScope } from '../dataSliceCache';
 import { useActivePluginDaemonKey, useSduiHostContext, type SduiActionHandler } from './context';
 import { isSafeSduiAvatarDataUrl } from './SduiUserAvatar';
 
@@ -231,9 +232,13 @@ export const SduiEntityRefProvider: React.FC<SduiEntityRefProviderProps> = ({
   onAction,
   children,
 }) => {
-  const { pluginId, workspaceRoot, sessionId } = useSduiHostContext();
+  const { pluginId, workspaceRoot, sessionId, repoIds } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
-  const scopePrefix = `${daemonKey || 'local'}::${workspaceRoot || '__global__'}::${pluginId || 'none'}`;
+  const wsScope = React.useMemo(
+    () => buildPluginWorkspaceScope(workspaceRoot, sessionId, repoIds),
+    [repoIds, sessionId, workspaceRoot],
+  );
+  const scopePrefix = `${daemonKey || 'local'}::${wsScope}::${pluginId || 'none'}`;
 
   const seededUserMap = React.useMemo(() => {
     const map = new Map<string, ResolvedEntityUserHoverInfo>();
@@ -289,6 +294,7 @@ export const SduiEntityRefProvider: React.FC<SduiEntityRefProviderProps> = ({
                     pluginId,
                     workspaceRoot,
                     sessionId,
+                    ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
                     dataKey: cleanUserKey,
                     paramsJson: JSON.stringify({ login: clean }),
                   });
@@ -336,6 +342,7 @@ export const SduiEntityRefProvider: React.FC<SduiEntityRefProviderProps> = ({
                     pluginId,
                     workspaceRoot,
                     sessionId,
+                    ...(repoIds && repoIds.length > 0 ? { repoIds } : {}),
                     dataKey: cleanEntityKey,
                     paramsJson: JSON.stringify({ repo: cleanRepo, number }),
                   });
@@ -401,6 +408,7 @@ export const SduiEntityRefProvider: React.FC<SduiEntityRefProviderProps> = ({
       onAction,
       openItemActionId,
       pluginId,
+      repoIds,
       scopePrefix,
       seededUserMap,
       sessionId,

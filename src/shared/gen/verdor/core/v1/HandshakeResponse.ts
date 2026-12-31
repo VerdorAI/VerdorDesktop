@@ -19,6 +19,7 @@ export interface HandshakeResponse {
   'remoteUpdateAllowed'?: (boolean);
   'activeTurnCount'?: (number);
   'runningTaskCount'?: (number);
+  'homeDir'?: (string);
 }
 
 export interface HandshakeResponse__Output {
@@ -38,4 +39,5 @@ export interface HandshakeResponse__Output {
   'remoteUpdateAllowed': (boolean);
   'activeTurnCount': (number);
   'runningTaskCount': (number);
+  'homeDir': (string);
 }

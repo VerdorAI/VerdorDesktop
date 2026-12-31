@@ -53,7 +53,7 @@ import {
 import { buildWorkspaceFileTargetId } from '@/features/right-side/artifacts/viewer-types';
 import { releaseConversationEntranceImmediately } from '@/app/layout/conversationEntranceGate';
 import { getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from './connection.store';
+import { resolveNodeHomeDir, useConnectionStore } from './connection.store';
 import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore, type RightSideFsViewMode } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
@@ -1258,6 +1258,8 @@ export interface WorkspaceStoreState {
    * 为指定工作区注册轻量化基础目录与 Git 元数据监听（独立于右侧栏是否展开）。
    */
   ensureWorkspaceWatch: (workspaceRoot: string, options?: { readonly force?: boolean }) => void;
+  /** 主动取消并回收指定根目录的目录监听句柄（离开 `$HOME` 主目录浏览态时立即调用，`design/0102 §2.2`）。 */
+  unwatchWorkspaceRoot: (workspaceRoot: string) => void;
   /** 连接恢复或重连时清空已缓存监听标记并重新向 Daemon 订阅当前工作区及展开目录。 */
   rearmWorkspaceWatches: () => void;
   /** 对已展开目录与已打开文件执行无闪烁静默 SWR 校对刷新（用于切回窗口/切页签/手动刷新）。 */
@@ -1859,19 +1861,44 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   };
   const scopedClient = (nodeId?: string | null) => getScopedWorkspaceClient(nodeId ?? currentWsNodeId());
 
+  const MAX_HOME_EXPLICIT_WATCH_DIRS = 16;
+  const failedWatchDirsByKey = new Set<string>();
+
+  const isNodeHomeWorkspaceRoot = (safeRoot: string, nodeId?: string): boolean => {
+    const cleanRoot = safeRoot.trim().replace(/[\\/]+$/, '');
+    if (!cleanRoot) return false;
+    const conn = useConnectionStore.getState();
+    const homeDir = resolveNodeHomeDir(conn, nodeId ?? currentWsNodeId())
+      .trim()
+      .replace(/[\\/]+$/, '');
+    if (!homeDir) return false;
+    return cleanRoot === homeDir;
+  };
+
   const scheduleWatchRegistration = (safeRoot: string, dirs: readonly string[]) => {
     const targetNodeId = currentWsNodeId();
     const watchKey = `${targetNodeId}::${safeRoot}`;
     clearTimeout(watches.get(watchKey));
     if (unsupportedWatchRoots.has(watchKey)) return;
     const epoch = generation;
-    const relativeDirs = [
-      ...new Set([
-        ...dirs,
-        ...collectOpenFileWatchDirs(safeRoot),
-        ...collectAutoSubdirWatchDirs(safeRoot),
-      ].filter(Boolean)),
-    ];
+    const isHomeRoot = isNodeHomeWorkspaceRoot(safeRoot, targetNodeId);
+    let relativeDirs: string[];
+    if (isHomeRoot) {
+      // design/0102：Home 根目录浏览严禁自动预监听顶层子目录（防 macOS TCC 弹窗风暴），
+      // 过滤已报错子路径并将显式展开目录上限钳制为 16 个，且严格关闭 includeGitDir。
+      const filteredExplicit = [...new Set(dirs.filter(Boolean))].filter(
+        (dir) => !failedWatchDirsByKey.has(`${targetNodeId}::${workspaceCacheKey(safeRoot, dir)}`),
+      );
+      relativeDirs = filteredExplicit.slice(-MAX_HOME_EXPLICIT_WATCH_DIRS);
+    } else {
+      relativeDirs = [
+        ...new Set([
+          ...dirs,
+          ...collectOpenFileWatchDirs(safeRoot),
+          ...collectAutoSubdirWatchDirs(safeRoot),
+        ].filter(Boolean)),
+      ];
+    }
     const nextWatchRevision = () => {
       watchSubscriptionRev += 1;
       return String(watchSubscriptionRev);
@@ -1883,7 +1910,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       void lockedClient.watchWorkspaceDirs({
         workspaceRoot: safeRoot,
         relativeDirs: ['', ...relativeDirs],
-        includeGitDir: true,
+        includeGitDir: !isHomeRoot,
         subscriptionId: WORKSPACE_WATCH_SUBSCRIPTION_ID,
         subscriptionRevision: nextWatchRevision(),
       }).then(({ workspaceRoot }) => {
@@ -2478,7 +2505,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
       const prevRoot = get().workspaceRoot;
       set({ workspaceRoot: safeRoot });
-      if (prevRoot && prevRoot !== safeRoot) {
+      if (prevRoot !== safeRoot && (Boolean(prevRoot) || activeWatchedRoots.size > 0 || watches.size > 0)) {
         const keep = new Set<string>();
         if (safeRoot) keep.add(safeRoot);
         const gitTarget = get().gitTargetRoot;
@@ -2496,6 +2523,31 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!safeRoot || unsupportedWatchRoots.has(watchKey)) return;
       if (!options?.force && (activeWatchedRoots.has(watchKey) || watches.has(watchKey))) return;
       scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
+    },
+
+    unwatchWorkspaceRoot: (workspaceRoot) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+      if (!safeRoot) return;
+      const targetNodeId = currentWsNodeId();
+      const watchKey = `${targetNodeId}::${safeRoot}`;
+      const timer = watches.get(watchKey);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        watches.delete(watchKey);
+      }
+      if (!activeWatchedRoots.has(watchKey)) return;
+      activeWatchedRoots.delete(watchKey);
+      if (unsupportedWatchRoots.has(watchKey)) return;
+      const lockedClient = scopedClient(targetNodeId);
+      if (typeof lockedClient.watchWorkspaceDirs !== 'function') return;
+      watchSubscriptionRev += 1;
+      void lockedClient.watchWorkspaceDirs({
+        workspaceRoot: safeRoot,
+        relativeDirs: [],
+        includeGitDir: false,
+        subscriptionId: WORKSPACE_WATCH_SUBSCRIPTION_ID,
+        subscriptionRevision: String(watchSubscriptionRev),
+      }).catch(() => {});
     },
 
     rearmWorkspaceWatches: () => {
@@ -5439,8 +5491,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (get().supportsFsRpc !== false) {
           try {
             ({ entries } = await lockedClient.listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
+            failedWatchDirsByKey.delete(`${targetNodeId}::${key}`);
             if (current() && get().supportsFsRpc !== true) set({ supportsFsRpc: true });
           } catch (error) {
+            if (dir !== '') {
+              failedWatchDirsByKey.add(`${targetNodeId}::${key}`);
+            }
             // BUG 0131：非工作区根目录在磁盘上已被删除/移动/切分支消失时，静默自愈剪枝陈旧 expandedDirs，
             // 严禁向上冒泡为整栏「无法加载文件列表」误报并导致重试死循环。
             if (dir !== '' && isNotFoundError(error)) {
@@ -5521,8 +5577,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           } else {
             entries = prevEntries;
           }
-          // 首次加载根目录后自动将一级子目录纳入目录监听，消除未展开子目录新建文件的感知盲区（BUG 0050）。
-          if (dir === '' && !hadRootBefore && activeWatchedRoots.has(safeRoot)) {
+          // 首次加载根目录后自动将一级子目录纳入目录监听，消除未展开子目录新建文件的感知盲区（BUG 0050）；
+          // Home 根目录浏览显式跳过自动预监听以防 macOS TCC 弹窗风暴（design/0102）。
+          if (
+            dir === '' &&
+            !hadRootBefore &&
+            activeWatchedRoots.has(safeRoot) &&
+            !isNodeHomeWorkspaceRoot(safeRoot)
+          ) {
             scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
           }
         }
@@ -6168,6 +6230,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       gitInflight.clear();
       activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();
+      failedWatchDirsByKey.clear();
       filteredDirectories.clear();
       directoryLoads.clear();
       draftSaveInFlight.clear();

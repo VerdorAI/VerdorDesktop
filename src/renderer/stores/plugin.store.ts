@@ -20,6 +20,7 @@ import {
   applyPluginViewPatches,
   buildPluginDataSliceCacheKey,
   buildPluginViewCacheKey,
+  buildPluginWorkspaceScope,
   canonicalizeSliceParamsJson,
   normalizePluginNodeScope,
   normalizePluginWorkspaceScope,
@@ -1200,7 +1201,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
 
     const cleanPluginId = input.pluginId.trim();
     const cleanDataKey = input.dataKey.trim();
-    const wsScope = normalizePluginWorkspaceScope(input.workspaceRoot);
+    const cleanRepoIds = Array.isArray(input.repoIds)
+      ? input.repoIds.map((id) => id.trim()).filter(Boolean)
+      : [];
+    const wsScope = buildPluginWorkspaceScope(input.workspaceRoot, input.sessionId, cleanRepoIds);
     const mode = input.revalidateMode ?? (input.force ? 'force' : 'default');
     const canonicalParams = canonicalizeSliceParamsJson(input.paramsJson);
     const sliceKey = buildPluginDataSliceCacheKey({
@@ -1257,6 +1261,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               paramsJson: rpcParamsJson,
               knownEtag,
               locale: input.locale?.trim() || useUiStore.getState().resolvedLocale,
+              ...(cleanRepoIds.length > 0 ? { repoIds: cleanRepoIds } : {}),
             });
 
             if (res.notModified && latestCached) {
@@ -1375,6 +1380,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     cursor = '',
     pageSize = 30,
     force = false,
+    repoIds,
   }) => {
     const rawNodeKey = resolvePluginNodeKey(nodeId);
     const targetNodeKey =
@@ -1387,7 +1393,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     if (typeof getPluginViewFn !== 'function') {
       return null;
     }
-    const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
+    const cleanRepoIds = Array.isArray(repoIds)
+      ? repoIds.map((id) => id.trim()).filter(Boolean)
+      : [];
+    const wsScope = buildPluginWorkspaceScope(workspaceRoot, sessionId, cleanRepoIds);
     const key = buildPluginViewCacheKey(pluginId, viewId, slot, daemonId, wsScope);
     const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
     const compatCandidate = get().views[compatKey];
@@ -1443,7 +1452,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             viewId,
             slot,
             daemonId,
-            workspaceRoot,
+            wsScope,
             effectiveCached,
           ),
         }));
@@ -1487,6 +1496,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           slot,
           cursor,
           pageSize,
+          ...(cleanRepoIds.length > 0 ? { repoIds: cleanRepoIds } : {}),
         });
 
         // 若在途期间已触发更新一代请求，直接丢弃慢旧响应防止覆写新状态（P2-1）。
@@ -1555,7 +1565,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               viewId,
               slot,
               daemonId,
-              workspaceRoot,
+              wsScope,
               normalizedCached,
             ),
           }));
@@ -1632,7 +1642,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               viewId,
               slot,
               daemonId,
-              workspaceRoot,
+              wsScope,
               nextEntry,
             ),
           }));
@@ -1685,7 +1695,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               viewId,
               slot,
               daemonId,
-              workspaceRoot,
+              wsScope,
               nextEntry,
             ),
           }));
@@ -1838,6 +1848,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     payloadJson = '{}',
     cursor = '',
     pageSize = 30,
+    repoIds,
   }) => {
     const rawNodeKey = resolvePluginNodeKey(nodeId);
     const targetNodeKey =
@@ -1853,7 +1864,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const isTimelineDetachedAction = source === 'timeline' && !viewId.trim();
     const bridgeSessionAtStart = readActiveSessionIdFromBridge().trim();
     const originSessionId = (sessionId || bridgeSessionAtStart).trim();
-    const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
+    const cleanRepoIds = Array.isArray(repoIds)
+      ? repoIds.map((id) => id.trim()).filter(Boolean)
+      : [];
+    const wsScope = buildPluginWorkspaceScope(workspaceRoot, sessionId, cleanRepoIds);
     const key = buildPluginViewCacheKey(pluginId, viewId, slot, daemonId, wsScope);
     const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
     const existing = isTimelineDetachedAction
@@ -1879,6 +1893,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         stateJson: existing ? JSON.stringify(existing.state) : '{}',
         cursor,
         pageSize,
+        ...(cleanRepoIds.length > 0 ? { repoIds: cleanRepoIds } : {}),
       });
 
       const currentBridgeSession = readActiveSessionIdFromBridge().trim();
@@ -1934,7 +1949,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                 effectiveSheetViewId,
                 'sheet',
                 daemonId,
-                workspaceRoot,
+                wsScope,
                 sheetEntry,
               );
               if (existing && res.focusItemId) {
@@ -1954,7 +1969,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                   viewId,
                   slot,
                   daemonId,
-                  workspaceRoot,
+                  wsScope,
                   compactWithSelection,
                 );
               }
@@ -2036,7 +2051,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
                 targetViewId,
                 targetSlot,
                 daemonId,
-                workspaceRoot,
+                wsScope,
                 nextEntry,
               ),
               refreshNonceByPlugin: shouldInvalidateSlices
@@ -2082,7 +2097,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
             viewId,
             slot,
             daemonId,
-            workspaceRoot,
+            wsScope,
             patched,
           ),
         }));

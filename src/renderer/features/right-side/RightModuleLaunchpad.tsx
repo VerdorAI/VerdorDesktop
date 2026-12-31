@@ -12,6 +12,7 @@ import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useRightSideActivationMap } from '@/stores/right-side-activation';
 import {
   selectVisibleRightSideModules,
   useUiStore,
@@ -72,6 +73,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
   const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
   const visibleModules = selectVisibleRightSideModules(daemonCapabilities);
+  const { getDecision } = useRightSideActivationMap();
 
   const registeredPlugins = React.useMemo(
     () => Object.values(rightSidePluginSlots).filter((slot) => slot.register),
@@ -96,6 +98,8 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
 
         <div className="space-y-2">
           {visibleModules.map((mod) => {
+            const decision = getDecision(mod.id);
+            const disabled = !decision.active;
             const badgeTone =
               mod.policy === 'sheet-on-select'
                 ? 'primary'
@@ -112,15 +116,27 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
               <button
                 key={mod.id}
                 type="button"
+                disabled={disabled}
+                aria-disabled={disabled || undefined}
                 data-pane-open-mod={mod.id}
-                onClick={() => React.startTransition(() => openModuleInPane(paneIdx, mod.id))}
-                className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/55"
+                data-activation-state={disabled ? 'inactive' : 'active'}
+                title={disabled ? decision.reasonMessage : undefined}
+                onClick={() => {
+                  if (disabled) return;
+                  React.startTransition(() => openModuleInPane(paneIdx, mod.id));
+                }}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast',
+                  disabled
+                    ? 'cursor-not-allowed opacity-55'
+                    : 'cursor-pointer hover:border-emphasis/45 hover:bg-accent/55',
+                )}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={cn(
                       'flex size-7 shrink-0 items-center justify-center rounded-lg',
-                      MODULE_ICON_TONE[mod.id],
+                      disabled ? 'bg-muted text-muted-foreground' : MODULE_ICON_TONE[mod.id],
                     )}
                   >
                     <RightModuleIcon moduleId={mod.id} className="size-4" />
@@ -128,18 +144,24 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                       <span>{t(`modules.${mod.id}`)}</span>
-                      <StatusMicroBadge tone={badgeTone}>{badgeLabel}</StatusMicroBadge>
+                      {disabled ? (
+                        <StatusMicroBadge tone="muted">{t('activation.badgeUnavailable')}</StatusMicroBadge>
+                      ) : (
+                        <StatusMicroBadge tone={badgeTone}>{badgeLabel}</StatusMicroBadge>
+                      )}
                     </div>
                     <div className="truncate text-[11px] text-muted-foreground">
-                      {t(`moduleDescriptions.${mod.id}`)}
+                      {disabled ? decision.reasonMessage : t(`moduleDescriptions.${mod.id}`)}
                     </div>
                   </div>
                 </div>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
+                {!disabled ? (
+                  <ChevronRight
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                ) : null}
               </button>
             );
           })}
@@ -152,44 +174,69 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
             </div>
             <div className="space-y-2">
               {registeredPlugins.map((slot) => {
+                const decision = getDecision(slot.tabId);
+                const disabled = !decision.active;
                 const isSheetCapable =
                   slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
                 return (
                   <button
                     key={slot.tabId}
                     type="button"
+                    disabled={disabled}
+                    aria-disabled={disabled || undefined}
                     data-pane-open-plugin={slot.pluginId}
-                    onClick={() =>
+                    data-activation-state={disabled ? 'inactive' : 'active'}
+                    title={disabled ? decision.reasonMessage : undefined}
+                    onClick={() => {
+                      if (disabled) return;
                       React.startTransition(() => {
                         openPluginInPane(paneIdx, slot.tabId);
-                      })
-                    }
-                    className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/55"
+                      });
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast',
+                      disabled
+                        ? 'cursor-not-allowed opacity-55'
+                        : 'cursor-pointer hover:border-emphasis/45 hover:bg-accent/55',
+                    )}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-emphasis/12 text-emphasis">
+                      <span
+                        className={cn(
+                          'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                          disabled ? 'bg-muted text-muted-foreground' : 'bg-emphasis/12 text-emphasis',
+                        )}
+                      >
                         <RightPluginIcon icon={slot.icon} className="size-4" />
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                           <span className="truncate">{slot.title}</span>
-                          <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
-                            {isSheetCapable
-                              ? t('shell.policySheetOnSelect')
-                              : t('shell.policyLockedCompact')}
-                          </StatusMicroBadge>
+                          {disabled ? (
+                            <StatusMicroBadge tone="muted">{t('activation.badgeUnavailable')}</StatusMicroBadge>
+                          ) : (
+                            <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
+                              {isSheetCapable
+                                ? t('shell.policySheetOnSelect')
+                                : t('shell.policyLockedCompact')}
+                            </StatusMicroBadge>
+                          )}
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">
-                          {slot.description ||
-                            t('shell.pluginFallbackDesc', { pluginId: slot.pluginId })}
+                          {disabled
+                            ? decision.reasonMessage
+                            : slot.description ||
+                              t('shell.pluginFallbackDesc', { pluginId: slot.pluginId })}
                         </div>
                       </div>
                     </div>
-                    <ChevronRight
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
+                    {!disabled ? (
+                      <ChevronRight
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </button>
                 );
               })}

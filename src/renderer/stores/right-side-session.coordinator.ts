@@ -9,6 +9,10 @@
  * - 旧版 Daemon 返回 `UNIMPLEMENTED` 时自动按节点标记降级，静默维持内存会话分桶而不抛错、不弹窗。
  */
 
+import {
+  formatWelcomeBrowserSessionId,
+  isWelcomeBrowserSessionId,
+} from '@shared/types/browser';
 import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import {
   MAX_PERSISTED_FILE_TABS_PER_PANE,
@@ -35,7 +39,9 @@ import {
   runWithEntranceEscapeSuppressed,
 } from '@/app/layout/conversationEntranceGate';
 import { getVerdorClient } from '@/platform/runtime';
+import { rebindLiveBrowserSurfaceKeys } from '@/features/right-side/browser/browserSurface';
 import {
+  computeReboundSurfaceKeyMap,
   isBrowserUiSyncSuppressed,
   runWithBrowserUiSyncSuppressed,
   useBrowserStore,
@@ -45,6 +51,7 @@ import { usePluginStore } from './plugin.store';
 import { resolveSessionMounts, useProjectStore } from './project.store';
 import {
   createDefaultSessionRightSide,
+  createDefaultWelcomeRightSide,
   sanitizeSessionRightSide,
   type DefaultSessionRightSideContext,
   type SanitizeSessionRightSideContext,
@@ -61,7 +68,11 @@ import {
   computeSheetMaxWidth,
   resolveEffectiveRightBaseWidth,
 } from './ui/geometry-helpers';
-import { setRightSideActiveSessionProbe, useUiStore } from './ui.store';
+import {
+  setRightSideActiveSessionProbe,
+  setRightSideWelcomeManagedProbe,
+  useUiStore,
+} from './ui.store';
 import { upsertPluginViewTab } from './ui/plugin-view-tabs';
 import type { RightFileTabEntry, RightPaneState, RightPluginViewTabEntry } from './ui/types';
 import { EXTERNAL_WORKSPACE_ROOT, isVirtualProjectProjectionRoot } from './workspace/helpers';
@@ -166,10 +177,19 @@ interface PendingRightSideSnapshot {
 const selfClientId = createStableClientId();
 const MAX_CACHED_RIGHT_SIDE_SESSIONS = 24;
 const cacheBySession = new Map<string, CachedSessionRightSide>();
+const welcomeRightSideByNode = new Map<string, CachedSessionRightSide>();
+let activeWelcomeNodeId: string | null = null;
 const persistenceUnsupportedByNode = new Set<string>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshots = new Map<string, PendingRightSideSnapshot>();
 const inFlightFlushes = new Map<string, Promise<void>>();
+
+/** 欢迎态建会接力失败时的完整内存回滚备份（`design/0102`）。 */
+export interface WelcomeRightSideRollbackBackup {
+  readonly nodeId: string;
+  readonly cached: CachedSessionRightSide | null;
+  readonly draftRepoIds: readonly string[];
+}
 
 function touchRightSideCacheEntry(cacheKey: string, entry: CachedSessionRightSide): void {
   if (cacheBySession.has(cacheKey)) {
@@ -335,7 +355,58 @@ export function recordActiveDragGeometry(
   nodeId?: string,
 ): void {
   const sid = sessionId.trim();
-  if (!sid) return;
+  if (!sid || isWelcomeBrowserSessionId(sid)) {
+    const targetWelcomeNode =
+      (nodeId ?? '').trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+    if (!activeWelcomeNodeId && !isWelcomeBrowserSessionId(sid)) return;
+    const existingWelcome = welcomeRightSideByNode.get(targetWelcomeNode);
+    const basePayload =
+      existingWelcome?.payload ?? collectWelcomePayload(targetWelcomeNode);
+    const nextStoredBaseWidth =
+      patch.rightBaseWidth !== undefined
+        ? clampStoredBaseWidth(patch.rightBaseWidth)
+        : (existingWelcome?.storedRightBaseWidth ?? basePayload.right_base_width);
+    let nextSheet0 = existingWelcome
+      ? existingWelcome.storedCustomSheetWidth[0]
+      : basePayload.panes[0].custom_sheet_width;
+    let nextSheet1 = existingWelcome
+      ? existingWelcome.storedCustomSheetWidth[1]
+      : basePayload.panes[1].custom_sheet_width;
+    if (patch.customSheetWidth) {
+      const normalized = normalizeStoredSheetWidth(patch.customSheetWidth.width);
+      if (patch.customSheetWidth.paneIdx === 0) nextSheet0 = normalized;
+      else nextSheet1 = normalized;
+    }
+    const nextSplitRatio =
+      patch.splitRatio !== undefined
+        ? clampStoredRatio(patch.splitRatio)
+        : (existingWelcome?.storedSplitRatio ?? basePayload.split_ratio);
+    const nextPayload: SessionRightSideStatePayload = {
+      ...basePayload,
+      right_base_width: nextStoredBaseWidth,
+      split_ratio: nextSplitRatio,
+      panes: [
+        { ...basePayload.panes[0], custom_sheet_width: nextSheet0 },
+        { ...basePayload.panes[1], custom_sheet_width: nextSheet1 },
+      ],
+    };
+    welcomeRightSideByNode.set(targetWelcomeNode, {
+      nodeId: targetWelcomeNode,
+      sessionId: formatWelcomeBrowserSessionId(targetWelcomeNode),
+      payload: nextPayload,
+      revision: 0,
+      hydratedFromServer: false,
+      dirty: false,
+      stale: false,
+      storedRightBaseWidth: nextStoredBaseWidth,
+      storedCustomSheetWidth: [nextSheet0, nextSheet1],
+      storedSplitRatio: nextSplitRatio,
+      readOnlyFiles: false,
+      browserAutomationDisabled: true,
+      updatedUnixMs: Date.now(),
+    });
+    return;
+  }
   // 拖拽提交属于用户显式右侧交互，须先冲刷挂起投影避免把上一会话残留 UI 采入目标会话记录（P0-2）。
   releaseConversationEntranceImmediately();
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
@@ -633,6 +704,10 @@ export function enterSessionOptimistic(
   const sid = nextSessionId?.trim() || null;
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
 
+  if (sid) {
+    activeWelcomeNodeId = null;
+  }
+
   runWithEntranceEscapeSuppressed(() => {
     useUiStore.getState().exitFilePreviewMaximize();
   });
@@ -689,15 +764,17 @@ export function hydrateSessionFromServer(
   const normalized = normalizeServerRightSideRecord(serverRecord);
   const existing = cacheBySession.get(cacheKey);
 
-  // 双向版本号与本地脏编辑保护：本地有未冲刷脏编辑或已知 revision 不落后于服务端时，绝不回滚本地状态
+  // 双向版本号与本地脏编辑保护：本地有未冲刷脏编辑、或已落盘 revision >= 1 遇空快照回包、
+  // 或已知 revision 不落后于服务端时，绝不回滚覆盖本地状态（含 Welcome 接力 400ms 刷盘与 390ms FLIP 竞态防护）。
   const keepLocalOverServer =
     Boolean(existing) &&
     (Boolean(existing?.dirty) ||
       (Boolean(existing?.hydratedFromServer) &&
         !existing?.stale &&
-        normalized !== null &&
-        normalized.revision > 0 &&
-        normalized.revision <= (existing?.revision ?? 0)));
+        (normalized === null
+          ? (existing?.revision ?? 0) > 0
+          : normalized.revision > 0 &&
+            normalized.revision <= (existing?.revision ?? 0))));
 
   if (keepLocalOverServer && existing) {
     const sanitizedLocal = sanitizeSessionRightSide(existing.payload, sanitizeCtx);
@@ -935,6 +1012,10 @@ export function handleSessionArchived(sessionId: string, nodeId?: string): void 
 export function resetCoordinatorForNode(nodeId: string): void {
   const clean = nodeId.trim();
   if (!clean) return;
+  welcomeRightSideByNode.delete(clean);
+  if (activeWelcomeNodeId === clean) {
+    activeWelcomeNodeId = null;
+  }
   const prefix = `${clean}::`;
   for (const [key, timer] of pendingTimers.entries()) {
     if (key.startsWith(prefix)) {
@@ -967,7 +1048,468 @@ export function resetCoordinatorForNodeSwitch(): void {
   pendingTimers.clear();
   pendingSnapshots.clear();
   cacheBySession.clear();
+  welcomeRightSideByNode.clear();
+  activeWelcomeNodeId = null;
   inFlightFlushes.clear();
+}
+
+// ==============================
+// 导出欢迎态内存槽管理与零重载无缝接力 API（design/0102）
+// ==============================
+
+/** 返回当前处于欢迎态内存托管的目标节点 ID（非欢迎态返回 `null`）。 */
+export function getActiveWelcomeNodeId(): string | null {
+  return activeWelcomeNodeId;
+}
+
+/** 采集指定节点当前欢迎态的完整内存右侧栏快照（不落盘）。 */
+export function collectWelcomePayload(nodeId?: string): SessionRightSideStatePayload {
+  const cleanNode = (nodeId ?? '').trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(cleanNode);
+  const ui = useUiStore.getState();
+  const ws = useWorkspaceStore.getState();
+  const terminal = useTerminalStore.getState();
+  const project = useProjectStore.getState();
+  const browser = useBrowserStore.getState().exportPersistableBrowserState(welcomeBucketKey);
+  const existing = welcomeRightSideByNode.get(cleanNode);
+
+  const storedBaseWidth = existing
+    ? existing.storedRightBaseWidth
+    : clampStoredBaseWidth(ui.rightBaseWidth);
+  const storedSheet0 = existing
+    ? existing.storedCustomSheetWidth[0]
+    : normalizeStoredSheetWidth(ui.panes[0].customSheetWidth);
+  const storedSheet1 = existing
+    ? existing.storedCustomSheetWidth[1]
+    : normalizeStoredSheetWidth(ui.panes[1].customSheetWidth);
+  const storedSplitRatio = existing ? existing.storedSplitRatio : clampStoredRatio(ui.splitRatio);
+
+  return {
+    right_open: Boolean(ui.rightOpen),
+    right_base_width: storedBaseWidth,
+    right_split: Boolean(ui.rightSplit),
+    split_ratio: storedSplitRatio,
+    panes: [
+      toPersistedPane(ui.panes[0], storedSheet0),
+      toPersistedPane(ui.panes[1], storedSheet1),
+    ],
+    git: {
+      sub_view: ws.gitSubView === 'checkpoints' ? 'changes' : ws.gitSubView,
+      diff_filter: ws.diffFilter,
+      diff_view_mode: ws.diffViewMode,
+    },
+    terminal: {
+      active_task_id: terminal.activeTaskId ?? '',
+    },
+    workspace_context: {
+      active_mount_id: project.activeDraftMountIdByNode[cleanNode] ?? '',
+    },
+    browser,
+  };
+}
+
+function saveWelcomeMemorySnapshot(nodeId: string): CachedSessionRightSide {
+  const cleanNode = nodeId.trim() || resolveActiveNodeKey();
+  const payload = collectWelcomePayload(cleanNode);
+  const entry: CachedSessionRightSide = {
+    nodeId: cleanNode,
+    sessionId: formatWelcomeBrowserSessionId(cleanNode),
+    payload,
+    revision: 0,
+    hydratedFromServer: false,
+    dirty: false,
+    stale: false,
+    storedRightBaseWidth: payload.right_base_width,
+    storedCustomSheetWidth: [
+      payload.panes[0].custom_sheet_width,
+      payload.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: payload.split_ratio,
+    readOnlyFiles: false,
+    browserAutomationDisabled: true,
+    updatedUnixMs: Date.now(),
+  };
+  welcomeRightSideByNode.set(cleanNode, entry);
+  return entry;
+}
+
+/**
+ * 进入或切至指定节点的首页欢迎态，投影该节点独立的内存 Right Side 槽（首次冷启动恒为收起的空启动台）。
+ */
+export function enterWelcomeStage(nodeId?: string | null): void {
+  const cleanNode = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  if (activeWelcomeNodeId && activeWelcomeNodeId !== cleanNode) {
+    saveWelcomeMemorySnapshot(activeWelcomeNodeId);
+    const prevBucket = formatWelcomeBrowserSessionId(activeWelcomeNodeId);
+    void getScopedClient(activeWelcomeNodeId).browser?.suspendSessionSurfaces?.(prevBucket)?.catch(() => {});
+  }
+
+  activeWelcomeNodeId = cleanNode;
+  if (useUiStore.getState().rightSideContextKind !== 'welcome') {
+    useUiStore.setState({ rightSideContextKind: 'welcome' });
+  }
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(cleanNode);
+  let entry = welcomeRightSideByNode.get(cleanNode);
+  if (!entry) {
+    const defaultPayload = createDefaultWelcomeRightSide(useUiStore.getState().rightBaseWidth);
+    entry = {
+      nodeId: cleanNode,
+      sessionId: welcomeBucketKey,
+      payload: defaultPayload,
+      revision: 0,
+      hydratedFromServer: false,
+      dirty: false,
+      stale: false,
+      storedRightBaseWidth: defaultPayload.right_base_width,
+      storedCustomSheetWidth: [null, null],
+      storedSplitRatio: defaultPayload.split_ratio,
+      readOnlyFiles: false,
+      browserAutomationDisabled: true,
+      updatedUnixMs: Date.now(),
+    };
+    welcomeRightSideByNode.set(cleanNode, entry);
+  }
+
+  void getScopedClient(cleanNode).browser?.setActiveSession?.(welcomeBucketKey)?.catch(() => {});
+  useBrowserStore.getState().setActiveSession(welcomeBucketKey);
+  projectWelcomePayloadToStores(cleanNode, entry.payload);
+}
+
+/**
+ * 离开欢迎态（如切往管理子页或会话页）时挂起当前欢迎态浏览器原生视图并保存内存快照。
+ */
+export function leaveWelcomeStage(nodeId?: string | null): void {
+  const targetNode = (nodeId ?? '').trim() || activeWelcomeNodeId;
+  if (!targetNode) return;
+  if (activeWelcomeNodeId === targetNode) {
+    saveWelcomeMemorySnapshot(targetNode);
+    activeWelcomeNodeId = null;
+  }
+  if (useUiStore.getState().rightSideContextKind !== 'session') {
+    useUiStore.setState({ rightSideContextKind: 'session' });
+  }
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(targetNode);
+  void getScopedClient(targetNode).browser?.suspendSessionSurfaces?.(welcomeBucketKey)?.catch(() => {});
+}
+
+/**
+ * 清理并复位指定节点的欢迎态 Right Side 内存槽与原生浏览器表面（不用于接力，仅用于清空/不接力退出）。
+ */
+export function resetWelcomeRightSide(nodeId?: string | null): void {
+  const targetNode = (nodeId ?? '').trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+  welcomeRightSideByNode.delete(targetNode);
+  if (activeWelcomeNodeId === targetNode) {
+    activeWelcomeNodeId = null;
+  }
+  if (useUiStore.getState().rightSideContextKind !== 'session') {
+    useUiStore.setState({ rightSideContextKind: 'session' });
+  }
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(targetNode);
+  useBrowserStore.getState().clearSessionBucket(welcomeBucketKey);
+  void getScopedClient(targetNode).browser?.disposeSessionSurfaces?.(welcomeBucketKey)?.catch(() => {});
+}
+
+/**
+ * 判定当前节点欢迎态是否应触发零重载无缝接力进入新对话（`design/0102 §目标与边界`）。
+ *
+ * @remarks
+ * 仅当欢迎态右侧栏处于展开态，且用户实际打开了至少 1 个内置/插件页签或至少 1 个非空 URL 浏览器网页时返回 `true`；
+ * 仅展开空启动台或保持收起时返回 `false`，避免把空白启动台带入新对话。
+ */
+export function shouldHandoffWelcomeRightSide(nodeId?: string | null): boolean {
+  const targetNode = (nodeId ?? '').trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+  const payload =
+    activeWelcomeNodeId === targetNode
+      ? collectWelcomePayload(targetNode)
+      : welcomeRightSideByNode.get(targetNode)?.payload;
+  if (!payload || !payload.right_open) return false;
+
+  const hasOpenTab = payload.panes.some(
+    (pane) => pane.open_tabs.length > 0 || pane.open_plugin_tabs.length > 0,
+  );
+  if (hasOpenTab) return true;
+
+  const welcomeBucket = useBrowserStore.getState().bySession[formatWelcomeBrowserSessionId(targetNode)];
+  if (!welcomeBucket) return false;
+  return (['pane-0', 'pane-1'] as const).some((paneKey) =>
+    welcomeBucket.byPane[paneKey].tabs.some((tab) => Boolean(tab.url.trim())),
+  );
+}
+
+/** 在发起建会流前备份欢迎态内存槽与草稿项目选择，供建会失败/取消时完整还原。 */
+export function snapshotWelcomeRightSideForRollback(
+  nodeId?: string | null,
+): WelcomeRightSideRollbackBackup {
+  const targetNode = (nodeId ?? '').trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+  const cached =
+    activeWelcomeNodeId === targetNode
+      ? saveWelcomeMemorySnapshot(targetNode)
+      : (welcomeRightSideByNode.get(targetNode) ?? null);
+  return {
+    nodeId: targetNode,
+    cached: cached ? { ...cached, payload: structuredClone(cached.payload) } : null,
+    draftRepoIds: [...useProjectStore.getState().draftRepoIds],
+  };
+}
+
+/** 建会失败或取消时从备份完整恢复欢迎态右侧栏内存槽。 */
+export function restoreWelcomeRightSideFromBackup(
+  backup: WelcomeRightSideRollbackBackup | null | undefined,
+): void {
+  if (!backup) return;
+  if (backup.cached) {
+    welcomeRightSideByNode.set(backup.nodeId, backup.cached);
+  }
+  activeWelcomeNodeId = backup.nodeId;
+  if (useUiStore.getState().rightSideContextKind !== 'welcome') {
+    useUiStore.setState({ rightSideContextKind: 'welcome' });
+  }
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(backup.nodeId);
+  void getScopedClient(backup.nodeId).browser?.setActiveSession?.(welcomeBucketKey)?.catch(() => {});
+  useBrowserStore.getState().setActiveSession(welcomeBucketKey);
+  if (backup.cached) {
+    useBrowserStore
+      .getState()
+      .hydrateSessionManualTabs(welcomeBucketKey, backup.cached.payload.browser);
+    projectWelcomePayloadToStores(backup.nodeId, backup.cached.payload);
+  }
+  useProjectStore.getState().setDraftRepoIds([...backup.draftRepoIds]);
+}
+
+/**
+ * 在欢迎态收到插件卸载/禁用等通知时净化当前欢迎槽，剔除已失效的插件页签。
+ */
+export function sanitizeWelcomeRightSideForNode(nodeId?: string | null): void {
+  const targetNode = (nodeId ?? '').trim() || activeWelcomeNodeId;
+  if (!targetNode) return;
+  const ui = useUiStore.getState();
+  const registeredPluginSet = new Set(
+    Object.values(ui.rightSidePluginSlots)
+      .filter((slot) => slot.register)
+      .map((slot) => slot.tabId),
+  );
+  const current =
+    activeWelcomeNodeId === targetNode
+      ? saveWelcomeMemorySnapshot(targetNode)
+      : welcomeRightSideByNode.get(targetNode);
+  if (!current) return;
+
+  let changed = false;
+  const cleanPane = (pane: PersistedSessionRightPaneState): PersistedSessionRightPaneState => {
+    const nextPluginTabs = pane.open_plugin_tabs.filter((tid) => registeredPluginSet.has(tid));
+    if (nextPluginTabs.length === pane.open_plugin_tabs.length) return pane;
+    changed = true;
+    const activeStillValid =
+      !pane.active_plugin_tab_id || registeredPluginSet.has(pane.active_plugin_tab_id);
+    return {
+      ...pane,
+      open_plugin_tabs: nextPluginTabs,
+      active_plugin_tab_id: activeStillValid ? pane.active_plugin_tab_id : (nextPluginTabs[0] ?? ''),
+      active_tab: activeStillValid
+        ? pane.active_tab
+        : nextPluginTabs.length > 0
+          ? ''
+          : (pane.open_tabs[0] ?? ''),
+      sheet_open: activeStillValid ? pane.sheet_open : false,
+    };
+  };
+
+  const nextPanes: [PersistedSessionRightPaneState, PersistedSessionRightPaneState] = [
+    cleanPane(current.payload.panes[0]),
+    cleanPane(current.payload.panes[1]),
+  ];
+  if (!changed) return;
+
+  const nextPayload: SessionRightSideStatePayload = {
+    ...current.payload,
+    panes: nextPanes,
+  };
+  welcomeRightSideByNode.set(targetNode, {
+    ...current,
+    payload: nextPayload,
+    updatedUnixMs: Date.now(),
+  });
+  if (activeWelcomeNodeId === targetNode) {
+    projectWelcomePayloadToStores(targetNode, nextPayload);
+  }
+}
+
+/**
+ * 欢迎态 → 新会话零重载无缝接力（严格按 FIFO 顺序执行，由 `finalizeCreatedSession` 的 `beforeSelectCreated` 调用，`design/0102 §6`）。
+ */
+export async function handoffWelcomeRightSideToSession(
+  nodeId: string,
+  createdSession: SessionSummary__Output,
+  _draftRepoIdsSnapshot: readonly string[],
+): Promise<boolean> {
+  const cleanNode = nodeId.trim() || activeWelcomeNodeId || resolveActiveNodeKey();
+  const sid = createdSession.sessionId.trim();
+  if (!sid) return false;
+
+  const basePayload =
+    activeWelcomeNodeId === cleanNode
+      ? collectWelcomePayload(cleanNode)
+      : (welcomeRightSideByNode.get(cleanNode)?.payload ?? createDefaultWelcomeRightSide());
+
+  const projectState = useProjectStore.getState();
+  const createdMounts = resolveSessionMounts(createdSession, projectState.projectsById);
+  const validRootSet = new Set<string>();
+  const addValidRoot = (raw?: string | null) => {
+    const norm = (raw ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (norm && !isVirtualProjectProjectionRoot(norm)) {
+      validRootSet.add(norm);
+    }
+  };
+  for (const m of createdMounts) {
+    addValidRoot(m.activeTargetPath);
+    addValidRoot(m.originRootPath);
+  }
+  addValidRoot(createdSession.worktreePath);
+  addValidRoot(createdSession.workspaceRoot);
+  addValidRoot(createdSession.effectiveCwd);
+
+  // 1. 映射 draft:<repoId> -> 新会话真实 mountId
+  let nextActiveMountId = '';
+  const draftMountId = basePayload.workspace_context.active_mount_id.trim();
+  if (draftMountId.startsWith('draft:')) {
+    const targetRepoId = draftMountId.slice('draft:'.length);
+    const matched = createdMounts.find((m) => m.repoId === targetRepoId);
+    if (matched) nextActiveMountId = matched.mountId;
+  }
+  if (!nextActiveMountId && createdMounts.length > 0) {
+    nextActiveMountId =
+      createdMounts.find((m) => m.status === 'active')?.mountId ?? createdMounts[0]!.mountId;
+  }
+
+  // 2. 不属于新会话有效根集合的已打开文件标签转为外部只读（EXTERNAL_WORKSPACE_ROOT + is_external=true，diff 降级 source）
+  const convertPaneFiles = (pane: PersistedSessionRightPaneState): PersistedSessionRightPaneState => {
+    const convertRoot = (rawRoot: string): { root: string; converted: boolean } => {
+      if (!rawRoot || rawRoot === EXTERNAL_WORKSPACE_ROOT) {
+        return { root: rawRoot, converted: false };
+      }
+      const norm = rawRoot.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+      if (validRootSet.has(norm)) {
+        return { root: rawRoot, converted: false };
+      }
+      return { root: EXTERNAL_WORKSPACE_ROOT, converted: true };
+    };
+
+    const nextOpenFileTabs: PersistedRightFileTabEntry[] = pane.open_file_tabs.map((tab) => {
+      if (tab.is_external || tab.root === EXTERNAL_WORKSPACE_ROOT) return tab;
+      const checked = convertRoot(tab.root);
+      if (!checked.converted) return tab;
+      const fullPath = tab.path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(tab.path)
+        ? tab.path
+        : `${tab.root.replace(/[\\/]+$/, '')}/${tab.path.replace(/^[\\/]+/, '')}`;
+      return {
+        root: EXTERNAL_WORKSPACE_ROOT,
+        path: fullPath,
+        pinned: tab.pinned,
+        mode: tab.mode === 'diff' ? 'source' : tab.mode,
+        is_external: true,
+      };
+    });
+
+    let nextSelectedRoot = pane.selected_item_root;
+    let nextSelectedPath = pane.selected_item_path;
+    let nextFsViewMode = pane.fs_view_mode;
+    if (pane.active_tab === 'files' && !pane.active_plugin_tab_id && nextSelectedRoot) {
+      const checked = convertRoot(nextSelectedRoot);
+      if (checked.converted) {
+        nextSelectedPath =
+          nextSelectedPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(nextSelectedPath)
+            ? nextSelectedPath
+            : `${nextSelectedRoot.replace(/[\\/]+$/, '')}/${nextSelectedPath.replace(/^[\\/]+/, '')}`;
+        nextSelectedRoot = EXTERNAL_WORKSPACE_ROOT;
+        if (nextFsViewMode === 'diff') nextFsViewMode = 'source';
+      }
+    }
+
+    return {
+      ...pane,
+      open_file_tabs: nextOpenFileTabs,
+      selected_item_root: nextSelectedRoot,
+      selected_item_path: nextSelectedPath,
+      fs_view_mode: nextFsViewMode,
+    };
+  };
+
+  let pane0 = convertPaneFiles(basePayload.panes[0]);
+  const pane1 = convertPaneFiles(basePayload.panes[1]);
+
+  // 3. 内嵌看板模式下静默补入 'board' 至 pane[0].open_tabs 首位（绝不抢走用户当前 active_tab）
+  const embeddedBoard = useUiStore.getState().boardPlacement === 'embedded';
+  if (
+    embeddedBoard &&
+    !pane0.open_tabs.includes('board') &&
+    !pane1.open_tabs.includes('board')
+  ) {
+    pane0 = {
+      ...pane0,
+      open_tabs: ['board', ...pane0.open_tabs],
+    };
+  }
+
+  // 4. FIFO 严格顺序完成浏览器零重载迁移：
+  //    ① 主进程 rebindSessionSurfaces + setActiveSession
+  //    ② 渲染层 rebindLiveBrowserSurfaceKeys(keyMap, sid)
+  //    ③ useBrowserStore.adoptSessionBucket(welcomeBucketKey, sid)
+  const welcomeBucketKey = formatWelcomeBrowserSessionId(cleanNode);
+  const keyMap = computeReboundSurfaceKeyMap(welcomeBucketKey, sid);
+  const client = getScopedClient(cleanNode);
+  try {
+    await client.browser?.rebindSessionSurfaces?.(welcomeBucketKey, sid);
+  } catch {
+    // 兼容旧版 Preload / Web 端无原生浏览器重绑通道，优雅继续
+  }
+  try {
+    await client.browser?.setActiveSession?.(sid);
+  } catch {
+    // ignore
+  }
+  rebindLiveBrowserSurfaceKeys(keyMap, sid);
+  useBrowserStore.getState().adoptSessionBucket(welcomeBucketKey, sid);
+
+  const handedOffBrowser = useBrowserStore.getState().exportPersistableBrowserState(sid);
+  const nextPayload: SessionRightSideStatePayload = {
+    ...basePayload,
+    panes: [pane0, pane1],
+    workspace_context: {
+      active_mount_id: nextActiveMountId,
+    },
+    browser: handedOffBrowser,
+  };
+
+  // 5. 写入目标会话热缓存（dirty=true, hydratedFromServer=true 阻断后续 selectSession 覆写）并调度落盘
+  const cacheKey = makeRightSideCacheKey(cleanNode, sid);
+  touchRightSideCacheEntry(cacheKey, {
+    nodeId: cleanNode,
+    sessionId: sid,
+    payload: nextPayload,
+    revision: 0,
+    hydratedFromServer: true,
+    dirty: true,
+    stale: false,
+    storedRightBaseWidth: nextPayload.right_base_width,
+    storedCustomSheetWidth: [
+      nextPayload.panes[0].custom_sheet_width,
+      nextPayload.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: nextPayload.split_ratio,
+    readOnlyFiles: false,
+    browserAutomationDisabled: false,
+    updatedUnixMs: Date.now(),
+  });
+
+  // 退出欢迎态托管并复位欢迎内存槽（不销毁已重绑至新会话的原生表面！）
+  activeWelcomeNodeId = null;
+  welcomeRightSideByNode.delete(cleanNode);
+  if (useUiStore.getState().rightSideContextKind !== 'session') {
+    useUiStore.setState({ rightSideContextKind: 'session' });
+  }
+  projectPayloadToStores(sid, nextPayload);
+  schedulePersist(sid, nextPayload, cleanNode);
+  return true;
 }
 
 /** 单元测试专用完全重置函数（清空热缓存、定时器与全部节点级降级标记）。 */
@@ -1059,6 +1601,7 @@ export function startRightSideStoreAutoSync(
   getActiveNodeId?: () => string | null,
 ): () => void {
   setRightSideActiveSessionProbe(() => Boolean(getActiveSessionId()?.trim()));
+  setRightSideWelcomeManagedProbe(() => activeWelcomeNodeId !== null);
 
   const resolveCurrentNodeId = () => (getActiveNodeId?.() ?? '').trim() || resolveActiveNodeKey();
 
@@ -1066,7 +1609,12 @@ export function startRightSideStoreAutoSync(
     if (isBrowserUiSyncSuppressed()) return;
     if (useUiStore.getState().rightDragging) return;
     const sid = getActiveSessionId()?.trim();
-    if (!sid) return;
+    if (!sid) {
+      if (activeWelcomeNodeId) {
+        saveWelcomeMemorySnapshot(activeWelcomeNodeId);
+      }
+      return;
+    }
     // 对话优先入场门禁期间前台 Store 仍停留在上一会话残留占位，严禁标脏采入新会话缓存或写盘（P0-2）。
     if (isRightSideDeferredForSession(sid)) return;
     const nodeId = resolveCurrentNodeId();
@@ -1108,7 +1656,16 @@ export function startRightSideStoreAutoSync(
   const unsubProject = useProjectStore.subscribe((state, prev) => {
     if (isBrowserUiSyncSuppressed()) return;
     const sid = getActiveSessionId()?.trim();
-    if (!sid) return;
+    if (!sid) {
+      if (
+        activeWelcomeNodeId &&
+        state.activeDraftMountIdByNode[activeWelcomeNodeId] !==
+          prev.activeDraftMountIdByNode[activeWelcomeNodeId]
+      ) {
+        saveWelcomeMemorySnapshot(activeWelcomeNodeId);
+      }
+      return;
+    }
     if (state.activeMountIdBySession[sid] !== prev.activeMountIdBySession[sid]) {
       triggerDirtyIfActive();
     }
@@ -1119,7 +1676,16 @@ export function startRightSideStoreAutoSync(
   const unsubBrowser = useBrowserStore.subscribe((state) => {
     if (isBrowserUiSyncSuppressed()) return;
     const sid = getActiveSessionId()?.trim();
-    if (!sid || state.activeSessionId !== sid || isRightSideDeferredForSession(sid)) return;
+    if (!sid) {
+      if (
+        activeWelcomeNodeId &&
+        state.activeSessionId === formatWelcomeBrowserSessionId(activeWelcomeNodeId)
+      ) {
+        saveWelcomeMemorySnapshot(activeWelcomeNodeId);
+      }
+      return;
+    }
+    if (state.activeSessionId !== sid || isRightSideDeferredForSession(sid)) return;
     const nodeId = resolveCurrentNodeId();
     const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
     if (!cached) return;
@@ -1142,6 +1708,7 @@ export function startRightSideStoreAutoSync(
     unsubProject();
     unsubBrowser();
     setRightSideActiveSessionProbe(null);
+    setRightSideWelcomeManagedProbe(null);
   };
 }
 
@@ -1395,6 +1962,64 @@ function isSameRuntimePaneState(a: RightPaneState, b: RightPaneState): boolean {
     }
   }
   return true;
+}
+
+function projectWelcomePayloadToStores(
+  nodeId: string,
+  payload: SessionRightSideStatePayload,
+): void {
+  runWithEntranceEscapeSuppressed(() => {
+    runWithBrowserUiSyncSuppressed(() => {
+      const nextPane0 = toRuntimePane(payload.panes[0]);
+      const nextPane1 = toRuntimePane(payload.panes[1]);
+      const curUi = useUiStore.getState();
+      const uiUnchanged =
+        curUi.rightOpen === payload.right_open &&
+        curUi.inspectorOpen === payload.right_open &&
+        curUi.rightBaseWidth === payload.right_base_width &&
+        curUi.inspectorWidth === payload.right_base_width &&
+        curUi.rightSplit === payload.right_split &&
+        curUi.splitRatio === payload.split_ratio &&
+        isSameRuntimePaneState(curUi.panes[0], nextPane0) &&
+        isSameRuntimePaneState(curUi.panes[1], nextPane1);
+      if (!uiUnchanged) {
+        useUiStore.setState({
+          rightOpen: payload.right_open,
+          inspectorOpen: payload.right_open,
+          rightBaseWidth: payload.right_base_width,
+          inspectorWidth: payload.right_base_width,
+          rightSplit: payload.right_split,
+          splitRatio: payload.split_ratio,
+          panes: [nextPane0, nextPane1],
+        });
+      }
+
+      const nextGitSubView = payload.git.sub_view === 'checkpoints' ? 'changes' : payload.git.sub_view;
+      const curWs = useWorkspaceStore.getState();
+      if (
+        curWs.gitSubView !== nextGitSubView ||
+        curWs.diffFilter !== payload.git.diff_filter ||
+        curWs.diffViewMode !== payload.git.diff_view_mode
+      ) {
+        useWorkspaceStore.setState({
+          gitSubView: nextGitSubView,
+          diffFilter: payload.git.diff_filter,
+          diffViewMode: payload.git.diff_view_mode,
+        });
+      }
+
+      const nextActiveTaskId = payload.terminal.active_task_id || null;
+      if (useTerminalStore.getState().activeTaskId !== nextActiveTaskId) {
+        useTerminalStore.getState().setActiveTask(nextActiveTaskId);
+      }
+
+      const nextDraftMountId = payload.workspace_context.active_mount_id || null;
+      const curDraftMountId = useProjectStore.getState().activeDraftMountIdByNode[nodeId] ?? null;
+      if (nextDraftMountId !== curDraftMountId) {
+        useProjectStore.getState().setActiveDraftMountId(nodeId, nextDraftMountId);
+      }
+    });
+  });
 }
 
 function projectPayloadToStores(

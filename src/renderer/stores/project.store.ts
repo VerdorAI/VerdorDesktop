@@ -11,6 +11,7 @@
  * - 消费 `NoticeFrame.projectTopologyChanged` 并联动刷新 `useSessionStore` 与 `useWorkspaceStore`。
  */
 
+import * as React from 'react';
 import { create } from 'zustand';
 import type {
   AttachProjectMountInput,
@@ -119,6 +120,41 @@ export function resolveRepoTags(
       name: matched?.name ?? trimmed,
       icon: matched?.icon ?? 'tag',
       colorToken: matched?.colorToken ?? 'neutral',
+    });
+  }
+  return out;
+}
+
+/**
+ * 依据欢迎态预选的 `draftRepoIds` 与项目库 `registeredRepos` 合成只读草稿挂载列表（`design/0102`）。
+ *
+ * @remarks
+ * 挂载 ID 统一使用 `draft:<repoId>` 前缀，与 Daemon `ResolveInvocationScope` 协议 100% 对齐。
+ */
+export function buildDraftProjectMounts(
+  draftRepoIds: readonly string[],
+  registeredRepos: readonly RegisteredRepo__Output[],
+): ProjectMount__Output[] {
+  if (draftRepoIds.length === 0 || registeredRepos.length === 0) return [];
+  const byId = new Map(registeredRepos.map((repo) => [repo.repoId, repo]));
+  const out: ProjectMount__Output[] = [];
+  const seen = new Set<string>();
+  for (const rawId of draftRepoIds) {
+    const rid = rawId.trim();
+    if (!rid || seen.has(rid)) continue;
+    const repo = byId.get(rid);
+    if (!repo) continue;
+    seen.add(rid);
+    out.push({
+      mountId: `draft:${repo.repoId}`,
+      repoId: repo.repoId,
+      mountAlias: repo.displayName || repo.originRootPath,
+      originRootPath: repo.originRootPath,
+      activeTargetPath: repo.originRootPath,
+      activeWorktreeBranch: repo.gitMeta?.currentBranch ?? '',
+      isWorktree: false,
+      status: 'active',
+      sortOrder: out.length,
     });
   }
   return out;
@@ -263,6 +299,8 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   projectsById: Record<string, ProjectSummary__Output>;
   /** 各会话当前在 `Right Side` 聚焦的活跃挂载点 ID（`sessionId -> mountId`）。 */
   activeMountIdBySession: Record<string, string>;
+  /** 欢迎态无会话时按节点记忆的草稿活跃挂载 ID（`nodeId -> "draft:<repoId>"`，`design/0102`）。 */
+  activeDraftMountIdByNode: Record<string, string>;
   /** Sidebar 顶部按已登记项目库筛选的 `repoId`；`null` 表示显示全部。 */
   selectedFilterRepoId: string | null;
   /** 新建会话草稿态中用户预选挂载的项目库 `repoId` 列表（默认空数组即 0 挂载直聊）。 */
@@ -350,6 +388,8 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
 
   /** 切换指定会话在 `Right Side` 聚焦的活跃挂载点，并同步刷新工作区与 Git/文件树。 */
   setActiveMountForSession: (sessionId: string, mountId: string | null) => void;
+  /** 切换欢迎态指定节点聚焦的草稿项目挂载点（`design/0102`）。 */
+  setActiveDraftMountId: (nodeId: string, mountId: string | null) => void;
   /** 同步当前活跃会话的聚焦工作区路径至 `useWorkspaceStore`。 */
   syncActiveSessionFocus: (options?: { refreshGit?: boolean }) => void;
   /** 设置 Sidebar 按已登记项目库筛选的 `repoId`。 */
@@ -694,6 +734,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     registeredRepos: [],
     projectsById: {},
     activeMountIdBySession: {},
+    activeDraftMountIdByNode: {},
     selectedFilterRepoId: null,
     draftRepoIds: [],
     unsupportedByNode: {},
@@ -1218,6 +1259,19 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }
     },
 
+    setActiveDraftMountId: (nodeId, mountId) => {
+      const cleanNode = nodeId.trim() || resolveCurrentNodeKey();
+      set((prev) => {
+        const next = { ...prev.activeDraftMountIdByNode };
+        if (mountId && mountId.trim()) {
+          next[cleanNode] = mountId.trim();
+        } else {
+          delete next[cleanNode];
+        }
+        return { activeDraftMountIdByNode: next };
+      });
+    },
+
     syncActiveSessionFocus: (options) => {
       syncWorkspaceForActiveSession(Boolean(options?.refreshGit));
     },
@@ -1476,12 +1530,92 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         activeNodeId: resolveCurrentNodeKey(),
         byNode: {},
         ...projectBucketFields(createEmptyProjectBucket()),
+        activeDraftMountIdByNode: {},
         unsupportedByNode: {},
         mountPopoverRequestId: 0,
       });
     },
   };
 });
+
+/**
+ * 统一解析当前右侧栏上下文的有效挂载列表与聚焦挂载（自动兼容会话挂载与欢迎态草稿多仓，`design/0102`）。
+ */
+export function useEffectiveMounts(): {
+  readonly isDraft: boolean;
+  readonly nodeId: string;
+  readonly sessionId: string | null;
+  readonly mounts: readonly ProjectMount__Output[];
+  readonly activeMount: ProjectMount__Output | null;
+  readonly setActiveMountId: (mountId: string | null) => void;
+} {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const viewSession = useSessionStore((s) => s.view.session);
+  const sessions = useSessionStore((s) => s.sessions);
+  const isWelcomeMode = useUiStore((s) => s.rightSideContextKind === 'welcome') && !activeSessionId;
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const activeDraftMountIdByNode = useProjectStore((s) => s.activeDraftMountIdByNode);
+  const setActiveMountForSession = useProjectStore((s) => s.setActiveMountForSession);
+  const setActiveDraftMountId = useProjectStore((s) => s.setActiveDraftMountId);
+
+  const nodeId = focusedNodeId || activeNodeId || 'default-node';
+  const effectiveSessionId = isWelcomeMode
+    ? null
+    : (activeSessionId ?? '').trim() || (viewSession?.sessionId ?? '').trim() || null;
+  const activeSession = React.useMemo(
+    () =>
+      effectiveSessionId
+        ? viewSession?.sessionId === effectiveSessionId
+          ? viewSession
+          : sessions.find((s) => s.sessionId === effectiveSessionId) ?? null
+        : null,
+    [effectiveSessionId, viewSession, sessions],
+  );
+
+  const mounts = React.useMemo(() => {
+    if (!isWelcomeMode) {
+      return resolveSessionMounts(activeSession, projectsById);
+    }
+    return buildDraftProjectMounts(draftRepoIds, registeredRepos);
+  }, [isWelcomeMode, activeSession, projectsById, draftRepoIds, registeredRepos]);
+
+  const activeMount = React.useMemo(() => {
+    if (mounts.length === 0) return null;
+    const preferredId = effectiveSessionId
+      ? activeMountIdBySession[effectiveSessionId]
+      : activeDraftMountIdByNode[nodeId];
+    if (preferredId) {
+      const matched = mounts.find((m) => m.mountId === preferredId);
+      if (matched) return matched;
+    }
+    return mounts.find((m) => m.status === 'active') ?? mounts[0] ?? null;
+  }, [mounts, effectiveSessionId, activeMountIdBySession, activeDraftMountIdByNode, nodeId]);
+
+  const setActiveMountId = React.useCallback(
+    (mountId: string | null) => {
+      if (effectiveSessionId) {
+        setActiveMountForSession(effectiveSessionId, mountId);
+      } else {
+        setActiveDraftMountId(nodeId, mountId);
+      }
+    },
+    [effectiveSessionId, nodeId, setActiveMountForSession, setActiveDraftMountId],
+  );
+
+  return {
+    isDraft: isWelcomeMode,
+    nodeId,
+    sessionId: effectiveSessionId,
+    mounts,
+    activeMount,
+    setActiveMountId,
+  };
+}
 
 // 多节点池下聚焦切换仅做投影，保留全部已连节点分桶；旧版单节点模式下维持切节点清空语义。
 useConnectionStore.subscribe((next, prev) => {

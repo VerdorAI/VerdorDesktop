@@ -59,7 +59,7 @@ function makeRelayHandshake(daemonId: string) {
     daemonArch: 'amd64', releaseChannel: 'stable',
     installKind: 'DAEMON_INSTALL_KIND_STANDALONE' as const,
     updatable: false, updateBlockedReason: '', remoteUpdateAllowed: false,
-    activeTurnCount: 0, runningTaskCount: 0,
+    activeTurnCount: 0, runningTaskCount: 0, homeDir: '',
   };
 }
 

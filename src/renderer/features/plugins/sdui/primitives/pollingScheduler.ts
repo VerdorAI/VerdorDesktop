@@ -39,6 +39,7 @@ export interface SlicePollingRegistration {
   readonly pluginId: string;
   readonly workspaceRoot: string;
   readonly sessionId: string;
+  readonly repoIds?: readonly string[];
   readonly dataKey: string;
   readonly paramsJson: string;
   readonly polling: SduiPollingConfig;
@@ -317,6 +318,7 @@ function scheduleSlot(slot: PollingSlot): void {
         pluginId: latestReg.pluginId,
         workspaceRoot: latestReg.workspaceRoot,
         sessionId: latestReg.sessionId,
+        ...(latestReg.repoIds && latestReg.repoIds.length > 0 ? { repoIds: latestReg.repoIds } : {}),
         dataKey: latestReg.dataKey,
         paramsJson: latestReg.paramsJson,
         revalidateMode: 'conditional',
