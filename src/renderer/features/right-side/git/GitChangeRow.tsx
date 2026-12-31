@@ -65,6 +65,7 @@ export const GitChangeRow = React.memo(function GitChangeRow({
       {...props}
       title={file.path}
       data-slot="git-file-row"
+      data-active={active ? "true" : undefined}
       style={{ height: rowHeight, ...style }}
       className={cn(
         "group relative flex w-full items-center rounded-md text-xs select-none",
@@ -99,13 +100,8 @@ export const GitChangeRow = React.memo(function GitChangeRow({
       </button>
       <div
         data-slot="git-file-right-rail"
-        className={cn(
-          "sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 rounded-r-md pl-2 pr-2",
-          active
-            ? "bg-accent"
-            : "bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]",
-          horizontallyOverflowing && !active && "shadow-[-10px_0_10px_-6px_var(--card)]",
-        )}
+        data-horizontal-overflow={horizontallyOverflowing ? "true" : undefined}
+        className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 rounded-r-md pl-1.5 pr-2"
       >
         {children}
         <span

@@ -1032,7 +1032,7 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
-          {isUnifiedSourceView || canRenderRibbonDiff ? (
+          {isUnifiedSourceView || currentMode === 'diff' ? (
             <ToolbarActionSlide
               key="source-utility-btns"
               motionMode={effectiveMotionMode}
@@ -1421,7 +1421,7 @@ export function FilePreviewSheet({
                 editableSide="none"
                 wrapLines={globalCodeWrap}
                 mirrorGutter
-                collapseUnchanged
+                collapseUnchanged={false}
                 onContentVersionChange={setRibbonContentSeq}
               />
             </React.Suspense>
@@ -1446,7 +1446,7 @@ export function FilePreviewSheet({
                   {t('common:diff.largeFileFallbackNotice')}
                 </p>
               ) : null}
-              <DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
+              <DiffViewer filePath={path} diff={diff.unifiedDiff} wrapLines={globalCodeWrap} hideHeader />
               {diff.truncated && <p className="p-3 text-xs text-muted-foreground">{t('files.preview.diffTruncated')}</p>}
             </>
           )

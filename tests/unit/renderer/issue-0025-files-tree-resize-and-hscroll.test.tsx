@@ -345,9 +345,17 @@ describe('Issue #25 · 水平滚动上限公式与右侧非滚动固定栏（Fil
     );
     expect(gitRowHtml).toContain('data-slot="git-file-name"');
     expect(gitRowHtml).not.toMatch(/data-slot="git-file-name"[^>]*truncate/);
-    expect(gitRowHtml).toMatch(/data-slot="git-file-right-rail"[^>]*sticky right-0/);
+    expect(gitRowHtml).toMatch(/data-slot="git-file-right-rail"[^>]*verdor-git-rail-fade sticky right-0/);
+    expect(gitRowHtml).not.toContain('shadow-[-10px_0_10px_-6px_var(--card)]');
     expect(gitRowHtml).toContain('+128 -45');
     expect(gitRowHtml).toContain('data-slot="git-file-status"');
+    const activeRowHtml = renderToStaticMarkup(
+      React.createElement(GitChangeRow, {
+        file: { path: 'a.ts', status: 'M', staged: false },
+        active: true, rowHeight: 28, onSelect: vi.fn(),
+      }),
+    );
+    expect(activeRowHtml).toMatch(/data-slot="git-file-row"[^>]*data-active="true"/);
   });
 
   it('RightGitPane 多仓非虚拟化列表的仓库头与分组头均固定左右 sticky 栏，避免水平滚动推出视口', () => {

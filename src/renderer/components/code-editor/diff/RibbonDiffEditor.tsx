@@ -2001,18 +2001,8 @@ function RibbonDiffEditorInner({
 // ==============================
 
 const setUnifiedDecorationsEffect = StateEffect.define<UnifiedViewProjection>();
-const UNIFIED_LINE_ADD = {
-  mid: Decoration.line({ class: 'verdor-diff-line-add' }),
-  top: Decoration.line({ class: 'verdor-diff-line-add verdor-diff-edge-top' }),
-  bottom: Decoration.line({ class: 'verdor-diff-line-add verdor-diff-edge-bottom' }),
-  single: Decoration.line({ class: 'verdor-diff-line-add verdor-diff-edge-top verdor-diff-edge-bottom' }),
-} as const;
-const UNIFIED_LINE_DEL = {
-  mid: Decoration.line({ class: 'verdor-diff-line-del' }),
-  top: Decoration.line({ class: 'verdor-diff-line-del verdor-diff-edge-top' }),
-  bottom: Decoration.line({ class: 'verdor-diff-line-del verdor-diff-edge-bottom' }),
-  single: Decoration.line({ class: 'verdor-diff-line-del verdor-diff-edge-top verdor-diff-edge-bottom' }),
-} as const;
+const UNIFIED_LINE_ADD = Decoration.line({ class: 'verdor-diff-line-add' });
+const UNIFIED_LINE_DEL = Decoration.line({ class: 'verdor-diff-line-del' });
 const UNIFIED_WORD_ADD = Decoration.mark({ class: 'verdor-diff-word-add' });
 const UNIFIED_WORD_DEL = Decoration.mark({ class: 'verdor-diff-word-del' });
 
@@ -2042,12 +2032,7 @@ const unifiedDecorationsField = StateField.define<DecorationSet>({
       const kind = proj.lineKinds[i];
       const lineObj = doc.line(i + 1);
       if (kind === 'add' || kind === 'del') {
-        const isFirst = i === 0 || proj.lineKinds[i - 1] !== kind;
-        const isLast = i === total - 1 || proj.lineKinds[i + 1] !== kind;
-        const set = kind === 'add' ? UNIFIED_LINE_ADD : UNIFIED_LINE_DEL;
-        const lineDec =
-          isFirst && isLast ? set.single : isFirst ? set.top : isLast ? set.bottom : set.mid;
-        ranges.push(lineDec.range(lineObj.from));
+        ranges.push((kind === 'add' ? UNIFIED_LINE_ADD : UNIFIED_LINE_DEL).range(lineObj.from));
       }
       const marks = proj.wordMarks[i];
       if (!marks || marks.length === 0) continue;

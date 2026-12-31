@@ -255,19 +255,10 @@ export function createDiffDecorationsExtension(): Extension {
 // 私有实现：Widget 与 Decoration 构建
 // ==============================
 
-function makeLineVariantSet(baseClass: string) {
-  return {
-    mid: Decoration.line({ class: baseClass }),
-    top: Decoration.line({ class: `${baseClass} verdor-diff-edge-top` }),
-    bottom: Decoration.line({ class: `${baseClass} verdor-diff-edge-bottom` }),
-    single: Decoration.line({ class: `${baseClass} verdor-diff-edge-top verdor-diff-edge-bottom` }),
-  } as const;
-}
-
-const LINE_DEC_ADD = makeLineVariantSet('verdor-diff-line-add');
-const LINE_DEC_DEL = makeLineVariantSet('verdor-diff-line-del');
-const LINE_DEC_MOD = makeLineVariantSet('verdor-diff-line-mod');
-const LINE_DEC_OURS = makeLineVariantSet('verdor-diff-line-ours');
+const LINE_DEC_ADD = Decoration.line({ class: 'verdor-diff-line-add' });
+const LINE_DEC_DEL = Decoration.line({ class: 'verdor-diff-line-del' });
+const LINE_DEC_MOD = Decoration.line({ class: 'verdor-diff-line-mod' });
+const LINE_DEC_OURS = Decoration.line({ class: 'verdor-diff-line-ours' });
 
 const WORD_DEC_ADD = Decoration.mark({ class: 'verdor-diff-word-add' });
 const WORD_DEC_ADD_WS = Decoration.mark({ class: 'verdor-diff-word-add verdor-diff-word-ws' });
@@ -616,7 +607,7 @@ function buildInlineDecorations(
   for (let h = 0; h < model.hunks.length; h += 1) {
     const hunk = model.hunks[h]!;
     const lineRange = side === 0 ? hunk.old : hunk.new;
-    const lineDecSet = resolveLineDecSet(hunk.kind, side, colorVariant);
+    const lineDec = resolveLineDecSet(hunk.kind, side, colorVariant);
     const inlineMarks = model.inline[h];
     const sideInline = inlineMarks ? (side === 0 ? inlineMarks.old : inlineMarks.new) : null;
 
@@ -624,16 +615,6 @@ function buildInlineDecorations(
       const lineNo1 = srcLine + 1;
       if (lineNo1 < 1 || lineNo1 > docLines) continue;
       const lineObj = doc.line(lineNo1);
-      const isFirst = srcLine === lineRange.start;
-      const isLast = srcLine === lineRange.end - 1;
-      const lineDec =
-        isFirst && isLast
-          ? lineDecSet.single
-          : isFirst
-            ? lineDecSet.top
-            : isLast
-              ? lineDecSet.bottom
-              : lineDecSet.mid;
       ranges.push(lineDec.range(lineObj.from));
 
       const spans = sideInline?.[srcLine - lineRange.start];

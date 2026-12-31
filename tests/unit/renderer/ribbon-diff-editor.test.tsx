@@ -91,12 +91,11 @@ describe('RibbonDiffEditor CM6 decorations, geometry & SSR contract (Wave 2)', (
 
     const leftDecos = collectDecorationClasses(leftState);
     expect(leftDecos.some((d) => d.cls === 'FoldBarWidget')).toBe(true);
-    expect(
-      leftDecos.some((d) => d.cls === 'verdor-diff-line-mod verdor-diff-edge-top verdor-diff-edge-bottom'),
-    ).toBe(true);
+    expect(leftDecos.some((d) => d.cls === 'verdor-diff-line-mod')).toBe(true);
+    expect(leftDecos.some((d) => d.cls.includes('verdor-diff-edge-'))).toBe(false);
     expect(leftDecos.some((d) => d.cls === 'verdor-diff-word-mod')).toBe(true);
 
-    // 多行修改块右侧应仅在首行挂顶边、末行挂底边，中间行无上下边线
+    // 多行修改块右侧统一使用无描边纯底色类，不附加任何上下轮廓边线
     const rightState = EditorState.create({
       doc: newText,
       extensions: [createDiffDecorationsExtension()],
@@ -111,9 +110,9 @@ describe('RibbonDiffEditor CM6 decorations, geometry & SSR contract (Wave 2)', (
       .filter((d) => d.cls.startsWith('verdor-diff-line-mod'))
       .map((d) => d.cls);
     expect(rightModLines).toEqual([
-      'verdor-diff-line-mod verdor-diff-edge-top',
       'verdor-diff-line-mod',
-      'verdor-diff-line-mod verdor-diff-edge-bottom',
+      'verdor-diff-line-mod',
+      'verdor-diff-line-mod',
     ]);
 
     // aligned 模式下左栏少 2 行，应插入 AlignedSpacerWidget
@@ -298,6 +297,9 @@ describe('RibbonDiffEditor CM6 decorations, geometry & SSR contract (Wave 2)', (
     expect(html).toContain('data-hunk-index="0"');
     expect(html).not.toContain('data-hunk-index="1"'); // 视口外 Hunk 已裁剪
     expect(html).toContain('data-slot="ribbon-apply-right-btn"');
+    expect(html).toContain('data-ribbon-role="fill"');
+    expect(html).not.toContain('data-ribbon-role="top"');
+    expect(html).not.toContain('data-ribbon-role="bottom"');
     expect(html).toContain('var(--diff-mod-bg)');
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
   });

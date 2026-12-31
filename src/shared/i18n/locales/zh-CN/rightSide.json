@@ -746,6 +746,7 @@
       "nextFileAria": "下一个文件",
       "inlineDiff": "行内对比",
       "splitDiff": "双栏对比",
+      "openInFiles": "在文件中打开",
       "focusFile": "专注对比",
       "exitFocus": "返回列表",
       "openThreeWayMerge": "三栏合并解决",

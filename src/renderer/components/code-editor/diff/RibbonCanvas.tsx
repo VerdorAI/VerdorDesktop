@@ -6,8 +6,7 @@
  *   支持自动换行、块级审阅卡片与 0 行插入/删除细线过渡；
  * - 提供 {@link syncRibbonCanvasDomDirect} 同步直绘路径，在滚动/滚轮同一帧内直接更新 SVG `<path>`
  *   与操作按钮坐标，零 React 重渲染与 1 帧滞后脱钩；
- * - 上下 1px 描边严格对齐半像素（`top + 0.5` / `bottom - 0.5`），与左右双侧 `.verdor-diff-edge-top/bottom`
- *   无缝连通；100% 消费语义 CSS Token，零硬编码色值。
+ * - 纯填充无描边色带 100% 消费语义 CSS Token，零硬编码色值，与左右双侧变更行底色自然融合。
  */
 
 import * as React from 'react';
@@ -69,12 +68,12 @@ export interface RibbonCanvasProps {
   readonly ariaLabel?: string;
 }
 
-const COLOR_MAP: Record<RibbonColorVariant, { readonly fill: string; readonly stroke: string }> = {
-  added: { fill: 'var(--diff-add-bg)', stroke: 'var(--diff-add-fg)' },
-  deleted: { fill: 'var(--diff-del-bg)', stroke: 'var(--diff-del-fg)' },
-  modified: { fill: 'var(--diff-mod-bg)', stroke: 'var(--diff-mod-fg)' },
-  ours: { fill: 'var(--diff-ours-bg)', stroke: 'var(--diff-ours-fg)' },
-  conflict: { fill: 'var(--diff-del-bg)', stroke: 'var(--diff-del-fg)' },
+const COLOR_MAP: Record<RibbonColorVariant, { readonly fill: string }> = {
+  added: { fill: 'var(--diff-add-bg)' },
+  deleted: { fill: 'var(--diff-del-bg)' },
+  modified: { fill: 'var(--diff-mod-bg)' },
+  ours: { fill: 'var(--diff-ours-bg)' },
+  conflict: { fill: 'var(--diff-del-bg)' },
 };
 
 /** 生成一条从 `(0, lt..lb)` 到 `(w, rt..rb)` 的对称三次贝塞尔闭合连接带路径。 */
@@ -106,15 +105,11 @@ export function buildBezierCurveEdge(w: number, ly: number, ry: number): string 
 function computeRibbonBounds(h: RibbonHunkGeometry) {
   const lZero = Math.abs(h.leftBottom - h.leftTop) < 0.5;
   const rZero = Math.abs(h.rightBottom - h.rightTop) < 0.5;
-  const lt = lZero ? h.leftTop - 0.5 : h.leftTop + 0.5;
-  const lb = lZero ? h.leftTop + 0.5 : Math.max(h.leftBottom - 0.5, lt + 1);
-  const rt = rZero ? h.rightTop - 0.5 : h.rightTop + 0.5;
-  const rb = rZero ? h.rightTop + 0.5 : Math.max(h.rightBottom - 0.5, rt + 1);
   const fillLt = lZero ? h.leftTop - 1 : h.leftTop;
   const fillLb = lZero ? h.leftTop + 1 : Math.max(h.leftBottom, fillLt + 2);
   const fillRt = rZero ? h.rightTop - 1 : h.rightTop;
   const fillRb = rZero ? h.rightTop + 1 : Math.max(h.rightBottom, fillRt + 2);
-  return { lt, lb, rt, rb, fillLt, fillLb, fillRt, fillRb };
+  return { fillLt, fillLb, fillRt, fillRb };
 }
 
 function computeActionTop(mid: number, safeHeight: number): number {
@@ -211,11 +206,7 @@ export function syncRibbonCanvasDomDirect(
     g.style.display = '';
     const b = computeRibbonBounds(h);
     const fillPath = g.querySelector<SVGPathElement>('path[data-ribbon-role="fill"]');
-    const topPath = g.querySelector<SVGPathElement>('path[data-ribbon-role="top"]');
-    const bottomPath = g.querySelector<SVGPathElement>('path[data-ribbon-role="bottom"]');
     if (fillPath) fillPath.setAttribute('d', buildBezierRibbonPath(width, b.fillLt, b.fillLb, b.fillRt, b.fillRb));
-    if (topPath) topPath.setAttribute('d', buildBezierCurveEdge(width, b.lt, b.rt));
-    if (bottomPath) bottomPath.setAttribute('d', buildBezierCurveEdge(width, b.lb, b.rb));
 
     if (rBtn) {
       rBtn.style.display = '';
@@ -313,7 +304,7 @@ export const RibbonCanvas = React.memo(function RibbonCanvas({
           );
         })}
 
-        {/* Hunk 填充与上下 1px 轮廓（半像素对齐左右双侧 CSS inset 边框） */}
+        {/* Hunk 纯填充贝塞尔连接带（无上下轮廓描边） */}
         {visibleHunks.map((h) => {
           const colors = COLOR_MAP[h.variant];
           const pathClass = h.fading
@@ -326,22 +317,6 @@ export const RibbonCanvas = React.memo(function RibbonCanvas({
                 data-ribbon-role="fill"
                 d={buildBezierRibbonPath(width, b.fillLt, b.fillLb, b.fillRt, b.fillRb)}
                 fill={colors.fill}
-              />
-              <path
-                data-ribbon-role="top"
-                d={buildBezierCurveEdge(width, b.lt, b.rt)}
-                fill="none"
-                stroke={colors.stroke}
-                strokeWidth="1"
-                opacity="0.52"
-              />
-              <path
-                data-ribbon-role="bottom"
-                d={buildBezierCurveEdge(width, b.lb, b.rb)}
-                fill="none"
-                stroke={colors.stroke}
-                strokeWidth="1"
-                opacity="0.52"
               />
             </g>
           );

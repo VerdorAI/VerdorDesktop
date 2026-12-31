@@ -467,7 +467,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const [amend, setAmend] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ text: string; undo?: () => void } | null>(null);
   const activeLabelDrag = useActiveLabelDrag();
-  const gitHoverPlate = useHoverPlate();
+  const gitHoverPlate = useHoverPlate({
+    rowSelector: '[data-slot="git-file-row"], [data-slot="git-repo-header-row"]',
+  });
   React.useEffect(() => {
     gitHoverPlate.hide();
   }, [collapsedMountIds, filter, gitHoverPlate.hide, isMultiMount, root, subView]);
@@ -1402,6 +1404,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       {sheetOpen && <GitDiffSheet key={root} root={root} files={files} active={activeId} moveTo={moveTo}
         activeViewing={diffActivity.sheetActive}
         comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
+        onOpenInFiles={(file) => ui().openFileTabInPane(paneIdx, root, file.path)}
         onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
         onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
@@ -1579,6 +1582,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                             className={cn('py-1', !flatItem.isFirst && 'border-t border-border/50')}
                           >
                             <div
+                              data-slot="git-repo-header-row"
                               onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
                               className="group relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs select-none"
                             >
@@ -1615,7 +1619,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                   </span>
                                 ) : null}
                               </button>
-                              <div className="sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1.5 bg-card pl-1.5 group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]">
+                              <div className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1.5 rounded-r-md pl-1.5">
                               {mStatus && (mStatus.ahead > 0 || mStatus.behind > 0) ? (
                                 <StatusMicroBadge tone={mStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
                                   {mStatus.ahead > 0 ? `↑${mStatus.ahead}` : ''}
@@ -1674,7 +1678,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                           <div key={flatItem.key} style={slotStyle} className="pl-2">
                             <div className={cn('group flex h-6 items-center gap-1 px-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
                               <span className="sticky left-2 mr-auto whitespace-nowrap">{flatItem.title} · {flatItem.files.length}</span>
-                              <div className={cn('sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2', conflict ? 'bg-[color-mix(in_srgb,var(--amber)_8%,var(--card))]' : 'bg-card')}>
+                              <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
                               <GitAggregateDiffBadge
                                 entries={[{ root: m.root, files: flatItem.files }]}
                                 className="text-[10px]"
@@ -1814,6 +1818,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         className="py-1"
                       >
                         <div
+                          data-slot="git-repo-header-row"
                           onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
                           className="group relative flex h-7 items-center gap-1.5 rounded-md pl-2 text-xs select-none"
                         >
@@ -1850,7 +1855,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               </span>
                             ) : null}
                           </button>
-                          <div className="sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1.5 bg-card pl-1.5 pr-2 group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]">
+                          <div className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1.5 rounded-r-md pl-1.5 pr-2">
                           {mStatus && (mStatus.ahead > 0 || mStatus.behind > 0) ? (
                             <StatusMicroBadge tone={mStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
                               {mStatus.ahead > 0 ? `↑${mStatus.ahead}` : ''}
@@ -1903,7 +1908,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                   <div key={id}>
                                     <div className={cn('group flex h-6 items-center gap-1 pl-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
                                       <span className="sticky left-2 mr-auto whitespace-nowrap">{title} · {group.length}</span>
-                                      <div className={cn('sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2', conflict ? 'bg-[color-mix(in_srgb,var(--amber)_8%,var(--card))]' : 'bg-card')}>
+                                      <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
                                       <GitAggregateDiffBadge
                                         entries={[{ root: m.root, files: group }]}
                                         className="text-[10px]"
@@ -2100,7 +2105,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               className={cn('group relative z-[1] flex h-7 items-center gap-1 pl-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}
                             >
                               <span className="sticky left-2 mr-auto whitespace-nowrap">{flatItem.title} · {flatItem.files.length}</span>
-                              <div className={cn('sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2', conflict ? 'bg-[color-mix(in_srgb,var(--amber)_8%,var(--card))]' : 'bg-card')}>
+                              <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
                               {flatItem.files.length > 0 ? (
                                 <GitAggregateDiffBadge
                                   entries={[{ root, files: flatItem.files }]}
@@ -2234,7 +2239,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                       >
                         <div className={cn('group flex h-7 items-center gap-1 pl-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
                           <span className="sticky left-2 mr-auto whitespace-nowrap">{title} · {group.length}</span>
-                          <div className={cn('sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2', conflict ? 'bg-[color-mix(in_srgb,var(--amber)_8%,var(--card))]' : 'bg-card')}>
+                          <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
                           {group.length > 0 ? (
                             <GitAggregateDiffBadge
                               entries={[{ root, files: group }]}

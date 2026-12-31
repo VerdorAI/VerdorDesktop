@@ -204,32 +204,10 @@ export function countRemainingConflicts(state: EditorState): number {
   return count;
 }
 
-function makeMergeLineSet(baseClass: string) {
-  return {
-    mid: Decoration.line({ class: baseClass }),
-    top: Decoration.line({ class: `${baseClass} verdor-diff-edge-top` }),
-    bottom: Decoration.line({ class: `${baseClass} verdor-diff-edge-bottom` }),
-    single: Decoration.line({ class: `${baseClass} verdor-diff-edge-top verdor-diff-edge-bottom` }),
-  } as const;
-}
-
-const RESULT_LINE_OURS = makeMergeLineSet('verdor-diff-line-ours');
-const RESULT_LINE_THEIRS = makeMergeLineSet('verdor-diff-line-add');
-const RESULT_LINE_CONFLICT = makeMergeLineSet('verdor-diff-line-conflict');
-const RESULT_LINE_RESOLVED = makeMergeLineSet('verdor-diff-line-mod');
-
-function pickEdgeDec(
-  set: ReturnType<typeof makeMergeLineSet>,
-  ln0: number,
-  range: LineRange,
-): Decoration {
-  const isFirst = ln0 === range.start;
-  const isLast = ln0 === range.end - 1;
-  if (isFirst && isLast) return set.single;
-  if (isFirst) return set.top;
-  if (isLast) return set.bottom;
-  return set.mid;
-}
+const RESULT_LINE_OURS = Decoration.line({ class: 'verdor-diff-line-ours' });
+const RESULT_LINE_THEIRS = Decoration.line({ class: 'verdor-diff-line-add' });
+const RESULT_LINE_CONFLICT = Decoration.line({ class: 'verdor-diff-line-conflict' });
+const RESULT_LINE_RESOLVED = Decoration.line({ class: 'verdor-diff-line-mod' });
 
 const resultSlotDecorationsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -241,11 +219,11 @@ const resultSlotDecorationsField = StateField.define<DecorationSet>({
     for (const slot of slots) {
       if (slot.empty) continue;
       const lineRange = trackedSlotToLineRange(doc, slot);
-      const decSet = resolveResultSlotDecoration(slot);
+      const lineDec = resolveResultSlotDecoration(slot);
       for (let ln0 = lineRange.start; ln0 < lineRange.end; ln0 += 1) {
         const lineNo = ln0 + 1;
         if (lineNo < 1 || lineNo > doc.lines) continue;
-        ranges.push(pickEdgeDec(decSet, ln0, lineRange).range(doc.line(lineNo).from));
+        ranges.push(lineDec.range(doc.line(lineNo).from));
       }
     }
     return Decoration.set(ranges, true);

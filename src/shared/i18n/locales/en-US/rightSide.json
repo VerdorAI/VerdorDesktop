@@ -746,6 +746,7 @@
       "nextFileAria": "Next file",
       "inlineDiff": "Inline",
       "splitDiff": "Split",
+      "openInFiles": "Open in Files",
       "focusFile": "Focus diff",
       "exitFocus": "Back to list",
       "openThreeWayMerge": "3-way merge",

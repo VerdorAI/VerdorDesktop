@@ -206,49 +206,30 @@
   box-shadow: inset -3px 0 0 var(--review);
 }
 
-/* 差异整行背景高亮与上下 1px 轮廓边线（与中央 SVG 连接带 52% 描边像素级连通） */
+/* 差异整行背景高亮（纯语义底色无轮廓描边，与中央 SVG 连接带填充自然连通） */
 .verdor-ribbon-diff .verdor-diff-gutter-add,
 .verdor-ribbon-diff .verdor-diff-line-add {
   background-color: var(--diff-add-bg);
-  --diff-edge-color: color-mix(in oklch, var(--diff-add-fg) 52%, transparent);
 }
 
 .verdor-ribbon-diff .verdor-diff-gutter-del,
 .verdor-ribbon-diff .verdor-diff-line-del {
   background-color: var(--diff-del-bg);
-  --diff-edge-color: color-mix(in oklch, var(--diff-del-fg) 52%, transparent);
 }
 
 .verdor-ribbon-diff .verdor-diff-gutter-mod,
 .verdor-ribbon-diff .verdor-diff-line-mod {
   background-color: var(--diff-mod-bg);
-  --diff-edge-color: color-mix(in oklch, var(--diff-mod-fg) 52%, transparent);
 }
 
 .verdor-ribbon-diff .verdor-diff-gutter-ours,
 .verdor-ribbon-diff .verdor-diff-line-ours {
   background-color: var(--diff-ours-bg);
-  --diff-edge-color: color-mix(in oklch, var(--diff-ours-fg) 52%, transparent);
 }
 
 .verdor-ribbon-diff .verdor-diff-gutter-conflict,
 .verdor-ribbon-diff .verdor-diff-line-conflict {
   background-color: color-mix(in oklch, var(--diff-del-fg) 15%, transparent);
-  --diff-edge-color: color-mix(in oklch, var(--diff-del-fg) 52%, transparent);
-}
-
-.verdor-ribbon-diff .verdor-diff-edge-top {
-  box-shadow: inset 0 1px 0 var(--diff-edge-color);
-}
-
-.verdor-ribbon-diff .verdor-diff-edge-bottom {
-  box-shadow: inset 0 -1px 0 var(--diff-edge-color);
-}
-
-.verdor-ribbon-diff .verdor-diff-edge-top.verdor-diff-edge-bottom {
-  box-shadow:
-    inset 0 1px 0 var(--diff-edge-color),
-    inset 0 -1px 0 var(--diff-edge-color);
 }
 
 .verdor-ribbon-diff .verdor-diff-line-annotated {
@@ -289,7 +270,7 @@
   opacity: 0.45;
 }
 
-/* 0 行插入 / 删除锚定细线 */
+/* 0 行插入 / 删除锚定细线：1px 极克制同色柔丝，靠中央丝带侧柔和承接、向代码侧自然淡隐 */
 .verdor-ribbon-diff .verdor-diff-zero-marker,
 .verdor-ribbon-diff .verdor-diff-gutter-zero {
   position: relative;
@@ -299,12 +280,32 @@
   color: var(--diff-mod-fg);
 }
 
-.verdor-ribbon-diff :is(.verdor-diff-zero-marker, .verdor-diff-gutter-zero)::before {
+.verdor-ribbon-diff .verdor-diff-gutter-zero::before {
   content: '';
   position: absolute;
-  inset: -1px 0 auto;
-  height: 2px;
-  background: color-mix(in oklch, currentColor 65%, transparent);
+  inset: 0 0 auto;
+  height: 1px;
+  background: color-mix(in oklch, currentColor 28%, transparent);
+}
+
+.verdor-ribbon-diff .verdor-diff-zero-marker::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(
+    to left,
+    color-mix(in oklch, currentColor 6%, transparent) 0%,
+    color-mix(in oklch, currentColor 28%, transparent) 100%
+  );
+}
+
+.verdor-ribbon-diff-pane--mirror .verdor-diff-zero-marker::before {
+  background: linear-gradient(
+    to right,
+    color-mix(in oklch, currentColor 6%, transparent) 0%,
+    color-mix(in oklch, currentColor 28%, transparent) 100%
+  );
 }
 
 .verdor-ribbon-diff .cm-gutterElement.verdor-diff-zero-marker--add,

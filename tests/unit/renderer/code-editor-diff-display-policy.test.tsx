@@ -3,15 +3,38 @@
  */
 
 import * as React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return { ...actual, create: createLive };
+});
+
 import { RibbonDiffEditor } from '@/components/code-editor/diff';
+import { GitDiffSheet } from '@/features/right-side/git/GitDiffSheet';
 import {
   LARGE_ADDED_FILE_LINE_THRESHOLD,
   countDiffLines,
   isWholeFileSingleSideDiff,
   resolveDiffHiddenGate,
 } from '@/features/right-side/git/diffDisplayPolicy';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
+import { resetVerdorClientForTests, setSimulatedRuntimeOverride } from '@/platform';
 
 describe('diffDisplayPolicy · 全增/全删单栏收口与默认延迟加载门控', () => {
   it('准确统计 LF / CRLF / 尾换行与空文本行数', () => {
@@ -155,5 +178,62 @@ describe('diffDisplayPolicy · 全增/全删单栏收口与默认延迟加载门
     );
     expect(editableAddedHtml).toContain('data-layout-mode="ribbon"');
     expect(editableAddedHtml).toContain('data-slot="ribbon-canvas"');
+  });
+
+  it('GitDiffSheet 提供跳转文件、默认软件打开与自动换行切换，移除单文件专注模式与文件头多余批注按钮；FilePreviewSheet Diff 禁止折叠未改动行', () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      activeNodeId: 'local-1',
+      focusedNodeId: 'local-1',
+      connection: { status: 'connected', isLocalTransport: true } as never,
+      devices: [{ nodeId: 'local-1', status: 'connected', isLocalTransport: true } as never],
+      devicesById: { 'local-1': { nodeId: 'local-1', status: 'connected', isLocalTransport: true } as never },
+    });
+    useUiStore.setState({ codeWrap: false });
+
+    try {
+      const html = renderToStaticMarkup(
+        <GitDiffSheet
+          root="/tmp/demo-repo"
+          files={[
+            { path: 'src/app.ts', status: 'M', staged: false, added: 5, removed: 2 },
+            { path: 'src/removed.ts', status: 'D', staged: false, added: 0, removed: 12 },
+          ]}
+          active="unstaged::src/app.ts"
+          comments={[]}
+          moveTo={null}
+          onActive={vi.fn()}
+          onNavigate={vi.fn()}
+          onComment={vi.fn()}
+          onOpenInFiles={vi.fn()}
+          onStage={vi.fn()}
+          writable
+          pendingReview={null}
+        />,
+      );
+
+      expect(html).toContain('data-slot="git-diff-wrap-toggle"');
+      expect(html).toContain('data-slot="git-section-open-in-files-btn"');
+      expect(html).toContain('data-slot="git-section-open-default-btn"');
+      // 已删文件不显示「在文件中打开」和「默认软件打开」，因此两类按钮均仅出现 1 次（对应 src/app.ts）
+      expect(html.match(/data-slot="git-section-open-in-files-btn"/g)).toHaveLength(1);
+      expect(html.match(/data-slot="git-section-open-default-btn"/g)).toHaveLength(1);
+      // 单文件专注对比按钮与视图已彻底移除，文件头仅保留跳转/默认打开与更多菜单
+      expect(html).not.toContain('data-slot="git-diff-focus-toggle"');
+      expect(html).not.toContain('data-slot="git-section-focus-btn"');
+      expect(html).not.toContain('data-slot="git-diff-focus-viewport"');
+      // 仅顶栏保留 1 个「评论」文字按钮，文件头不再渲染多余的加批注图标
+      expect(html.match(/data-slot="git-diff-comment-trigger"/g)).toHaveLength(1);
+
+      const filePreviewSrc = readFileSync(
+        resolve(__dirname, '../../../src/renderer/features/right-side/files/FilePreviewSheet.tsx'),
+        'utf8',
+      );
+      expect(filePreviewSrc).toContain('collapseUnchanged={false}');
+      expect(filePreviewSrc).not.toMatch(/<LazyRibbonDiffEditor[\s\S]*?\bcollapseUnchanged\s*\n/);
+    } finally {
+      resetVerdorClientForTests();
+      useUiStore.getState().reset();
+    }
   });
 });
