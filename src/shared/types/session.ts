@@ -95,6 +95,8 @@ import type { GetContinuationResponse, GetContinuationResponse__Output } from '.
 import type { GetSessionCommandResultRequest, GetSessionCommandResultRequest__Output } from '../gen/verdor/core/v1/GetSessionCommandResultRequest';
 import type { GetSessionCommandResultResponse, GetSessionCommandResultResponse__Output } from '../gen/verdor/core/v1/GetSessionCommandResultResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
+import type { GetTurnCheckpointDetailRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDetailRequest';
+import type { GetTurnCheckpointDetailResponse, GetTurnCheckpointDetailResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDetailResponse';
 import type { GetTurnCheckpointDiffRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDiffRequest';
 import type { GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
@@ -274,6 +276,9 @@ export type {
   GetContinuationRequest__Output,
   GetContinuationResponse,
   GetContinuationResponse__Output,
+  GetTurnCheckpointDetailRequest,
+  GetTurnCheckpointDetailResponse,
+  GetTurnCheckpointDetailResponse__Output,
   GetTurnCheckpointDiffRequest,
   GetTurnCheckpointDiffResponse,
   GetTurnCheckpointDiffResponse__Output,
@@ -1078,6 +1083,18 @@ export interface ListTurnCheckpointsInput {
   readonly sessionId: string;
   /** 是否同时返回每轮检查点影响的明细文件列表。 */
   readonly includeFileList?: boolean;
+  /** 仅返回纯 SQLite 轻量轮次概览（跳过全量工作区 Git diff 统计与外部漂移扫描）。 */
+  readonly summaryOnly?: boolean;
+}
+
+/**
+ * 按需查询单个轮次检查点累计变更统计与详细文件清单请求载荷（`SessionService.GetTurnCheckpointDetail`）。
+ */
+export interface GetTurnCheckpointDetailInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 目标轮次 ID。 */
+  readonly turnId: string;
 }
 
 /**
@@ -1138,6 +1155,10 @@ export function normalizeTurnCheckpointSummary(raw: unknown): TurnCheckpointSumm
       ? rawSkipped.filter((v): v is string => typeof v === 'string')
       : [],
     files: Array.isArray(rawFiles) ? rawFiles.map(normalizeCheckpointFileChange) : [],
+    statsComputed: Boolean(rec.statsComputed ?? rec.stats_computed ?? false),
+    turnFilesChanged: Number(rec.turnFilesChanged ?? rec.turn_files_changed ?? 0) || 0,
+    turnAdditions: Number(rec.turnAdditions ?? rec.turn_additions ?? 0) || 0,
+    turnDeletions: Number(rec.turnDeletions ?? rec.turn_deletions ?? 0) || 0,
   };
 }
 

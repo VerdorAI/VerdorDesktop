@@ -276,13 +276,24 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
     [activeWorkflow, onAction, repo, rerunActionId, rerunningMode],
   );
 
+  const isSplitCollapsed = layout === 'split' && collapsed;
   const stageBlurRef = useSduiBlurTransition<HTMLDivElement>(
-    `${activeWorkflow?.id ?? 'none'}::${viewMode}::${layout}::${collapsed ? 'collapsed' : 'open'}`,
+    `${activeWorkflow?.id ?? 'none'}::${viewMode}::${isSplitCollapsed ? 'collapsed' : 'open'}`,
     {
       radiusPx: 2.5,
-      yPx: 2,
+      yPx: 0,
       fromOpacity: 0.36,
       durationMs: 200,
+    },
+  );
+  const collapsedRailBlurRef = useSduiBlurTransition<HTMLElement>(
+    isSplitCollapsed ? 'collapsed' : 'open',
+    {
+      enabled: isSplitCollapsed,
+      radiusPx: 2.2,
+      yPx: 0,
+      fromOpacity: 0.4,
+      durationMs: 185,
     },
   );
 
@@ -296,6 +307,7 @@ export const SduiCheckPipelineGraph: React.FC<SduiCheckPipelineGraphProps> = ({
   if (isSplit && collapsed) {
     return (
       <section
+        ref={collapsedRailBlurRef}
         data-slot="sdui-check-pipeline-graph"
         data-layout="split"
         data-collapsed="true"

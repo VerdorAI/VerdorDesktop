@@ -92,6 +92,9 @@ export type SidebarKindFilter = 'all' | 'free' | 'project';
 /** 左侧边栏列表组织视角：按状态流优先级（默认）、按虚拟工作区分组或仅查看纯自由对话。 */
 export type SidebarViewMode = 'status' | 'workspace' | 'free';
 
+/** 右侧 Git 变更视图组织模式：类 GitHub 压缩文件树（默认）或扁平列表。 */
+export type GitChangesViewMode = 'tree' | 'list';
+
 /** 设置分类所属作用域：`'app'` 为本机桌面端/浏览器生效，`'device'` 为随目标设备服务联动。 */
 export type SettingsScope = 'app' | 'device';
 
@@ -482,6 +485,8 @@ export interface UiStoreState {
 
   /** v2 右侧浮层容器整体展开状态。 */
   rightOpen: boolean;
+  /** 右侧 Git 变更面板列表组织模式（类 GitHub 压缩文件树或扁平列表，默认 `'tree'`，持久化至本地存储）。 */
+  gitChangesViewMode: GitChangesViewMode;
   /** 右侧基础模式宽度（像素，>= 340）。 */
   rightBaseWidth: number;
   /** 右侧栏是否启用上下 1:2 分栏模式。 */
@@ -722,6 +727,8 @@ export interface UiStoreState {
   setSidebarQuery: (query: string) => void;
   /** 切换左侧边栏列表组织视角（按状态流或按虚拟工作区分组），并持久化至本地存储。 */
   setSidebarViewMode: (mode: SidebarViewMode) => void;
+  /** 切换右侧 Git 变更面板组织模式（文件树或扁平列表），并持久化至本地存储。 */
+  setGitChangesViewMode: (mode: GitChangesViewMode) => void;
   /** 设置侧边栏「分组」视图每组默认展示对话条数上限（`0` 表示不限，`3`–`20` 自动限幅）并异步持久化。 */
   setSidebarWorkspaceGroupLimit: (limit: number) => void;
   /** 更新侧边栏「分组」视图自定义项目/工作区分组顺序并异步持久化（自动去重清洗）。 */

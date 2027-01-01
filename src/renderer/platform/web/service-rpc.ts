@@ -181,6 +181,8 @@ import {
   type GetSessionCommandResultInput,
   type GetSessionCommandResultResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type GetTurnCheckpointDetailInput,
+  type GetTurnCheckpointDetailResponse__Output,
   type GetTurnCheckpointDiffInput,
   type GetTurnCheckpointDiffResponse__Output,
   type GetUsageOverviewInput,
@@ -1564,7 +1566,7 @@ export async function listTurnCheckpointsViaConnect(
   req: ListTurnCheckpointsInput,
 ): Promise<ListTurnCheckpointsResponse__Output> {
   const res = await invokeConnectUnary<
-    { sessionId: string; includeFileList: boolean },
+    { sessionId: string; includeFileList: boolean; summaryOnly: boolean },
     {
       checkpoints?: unknown[];
       hasExternalUncommittedDrift?: boolean;
@@ -1575,12 +1577,43 @@ export async function listTurnCheckpointsViaConnect(
   >(endpoint, 'verdor.core.v1.SessionService', 'ListTurnCheckpoints', {
     sessionId: req.sessionId,
     includeFileList: Boolean(req.includeFileList),
+    summaryOnly: Boolean(req.summaryOnly),
   });
   const rawDrift = res.externalDriftFiles ?? res.external_drift_files;
   return {
     checkpoints: Array.isArray(res.checkpoints)
       ? res.checkpoints.map(normalizeTurnCheckpointSummary)
       : [],
+    hasExternalUncommittedDrift: Boolean(
+      res.hasExternalUncommittedDrift ?? res.has_external_uncommitted_drift ?? false,
+    ),
+    externalDriftFiles: Array.isArray(rawDrift)
+      ? rawDrift.filter((v): v is string => typeof v === 'string')
+      : [],
+  };
+}
+
+/** 按需查询单个指定轮次检查点的累计变更统计、文件明细清单与外部手改漂移状态。 @internal */
+export async function getTurnCheckpointDetailViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetTurnCheckpointDetailInput,
+): Promise<GetTurnCheckpointDetailResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; turnId: string },
+    {
+      checkpoint?: unknown;
+      hasExternalUncommittedDrift?: boolean;
+      has_external_uncommitted_drift?: boolean;
+      externalDriftFiles?: string[];
+      external_drift_files?: string[];
+    }
+  >(endpoint, 'verdor.core.v1.SessionService', 'GetTurnCheckpointDetail', {
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+  });
+  const rawDrift = res.externalDriftFiles ?? res.external_drift_files;
+  return {
+    checkpoint: res.checkpoint ? normalizeTurnCheckpointSummary(res.checkpoint) : null,
     hasExternalUncommittedDrift: Boolean(
       res.hasExternalUncommittedDrift ?? res.has_external_uncommitted_drift ?? false,
     ),

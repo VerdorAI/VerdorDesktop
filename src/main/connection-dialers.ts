@@ -22,6 +22,7 @@ import { logMainInfo, logMainWarn } from './app/logger';
 import {
   IsolatedRuntimeGuardError,
   isPathInForbiddenRoots,
+  resolveForbiddenLiveVerdorRoots,
 } from './app/runtime-isolation';
 import {
   isManagedDaemonBinaryPath,
@@ -87,9 +88,11 @@ function assertSocketAllowedInContext(
   if (!ctx.isolated) {
     return;
   }
-  const forbidden = ctx.forbiddenLiveVerdorRoots ?? [];
+  // 仅当调用方显式传入空数组 []（即已通过 runtime-isolation 确认直连线上）时放行；
+  // 缺省 undefined 一律 fail-closed 回退线上 ~/.verdor 黑名单，防止隔离调用方漏传导致静默放行。
+  const forbidden = ctx.forbiddenLiveVerdorRoots ?? resolveForbiddenLiveVerdorRoots();
   const trimmed = socketPath.trim();
-  if (!trimmed) {
+  if (!trimmed || forbidden.length === 0) {
     return;
   }
   if (isWindowsNamedPipePath(trimmed)) {
@@ -102,7 +105,7 @@ function assertSocketAllowedInContext(
     }
     return;
   }
-  if (forbidden.length > 0 && isPathInForbiddenRoots(trimmed, forbidden)) {
+  if (isPathInForbiddenRoots(trimmed, forbidden)) {
     throw new IsolatedRuntimeGuardError(
       `开发/测试隔离态禁止直连宿主机线上 ~/.verdor 端点（来源: ${sourceLabel}, 地址: ${trimmed}）。`,
     );

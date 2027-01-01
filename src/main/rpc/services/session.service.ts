@@ -50,6 +50,8 @@ import {
   type GetSessionCommandResultInput,
   type GetSessionCommandResultResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type GetTurnCheckpointDetailInput,
+  type GetTurnCheckpointDetailResponse__Output,
   type GetTurnCheckpointDiffInput,
   type TurnAttachmentInput,
   type GetTurnCheckpointDiffResponse__Output,
@@ -1400,6 +1402,7 @@ export class SessionRpcService {
         {
           sessionId: req.sessionId,
           includeFileList: Boolean(req.includeFileList),
+          summaryOnly: Boolean(req.summaryOnly),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(),
@@ -1412,6 +1415,39 @@ export class SessionRpcService {
             checkpoints: Array.isArray(res?.checkpoints)
               ? res.checkpoints.map(normalizeTurnCheckpointSummary)
               : [],
+            hasExternalUncommittedDrift: Boolean(res?.hasExternalUncommittedDrift),
+            externalDriftFiles: Array.isArray(res?.externalDriftFiles)
+              ? res.externalDriftFiles
+              : [],
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 按需查询单个指定轮次检查点的累计变更统计、文件明细清单与外部手改状态（零外部进程唤醒）。
+   */
+  public getTurnCheckpointDetail(
+    req: GetTurnCheckpointDetailInput,
+    nodeId?: string,
+  ): Promise<GetTurnCheckpointDetailResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getTurnCheckpointDetail(
+        {
+          sessionId: req.sessionId,
+          turnId: req.turnId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            checkpoint: res?.checkpoint ? normalizeTurnCheckpointSummary(res.checkpoint) : null,
             hasExternalUncommittedDrift: Boolean(res?.hasExternalUncommittedDrift),
             externalDriftFiles: Array.isArray(res?.externalDriftFiles)
               ? res.externalDriftFiles

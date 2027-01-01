@@ -163,7 +163,7 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
     vi.restoreAllMocks();
   });
 
-  it('冷缓存、部分缓存命中与缓存淘汰后，双仓两行及分组/仓库/顶栏三处汇总均恒为 +63 -12', () => {
+  it('冷缓存、部分缓存命中与缓存淘汰后，双仓两行及顶栏/仓库头两处汇总均恒为 +63 -12（无冲突时不重复渲染子分组头）', () => {
     const repoAChanges = [
       makeChange({ path: 'proto/session.proto', additions: 37, deletions: 0, hasStats: true }),
       makeChange({ path: 'src/WelcomeStage.tsx', additions: 26, deletions: 12, hasStats: true }),
@@ -173,14 +173,14 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
       [REPO_B]: makeGitStatus([]),
     };
 
-    // 1. 冷缓存：两行均显示数字，顶栏/仓库/分组三处汇总均为 +63 -12
+    // 1. 冷缓存：两行均显示数字，顶栏与仓库头两处汇总均为 +63 -12（无冲突时省略重复的「变更 · 2」子分组头）
     setupTwoMountSession(statusMap, { fileDiffCache: {} });
     const coldHtml = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
     expect(extractAggregateAriaLabels(coldHtml)).toEqual([
       '新增 63 行，删除 12 行',
       '新增 63 行，删除 12 行',
-      '新增 63 行，删除 12 行',
     ]);
+    expect(coldHtml).not.toContain('变更 · 2');
     const coldAllLabels = extractDiffAriaLabels(coldHtml);
     expect(coldAllLabels).toContain('新增 37 行，删除 0 行');
     expect(coldAllLabels).toContain('新增 26 行，删除 12 行');
@@ -204,14 +204,12 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
     expect(extractAggregateAriaLabels(partialHtml)).toEqual([
       '新增 63 行，删除 12 行',
       '新增 63 行，删除 12 行',
-      '新增 63 行，删除 12 行',
     ]);
 
     // 3. 缓存被淘汰清空后：仍保持一致的 +63 -12
     useWorkspaceStore.setState({ fileDiffCache: {} });
     const evictedHtml = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
     expect(extractAggregateAriaLabels(evictedHtml)).toEqual([
-      '新增 63 行，删除 12 行',
       '新增 63 行，删除 12 行',
       '新增 63 行，删除 12 行',
     ]);
@@ -238,9 +236,9 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
 
     const html = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
     const expectedTotal = `新增 ${totalAdded} 行，删除 ${totalRemoved} 行`;
-    expect(extractAggregateAriaLabels(html)).toEqual([expectedTotal, expectedTotal, expectedTotal]);
-    // 91 行 + 3 处汇总 = 94 个 DiffFlipStat aria-label
-    expect(extractDiffAriaLabels(html)).toHaveLength(91 + 3);
+    expect(extractAggregateAriaLabels(html)).toEqual([expectedTotal, expectedTotal]);
+    // 91 行 + 2 处汇总（顶栏 + 仓库头）= 93 个 DiffFlipStat aria-label
+    expect(extractDiffAriaLabels(html)).toHaveLength(91 + 2);
     expect(loadFileDiffSpy).not.toHaveBeenCalled();
   });
 
@@ -283,14 +281,12 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
     };
 
     // 顶栏 = (16+4+100)=+120, -(5+0+10)=-15
-    // 仓 A = +20 -5（统一变更组 +20 -5）；仓 B = +100 -10（统一变更组 +100 -10）
+    // 仓 A 仓库头 = +20 -5；仓 B 仓库头 = +100 -10（无冲突时不重复渲染子分组头）
     setupTwoMountSession(statusMap);
     const html = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
     expect(extractAggregateAriaLabels(html)).toEqual([
       '新增 120 行，删除 15 行',
       '新增 20 行，删除 5 行',
-      '新增 20 行，删除 5 行',
-      '新增 100 行，删除 10 行',
       '新增 100 行，删除 10 行',
     ]);
     // 界面不再出现暂存区筛选栏或手工提交表单
@@ -353,14 +349,12 @@ describe('BUG 0136 · 多仓 Git 变更列表与三处汇总完整使用 GetGitS
     });
 
     const html = renderToStaticMarkup(React.createElement(RightGitPane, { paneIdx: 0, pane: BASE_PANE }));
-    // 只有未跟踪文本 blur-swap-text.tsx 的 +80 参与显示与三处汇总，绝不混入工具记录 +999 -888 或二进制/零行假徽标
+    // 只有未跟踪文本 blur-swap-text.tsx 的 +80 参与显示与顶栏/仓库头两处汇总，绝不混入工具记录 +999 -888 或二进制/零行假徽标
     expect(extractAggregateAriaLabels(html)).toEqual([
-      '新增 80 行，删除 0 行',
       '新增 80 行，删除 0 行',
       '新增 80 行，删除 0 行',
     ]);
     expect(extractDiffAriaLabels(html)).toEqual([
-      '新增 80 行，删除 0 行',
       '新增 80 行，删除 0 行',
       '新增 80 行，删除 0 行',
       '新增 80 行，删除 0 行',

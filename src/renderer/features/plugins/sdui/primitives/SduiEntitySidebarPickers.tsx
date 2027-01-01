@@ -45,6 +45,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { PluginViewNodeDto } from '@shared/types/index';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import type {
   NormalizedReviewerStatus,
   NormalizedReviewsSummary,
@@ -602,6 +603,16 @@ export const SduiSidebarPickerPopover: React.FC<SduiSidebarPickerPopoverProps> =
     open ? metadataOptionsDataKey : undefined,
     dataParams,
   );
+  const pickerListBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    loading && !optionsSlice ? 'loading' : 'ready',
+    {
+      enabled: open,
+      radiusPx: 2.2,
+      yPx: 0,
+      fromOpacity: 0.4,
+      durationMs: 185,
+    },
+  );
   const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(optionsSlice), [optionsSlice]);
 
   const initialUsersKey = React.useMemo(
@@ -917,7 +928,7 @@ export const SduiSidebarPickerPopover: React.FC<SduiSidebarPickerPopoverProps> =
           </div>
         </div>
 
-        <div className="max-h-56 overflow-y-auto p-1">
+        <div ref={pickerListBlurRef} className="max-h-56 overflow-y-auto p-1">
           {loading && !optionsSlice ? (
             <div className="flex items-center justify-center gap-1.5 py-5 text-[11.5px] text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" />

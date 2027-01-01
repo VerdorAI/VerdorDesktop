@@ -1369,7 +1369,7 @@ export interface WorkspaceStoreState {
   setGitSubView: (view: GitSubView) => void;
   /** 切换 Git 审阅目标工作区根路径（`null` 表示跟随当前会话 `effectiveCwd`）。 */
   setGitTargetRoot: (root: string | null) => void;
-  /** 加载或刷新指定仓库根的只读提交历史首页（带请求序号防乱序与 `UNIMPLEMENTED` 降级）。 */
+  /** 加载或刷新指定仓库根的只读提交历史首页（带请求序号防乱序、静默无闪刷新与 `UNIMPLEMENTED` 降级）。 */
   loadGitHistory: (
     root: string,
     opts?: {
@@ -1377,8 +1377,11 @@ export interface WorkspaceStoreState {
       searchQuery?: string;
       sortOrder?: 'topo' | 'date';
       forceRefresh?: boolean;
+      silent?: boolean;
     },
   ) => Promise<void>;
+  /** 防抖调度指定仓库提交历史的后台静默自动刷新（不闪烁、无变更时保留分页）。 */
+  scheduleGitHistoryRefresh: (root: string, delayMs?: number) => void;
   /** 在 `hasMore` 为真时续拉下一页并衔接既有泳道游标（带防重入锁与 HEAD 漂移提示）。 */
   loadMoreGitHistory: (root: string) => Promise<void>;
   /** 更新指定仓库的提交历史筛选/搜索/排序条件并重置分页拉取首页。 */
@@ -1640,8 +1643,56 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const historyRequestSeq = new Map<string, number>();
   const historyLoadMoreInFlight = new Set<string>();
   const loadedGitHistoryRoots = new Set<string>();
+  const historyRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const commitDetailInFlight = new Map<string, Promise<GetGitCommitDetailResponse__Output | null>>();
   const commitFileDiffInFlight = new Map<string, Promise<GetFileDiffResponse__Output | null>>();
+
+  const isSameGitHistoryHome = (
+    prevBucket: GitHistoryBucket,
+    res: ReturnType<typeof normalizeListGitCommitsResponse>,
+  ): boolean => {
+    if (
+      prevBucket.isGitRepo !== res.isGitRepo ||
+      prevBucket.isShallow !== res.isShallow ||
+      prevBucket.headCommit !== res.headCommit
+    ) {
+      return false;
+    }
+    if (prevBucket.availableRefs.length !== res.availableRefs.length) {
+      return false;
+    }
+    for (let i = 0; i < res.availableRefs.length; i += 1) {
+      const a = prevBucket.availableRefs[i];
+      const b = res.availableRefs[i];
+      if (!a || !b || a.fullRef !== b.fullRef || a.name !== b.name || a.isCurrent !== b.isCurrent) {
+        return false;
+      }
+    }
+    if (prevBucket.commits.length < res.commits.length) {
+      return false;
+    }
+    if (!res.hasMore && prevBucket.commits.length !== res.commits.length) {
+      return false;
+    }
+    if (prevBucket.commits.length === res.commits.length && prevBucket.hasMore !== res.hasMore) {
+      return false;
+    }
+    for (let i = 0; i < res.commits.length; i += 1) {
+      const a = prevBucket.commits[i];
+      const b = res.commits[i];
+      if (!a || !b || a.hash !== b.hash || a.isHead !== b.isHead || a.refs.length !== b.refs.length) {
+        return false;
+      }
+      for (let j = 0; j < b.refs.length; j += 1) {
+        const ra = a.refs[j];
+        const rb = b.refs[j];
+        if (!ra || !rb || ra.fullRef !== rb.fullRef || ra.isCurrent !== rb.isCurrent) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
 
   // BUG 0200: 收口跨项目无界缓存与干净草稿上限，防止长驻桌面端主渲染进程堆积 GB 级 V8 堆内存。
   const MAX_CLEAN_FILE_DRAFTS = 12;
@@ -2724,6 +2775,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         const show = foreground && request === gitRequest;
         let newlyChangedFileDirs: string[] = [];
         let swrRefreshSlots: Array<{ path: string; staged: boolean }> = [];
+        let shouldAutoRefreshHistory = false;
         set((prev) => {
           const prevCached = prev.gitStatusByRoot[targetRoot];
           const nextStatus =
@@ -2732,6 +2784,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 ? prevCached
                 : status.value
               : undefined;
+          if (nextStatus?.isGitRepo) {
+            const histBucket = prev.historyByRoot[targetRoot];
+            if (
+              histBucket &&
+              loadedGitHistoryRoots.has(targetRoot) &&
+              (nextStatus.headCommit !== (prevCached?.headCommit ?? '') ||
+                nextStatus.branch !== (prevCached?.branch ?? '') ||
+                (Boolean(nextStatus.headCommit) && histBucket.headCommit !== nextStatus.headCommit))
+            ) {
+              shouldAutoRefreshHistory = true;
+            }
+          }
           let nextDiffCache = prev.fileDiffCache;
           if (nextStatus && nextStatus !== prevCached) {
             const prevPaths = new Set((prevCached?.changes ?? []).map((c) => c.path));
@@ -2827,6 +2891,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           void get()
             .loadFileDiff(targetRoot, slot.path, slot.staged, { priority: 'normal', force: true })
             .catch(() => {});
+        }
+        if (shouldAutoRefreshHistory) {
+          get().scheduleGitHistoryRefresh(targetRoot, 120);
         }
         if (newlyChangedFileDirs.length > 0 && typeof lockedClient.listDirectory === 'function') {
           const rootPrefix = `${targetRoot}::`;
@@ -3590,37 +3657,40 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       historyLoadMoreInFlight.delete(safeRoot);
       const isCurrent = () =>
         generation === epoch && historyRequestSeq.get(safeRoot) === seq;
+      const isSilent = Boolean(opts?.silent && !queryChanged && prevBucket.commits.length > 0);
 
-      set((prev) => {
-        const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
-        return {
-          historyByRoot: {
-            ...prev.historyByRoot,
-            [safeRoot]: {
-              ...cur,
-              ...(queryChanged
-                ? {
-                    commits: [],
-                    layouts: [],
-                    cursor: createInitialGraphCursor(),
-                    hasMore: false,
-                    nextSkip: 0,
-                    latestHeadHint: null,
-                  }
-                : {
-                    latestHeadHint: null,
-                  }),
-              refFilter,
-              searchQuery,
-              sortOrder,
-              loading: true,
-              loadingMore: false,
-              error: null,
-              unimplemented: false,
+      if (!isSilent) {
+        set((prev) => {
+          const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: {
+                ...cur,
+                ...(queryChanged
+                  ? {
+                      commits: [],
+                      layouts: [],
+                      cursor: createInitialGraphCursor(),
+                      hasMore: false,
+                      nextSkip: 0,
+                      latestHeadHint: null,
+                    }
+                  : {
+                      latestHeadHint: null,
+                    }),
+                refFilter,
+                searchQuery,
+                sortOrder,
+                loading: true,
+                loadingMore: false,
+                error: null,
+                unimplemented: false,
+              },
             },
-          },
-        };
-      });
+          };
+        });
+      }
 
       const client = scopedClient();
       if (typeof client.listGitCommits !== 'function') {
@@ -3654,13 +3724,36 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         });
         if (!isCurrent()) return;
         const res = normalizeListGitCommitsResponse(raw);
+        loadedGitHistoryRoots.add(safeRoot);
+        const currentBucket = get().historyByRoot[safeRoot];
+        if (
+          isSilent &&
+          currentBucket &&
+          currentBucket.refFilter === refFilter &&
+          currentBucket.searchQuery === searchQuery &&
+          currentBucket.sortOrder === sortOrder &&
+          isSameGitHistoryHome(currentBucket, res)
+        ) {
+          if (currentBucket.latestHeadHint !== null || currentBucket.loading) {
+            set((prev) => {
+              const cur = prev.historyByRoot[safeRoot];
+              if (!cur) return prev;
+              return {
+                historyByRoot: {
+                  ...prev.historyByRoot,
+                  [safeRoot]: { ...cur, latestHeadHint: null, loading: false },
+                },
+              };
+            });
+          }
+          return;
+        }
         const linearMode = searchQuery.trim().length > 0;
         const { layouts, cursor } = appendCommitsToGraphLayout(
           createInitialGraphCursor(),
           res.commits,
           { hasMore: res.hasMore, linearMode },
         );
-        loadedGitHistoryRoots.add(safeRoot);
         set((prev) => ({
           historyByRoot: {
             ...prev.historyByRoot,
@@ -3688,6 +3781,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (error) {
         if (!isCurrent()) return;
         const unimplemented = isUnimplemented(error);
+        if (isSilent && !unimplemented) {
+          return;
+        }
         set((prev) => {
           const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
           return {
@@ -3708,6 +3804,24 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           };
         });
       }
+    },
+
+    scheduleGitHistoryRefresh: (root, delayMs = 220) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return;
+      const targetNodeId = currentWsNodeId();
+      const timerKey = `${targetNodeId}::${safeRoot}`;
+      const existing = historyRefreshTimers.get(timerKey);
+      if (existing) clearTimeout(existing);
+      const epoch = generation;
+      const timer = setTimeout(() => {
+        historyRefreshTimers.delete(timerKey);
+        if (generation !== epoch || currentWsNodeId() !== targetNodeId) return;
+        const bucket = get().historyByRoot[safeRoot];
+        if (!bucket || !bucket.isGitRepo || bucket.unimplemented) return;
+        void get().loadGitHistory(safeRoot, { forceRefresh: true, silent: true });
+      }, delayMs);
+      historyRefreshTimers.set(timerKey, timer);
     },
 
     loadMoreGitHistory: async (root) => {
@@ -3770,6 +3884,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         });
         if (!isCurrent()) return;
         const res = normalizeListGitCommitsResponse(raw);
+        let headDriftedDuringPage = false;
         set((prev) => {
           const latest = prev.historyByRoot[safeRoot];
           if (!latest) return prev;
@@ -3782,6 +3897,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           const headDrifted = Boolean(
             latest.headCommit && res.headCommit && res.headCommit !== latest.headCommit,
           );
+          if (headDrifted) headDriftedDuringPage = true;
           return {
             historyByRoot: {
               ...prev.historyByRoot,
@@ -3790,8 +3906,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 commits: [...latest.commits, ...freshCommits],
                 layouts: [...latest.layouts, ...nextGraph.layouts],
                 cursor: nextGraph.cursor,
-                // 分页期间若 HEAD 漂移，仅记录顶部提示而不强跳覆盖既有基准。
-                latestHeadHint: headDrifted ? res.headCommit : latest.latestHeadHint,
+                // 分页期间若 HEAD 漂移，稍后由自动静默刷新无缝补齐最新提交，不再弹手动刷新横幅。
+                latestHeadHint: null,
                 isShallow: latest.isShallow || res.isShallow,
                 hasMore: res.hasMore,
                 nextSkip: res.nextSkip || skip + res.commits.length,
@@ -3801,6 +3917,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             },
           };
         });
+        if (headDriftedDuringPage) {
+          get().scheduleGitHistoryRefresh(safeRoot, 160);
+        }
       } catch (error) {
         if (!isCurrent()) return;
         const unimplemented = isUnimplemented(error);
@@ -3985,24 +4104,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         .filter(([alias, target]) => alias !== rawRoot && (target === rawRoot || (canonical && target === canonical)))
         .map(([alias]) => alias);
       const targetRoots = [...new Set([rawRoot, ...(canonical ? [canonical] : []), ...aliases])];
-      set((prev) => {
-        let nextHistory = prev.historyByRoot;
-        for (const target of targetRoots) {
-          const bucket = prev.historyByRoot[target];
-          if (!bucket || !bucket.isGitRepo || bucket.latestHeadHint) continue;
-          if (nextHistory === prev.historyByRoot) {
-            nextHistory = { ...prev.historyByRoot };
-          }
-          nextHistory[target] = {
-            ...bucket,
-            latestHeadHint: bucket.headCommit || 'stale',
-          };
-        }
-        if (nextHistory === prev.historyByRoot) {
-          return prev;
-        }
-        return { historyByRoot: nextHistory };
-      });
+      // 历史已全面升级为自动静默防抖刷新，不再同步写入已无 UI 读取的 latestHeadHint 触发多余重渲染。
+      for (const target of targetRoots) {
+        const bucket = state.historyByRoot[target];
+        if (!bucket || !bucket.isGitRepo || bucket.unimplemented) continue;
+        get().scheduleGitHistoryRefresh(target, 240);
+      }
     },
 
     setDiffFilter: (diffFilter) => {
@@ -5431,6 +5538,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
       for (const root of reconcileStatusRoots) {
         get().scheduleWorkspaceGitRefresh(root, 180);
+        if (loadedGitHistoryRoots.has(root)) {
+          get().scheduleGitHistoryRefresh(root, 200);
+        }
       }
     },
 
@@ -5478,7 +5588,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         amend || !prior
           ? undefined
           : prior.changes.flatMap((item) => [item.path, item.oldPath].filter(Boolean)),
-      );
+      ).then((res) => {
+        get().scheduleGitHistoryRefresh(workspaceRoot, 80);
+        return res;
+      });
     },
 
     loadDirectory: async (root, dir = '', includeIgnored = true, options) => {
@@ -6324,6 +6437,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       historyRequestSeq.clear();
       historyLoadMoreInFlight.clear();
       loadedGitHistoryRoots.clear();
+      for (const timer of historyRefreshTimers.values()) clearTimeout(timer);
+      historyRefreshTimers.clear();
       commitDetailInFlight.clear();
       commitFileDiffInFlight.clear();
       const prevState = get();

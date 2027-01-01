@@ -126,7 +126,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </span>
               ) : null}
             </TabsTrigger>
-            <TabsTrigger value="checkpoints">检查点</TabsTrigger>
+            <TabsTrigger value="checkpoints">对话记录</TabsTrigger>
           </TabsList>
 
           {showCloseButton ? (

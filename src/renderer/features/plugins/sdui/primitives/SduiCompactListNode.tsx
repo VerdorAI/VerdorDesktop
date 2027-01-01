@@ -859,10 +859,10 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
   const showSliceError = Boolean(errorReason && allItems.length === 0);
   const listPhase =
     filteredItems.length === 0 ? (loading ? 'loading' : showSliceError ? 'error' : 'empty') : 'ready';
-  const listTransitionKey = `${listPhase}::${remoteSearchParamKey ? rawFilterValue : ''}::${secondaryVal}`;
+  const listTransitionKey = `${node.dataKey ?? ''}::${listPhase}::${remoteSearchParamKey ? rawFilterValue : ''}::${secondaryVal}`;
   const listBlurRef = useSduiBlurTransition<HTMLDivElement>(listTransitionKey, {
     radiusPx: 2.4,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 190,
   });

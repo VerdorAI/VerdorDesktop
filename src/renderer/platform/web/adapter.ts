@@ -131,6 +131,8 @@ import type {
   RefreshProviderQuotaInput,
   RefreshProviderQuotaResult,
   UsageOverviewDto,
+  GetTurnCheckpointDetailInput,
+  GetTurnCheckpointDetailResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListTurnCheckpointsInput,
@@ -1191,6 +1193,12 @@ export class WebConnectAdapter implements VerdorClient {
   /** 查询会话各轮次检查点摘要与外部手改状态。 */
   listTurnCheckpoints(req: ListTurnCheckpointsInput): Promise<ListTurnCheckpointsResponse__Output> {
     return serviceRpc.listTurnCheckpointsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  getTurnCheckpointDetail(
+    req: GetTurnCheckpointDetailInput,
+  ): Promise<GetTurnCheckpointDetailResponse__Output> {
+    return serviceRpc.getTurnCheckpointDetailViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */

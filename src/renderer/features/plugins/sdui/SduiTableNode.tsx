@@ -7,6 +7,7 @@ import { Search } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useSduiHostContext } from './primitives/context';
+import { useSduiBlurTransition } from './primitives/SduiBlurTransition';
 import type { SduiNodeProps } from './sduiStyles';
 
 // ==============================
@@ -81,6 +82,17 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
     return list;
   }, [effectiveRows, filterText, readonlyCompact, sortCol, sortAsc]);
 
+  const tableSortBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    `${sortCol}:${sortAsc ? 'asc' : 'desc'}`,
+    {
+      enabled: !readonlyCompact,
+      radiusPx: 2.2,
+      yPx: 0,
+      fromOpacity: 0.42,
+      durationMs: 175,
+    },
+  );
+
   return (
     <div data-sdui-node={node.id} data-sdui-kind="table" className={readonlyCompact ? 'space-y-1' : 'space-y-2'}>
       {!readonlyCompact ? (
@@ -100,7 +112,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
           </span>
         </div>
       ) : null}
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div ref={tableSortBlurRef} className="overflow-x-auto rounded-lg border border-border">
         <table className={cn('w-full border-collapse text-left', readonlyCompact ? 'text-[11.5px]' : 'text-[12px]')}>
           <thead className="bg-muted/50 text-muted-foreground">
             <tr>

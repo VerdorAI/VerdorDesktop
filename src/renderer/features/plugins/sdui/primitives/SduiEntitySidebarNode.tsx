@@ -791,7 +791,7 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
     isInitialLoading ? 'loading' : 'ready',
     {
       radiusPx: 2.4,
-      yPx: 2,
+      yPx: 0,
       fromOpacity: 0.36,
       durationMs: 190,
     },

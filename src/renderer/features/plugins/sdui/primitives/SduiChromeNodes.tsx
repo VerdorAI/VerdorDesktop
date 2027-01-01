@@ -264,7 +264,7 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
   const segmentedPanelBlurRef = useSduiBlurTransition<HTMLDivElement>(currentValue, {
     enabled: Boolean(activeChildPanel),
     radiusPx: 2.6,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.34,
     durationMs: 200,
   });

@@ -8,8 +8,10 @@
  */
 
 import type { GetGitStatusResponse__Output } from '@shared/types/index';
+import type { GitChangesViewMode } from '@/stores/ui.store';
 import type { EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitGroup, gitGroups, type GitGroup } from './gitChanges';
+import { buildGitChangeTree, flattenGitChangeTree } from './gitChangeTree';
 
 // ==============================
 // 导出常量与虚拟项数据结构
@@ -61,9 +63,24 @@ export type FlatSingleGitVirtualItem =
       readonly height: number;
     }
   | {
+      readonly kind: 'dir-row';
+      readonly key: string;
+      readonly groupId: GitGroup;
+      readonly dirKey: string;
+      readonly path: string;
+      readonly label: string;
+      readonly depth: number;
+      readonly isCollapsed: boolean;
+      readonly fileCount: number;
+      readonly hasConflict: boolean;
+      readonly top: number;
+      readonly height: number;
+    }
+  | {
       readonly kind: 'file-row';
       readonly key: string;
       readonly groupId: GitGroup;
+      readonly depth: number;
       readonly file: EnrichedGitFile;
       readonly fileId: string;
       readonly top: number;
@@ -107,10 +124,26 @@ export type FlatMultiGitVirtualItem =
       readonly height: number;
     }
   | {
+      readonly kind: 'dir-row';
+      readonly key: string;
+      readonly mount: GitListMountRepo;
+      readonly groupId: GitGroup;
+      readonly dirKey: string;
+      readonly path: string;
+      readonly label: string;
+      readonly depth: number;
+      readonly isCollapsed: boolean;
+      readonly fileCount: number;
+      readonly hasConflict: boolean;
+      readonly top: number;
+      readonly height: number;
+    }
+  | {
       readonly kind: 'file-row';
       readonly key: string;
       readonly mount: GitListMountRepo;
       readonly groupId: GitGroup;
+      readonly depth: number;
       readonly file: EnrichedGitFile;
       readonly fileId: string;
       readonly top: number;
@@ -169,13 +202,33 @@ export function observeGitVirtualElementRect(
 }
 
 /**
- * 将单仓有序 Git 变更列表拍平为恒高虚拟项序列。
+ * 生成单仓或多仓目录折叠状态键，确保不同仓库与分组的同名目录折叠状态互不冲突。
+ */
+export function makeGitTreeDirCollapseKey(
+  scopeId: string,
+  groupId: GitGroup,
+  dirPath: string,
+): string {
+  return `${scopeId}::${groupId}::${dirPath}`;
+}
+
+/**
+ * 将单仓有序 Git 变更列表拍平为恒高虚拟项序列（支持列表模式与类 GitHub 压缩文件树模式）。
  */
 export function flattenSingleRepoGitList(params: {
   readonly files: readonly EnrichedGitFile[];
   readonly rowHeight: number;
+  readonly viewMode?: GitChangesViewMode;
+  readonly collapsedDirKeys?: ReadonlySet<string>;
+  readonly scopeId?: string;
 }): FlattenedSingleGitList {
-  const { files, rowHeight } = params;
+  const {
+    files,
+    rowHeight,
+    viewMode = 'list',
+    collapsedDirKeys,
+    scopeId = 'single',
+  } = params;
   const safeRowHeight = Math.max(20, Math.round(rowHeight));
   const items: FlatSingleGitVirtualItem[] = [];
   const indexByFileId = new Map<string, number>();
@@ -206,6 +259,48 @@ export function flattenSingleRepoGitList(params: {
     });
     cursorY += GIT_SINGLE_GROUP_HEADER_HEIGHT_PX;
 
+    // 合并冲突分组始终保持平铺直显（不埋入深层目录树），普通变更分组按 viewMode 渲染树或列表。
+    if (viewMode === 'tree' && id !== 'conflicts') {
+      const treeNodes = buildGitChangeTree(group);
+      const flatEntries = flattenGitChangeTree(treeNodes, (dirPath) =>
+        Boolean(collapsedDirKeys?.has(makeGitTreeDirCollapseKey(scopeId, id, dirPath))),
+      );
+      for (const entry of flatEntries) {
+        if (entry.kind === 'dir') {
+          const dirKey = makeGitTreeDirCollapseKey(scopeId, id, entry.path);
+          items.push({
+            kind: 'dir-row',
+            key: `dir:${dirKey}`,
+            groupId: id,
+            dirKey,
+            path: entry.path,
+            label: entry.label,
+            depth: entry.depth,
+            isCollapsed: entry.isCollapsed,
+            fileCount: entry.fileCount,
+            hasConflict: entry.hasConflict,
+            top: cursorY,
+            height: safeRowHeight,
+          });
+          cursorY += safeRowHeight;
+        } else {
+          indexByFileId.set(entry.fileId, items.length);
+          items.push({
+            kind: 'file-row',
+            key: entry.fileId,
+            groupId: id,
+            depth: entry.depth,
+            file: entry.file,
+            fileId: entry.fileId,
+            top: cursorY,
+            height: safeRowHeight,
+          });
+          cursorY += safeRowHeight;
+        }
+      }
+      continue;
+    }
+
     for (const file of group) {
       const fileId = gitFileId(file);
       indexByFileId.set(fileId, items.length);
@@ -213,6 +308,7 @@ export function flattenSingleRepoGitList(params: {
         kind: 'file-row',
         key: fileId,
         groupId: id,
+        depth: 0,
         file,
         fileId,
         top: cursorY,
@@ -230,14 +326,22 @@ export function flattenSingleRepoGitList(params: {
 }
 
 /**
- * 将多挂载仓库 Git 变更列表拍平为恒高虚拟项序列。
+ * 将多挂载仓库 Git 变更列表拍平为恒高虚拟项序列（支持列表模式与类 GitHub 压缩文件树模式）。
  */
 export function flattenMultiMountGitList(params: {
   readonly entries: readonly GitMultiMountRepoEntry[];
   readonly collapsedMountIds: ReadonlySet<string>;
   readonly rowHeight: number;
+  readonly viewMode?: GitChangesViewMode;
+  readonly collapsedDirKeys?: ReadonlySet<string>;
 }): FlattenedMultiGitList {
-  const { entries, collapsedMountIds, rowHeight } = params;
+  const {
+    entries,
+    collapsedMountIds,
+    rowHeight,
+    viewMode = 'list',
+    collapsedDirKeys,
+  } = params;
   const safeRowHeight = Math.max(20, Math.round(rowHeight));
   const items: FlatMultiGitVirtualItem[] = [];
   const indexByRootAndFileId = new Map<string, number>();
@@ -308,21 +412,68 @@ export function flattenMultiMountGitList(params: {
       grouped[gitGroup(file)].push(file);
     }
 
+    // 仓库头已展示该仓总文件数与总 Diff 统计；无合并冲突时无需再渲染重复的「变更 · N +X -Y」子分组头。
+    const showGroupHeaders = grouped.conflicts.length > 0;
     for (const { id, title } of gitGroups) {
       const group = grouped[id];
       if (!group.length) continue;
 
-      items.push({
-        kind: 'group-header',
-        key: `repo:${mount.mountId}:group:${id}`,
-        mount,
-        groupId: id,
-        title,
-        files: group,
-        top: cursorY,
-        height: GIT_MULTI_GROUP_HEADER_HEIGHT_PX,
-      });
-      cursorY += GIT_MULTI_GROUP_HEADER_HEIGHT_PX;
+      if (showGroupHeaders) {
+        items.push({
+          kind: 'group-header',
+          key: `repo:${mount.mountId}:group:${id}`,
+          mount,
+          groupId: id,
+          title,
+          files: group,
+          top: cursorY,
+          height: GIT_MULTI_GROUP_HEADER_HEIGHT_PX,
+        });
+        cursorY += GIT_MULTI_GROUP_HEADER_HEIGHT_PX;
+      }
+
+      if (viewMode === 'tree' && id !== 'conflicts') {
+        const treeNodes = buildGitChangeTree(group);
+        const flatEntries = flattenGitChangeTree(treeNodes, (dirPath) =>
+          Boolean(collapsedDirKeys?.has(makeGitTreeDirCollapseKey(mount.mountId, id, dirPath))),
+        );
+        for (const treeEntry of flatEntries) {
+          if (treeEntry.kind === 'dir') {
+            const dirKey = makeGitTreeDirCollapseKey(mount.mountId, id, treeEntry.path);
+            items.push({
+              kind: 'dir-row',
+              key: `repo:${mount.mountId}:dir:${dirKey}`,
+              mount,
+              groupId: id,
+              dirKey,
+              path: treeEntry.path,
+              label: treeEntry.label,
+              depth: treeEntry.depth,
+              isCollapsed: treeEntry.isCollapsed,
+              fileCount: treeEntry.fileCount,
+              hasConflict: treeEntry.hasConflict,
+              top: cursorY,
+              height: safeRowHeight,
+            });
+            cursorY += safeRowHeight;
+          } else {
+            indexByRootAndFileId.set(`${mount.root}::${treeEntry.fileId}`, items.length);
+            items.push({
+              kind: 'file-row',
+              key: `${mount.root}::${treeEntry.fileId}`,
+              mount,
+              groupId: id,
+              depth: treeEntry.depth,
+              file: treeEntry.file,
+              fileId: treeEntry.fileId,
+              top: cursorY,
+              height: safeRowHeight,
+            });
+            cursorY += safeRowHeight;
+          }
+        }
+        continue;
+      }
 
       for (const file of group) {
         const fileId = gitFileId(file);
@@ -332,6 +483,7 @@ export function flattenMultiMountGitList(params: {
           key: `${mount.root}::${fileId}`,
           mount,
           groupId: id,
+          depth: 0,
           file,
           fileId,
           top: cursorY,

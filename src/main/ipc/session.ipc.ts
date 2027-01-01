@@ -21,6 +21,7 @@ import {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetSessionCommandResultInput,
+  GetTurnCheckpointDetailInput,
   GetTurnCheckpointDiffInput,
   ArchiveRequest,
   ListSessionsInput,
@@ -257,6 +258,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.sessionListTurnCheckpoints, (bridge, [req]) =>
     bridge.listTurnCheckpoints(req as ListTurnCheckpointsInput),
   );
+  handleScoped(IPC_INVOKE.sessionGetTurnCheckpointDetail, (bridge, [req]) =>
+    bridge.getTurnCheckpointDetail(req as GetTurnCheckpointDetailInput),
+  );
   handleScoped(IPC_INVOKE.sessionGetTurnCheckpointDiff, (bridge, [req]) =>
     bridge.getTurnCheckpointDiff(req as GetTurnCheckpointDiffInput),
   );
@@ -379,6 +383,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionRollback,
     IPC_INVOKE.sessionRedo,
     IPC_INVOKE.sessionListTurnCheckpoints,
+    IPC_INVOKE.sessionGetTurnCheckpointDetail,
     IPC_INVOKE.sessionGetTurnCheckpointDiff,
     IPC_INVOKE.sessionPrepareContinuation,
     IPC_INVOKE.sessionReadContinuationPreview,

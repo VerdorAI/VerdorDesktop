@@ -624,7 +624,7 @@ export const SduiFileTreeNode: React.FC<SduiFileTreeNodeProps> = ({
   useSduiBlurTransition<HTMLDivElement>(fileTreePhase, {
     externalRef: scrollRef,
     radiusPx: 2.2,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.38,
     durationMs: 180,
   });

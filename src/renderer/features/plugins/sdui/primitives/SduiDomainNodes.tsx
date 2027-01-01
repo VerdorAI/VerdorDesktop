@@ -421,9 +421,10 @@ export const SduiCheckListNode: React.FC<SduiDomainPrimitiveProps> = ({
 
   const checkListPhase =
     checks.length === 0 ? (loading ? 'loading' : 'empty') : isWorkbench ? 'workbench' : 'compact';
-  const checkListBlurRef = useSduiBlurTransition<HTMLDivElement>(checkListPhase, {
+  const checkListTransitionKey = `${checkListPhase}::${isWorkbench ? workbenchLayout : ''}`;
+  const checkListBlurRef = useSduiBlurTransition<HTMLDivElement>(checkListTransitionKey, {
     radiusPx: 2.4,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 190,
   });

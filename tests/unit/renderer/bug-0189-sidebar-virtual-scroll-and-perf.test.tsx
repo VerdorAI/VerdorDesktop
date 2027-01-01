@@ -64,6 +64,7 @@ import {
   SIDEBAR_SECTION_GAP_PX,
   SIDEBAR_SESSION_ROW_GAP_PX,
   SIDEBAR_SESSION_ROW_HEIGHT_PX,
+  SIDEBAR_ZONE_DIVIDER_GAP_PX,
   buildSidebarStatusSections,
   flattenSidebarSectionsToVirtualRows,
   useSidebarActivePlate,
@@ -103,7 +104,7 @@ describe('BUG 0189 · Sidebar 虚拟滚动与核心热路径回归守护', () =>
     expect(layout.rows[0]).toMatchObject({ kind: 'header', top: 0, height: SIDEBAR_GROUP_HEADER_HEIGHT_PX + SIDEBAR_GROUP_HEADER_GAP_PX });
     expect(layout.rows[1]).toMatchObject({ kind: 'session', top: 26, height: SIDEBAR_SESSION_ROW_HEIGHT_PX + SIDEBAR_SESSION_ROW_GAP_PX });
     expect(layout.rows[2]).toMatchObject({ kind: 'session', top: 82, height: SIDEBAR_SESSION_ROW_HEIGHT_PX });
-    expect(layout.rows[3]).toMatchObject({ kind: 'header', top: 136, height: SIDEBAR_SECTION_GAP_PX + SIDEBAR_GROUP_HEADER_HEIGHT_PX + SIDEBAR_GROUP_HEADER_GAP_PX });
+    expect(layout.rows[3]).toMatchObject({ kind: 'header', top: 136, hasLeadingDivider: true, dividerBetween: 'pinned:active', height: SIDEBAR_ZONE_DIVIDER_GAP_PX + SIDEBAR_GROUP_HEADER_HEIGHT_PX + SIDEBAR_GROUP_HEADER_GAP_PX });
     expect(layout.totalHeight).toBeGreaterThan(150 * 54 + SIDEBAR_LIST_PADDING_BOTTOM_PX);
 
     useSessionStore.setState({ sessions, activeSessionId: 's-0' });

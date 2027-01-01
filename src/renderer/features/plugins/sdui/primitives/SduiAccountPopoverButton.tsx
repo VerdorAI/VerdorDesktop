@@ -18,7 +18,6 @@ import {
   Clock,
   ExternalLink,
   Gauge,
-  LogOut,
   Mail,
   MapPin,
   RefreshCw,
@@ -28,6 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -105,10 +105,6 @@ export interface SduiAccountPopoverButtonProps {
   readonly refreshActionId?: string;
   /** 可选联动刷新按钮提示文案。 */
   readonly refreshLabel?: string;
-  /** 可选断开连接动作 ID。 */
-  readonly disconnectActionId?: string;
-  /** 可选断开连接按钮文案。 */
-  readonly disconnectLabel?: string;
   /** SDUI 动作派发回调。 */
   readonly onAction: SduiActionHandler;
 }
@@ -276,8 +272,6 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
   profileWebUrl,
   refreshActionId,
   refreshLabel,
-  disconnectActionId,
-  disconnectLabel,
   onAction,
 }) => {
   const { t } = useAppTranslation('rightSide');
@@ -285,7 +279,6 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
   const [open, setOpen] = React.useState(false);
   const [forceTick, setForceTick] = React.useState(0);
   const [refreshingView, setRefreshingView] = React.useState(false);
-  const [disconnecting, setDisconnecting] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const lastValidSliceRef = React.useRef<Record<string, unknown> | null>(null);
   const mountedRef = React.useRef(true);
@@ -354,6 +347,30 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
       profile.rateLimitCooldownUntilUnix * 1000 > nowMs,
   );
   const isInitialLoading = loading && !profile;
+  const quotaPhase = isInitialLoading
+    ? 'loading'
+    : profile && profile.rateLimits.length > 0
+      ? 'ready'
+      : errorReason
+        ? 'error'
+        : 'empty';
+  const profileDetailsBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    profile ? 'loaded' : 'initial',
+    {
+      enabled: open,
+      radiusPx: 2.2,
+      yPx: 0,
+      fromOpacity: 0.4,
+      durationMs: 185,
+    },
+  );
+  const quotaBlurRef = useSduiBlurTransition<HTMLDivElement>(quotaPhase, {
+    enabled: open,
+    radiusPx: 2.2,
+    yPx: 0,
+    fromOpacity: 0.4,
+    durationMs: 185,
+  });
   const isRefreshBusy = loading || refreshingView || Boolean(isRefreshing);
   const refreshTooltip = refreshActionId
     ? t('sdui.accountPopover.refreshAllTitle')
@@ -376,23 +393,6 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
           setRefreshingView(false);
         }
       });
-    }
-  };
-
-  const handleDisconnect = async () => {
-    if (!disconnectActionId || disconnecting) return;
-    setDisconnecting(true);
-    try {
-      const ok = await onAction({
-        actionId: disconnectActionId,
-        actionKind: 'call_plugin_action',
-        payloadJson: '{}',
-      });
-      if (ok !== false) {
-        setOpen(false);
-      }
-    } finally {
-      setDisconnecting(false);
     }
   };
 
@@ -427,7 +427,7 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
         className="w-72 overflow-hidden p-0 select-none"
       >
         {/* 头部：账号基础身份 + 外链主页 + 手动刷新 */}
-        <div className="space-y-2.5 p-3">
+        <div ref={profileDetailsBlurRef} className="space-y-2.5 p-3">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <SduiUserAvatar
@@ -587,6 +587,7 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
 
         {/* 中区：API 实时额度与重置倒计时 */}
         <div
+          ref={quotaBlurRef}
           data-slot="sdui-account-quota-section"
           className="space-y-2 border-t border-border/60 bg-muted/20 px-3 py-2.5"
         >
@@ -689,24 +690,6 @@ export const SduiAccountPopoverButton: React.FC<SduiAccountPopoverButtonProps> =
           )}
         </div>
 
-        {/* 底部操作栏：断开连接 */}
-        {disconnectActionId ? (
-          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2">
-            <span className="truncate text-[10.5px] text-muted-foreground">
-              {resolvedHost || t('sdui.accountPopover.connectedFooter')}
-            </span>
-            <button
-              type="button"
-              data-sdui-account-disconnect="true"
-              disabled={disconnecting}
-              onClick={() => void handleDisconnect()}
-              className="inline-flex h-6.5 shrink-0 items-center gap-1 rounded-md border border-border/75 bg-background px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/40 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <LogOut className="size-3" strokeWidth={1.8} />
-              <span>{disconnectLabel || t('sdui.accountPopover.disconnectBtn')}</span>
-            </button>
-          </div>
-        ) : null}
       </PopoverContent>
     </Popover>
   );

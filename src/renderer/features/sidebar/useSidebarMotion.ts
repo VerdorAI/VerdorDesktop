@@ -43,6 +43,18 @@ export interface SidebarCardLayoutSnapshot {
   readonly top: number;
 }
 
+/** 单条侧栏分组头（含其上方可选跨语义域分隔线 `hr`）的几何位置快照。 */
+export interface SidebarHeaderLayoutSnapshot {
+  /** 分组唯一标识。 */
+  readonly sectionId: SidebarSectionId;
+  /** 分组标题行顶边相对列表内容容器的垂直偏移（`row.top + row.paddingTopPx`，与下方卡片保持 0px 同频位移）。 */
+  readonly headerTop: number;
+  /** 分组头槽位总高度（像素，供可视区裁剪）。 */
+  readonly height: number;
+  /** 当前帧该分组头上方是否携带跨语义域隔离细线 `hr`。 */
+  readonly hasLeadingDivider: boolean;
+}
+
 /** 一次布局更新中单条会话卡片的物理动效角色。 */
 export type SidebarCardMotionRole = 'lifted-move' | 'queue-shift' | 'enter' | 'static';
 
@@ -210,6 +222,11 @@ export interface UseSidebarCardChoreographyOptions {
    * 传入时直接以纯数据计算 `deltaY`（零 `getBoundingClientRect` 全量遍历），并彻底隔离虚拟窗口滚动挂载。
    */
   readonly virtualCards?: readonly SidebarCardLayoutSnapshot[];
+  /**
+   * 可选：由拍平虚拟列表预计算的分组头（含上方 `hr` 分隔线）纯数据坐标快照；
+   * 传入时与下方卡片沿同一 `SPRING_VELVET_CARD` 同步挤压推移，并在新出现跨语义域 `hr` 时轻柔渐显展开。
+   */
+  readonly virtualHeaders?: readonly SidebarHeaderLayoutSnapshot[];
   /** 可选：与 `virtualCards` 配套的预计算布局排序指纹（避免在 Hook 内重复遍历拼串）。 */
   readonly layoutOrderKey?: string;
   /** 可选：滚动容器 Ref，用于在虚拟模式下仅对当前视窗可见范围内的卡片播位移（跳过远距编辑/焦点保活行）。 */
@@ -218,6 +235,8 @@ export interface UseSidebarCardChoreographyOptions {
   readonly isScrollingRef?: React.RefObject<boolean>;
   /** 可选：当前正在执行侧栏拖拽重排时的源行键（跳过源占位行本身并让兄弟行平滑走 `queue-shift` 让位）。 */
   readonly dragSourceKey?: string | null;
+  /** 可选：当前正在拖拽排序的工作区分组 ID（跳过该源分组头本身，仅让兄弟分组头平滑让位）。 */
+  readonly dragSourceSectionId?: SidebarSectionId | null;
   /** 可选：当前是否处于侧栏内部拖拽排序期间（统一采用纯垂直 `queue-shift` 避免兄弟卡意外抽出提浮）。 */
   readonly isDragReordering?: boolean;
 }
@@ -251,6 +270,7 @@ function clearRowMotionInlineStyles(el: HTMLElement, virtualSlotEl: HTMLElement 
   el.classList.remove('verdor-sidebar-card-lifted');
   delete el.dataset.cardMoving;
   el.style.transform = '';
+  el.style.transformOrigin = '';
   el.style.opacity = '';
   el.style.willChange = '';
 }
@@ -283,13 +303,18 @@ export function useSidebarCardChoreography({
   disabled,
   onWillAnimate,
   virtualCards,
+  virtualHeaders,
   layoutOrderKey: externalLayoutOrderKey,
   scrollElementRef,
   isScrollingRef,
   dragSourceKey = null,
+  dragSourceSectionId = null,
   isDragReordering = false,
 }: UseSidebarCardChoreographyOptions): SidebarCardChoreographyResult {
   const prevCardsRef = React.useRef<Map<string, SidebarCardLayoutSnapshot>>(new Map());
+  const prevHeadersRef = React.useRef<Map<SidebarSectionId, SidebarHeaderLayoutSnapshot>>(
+    new Map(),
+  );
   const prevResetKeyRef = React.useRef<string | null>(null);
   const activeAnimationsRef = React.useRef<Map<HTMLElement, ActiveAnimationRecord>>(new Map());
   const elementGenRef = React.useRef<WeakMap<HTMLElement, number>>(new WeakMap());
@@ -390,6 +415,7 @@ export function useSidebarCardChoreography({
     prevResetKeyRef.current = resetKey;
 
     const prevCards = prevCardsRef.current;
+    const prevHeaders = prevHeadersRef.current;
     const isScrolling = Boolean(isScrollingRef?.current);
 
     // 路径 A：虚拟列表纯数据模式（唯一几何真源，零无谓 DOM 查询）
@@ -398,28 +424,45 @@ export function useSidebarCardChoreography({
       for (const snap of virtualCards) {
         nextCardMap.set(snap.sessionId, snap);
       }
+      const nextHeaderMap = new Map<SidebarSectionId, SidebarHeaderLayoutSnapshot>();
+      if (virtualHeaders) {
+        for (const hSnap of virtualHeaders) {
+          nextHeaderMap.set(hSnap.sectionId, hSnap);
+        }
+      }
 
-      const canAnimate =
+      const hasPrevSnapshot = prevCards.size > 0 || prevHeaders.size > 0;
+      const hasNextSnapshot = virtualCards.length > 0 || nextHeaderMap.size > 0;
+      const canRunFull =
         !isReset &&
         !disabled &&
         !isScrolling &&
         effectiveMode === 'full' &&
-        prevCards.size > 0 &&
-        virtualCards.length > 0;
+        hasPrevSnapshot &&
+        hasNextSnapshot;
+      const canRunReducedDivider =
+        !isReset &&
+        !disabled &&
+        !isScrolling &&
+        effectiveMode === 'reduced' &&
+        prevHeaders.size > 0 &&
+        nextHeaderMap.size > 0;
 
-      if (!canAnimate) {
+      if (!canRunFull && !canRunReducedDivider) {
         if (activeAnimationsRef.current.size > 0) {
           stopAllAnimations();
         }
         lastLiftedIdsRef.current = new Set();
         lastHadLayoutMotionRef.current = false;
         prevCardsRef.current = nextCardMap;
+        prevHeadersRef.current = nextHeaderMap;
         return;
       }
 
       const container = containerRef.current;
       if (!container) {
         prevCardsRef.current = nextCardMap;
+        prevHeadersRef.current = nextHeaderMap;
         return;
       }
 
@@ -428,20 +471,49 @@ export function useSidebarCardChoreography({
         stopAllAnimations();
       }
 
-      const plans = classifySidebarCardMoves(prevCards, virtualCards);
+      const plans = canRunFull ? classifySidebarCardMoves(prevCards, virtualCards) : [];
       const movablePlans = plans.filter(
         (plan) => plan.role === 'lifted-move' || plan.role === 'queue-shift',
       );
 
+      // 计算分组头同步挤压位移与新出现跨语义域 hr 的轻柔显隐计划（纯数据差值，与下方卡片严格 0px 同频）。
+      interface HeaderMotionPlan {
+        readonly sectionId: SidebarSectionId;
+        readonly deltaY: number;
+        readonly revealDivider: boolean;
+        readonly headerTop: number;
+        readonly height: number;
+      }
+      const headerPlans: HeaderMotionPlan[] = [];
+      if (virtualHeaders && prevHeaders.size > 0) {
+        for (const nextH of virtualHeaders) {
+          if (dragSourceSectionId && nextH.sectionId === dragSourceSectionId) continue;
+          const prevH = prevHeaders.get(nextH.sectionId);
+          const deltaY = canRunFull && prevH ? prevH.headerTop - nextH.headerTop : 0;
+          const hasShift = Math.abs(deltaY) >= MOTION_EPSILON_PX;
+          const revealDivider = nextH.hasLeadingDivider && (!prevH || !prevH.hasLeadingDivider);
+          if (hasShift || revealDivider) {
+            headerPlans.push({
+              sectionId: nextH.sectionId,
+              deltaY: hasShift ? deltaY : 0,
+              revealDivider,
+              headerTop: nextH.headerTop,
+              height: nextH.height,
+            });
+          }
+        }
+      }
+
       lastLiftedIdsRef.current = new Set();
       lastHadLayoutMotionRef.current = false;
 
-      if (movablePlans.length === 0) {
+      if (movablePlans.length === 0 && headerPlans.length === 0) {
         prevCardsRef.current = nextCardMap;
+        prevHeadersRef.current = nextHeaderMap;
         return;
       }
 
-      // 仅收集当前真实挂载且处于视窗附近的行（排除 rangeExtractor 远距保活的编辑/焦点行）。
+      // 仅收集当前真实挂载且处于视窗附近的行与分组头（排除 rangeExtractor 远距保活节点）。
       const scrollEl = scrollElementRef?.current ?? null;
       const viewTop = scrollEl ? scrollEl.scrollTop - 80 : -Infinity;
       const viewBottom =
@@ -450,17 +522,41 @@ export function useSidebarCardChoreography({
           : Infinity;
 
       const mountedByKey = new Map<string, HTMLElement>();
-      const rowEls = container.querySelectorAll<HTMLElement>(
-        '[data-slot="sidebar-session-row"][data-session-id]',
-      );
-      rowEls.forEach((rowEl) => {
-        const rowKey = rowEl.dataset.rowKey;
-        const sessionKey = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
-        if (rowKey) mountedByKey.set(rowKey, rowEl);
-        if (sessionKey && !mountedByKey.has(sessionKey)) {
-          mountedByKey.set(sessionKey, rowEl);
-        }
-      });
+      if (movablePlans.length > 0) {
+        const rowEls = container.querySelectorAll<HTMLElement>(
+          '[data-slot="sidebar-session-row"][data-session-id]',
+        );
+        rowEls.forEach((rowEl) => {
+          const rowKey = rowEl.dataset.rowKey;
+          const sessionKey = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
+          if (rowKey) mountedByKey.set(rowKey, rowEl);
+          if (sessionKey && !mountedByKey.has(sessionKey)) {
+            mountedByKey.set(sessionKey, rowEl);
+          }
+        });
+      }
+
+      const mountedHeaderMotionBySection = new Map<SidebarSectionId, HTMLElement>();
+      const mountedDividerLineBySection = new Map<SidebarSectionId, HTMLElement>();
+      if (headerPlans.length > 0) {
+        const sectionEls = container.querySelectorAll<HTMLElement>(
+          '[data-slot="sidebar-status-section"][data-status-group]',
+        );
+        sectionEls.forEach((secEl) => {
+          const secId = secEl.dataset.statusGroup as SidebarSectionId | undefined;
+          if (!secId) return;
+          const motionEl = secEl.querySelector<HTMLElement>('[data-slot="sidebar-section-motion"]');
+          if (motionEl) {
+            mountedHeaderMotionBySection.set(secId, motionEl);
+          }
+          const lineEl = secEl.querySelector<HTMLElement>(
+            '[data-slot="sidebar-zone-divider-line"]',
+          );
+          if (lineEl) {
+            mountedDividerLineBySection.set(secId, lineEl);
+          }
+        });
+      }
 
       const visibleMovablePlans = movablePlans.filter((plan) => {
         if (dragSourceKey && plan.sessionId === dragSourceKey) return false;
@@ -470,11 +566,20 @@ export function useSidebarCardChoreography({
         return snap.top + 54 >= viewTop && snap.top <= viewBottom;
       });
 
+      const visibleHeaderPlans = headerPlans.filter((plan) => {
+        const inView = plan.headerTop + plan.height >= viewTop && plan.headerTop <= viewBottom;
+        if (!inView) return false;
+        const canShift = plan.deltaY !== 0 && mountedHeaderMotionBySection.has(plan.sectionId);
+        const canReveal = plan.revealDivider && mountedDividerLineBySection.has(plan.sectionId);
+        return canShift || canReveal;
+      });
+
       if (
-        visibleMovablePlans.length === 0 ||
+        (visibleMovablePlans.length === 0 && visibleHeaderPlans.length === 0) ||
         visibleMovablePlans.length > MAX_SIMULTANEOUS_SHIFT_ROWS
       ) {
         prevCardsRef.current = nextCardMap;
+        prevHeadersRef.current = nextHeaderMap;
         return;
       }
 
@@ -616,12 +721,103 @@ export function useSidebarCardChoreography({
         }
       }
 
+      // 分组头（含其上方 hr）与下方卡片同源同步弹簧挤压推移，新出现 hr 轻柔渐显展开。
+      for (const hPlan of visibleHeaderPlans) {
+        if (hPlan.deltaY !== 0) {
+          const motionEl = mountedHeaderMotionBySection.get(hPlan.sectionId);
+          if (motionEl) {
+            anyMotion = true;
+            motionEl.style.opacity = '';
+            motionEl.style.willChange = 'transform';
+            motionEl.style.transform = `translate3d(0px, ${hPlan.deltaY}px, 0)`;
+
+            let ctrl: MotionControlHandle | null = null;
+            const timer = window.setTimeout(() => {
+              stopMotionControl(ctrl);
+              done();
+            }, CLEANUP_FALLBACK_MS);
+            const done = registerAnimatedEl(motionEl, null, () => {
+              window.clearTimeout(timer);
+              stopMotionControl(ctrl);
+            });
+
+            try {
+              ctrl = animate(
+                motionEl,
+                { y: [hPlan.deltaY, 0] },
+                {
+                  ...shiftTransition,
+                  onComplete: () => {
+                    window.clearTimeout(timer);
+                    done();
+                  },
+                },
+              );
+            } catch {
+              window.clearTimeout(timer);
+              done();
+            }
+          }
+        }
+
+        if (hPlan.revealDivider) {
+          const lineEl = mountedDividerLineBySection.get(hPlan.sectionId);
+          if (lineEl) {
+            lineEl.style.transformOrigin = 'center';
+            lineEl.style.willChange =
+              effectiveMode === 'full' ? 'transform, opacity' : 'opacity';
+
+            let ctrl: MotionControlHandle | null = null;
+            const timer = window.setTimeout(() => {
+              stopMotionControl(ctrl);
+              done();
+            }, CLEANUP_FALLBACK_MS);
+            const done = registerAnimatedEl(lineEl, null, () => {
+              window.clearTimeout(timer);
+              stopMotionControl(ctrl);
+            });
+
+            try {
+              ctrl =
+                effectiveMode === 'full'
+                  ? animate(
+                      lineEl,
+                      { opacity: [0, 1], scaleX: [0.35, 1] },
+                      {
+                        duration: 0.22,
+                        ease: EASE_OUT_EXPO,
+                        onComplete: () => {
+                          window.clearTimeout(timer);
+                          done();
+                        },
+                      },
+                    )
+                  : animate(
+                      lineEl,
+                      { opacity: [0, 1] },
+                      {
+                        ...TRANSITION_REDUCED_FADE,
+                        onComplete: () => {
+                          window.clearTimeout(timer);
+                          done();
+                        },
+                      },
+                    );
+            } catch {
+              window.clearTimeout(timer);
+              done();
+            }
+          }
+        }
+      }
+
       lastLiftedIdsRef.current = liftedIds;
       lastHadLayoutMotionRef.current = anyMotion;
       if (anyMotion) {
         onWillAnimate?.();
       }
       prevCardsRef.current = nextCardMap;
+      prevHeadersRef.current = nextHeaderMap;
       return;
     }
 
@@ -886,6 +1082,7 @@ export function useSidebarCardChoreography({
     containerRef,
     disabled,
     dragSourceKey,
+    dragSourceSectionId,
     isDragReordering,
     isScrollingRef,
     isWindowVisible,
@@ -897,6 +1094,7 @@ export function useSidebarCardChoreography({
     scrollElementRef,
     stopAllAnimations,
     virtualCards,
+    virtualHeaders,
   ]);
 
   return { lastLiftedIdsRef, lastHadLayoutMotionRef };

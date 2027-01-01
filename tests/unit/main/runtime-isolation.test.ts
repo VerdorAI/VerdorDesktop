@@ -6,6 +6,7 @@ import {
   IsolatedRuntimeGuardError,
   resolveDesktopRuntimeContext,
 } from '../../../src/main/app/runtime-isolation';
+import { dialPersistentDaemon } from '../../../src/main/connection-dialers';
 import { validateLocalDaemonBinaryCandidate } from '../../../src/main/daemon/bootstrap';
 import { findVerdorDaemonBinary } from '../../../src/main/daemon/locator';
 import {
@@ -82,7 +83,7 @@ describe('runtime-isolation · 上下文解析与线上根硬护栏', () => {
       wantUserDataOverride: null,
     },
     {
-      name: 'explicit VERDOR_ALLOW_LIVE_RUNTIME=1 permits live ~/.verdor and VERDOR_REGISTER_PROTOCOL_IN_DEV=1 enables protocol',
+      name: 'explicit VERDOR_ALLOW_LIVE_RUNTIME=1 permits live ~/.verdor and redirects default userData to tmp instead of ~/.verdor',
       opts: {
         isPackaged: false,
         homeDir: '/Users/dev',
@@ -92,21 +93,100 @@ describe('runtime-isolation · 上下文解析与线上根硬护栏', () => {
           VERDOR_ALLOW_LIVE_RUNTIME: '1',
           VERDOR_REGISTER_PROTOCOL_IN_DEV: '1',
         },
-        argv: ['--user-data-dir=/tmp/ud-dev'],
+        argv: [],
       },
       wantProfile: 'isolated',
       wantScope: 'custom',
       wantRoot: '/Users/dev/.verdor',
       wantProtocol: true,
-      wantUserDataOverride: null,
+      wantUserDataOverride: path.join(os.tmpdir(), 'verdor-desktop-dev-live-userdata'),
+      wantForbiddenEmpty: true,
     },
-  ])('$name', ({ opts, wantProfile, wantScope, wantRoot, wantProtocol, wantUserDataOverride }) => {
+    {
+      name: 'dangling VERDOR_ALLOW_LIVE_RUNTIME=1 without live VERDOR_HOME keeps forbidden live roots intact',
+      opts: {
+        isPackaged: false,
+        homeDir: '/Users/dev',
+        currentUserDataDir: '/tmp/ud-dev',
+        env: { VERDOR_ALLOW_LIVE_RUNTIME: '1' },
+        argv: [],
+      },
+      wantProfile: 'isolated',
+      wantScope: 'userData',
+      wantRoot: '/tmp/ud-dev/verdor-runtime',
+      wantProtocol: false,
+      wantUserDataOverride: null,
+      wantForbiddenEmpty: false,
+    },
+  ])('$name', ({ opts, wantProfile, wantScope, wantRoot, wantProtocol, wantUserDataOverride, wantForbiddenEmpty }) => {
     const ctx = resolveDesktopRuntimeContext({ ...opts, platform: 'darwin' });
     expect(ctx.profile).toBe(wantProfile);
     expect(ctx.scope).toBe(wantScope);
     expect(ctx.verdorRootDir).toBe(wantRoot);
     expect(ctx.allowDeepLinkProtocolRegistration).toBe(wantProtocol);
     expect(ctx.electronUserDataOverride).toBe(wantUserDataOverride);
+    if (wantForbiddenEmpty) {
+      expect(ctx.forbiddenLiveVerdorRoots).toEqual([]);
+    } else {
+      expect(ctx.forbiddenLiveVerdorRoots.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('allows persistent dial to live ~/.verdor endpoint when VERDOR_ALLOW_LIVE_RUNTIME=1 clears forbidden roots', async () => {
+    const tmp = makeTempDir('verdor-allow-live-');
+    const liveHome = path.join(tmp, 'home');
+    const liveRoot = path.join(liveHome, '.verdor');
+    const ctx = resolveDesktopRuntimeContext({
+      isPackaged: false,
+      homeDir: liveHome,
+      currentUserDataDir: path.join(tmp, 'ud'),
+      env: { VERDOR_HOME: liveRoot, VERDOR_ALLOW_LIVE_RUNTIME: '1' },
+      argv: ['--user-data-dir=' + path.join(tmp, 'ud')],
+      platform: 'darwin',
+    });
+    expect(ctx.forbiddenLiveVerdorRoots).toEqual([]);
+
+    const paths = resolveVerdorPaths({
+      homeDir: liveHome,
+      verdorRootDir: ctx.verdorRootDir,
+      isolated: true,
+      machineId: 'allow-live-m',
+      platform: 'darwin',
+    });
+    fs.mkdirSync(paths.hostDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      paths.endpointFile,
+      JSON.stringify({
+        schema_version: 1,
+        daemon_id: 'live-daemon-1',
+        daemon_epoch: 'epoch-1',
+        pid: process.pid,
+        transport: 'unix',
+        address: paths.defaultSocketPath,
+        started_unix_ms: Date.now(),
+      }),
+    );
+
+    let dialedSocket = '';
+    const hs = await dialPersistentDaemon(
+      {
+        rpc: {} as never,
+        dialTarget: async (target) => {
+          if (target.kind === 'uds') {
+            dialedSocket = target.socketPath;
+          }
+          return { daemonId: 'live-daemon-1', ephemeral: false } as never;
+        },
+        paths,
+        sidecar: {} as never,
+        resolveDaemonBinary: () => null,
+        isolated: true,
+        forbiddenLiveVerdorRoots: ctx.forbiddenLiveVerdorRoots,
+      },
+      { mode: 'persistent', autoStart: false },
+    );
+    expect(dialedSocket).toBe(paths.defaultSocketPath);
+    expect(hs.daemonId).toBe('live-daemon-1');
   });
 
   it('rejects live ~/.verdor, symlink to live ~/.verdor, and dangerous roots in unpackaged mode', () => {

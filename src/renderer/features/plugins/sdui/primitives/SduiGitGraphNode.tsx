@@ -1180,9 +1180,10 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
 
   const unpushedLabel = t('git.history.unpushedBadge');
   const gitGraphPhase = rawCommits.length > 0 ? `ready:${mode}` : loading ? 'loading' : 'empty';
-  const gitGraphBlurRef = useSduiBlurTransition<HTMLDivElement>(gitGraphPhase, {
+  const gitGraphTransitionKey = `${gitGraphPhase}::${refFilter}::${sortOrder}`;
+  const gitGraphBlurRef = useSduiBlurTransition<HTMLDivElement>(gitGraphTransitionKey, {
     radiusPx: 2.4,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 190,
   });

@@ -167,6 +167,8 @@ export const IPC_INVOKE = {
   sessionRedo: 'verdor:session:redo',
   /** SessionService：查询会话各轮次检查点摘要、累计文件变更统计与外部手改状态。 */
   sessionListTurnCheckpoints: 'verdor:session:list-turn-checkpoints',
+  /** SessionService：按需查询单个轮次检查点的累计变更统计、文件明细清单与外部手改状态。 */
+  sessionGetTurnCheckpointDetail: 'verdor:session:get-turn-checkpoint-detail',
   /** SessionService：查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
   sessionGetTurnCheckpointDiff: 'verdor:session:get-turn-checkpoint-diff',
   /** SessionService：准备跨渠道对话接续预览、接收方披露与双侧窗口预算评估（design/0050）。 */

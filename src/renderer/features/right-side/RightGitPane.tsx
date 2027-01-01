@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 右侧协作面板 Git 变更、提交历史与检查子视图容器。
+ * `[Renderer]` 右侧协作面板 Git 变更、提交历史与对话记录子视图容器。
  *
  * @remarks
  * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`design/0067`、`design/0070`、`spec/0007` 与 `spec/0008`。
@@ -10,7 +10,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { GitCommitSummary__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
-import { ChevronDown, ChevronRight, ChevronsRight, FolderGit2, GitBranch, RefreshCw, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsRight, FolderGit2, FolderTree, GitBranch, List, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   buildFileLabelDragDescriptor,
   shouldSuppressLabelDragClick,
@@ -20,8 +20,13 @@ import {
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useHorizontalRailFade } from '@/components/ui/useHorizontalRailFade';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
+import {
+  CheckpointDiffSheet,
+  type CheckpointDiffTarget,
+} from '@/features/workspace-inspector/CheckpointDiffSheet';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { computeDiffViewActivity } from '@/stores/workspace/diffSync';
 import {
@@ -49,16 +54,30 @@ import {
   computeHorizontalScrollContentWidth,
   estimateMonospaceTextWidth,
 } from './files/fileTreeLayout';
-import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
+import { useTransientLocalBlur } from './files/filePreview';
+import {
+  GIT_TREE_INDENT_STEP_PX,
+  GitChangeDirRow,
+  GitChangeRow,
+  GitChangesEmptyState,
+} from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
+import {
+  buildGitChangeTree,
+  collectGitChangeTreeFiles,
+  findGitTreeAncestorDirPaths,
+} from './git/gitChangeTree';
 import {
   flattenMultiMountGitList,
   flattenSingleRepoGitList,
   GIT_LIST_VIRTUALIZE_THRESHOLD,
   GIT_VIRTUAL_FALLBACK_RECT,
   isRealDomVirtualRuntime,
+  makeGitTreeDirCollapseKey,
   observeGitVirtualElementRect,
+  type FlatMultiGitVirtualItem,
+  type FlatSingleGitVirtualItem,
 } from './git/gitListVirtual';
 import { shouldPrefetchGitListDiffs } from './git/gitDiffWindow';
 import { GitHistoryView, resolveDefaultHistoryMountId } from './git/GitHistoryView';
@@ -103,8 +122,31 @@ export interface RightGitPaneProps {
 // ==============================
 
 const HISTORY_SPLIT_SENTINEL = 'commit:history';
+const CHECKPOINT_SHEET_SENTINEL = 'checkpoint:diff';
 const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
 const tabIds: readonly GitSubView[] = ['changes', 'history', 'checkpoints'];
+
+/** 在列表模式下为同名改动文件生成紧凑父目录消歧提示（唯一文件名不加冗余路径）。 */
+function buildDuplicateBasenameHints(
+  files: readonly EnrichedGitFile[],
+): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    const base = getFileBasename(file.path);
+    counts.set(base, (counts.get(base) ?? 0) + 1);
+  }
+  const hints = new Map<string, string>();
+  for (const file of files) {
+    const base = getFileBasename(file.path);
+    if ((counts.get(base) ?? 0) < 2) continue;
+    const normalized = file.path.replace(/\\/g, '/');
+    const slashIdx = normalized.lastIndexOf('/');
+    if (slashIdx > 0) {
+      hints.set(gitFileId(file), normalized.slice(0, slashIdx));
+    }
+  }
+  return hints;
+}
 
 /** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
 const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
@@ -221,6 +263,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const reviewQueue = useWorkspaceStore((state) => state.pendingReviewComments);
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const rightOpen = useUiStore((state) => state.rightOpen);
+  const gitChangesViewMode = useUiStore((state) => state.gitChangesViewMode);
+  const setGitChangesViewMode = useUiStore((state) => state.setGitChangesViewMode);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const codeFontSizePx = useUiStore((state) => state.resolvedFonts.codeFontSizePx);
@@ -291,6 +335,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [mountRepos, mounts]);
   const [manualHistoryMountId, setManualHistoryMountId] = React.useState<string | null>(null);
   const [infoCardOpen, setInfoCardOpen] = React.useState(false);
+  const [checkpointDiffTarget, setCheckpointDiffTarget] = React.useState<CheckpointDiffTarget | null>(
+    null,
+  );
   const [scrollToCommitRequest, setScrollToCommitRequest] = React.useState<{
     readonly hash: string;
     readonly nonce: number;
@@ -298,8 +345,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   React.useEffect(() => {
     setManualHistoryMountId(null);
     setInfoCardOpen(false);
+    setCheckpointDiffTarget(null);
     setScrollToCommitRequest(null);
-  }, [session?.sessionId]);
+    if (pane.sheetOpen && pane.selectedItemPath === CHECKPOINT_SHEET_SENTINEL) {
+      ui().collapsePaneSheet(paneIdx);
+    }
+  }, [activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   const showHistoryMountSwitcher = mountRepos.length >= 2 && !gitTarget;
   const focusedHistoryMountId = React.useMemo(() => {
     if (!showHistoryMountSwitcher) return activeMount?.mountId ?? null;
@@ -328,9 +379,24 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [focusedHistoryMountId, mountsForHistory, root, showHistoryMountSwitcher]);
   const mountRootsKey = mountRepos.map((m) => m.root).join('\n');
   const [collapsedMountIds, setCollapsedMountIds] = React.useState<Set<string>>(() => new Set());
+  const [collapsedDirKeys, setCollapsedDirKeys] = React.useState<Set<string>>(() => new Set());
+  const toggleDirCollapsed = React.useCallback((dirKey: string) => {
+    setCollapsedDirKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirKey)) next.delete(dirKey);
+      else next.add(dirKey);
+      return next;
+    });
+  }, []);
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
   const listScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const gitViewModeBlurRef = useTransientLocalBlur<HTMLDivElement>(gitChangesViewMode, {
+    enabled: subView === 'changes',
+    radiusPx: 2.4,
+    durationMs: 180,
+    fromOpacity: 0.36,
+  });
   const rows = React.useRef(new Map<string, HTMLDivElement>());
   const lastSheetTarget = React.useRef<string | null>(null);
   const [active, setActive] = React.useState<string | null>(null);
@@ -342,16 +408,25 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const [externalGitJumpSeq, setExternalGitJumpSeq] = React.useState(0);
   const activeLabelDrag = useActiveLabelDrag();
   const gitHoverPlate = useHoverPlate({
-    rowSelector: '[data-slot="git-file-row"], [data-slot="git-repo-header-row"]',
+    rowSelector: '[data-slot="git-file-row"], [data-slot="git-dir-row"], [data-slot="git-repo-header-row"]',
   });
   React.useEffect(() => {
     gitHoverPlate.hide();
-  }, [collapsedMountIds, gitHoverPlate.hide, isMultiMount, root, subView]);
+  }, [collapsedDirKeys, collapsedMountIds, gitChangesViewMode, gitHoverPlate.hide, isMultiMount, root, subView]);
+  // 渲染期同步校验归属会话，杜绝切会话瞬间子组件 useEffect 先于父组件发出跨会话脏请求。
+  const effectiveCheckpointDiffTarget =
+    checkpointDiffTarget && activeSessionId && checkpointDiffTarget.sessionId === activeSessionId
+      ? checkpointDiffTarget
+      : null;
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const sheetOpen = (isOverlaySheet || inlineDetail) && subView === 'changes';
   const historySplitOpen =
     Boolean(root) && subView === 'history' && !isMobileViewport && (isOverlaySheet || inlineDetail);
-  const anySheetOpen = sheetOpen || historySplitOpen;
+  const checkpointSheetOpen =
+    Boolean(hasSession && subView === 'checkpoints' && effectiveCheckpointDiffTarget) &&
+    !isMobileViewport &&
+    (isOverlaySheet || inlineDetail);
+  const anySheetOpen = sheetOpen || historySplitOpen || checkpointSheetOpen;
   const diffActivity = computeDiffViewActivity({
     isWindowVisible,
     rightOpen,
@@ -432,7 +507,21 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const deferredVisible = useSafeDeferredValue(visible);
   const currentPath = pane.selectedItemPath && workspaceRelativePath(root, pane.selectedItemPath);
   // BUG 0114：严禁为不在 gitStatus.changes 内的路径伪造 status='M' 幻觉条目，变更清单 100% 以 Daemon 权威为准。
-  const files = deferredVisible;
+  // 树模式下同步按「合并冲突平铺 → 变更压缩目录树深度优先序」传递给 GitDiffSheet，保证左侧连续 Diff 与右侧树顺序严格一致。
+  const files = React.useMemo(() => {
+    if (gitChangesViewMode !== 'tree') return deferredVisible;
+    const conflicts: EnrichedGitFile[] = [];
+    const changes: EnrichedGitFile[] = [];
+    for (const file of deferredVisible) {
+      if (gitGroup(file) === 'conflicts') conflicts.push(file);
+      else changes.push(file);
+    }
+    return [...conflicts, ...collectGitChangeTreeFiles(buildGitChangeTree(changes))];
+  }, [deferredVisible, gitChangesViewMode]);
+  const singleDuplicateHints = React.useMemo(
+    () => (gitChangesViewMode === 'list' ? buildDuplicateBasenameHints(deferredVisible) : new Map<string, string>()),
+    [deferredVisible, gitChangesViewMode],
+  );
   const activeId = files.some((file) => gitFileId(file) === active) ? active : files[0] ? gitFileId(files[0]) : null;
   // 按文件预分组行级批注（O(1) 查表），避免数百行变更时每行执行 O(M) filter。
   const diffCommentsByFileId = React.useMemo(() => {
@@ -572,13 +661,36 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     };
   }, [gitStatus?.isGitRepo, isWindowVisible, needsLegacyDiffPrefetch, rightOpen, root, sheetOpen, subView, visible, ws]);
 
-  // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「检查」，
-  // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更/历史时 changeTab 已先收起详情，互不冲突）。
+  // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「对话记录」且无当前差异审阅目标，
+  // 自动切回「变更」子视图以无缝承接详情区域（点击对话记录文件打开宽屏 Diff Sheet 时则保持留在对话记录）。
   React.useEffect(() => {
-    if (pane.sheetOpen && subView !== 'changes' && subView !== 'history') {
+    if (
+      pane.sheetOpen &&
+      pane.selectedItemPath !== CHECKPOINT_SHEET_SENTINEL &&
+      subView !== 'changes' &&
+      subView !== 'history' &&
+      !(subView === 'checkpoints' && effectiveCheckpointDiffTarget)
+    ) {
       ws().setGitSubView('changes');
     }
-  }, [pane.sheetOpen, subView, ws]);
+  }, [effectiveCheckpointDiffTarget, pane.selectedItemPath, pane.sheetOpen, subView, ws]);
+
+  // 切离对话记录子视图、手动收起覆盖式 Sheet（true -> false）或从内嵌双栏缩窄退出后，清空当前对话记录差异目标。
+  const prevPaneSheetOpenRef = React.useRef(pane.sheetOpen);
+  const prevInlineDetailRef = React.useRef(Boolean(inlineDetail));
+  React.useEffect(() => {
+    const wasSheetOpen = prevPaneSheetOpenRef.current;
+    const wasInlineDetail = prevInlineDetailRef.current;
+    prevPaneSheetOpenRef.current = pane.sheetOpen;
+    prevInlineDetailRef.current = Boolean(inlineDetail);
+    if (
+      subView !== 'checkpoints' ||
+      (wasSheetOpen && !pane.sheetOpen && !inlineDetail) ||
+      (wasInlineDetail && !inlineDetail && !pane.sheetOpen)
+    ) {
+      setCheckpointDiffTarget((prev) => (prev !== null ? null : prev));
+    }
+  }, [inlineDetail, pane.sheetOpen, subView]);
 
   // 仅同步「已展开」Sheet 下的哨兵路径：默认未打开 Sheet 时切至「历史」严禁自动弹出宽屏视图；
   // 仅当 Sheet 本身已打开（例如从「变更」或「文件」保持展开态切入）时才切换至 `commit:history` 以隐藏重复标题条。
@@ -699,6 +811,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const changeTab = (tab: GitSubView) => {
     if (tab === subView) return;
     setInfoCardOpen(false);
+    if (tab !== 'checkpoints') {
+      setCheckpointDiffTarget(null);
+    }
     if (tab === 'history') {
       ws().setGitSubView('history');
       // 严格尊重当前 Sheet 开合状态：已打开则无缝切至历史双栏哨兵，未打开则保持紧凑单列不突然弹出。
@@ -711,6 +826,34 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     ws().selectGitCommit(null);
     ws().setGitSubView(tab);
   };
+
+  const handleCloseCheckpointDiff = React.useCallback(() => {
+    setCheckpointDiffTarget(null);
+    if (pane.sheetOpen && pane.selectedItemPath === CHECKPOINT_SHEET_SENTINEL) {
+      ui().collapsePaneSheet(paneIdx);
+    }
+  }, [pane.selectedItemPath, pane.sheetOpen, paneIdx, ui]);
+
+  const handleOpenCheckpointDiff = React.useCallback(
+    (target: CheckpointDiffTarget) => {
+      // 宽屏内嵌双栏态下再次点击同一文件支持收起关闭，避免无法关闭左侧差异面板。
+      if (
+        inlineDetail &&
+        effectiveCheckpointDiffTarget &&
+        effectiveCheckpointDiffTarget.turnId === target.turnId &&
+        effectiveCheckpointDiffTarget.mountKey === target.mountKey &&
+        effectiveCheckpointDiffTarget.path === target.path
+      ) {
+        setCheckpointDiffTarget(null);
+        return;
+      }
+      setCheckpointDiffTarget(target);
+      if (!inlineDetail) {
+        ui().selectItemForSheet(paneIdx, CHECKPOINT_SHEET_SENTINEL);
+      }
+    },
+    [effectiveCheckpointDiffTarget, inlineDetail, paneIdx, ui],
+  );
 
   const handleSelectHistoryMount = (mountId: string) => {
     setManualHistoryMountId(mountId);
@@ -751,6 +894,23 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const handleExpandHistorySplit = () => {
     if (!root || isMobileViewport) return;
     ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
+  };
+
+  const handleInspectHistoryLocalChanges = (targetRoot: string) => {
+    const matched = mountRepos.find((m) => m.root === targetRoot);
+    if (matched) {
+      if (matched.mountId !== activeMount?.mountId) {
+        setActiveMountId(matched.mountId);
+      }
+      // 多挂载下若该仓库此前在「变更」视图处于折叠态，自动展开以便立即看到本地改动。
+      setCollapsedMountIds((prev) => {
+        if (!prev.has(matched.mountId)) return prev;
+        const next = new Set(prev);
+        next.delete(matched.mountId);
+        return next;
+      });
+    }
+    changeTab('changes');
   };
 
   const clickFile = (event: React.MouseEvent, file: EnrichedGitFile) => {
@@ -811,6 +971,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     });
   }, [isMultiMount, mountRepos, gitStatusByRoot]);
   const deferredMultiMountRepoEntries = useSafeDeferredValue(multiMountRepoEntries);
+  const multiDuplicateHintsByRoot = React.useMemo(() => {
+    const map = new Map<string, ReadonlyMap<string, string>>();
+    if (!isMultiMount || gitChangesViewMode !== 'list') return map;
+    for (const entry of deferredMultiMountRepoEntries) {
+      map.set(entry.mount.root, buildDuplicateBasenameHints(entry.visible));
+    }
+    return map;
+  }, [deferredMultiMountRepoEntries, gitChangesViewMode, isMultiMount]);
   const multiMountTotalFiles = React.useMemo(
     () => deferredMultiMountRepoEntries.reduce((sum, entry) => sum + entry.visible.length, 0),
     [deferredMultiMountRepoEntries],
@@ -835,15 +1003,19 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   // BUG 0190：大批量变更列表（> 40 项）在真实 DOM 运行时统一拍平并交由 @tanstack/react-virtual 虚拟化，
   // 将数百至上千个 GitChangeRow 压减为恒定视口级活 DOM，彻底消除展开/收起/调宽全量重排。
+  const singleTreeScopeId = root || 'single';
   const flattenedSingleList = React.useMemo(
     () =>
       !isMultiMount
         ? flattenSingleRepoGitList({
             files: deferredVisible,
             rowHeight,
+            viewMode: gitChangesViewMode,
+            collapsedDirKeys,
+            scopeId: singleTreeScopeId,
           })
         : null,
-    [deferredVisible, isMultiMount, rowHeight],
+    [collapsedDirKeys, deferredVisible, gitChangesViewMode, isMultiMount, rowHeight, singleTreeScopeId],
   );
   const flattenedMultiList = React.useMemo(
     () =>
@@ -852,9 +1024,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             entries: deferredMultiMountRepoEntries,
             collapsedMountIds,
             rowHeight,
+            viewMode: gitChangesViewMode,
+            collapsedDirKeys,
           })
         : null,
-    [collapsedMountIds, deferredMultiMountRepoEntries, isMultiMount, rowHeight],
+    [collapsedDirKeys, collapsedMountIds, deferredMultiMountRepoEntries, gitChangesViewMode, isMultiMount, rowHeight],
   );
   const activeFlatListCount = isMultiMount
     ? (flattenedMultiList?.items.length ?? 0)
@@ -890,7 +1064,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const [gitHorizontalMetrics, setGitHorizontalMetrics] = React.useState<{
     readonly contentWidthPx: number | null;
     readonly overflowing: boolean;
-  }>({ contentWidthPx: null, overflowing: false });
+    readonly defaultRailWidthPx: number;
+  }>({ contentWidthPx: null, overflowing: false, defaultRailWidthPx: 64 });
 
   // 细粒度订阅当前可见文件在 fileDiffCache 中的最大统计文本宽度签名，确保异步回填 `+N -M` 后自动校准水平滚动上限。
   const gitDiffWidthSig = useWorkspaceStore((state) => {
@@ -938,62 +1113,119 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     return () => observer.disconnect();
   }, [subView, isMultiMount, root]);
 
-  // 计算 Git 变更列表水平滚动所需画布总宽：最长文件名宽度 + 最宽右侧固定栏（+N -M、悬停按钮与 A/M/R 徽标）+ 尾距。
+  // 计算 Git 变更列表/文件树水平滚动所需画布总宽：最长目录或文件名（含层级缩进）+ 最宽右侧固定栏（+N -M、悬停按钮与 A/M/R 徽标）+ 尾距。
   React.useLayoutEffect(() => {
     if (subView !== 'changes' || gitListViewportWidth <= 0) {
       setGitHorizontalMetrics((prev) =>
         prev.contentWidthPx === null && !prev.overflowing
           ? prev
-          : { contentWidthPx: null, overflowing: false },
+          : { contentWidthPx: null, overflowing: false, defaultRailWidthPx: 64 },
       );
       return;
     }
 
     const diffCache = ws().fileDiffCache;
-    const entries: Array<{ readonly root: string; readonly file: EnrichedGitFile; readonly indentPx: number }> = [];
-    if (isMultiMount) {
-      for (const repo of deferredMultiMountRepoEntries) {
-        if (collapsedMountIds.has(repo.mount.mountId)) continue;
-        for (const file of repo.visible) {
-          entries.push({ root: repo.mount.root, file, indentPx: 8 });
+    const fileEntries: Array<{ readonly root: string; readonly file: EnrichedGitFile; readonly indentPx: number }> = [];
+    const dirEntries: Array<{
+      readonly dirKey: string;
+      readonly label: string;
+      readonly indentPx: number;
+      readonly isCollapsed: boolean;
+      readonly fileCount: number;
+    }> = [];
+
+    if (isMultiMount && flattenedMultiList) {
+      for (const item of flattenedMultiList.items) {
+        if (item.kind === 'file-row') {
+          fileEntries.push({
+            root: item.mount.root,
+            file: item.file,
+            indentPx: 8 + item.depth * GIT_TREE_INDENT_STEP_PX,
+          });
+        } else if (item.kind === 'dir-row') {
+          dirEntries.push({
+            dirKey: item.dirKey,
+            label: item.label,
+            indentPx: 8 + item.depth * GIT_TREE_INDENT_STEP_PX,
+            isCollapsed: item.isCollapsed,
+            fileCount: item.fileCount,
+          });
         }
       }
-    } else if (root) {
-      for (const file of deferredVisible) {
-        entries.push({ root, file, indentPx: 0 });
+    } else if (!isMultiMount && root && flattenedSingleList) {
+      for (const item of flattenedSingleList.items) {
+        if (item.kind === 'file-row') {
+          fileEntries.push({
+            root,
+            file: item.file,
+            indentPx: item.depth * GIT_TREE_INDENT_STEP_PX,
+          });
+        } else if (item.kind === 'dir-row') {
+          dirEntries.push({
+            dirKey: item.dirKey,
+            label: item.label,
+            indentPx: item.depth * GIT_TREE_INDENT_STEP_PX,
+            isCollapsed: item.isCollapsed,
+            fileCount: item.fileCount,
+          });
+        }
       }
     }
 
-    if (entries.length === 0) {
+    if (fileEntries.length === 0 && dirEntries.length === 0) {
       setGitHorizontalMetrics((prev) =>
         prev.contentWidthPx === null && !prev.overflowing
           ? prev
-          : { contentWidthPx: null, overflowing: false },
+          : { contentWidthPx: null, overflowing: false, defaultRailWidthPx: 64 },
       );
       return;
     }
 
     let maxLeftWidthPx = 0;
     let maxPinnedRightWidthPx = 38;
-    for (const { root: targetRoot, file, indentPx } of entries) {
+    let maxBaseRightWidthPx = 38;
+    for (const dirEntry of dirEntries) {
+      const dirEl = rows.current.get(`dir::${dirEntry.dirKey}`);
+      const leftInner = dirEl?.querySelector<HTMLElement>('[data-slot="git-dir-select-inner"]');
+      const leftW = leftInner
+        ? Math.ceil(leftInner.scrollWidth) + 16 + dirEntry.indentPx
+        : dirEntry.indentPx + 44 + estimateMonospaceTextWidth(dirEntry.label, codeFontSizePx);
+      if (leftW > maxLeftWidthPx) maxLeftWidthPx = leftW;
+      if (dirEl && dirEntry.isCollapsed && typeof dirEl.style?.setProperty === 'function') {
+        const rightRail = dirEl.querySelector<HTMLElement>('[data-slot="git-dir-right-rail"]');
+        const dirRightW =
+          rightRail && rightRail.offsetWidth > 0
+            ? Math.ceil(rightRail.offsetWidth)
+            : 22 + String(dirEntry.fileCount).length * 7;
+        dirEl.style.setProperty('--verdor-row-rail-w', `${dirRightW}px`);
+      }
+    }
+
+    for (const { root: targetRoot, file, indentPx } of fileEntries) {
       const fid = gitFileId(file);
       const rowKey = `${targetRoot}::${fid}`;
       const rowEl = rows.current.get(rowKey);
+      const leftInner = rowEl?.querySelector<HTMLElement>('[data-slot="git-file-select-inner"]');
       const leftBtn = rowEl?.querySelector<HTMLElement>('[data-slot="git-file-select-btn"]');
       const rightRail = rowEl?.querySelector<HTMLElement>('[data-slot="git-file-right-rail"]');
       const actionsReveal = rowEl?.querySelector<HTMLElement>('[data-slot="git-row-actions-reveal"]');
 
-      const leftW = leftBtn
-        ? Math.ceil(leftBtn.scrollWidth) + indentPx
-        : indentPx + 36 + estimateMonospaceTextWidth(getFileBasename(file.path), codeFontSizePx);
+      // 优先测量不被 flex-1 拉伸的内层真实内容宽（+ 16px 左右内边距），避免短文件名误触发水平溢出。
+      const leftW = leftInner
+        ? Math.ceil(leftInner.scrollWidth) + 16 + indentPx
+        : leftBtn
+          ? Math.ceil(leftBtn.scrollWidth) + indentPx
+          : indentPx + 36 + estimateMonospaceTextWidth(getFileBasename(file.path), codeFontSizePx);
       if (leftW > maxLeftWidthPx) maxLeftWidthPx = leftW;
 
       const hoverActionReservePx =
         writable && !isGitConflict(file.status) ? 26 : 0;
 
+      let baseRightW: number;
       let rightW: number;
       if (rightRail && rightRail.offsetWidth > 0) {
         const currentActionsW = actionsReveal ? Math.ceil(actionsReveal.offsetWidth) : 0;
+        baseRightW = Math.max(24, Math.ceil(rightRail.offsetWidth) - currentActionsW);
         const missingActionsW = Math.max(0, hoverActionReservePx - currentActionsW);
         rightW = Math.ceil(rightRail.offsetWidth) + missingActionsW;
       } else {
@@ -1007,8 +1239,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         }
         const diffStatW = diffText ? estimateMonospaceTextWidth(diffText, 10) + 8 : 0;
         const commentW = (diffCommentsByFileId.get(fid)?.length ?? 0) > 0 ? 22 : 0;
-        rightW = 38 + diffStatW + commentW + hoverActionReservePx;
+        baseRightW = 38 + diffStatW + commentW;
+        rightW = baseRightW + hoverActionReservePx;
       }
+      if (rowEl && typeof rowEl.style?.setProperty === 'function') {
+        rowEl.style.setProperty('--verdor-row-rail-w', `${baseRightW}px`);
+        if (hoverActionReservePx > 0) {
+          rowEl.style.setProperty('--verdor-row-hover-extra', `${hoverActionReservePx}px`);
+        }
+      }
+      if (baseRightW > maxBaseRightWidthPx) maxBaseRightWidthPx = baseRightW;
       if (rightW > maxPinnedRightWidthPx) maxPinnedRightWidthPx = rightW;
     }
 
@@ -1018,16 +1258,22 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       maxPinnedRightWidthPx,
     });
     setGitHorizontalMetrics((prev) =>
-      prev.contentWidthPx === next.contentWidthPx && prev.overflowing === next.overflowing
+      prev.contentWidthPx === next.contentWidthPx &&
+      prev.overflowing === next.overflowing &&
+      prev.defaultRailWidthPx === maxBaseRightWidthPx
         ? prev
-        : next,
+        : { ...next, defaultRailWidthPx: maxBaseRightWidthPx },
     );
   }, [
     codeFontSizePx,
+    collapsedDirKeys,
     collapsedMountIds,
     deferredMultiMountRepoEntries,
     deferredVisible,
     diffCommentsByFileId,
+    flattenedMultiList,
+    flattenedSingleList,
+    gitChangesViewMode,
     gitDiffWidthSig,
     gitListViewportWidth,
     gitVirtualRangeSig,
@@ -1039,6 +1285,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     writable,
     ws,
   ]);
+
+  useHorizontalRailFade({
+    scrollRef: listScrollRef,
+    enabled: subView === 'changes',
+    defaultRailWidthPx: gitHorizontalMetrics.defaultRailWidthPx,
+    overflowing: gitHorizontalMetrics.overflowing,
+    contentSig: `${gitHorizontalMetrics.contentWidthPx ?? 0}:${gitListViewportWidth}:${gitDiffWidthSig}`,
+  });
 
   const gitHorizontalContentStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
@@ -1054,18 +1308,67 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     gitListVirtualizer.measure();
   }, [gitListVirtualizer, rowHeight, useVirtualGitList, isMultiMount, flattenedSingleList, flattenedMultiList]);
 
+  const pendingScrollToActiveIdRef = React.useRef<string | null>(null);
+
+  const scrollActiveFileRowIntoView = React.useCallback(
+    (id: string) => {
+      if (useVirtualGitList) {
+        const idx = isMultiMount
+          ? flattenedMultiList?.indexByRootAndFileId.get(`${root}::${id}`)
+          : flattenedSingleList?.indexByFileId.get(id);
+        if (idx !== undefined) {
+          gitListVirtualizer.scrollToIndex(idx, { align: 'auto' });
+          return true;
+        }
+      }
+      const el = rows.current.get(`${root}::${id}`);
+      if (el) {
+        el.scrollIntoView?.({ block: 'nearest' });
+        return true;
+      }
+      return false;
+    },
+    [flattenedMultiList, flattenedSingleList, gitListVirtualizer, isMultiMount, root, useVirtualGitList],
+  );
+
+  React.useEffect(() => {
+    const pendingId = pendingScrollToActiveIdRef.current;
+    if (!pendingId) return;
+    if (scrollActiveFileRowIntoView(pendingId)) {
+      pendingScrollToActiveIdRef.current = null;
+    }
+  }, [collapsedDirKeys, flattenedMultiList, flattenedSingleList, scrollActiveFileRowIntoView]);
+
   activateRef.current = (id: string) => {
     setActive(id);
-    if (useVirtualGitList) {
-      const idx = isMultiMount
-        ? flattenedMultiList?.indexByRootAndFileId.get(`${root}::${id}`)
-        : flattenedSingleList?.indexByFileId.get(id);
-      if (idx !== undefined) {
-        gitListVirtualizer.scrollToIndex(idx, { align: 'auto' });
-        return;
+    // 文件树模式下若目标文件位于折叠目录内，自动展开其祖先目录并在提交重渲染后补滚定位。
+    let expandedAncestors = false;
+    if (gitChangesViewMode === 'tree' && collapsedDirKeys.size > 0) {
+      const scopeId = isMultiMount ? (activeMount?.mountId ?? '') : singleTreeScopeId;
+      const targetFiles = isMultiMount
+        ? (deferredMultiMountRepoEntries.find((entry) => entry.mount.root === root)?.visible ?? deferredVisible)
+        : deferredVisible;
+      const changeFiles = targetFiles.filter((file) => gitGroup(file) !== 'conflicts');
+      const ancestorDirs = findGitTreeAncestorDirPaths(buildGitChangeTree(changeFiles), id);
+      if (scopeId && ancestorDirs.length > 0) {
+        const toExpand = ancestorDirs
+          .map((dirPath) => makeGitTreeDirCollapseKey(scopeId, 'changes', dirPath))
+          .filter((dirKey) => collapsedDirKeys.has(dirKey));
+        if (toExpand.length > 0) {
+          expandedAncestors = true;
+          pendingScrollToActiveIdRef.current = id;
+          setCollapsedDirKeys((prev) => {
+            const next = new Set(prev);
+            for (const dirKey of toExpand) next.delete(dirKey);
+            return next;
+          });
+        }
       }
     }
-    rows.current.get(`${root}::${id}`)?.scrollIntoView?.({ block: 'nearest' });
+    if (!expandedAncestors) {
+      pendingScrollToActiveIdRef.current = null;
+      scrollActiveFileRowIntoView(id);
+    }
   };
 
   const review = dockComments.length > 0 && (
@@ -1088,6 +1391,198 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             ? t('git.pane.loadingBranch')
             : t('git.pane.branchNotLoaded'));
   const branchTitle = isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root;
+
+  const renderDirRow = (
+    item: Extract<FlatSingleGitVirtualItem | FlatMultiGitVirtualItem, { readonly kind: 'dir-row' }>,
+  ) => (
+    <GitChangeDirRow
+      ref={(node) => {
+        const refKey = `dir::${item.dirKey}`;
+        if (node) rows.current.set(refKey, node);
+        else rows.current.delete(refKey);
+      }}
+      path={item.path}
+      label={item.label}
+      depth={item.depth}
+      isCollapsed={item.isCollapsed}
+      fileCount={item.fileCount}
+      hasConflict={item.hasConflict}
+      rowHeight={rowHeight}
+      horizontallyOverflowing={gitHorizontalMetrics.overflowing}
+      onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+      onToggle={() => toggleDirCollapsed(item.dirKey)}
+    />
+  );
+
+  const renderMultiFileRow = (
+    m: { readonly mountId: string; readonly root: string; readonly label: string },
+    file: EnrichedGitFile,
+    fileId: string,
+    conflict: boolean,
+    depth: number,
+  ) => {
+    const isFocusedRepo = m.root === root;
+    const discardKey = `${m.root}::${fileId}`;
+    const dragSourceId = `git-row:${paneIdx}:${m.root}:${fileId}`;
+    const isDraggingRow =
+      activeLabelDrag?.phase === 'dragging' &&
+      activeLabelDrag.source.id === dragSourceId;
+    const parentDirHint =
+      gitChangesViewMode === 'list'
+        ? (multiDuplicateHintsByRoot.get(m.root)?.get(fileId) ?? null)
+        : null;
+    return (
+      <GitChangeRow
+        file={file}
+        rowHeight={rowHeight}
+        depth={depth}
+        parentDirHint={parentDirHint}
+        horizontallyOverflowing={gitHorizontalMetrics.overflowing}
+        hasHoverActions={writable && !conflict}
+        ref={(node) => {
+          if (node) rows.current.set(discardKey, node);
+          else rows.current.delete(discardKey);
+        }}
+        active={isFocusedRepo && sheetOpen && activeId === fileId}
+        className={isDraggingRow ? 'opacity-45' : undefined}
+        onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+        onPointerDown={(event) => {
+          const target = event.target as { closest?: (s: string) => unknown } | null;
+          if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
+            return;
+          }
+          const descriptor = buildFileLabelDragDescriptor({
+            sourceId: dragSourceId,
+            filePath: file.path,
+            workspaceRoot: m.root,
+            mountAlias: m.label,
+            isDiff: true,
+          });
+          startPendingLabelDrag(event, descriptor);
+        }}
+        onSelect={(event) => {
+          if (shouldSuppressLabelDragClick()) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          jumpInRoot(m.root, m.mountId, file);
+        }}
+      >
+        <GitRowDiffBadge
+          root={m.root}
+          file={file}
+          onOpenDiff={() => jumpInRoot(m.root, m.mountId, file)}
+        />
+        {writable && !conflict && (
+          <div
+            data-slot="git-row-actions-reveal"
+            className={cn(
+              'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
+              confirmDiscard === discardKey
+                ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
+                : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
+            )}
+          >
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
+                confirmDiscard === discardKey
+                  ? 'translate-x-0'
+                  : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
+              )}
+            >
+              <button
+                type="button"
+                disabled={busy}
+                className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
+                onClick={() => discardInRoot(m.root, file)}
+              >
+                {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+              </button>
+            </div>
+          </div>
+        )}
+      </GitChangeRow>
+    );
+  };
+
+  const renderSingleFileRow = (
+    file: EnrichedGitFile,
+    fileId: string,
+    conflict: boolean,
+    depth: number,
+  ) => {
+    const discardKey = `${root}::${fileId}`;
+    const dragSourceId = `git-row:${paneIdx}:${root}:${fileId}`;
+    const isDraggingRow =
+      activeLabelDrag?.phase === 'dragging' &&
+      activeLabelDrag.source.id === dragSourceId;
+    const fileComments = diffCommentsByFileId.get(fileId) ?? [];
+    const parentDirHint =
+      gitChangesViewMode === 'list' ? (singleDuplicateHints.get(fileId) ?? null) : null;
+    return (
+      <GitChangeRow
+        file={file}
+        rowHeight={rowHeight}
+        depth={depth}
+        parentDirHint={parentDirHint}
+        horizontallyOverflowing={gitHorizontalMetrics.overflowing}
+        hasHoverActions={writable && !conflict}
+        ref={(node) => { if (node) rows.current.set(discardKey, node); else rows.current.delete(discardKey); }}
+        active={sheetOpen && activeId === fileId}
+        className={isDraggingRow ? 'opacity-45' : undefined}
+        onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+        onSelect={(event) => clickFile(event, file)}
+        onPointerDown={(event) => {
+          const target = event.target as { closest?: (s: string) => unknown } | null;
+          if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
+            return;
+          }
+          const descriptor = buildFileLabelDragDescriptor({
+            sourceId: dragSourceId,
+            filePath: file.path,
+            workspaceRoot: root,
+            isDiff: true,
+          });
+          startPendingLabelDrag(event, descriptor);
+        }}
+      >
+        {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
+          title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
+        <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
+        {writable && !conflict && (
+          <div
+            data-slot="git-row-actions-reveal"
+            className={cn(
+              'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
+              confirmDiscard === discardKey
+                ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
+                : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
+            )}
+          >
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
+                confirmDiscard === discardKey
+                  ? 'translate-x-0'
+                  : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
+              )}
+            >
+              <button type="button" disabled={busy}
+                className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
+                {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+              </button>
+            </div>
+          </div>
+        )}
+      </GitChangeRow>
+    );
+  };
 
   return (
     <div
@@ -1115,6 +1610,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           onSelectMount={handleSelectHistoryMount}
           onSelectCommit={handleSelectCommit}
           onSelectParentCommit={handleSelectParentCommit}
+          onInspectLocalChanges={handleInspectHistoryLocalChanges}
           onCloseInfoCard={() => setInfoCardOpen(false)}
           splitHeader={{
             branchLabel,
@@ -1142,6 +1638,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
         onOpenInFiles={(file) => ui().openFileTabInPane(paneIdx, root, file.path)}
         onStage={markConflictResolved} pendingReview={review} />}
+      {checkpointSheetOpen && effectiveCheckpointDiffTarget ? (
+        <CheckpointDiffSheet
+          target={effectiveCheckpointDiffTarget}
+          onCollapse={inlineDetail ? handleCloseCheckpointDiff : undefined}
+          onSelectFile={(mountKey, mountAlias, path) => {
+            handleOpenCheckpointDiff({
+              ...effectiveCheckpointDiffTarget,
+              mountKey,
+              mountAlias,
+              path,
+            });
+          }}
+        />
+      ) : null}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         anySheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs select-none">
@@ -1162,15 +1672,46 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           {subView === 'changes' && headerAggregateEntries.length > 0 ? (
             <GitAggregateDiffBadge entries={headerAggregateEntries} />
           ) : null}
+          {subView === 'changes' ? (
+            <button
+              type="button"
+              data-slot="git-view-mode-toggle-btn"
+              data-view-mode={gitChangesViewMode}
+              className={action}
+              aria-label={
+                gitChangesViewMode === 'tree'
+                  ? t('git.pane.switchToListView')
+                  : t('git.pane.switchToTreeView')
+              }
+              title={
+                gitChangesViewMode === 'tree'
+                  ? t('git.pane.switchToListView')
+                  : t('git.pane.switchToTreeView')
+              }
+              onClick={() => {
+                setGitChangesViewMode(gitChangesViewMode === 'tree' ? 'list' : 'tree');
+              }}
+            >
+              {gitChangesViewMode === 'tree' ? (
+                <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <FolderTree className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
           {subView !== 'history' && (
             <button
               type="button"
               data-slot="git-refresh-status-btn"
               className={action}
-              disabled={!root || loading}
+              disabled={subView === 'changes' ? !root || loading : !hasSession}
               aria-label={t('git.pane.refreshStatus')}
               title={t('git.pane.refreshStatus')}
               onClick={() => {
+                if (subView === 'checkpoints') {
+                  ws().bumpCheckpointRevision();
+                  return;
+                }
                 if (isMultiMount) {
                   for (const m of mountRepos) {
                     ws().invalidateDirectories(m.root, [], true);
@@ -1243,10 +1784,18 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             onSelectMount={handleSelectHistoryMount}
             onSelectCommit={handleSelectCommit}
             onSelectParentCommit={handleSelectParentCommit}
+            onInspectLocalChanges={handleInspectHistoryLocalChanges}
             onCloseInfoCard={() => setInfoCardOpen(false)}
           />
         )}
-        {hasSession && subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
+        {hasSession && subView === 'checkpoints' && (
+          <CheckpointsTab
+            className="min-h-0 flex-1"
+            activeDiffTarget={checkpointSheetOpen ? effectiveCheckpointDiffTarget : null}
+            onOpenFileDiff={isMobileViewport ? undefined : handleOpenCheckpointDiff}
+            onActiveDiffInvalidated={handleCloseCheckpointDiff}
+          />
+        )}
         {subView === 'changes' && (
           <>
             <div
@@ -1266,6 +1815,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 aria-hidden="true"
                 className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/60 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
               />
+              <div
+                ref={gitViewModeBlurRef}
+                data-slot="git-changes-mode-stage"
+                data-view-mode={gitChangesViewMode}
+              >
               {isMultiMount ? (
                 useVirtualGitList && flattenedMultiList ? (
                   <div
@@ -1408,89 +1962,22 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                           </div>
                         );
                       }
-                      const m = flatItem.mount;
-                      const file = flatItem.file;
-                      const fileId = flatItem.fileId;
-                      const isFocusedRepo = m.root === root;
-                      const conflict = flatItem.groupId === 'conflicts';
-                      const discardKey = `${m.root}::${fileId}`;
-                      const dragSourceId = `git-row:${paneIdx}:${m.root}:${fileId}`;
-                      const isDraggingRow =
-                        activeLabelDrag?.phase === 'dragging' &&
-                        activeLabelDrag.source.id === dragSourceId;
+                      if (flatItem.kind === 'dir-row') {
+                        return (
+                          <div key={flatItem.key} style={slotStyle} className="pl-2">
+                            {renderDirRow(flatItem)}
+                          </div>
+                        );
+                      }
                       return (
                         <div key={flatItem.key} style={slotStyle} className="pl-2">
-                          <GitChangeRow
-                            file={file}
-                            rowHeight={rowHeight}
-                            horizontallyOverflowing={gitHorizontalMetrics.overflowing}
-                            ref={(node) => {
-                              if (node) rows.current.set(discardKey, node);
-                              else rows.current.delete(discardKey);
-                            }}
-                            active={isFocusedRepo && sheetOpen && activeId === fileId}
-                            className={isDraggingRow ? 'opacity-45' : undefined}
-                            onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
-                            onPointerDown={(event) => {
-                              const target = event.target as { closest?: (s: string) => unknown } | null;
-                              if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
-                                return;
-                              }
-                              const descriptor = buildFileLabelDragDescriptor({
-                                sourceId: dragSourceId,
-                                filePath: file.path,
-                                workspaceRoot: m.root,
-                                mountAlias: m.label,
-                                isDiff: true,
-                              });
-                              startPendingLabelDrag(event, descriptor);
-                            }}
-                            onSelect={(event) => {
-                              if (shouldSuppressLabelDragClick()) {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                return;
-                              }
-                              jumpInRoot(m.root, m.mountId, file);
-                            }}
-                          >
-                            <GitRowDiffBadge
-                              root={m.root}
-                              file={file}
-                              onOpenDiff={() => jumpInRoot(m.root, m.mountId, file)}
-                            />
-                            {writable && !conflict && (
-                              <div
-                                data-slot="git-row-actions-reveal"
-                                className={cn(
-                                  'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
-                                  confirmDiscard === discardKey
-                                    ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
-                                    : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
-                                )}
-                              >
-                                <div
-                                  className={cn(
-                                    'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
-                                    confirmDiscard === discardKey
-                                      ? 'translate-x-0'
-                                      : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                    title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                                    aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
-                                    onClick={() => discardInRoot(m.root, file)}
-                                  >
-                                    {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </GitChangeRow>
+                          {renderMultiFileRow(
+                            flatItem.mount,
+                            flatItem.file,
+                            flatItem.fileId,
+                            flatItem.groupId === 'conflicts',
+                            flatItem.depth,
+                          )}
                         </div>
                       );
                     })}
@@ -1499,10 +1986,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 <div data-slot="git-multi-mount-list" style={gitHorizontalContentStyle} className="divide-y divide-border/50">
                   {(() => {
                     let remainingMultiBudget = multiMountRenderedBudget;
+                    const itemsByMountId = new Map<string, FlatMultiGitVirtualItem[]>();
+                    if (flattenedMultiList) {
+                      for (const item of flattenedMultiList.items) {
+                        if (item.kind === 'repo-header' || item.kind === 'repo-notice') continue;
+                        const bucket = itemsByMountId.get(item.mount.mountId);
+                        if (bucket) bucket.push(item);
+                        else itemsByMountId.set(item.mount.mountId, [item]);
+                      }
+                    }
                     return deferredMultiMountRepoEntries.map(({ mount: m, status: mStatus, allFiles: mAllFiles, visible: mVisible }) => {
                     const isFocusedRepo = m.root === root;
                     const isCollapsed = collapsedMountIds.has(m.mountId);
                     const Chevron = isCollapsed ? ChevronRight : ChevronDown;
+                    const repoFlatItems = itemsByMountId.get(m.mountId) ?? [];
                     return (
                       <section
                         key={m.mountId}
@@ -1593,109 +2090,41 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                 {mAllFiles.length > 0 ? t('git.pane.noChangesUnderFilter') : t('git.pane.workingTreeClean')}
                               </p>
                             ) : (
-                              gitGroups.map(({ id, title }) => {
-                                const group = mVisible.filter((file) => gitGroup(file) === id);
-                                const conflict = id === 'conflicts';
-                                if (!group.length) return null;
-                                return (
-                                  <div key={id}>
-                                    <div className={cn('group flex h-6 items-center gap-1 pl-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
-                                      <span className="sticky left-2 mr-auto whitespace-nowrap">{title} · {group.length}</span>
+                              repoFlatItems.map((repoItem) => {
+                                if (repoItem.kind === 'group-header') {
+                                  const conflict = repoItem.groupId === 'conflicts';
+                                  return (
+                                    <div key={repoItem.key} className={cn('group flex h-6 items-center gap-1 pl-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
+                                      <span className="sticky left-2 mr-auto whitespace-nowrap">{repoItem.title} · {repoItem.files.length}</span>
                                       <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
-                                      <GitAggregateDiffBadge
-                                        entries={[{ root: m.root, files: group }]}
-                                        className="text-[10px]"
-                                      />
+                                        <GitAggregateDiffBadge
+                                          entries={[{ root: m.root, files: repoItem.files }]}
+                                          className="text-[10px]"
+                                        />
                                       </div>
                                     </div>
-                                    {(() => {
-                                      const sliceCount = Math.min(group.length, Math.max(0, remainingMultiBudget));
-                                      remainingMultiBudget = Math.max(0, remainingMultiBudget - sliceCount);
-                                      return group.slice(0, sliceCount);
-                                    })().map((file) => {
-                                      const fileId = gitFileId(file);
-                                      const discardKey = `${m.root}::${fileId}`;
-                                      const dragSourceId = `git-row:${paneIdx}:${m.root}:${fileId}`;
-                                      const isDraggingRow =
-                                        activeLabelDrag?.phase === 'dragging' &&
-                                        activeLabelDrag.source.id === dragSourceId;
-                                      return (
-                                        <GitChangeRow
-                                          key={discardKey}
-                                          file={file}
-                                          rowHeight={rowHeight}
-                                          horizontallyOverflowing={gitHorizontalMetrics.overflowing}
-                                          ref={(node) => {
-                                            if (node) rows.current.set(discardKey, node);
-                                            else rows.current.delete(discardKey);
-                                          }}
-                                          active={isFocusedRepo && sheetOpen && activeId === fileId}
-                                          className={isDraggingRow ? 'opacity-45' : undefined}
-                                          onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
-                                          onPointerDown={(event) => {
-                                            const target = event.target as { closest?: (s: string) => unknown } | null;
-                                            if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
-                                              return;
-                                            }
-                                            const descriptor = buildFileLabelDragDescriptor({
-                                              sourceId: dragSourceId,
-                                              filePath: file.path,
-                                              workspaceRoot: m.root,
-                                              mountAlias: m.label,
-                                              isDiff: true,
-                                            });
-                                            startPendingLabelDrag(event, descriptor);
-                                          }}
-                                          onSelect={(event) => {
-                                            if (shouldSuppressLabelDragClick()) {
-                                              event.preventDefault();
-                                              event.stopPropagation();
-                                              return;
-                                            }
-                                            jumpInRoot(m.root, m.mountId, file);
-                                          }}
-                                        >
-                                          <GitRowDiffBadge
-                                            root={m.root}
-                                            file={file}
-                                            onOpenDiff={() => jumpInRoot(m.root, m.mountId, file)}
-                                          />
-                                          {writable && !conflict && (
-                                            <div
-                                              data-slot="git-row-actions-reveal"
-                                              className={cn(
-                                                'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
-                                                confirmDiscard === discardKey
-                                                  ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
-                                                  : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
-                                              )}
-                                            >
-                                              <div
-                                                className={cn(
-                                                  'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
-                                                  confirmDiscard === discardKey
-                                                    ? 'translate-x-0'
-                                                    : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
-                                                )}
-                                              >
-                                                <button
-                                                  type="button"
-                                                  disabled={busy}
-                                                  className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                                  title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                                                  aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
-                                                  onClick={() => discardInRoot(m.root, file)}
-                                                >
-                                                  {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-                                                </button>
-                                              </div>
-                                            </div>
-                                          )}
-                                        </GitChangeRow>
-                                      );
-                                    })}
-                                  </div>
-                                );
+                                  );
+                                }
+                                if (repoItem.kind === 'dir-row') {
+                                  if (remainingMultiBudget <= 0) return null;
+                                  return <React.Fragment key={repoItem.key}>{renderDirRow(repoItem)}</React.Fragment>;
+                                }
+                                if (repoItem.kind === 'file-row') {
+                                  if (remainingMultiBudget <= 0) return null;
+                                  remainingMultiBudget -= 1;
+                                  return (
+                                    <React.Fragment key={repoItem.key}>
+                                      {renderMultiFileRow(
+                                        repoItem.mount,
+                                        repoItem.file,
+                                        repoItem.fileId,
+                                        repoItem.groupId === 'conflicts',
+                                        repoItem.depth,
+                                      )}
+                                    </React.Fragment>
+                                  );
+                                }
+                                return null;
                               })
                             )}
                           </div>
@@ -1735,6 +2164,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         };
                         if (flatItem.kind === 'group-header') {
                           const conflict = flatItem.groupId === 'conflicts';
+                          const showGroupAggregate =
+                            conflict || deferredVisible.some((file) => gitGroup(file) === 'conflicts');
                           return (
                             <div
                               key={flatItem.key}
@@ -1742,82 +2173,32 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               className={cn('group relative z-[1] flex h-7 items-center gap-1 pl-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}
                             >
                               <span className="sticky left-2 mr-auto whitespace-nowrap">{flatItem.title} · {flatItem.files.length}</span>
-                              <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
-                              {flatItem.files.length > 0 ? (
-                                <GitAggregateDiffBadge
-                                  entries={[{ root, files: flatItem.files }]}
-                                  className="text-[10px]"
-                                />
+                              {showGroupAggregate && flatItem.files.length > 0 ? (
+                                <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
+                                  <GitAggregateDiffBadge
+                                    entries={[{ root, files: flatItem.files }]}
+                                    className="text-[10px]"
+                                  />
+                                </div>
                               ) : null}
-                              </div>
                             </div>
                           );
                         }
-                        const file = flatItem.file;
-                        const fileId = flatItem.fileId;
-                        const conflict = flatItem.groupId === 'conflicts';
-                        const discardKey = `${root}::${fileId}`;
-                        const dragSourceId = `git-row:${paneIdx}:${root}:${fileId}`;
-                        const isDraggingRow =
-                          activeLabelDrag?.phase === 'dragging' &&
-                          activeLabelDrag.source.id === dragSourceId;
-                        const fileComments = diffCommentsByFileId.get(fileId) ?? [];
+                        if (flatItem.kind === 'dir-row') {
+                          return (
+                            <div key={flatItem.key} style={slotStyle} className="z-[1]">
+                              {renderDirRow(flatItem)}
+                            </div>
+                          );
+                        }
                         return (
                           <div key={flatItem.key} style={slotStyle} className="z-[1]">
-                            <GitChangeRow
-                              file={file}
-                              rowHeight={rowHeight}
-                              horizontallyOverflowing={gitHorizontalMetrics.overflowing}
-                              ref={(node) => { if (node) rows.current.set(discardKey, node); else rows.current.delete(discardKey); }}
-                              active={sheetOpen && activeId === fileId}
-                              className={isDraggingRow ? 'opacity-45' : undefined}
-                              onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
-                              onSelect={(event) => clickFile(event, file)}
-                              onPointerDown={(event) => {
-                                const target = event.target as { closest?: (s: string) => unknown } | null;
-                                if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
-                                  return;
-                                }
-                                const descriptor = buildFileLabelDragDescriptor({
-                                  sourceId: dragSourceId,
-                                  filePath: file.path,
-                                  workspaceRoot: root,
-                                  isDiff: true,
-                                });
-                                startPendingLabelDrag(event, descriptor);
-                              }}
-                            >
-                              {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
-                                title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
-                              <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
-                              {writable && !conflict && (
-                                <div
-                                  data-slot="git-row-actions-reveal"
-                                  className={cn(
-                                    'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
-                                    confirmDiscard === discardKey
-                                      ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
-                                      : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
-                                  )}
-                                >
-                                  <div
-                                    className={cn(
-                                      'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
-                                      confirmDiscard === discardKey
-                                        ? 'translate-x-0'
-                                        : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
-                                    )}
-                                  >
-                                    <button type="button" disabled={busy}
-                                      className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                      title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                                      aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
-                                      {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </GitChangeRow>
+                            {renderSingleFileRow(
+                              flatItem.file,
+                              flatItem.fileId,
+                              flatItem.groupId === 'conflicts',
+                              flatItem.depth,
+                            )}
                           </div>
                         );
                       })}
@@ -1826,90 +2207,54 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   <div style={gitHorizontalContentStyle}>
                   {(() => {
                     let remainingSingleBudget = singleRepoRenderedLimit;
+                    const hasSingleRepoConflicts = deferredVisible.some((file) => gitGroup(file) === 'conflicts');
+                    const itemsByGroup = new Map<string, FlatSingleGitVirtualItem[]>();
+                    if (flattenedSingleList) {
+                      for (const item of flattenedSingleList.items) {
+                        if (item.kind === 'group-header') continue;
+                        const bucket = itemsByGroup.get(item.groupId);
+                        if (bucket) bucket.push(item);
+                        else itemsByGroup.set(item.groupId, [item]);
+                      }
+                    }
                     return gitGroups.map(({ id, title }) => {
                     const group = deferredVisible.filter((file) => gitGroup(file) === id);
                     const conflict = id === 'conflicts';
                     if (!group.length) return null;
-                    const renderedGroup = group.slice(0, Math.min(group.length, Math.max(0, remainingSingleBudget)));
-                    remainingSingleBudget = Math.max(0, remainingSingleBudget - renderedGroup.length);
+                    const groupFlatItems = itemsByGroup.get(id) ?? [];
                     return (
                       <section key={id} aria-label={title} data-slot="git-change-group-section">
                         <div className={cn('group flex h-7 items-center gap-1 pl-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
                           <span className="sticky left-2 mr-auto whitespace-nowrap">{title} · {group.length}</span>
-                          <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
-                          {group.length > 0 ? (
-                            <GitAggregateDiffBadge
-                              entries={[{ root, files: group }]}
-                              className="text-[10px]"
-                            />
+                          {hasSingleRepoConflicts && group.length > 0 ? (
+                            <div data-conflict-header={conflict ? 'true' : undefined} className="verdor-git-rail-fade sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2">
+                              <GitAggregateDiffBadge
+                                entries={[{ root, files: group }]}
+                                className="text-[10px]"
+                              />
+                            </div>
                           ) : null}
-                          </div>
                         </div>
-                        {renderedGroup.map((file) => {
-                          const fileId = gitFileId(file);
-                          const discardKey = `${root}::${fileId}`;
-                          const dragSourceId = `git-row:${paneIdx}:${root}:${fileId}`;
-                          const isDraggingRow =
-                            activeLabelDrag?.phase === 'dragging' &&
-                            activeLabelDrag.source.id === dragSourceId;
-                          const fileComments = diffCommentsByFileId.get(fileId) ?? [];
-                          return (
-                            <GitChangeRow
-                              key={fileId}
-                              file={file}
-                              rowHeight={rowHeight}
-                              horizontallyOverflowing={gitHorizontalMetrics.overflowing}
-                              ref={(node) => { if (node) rows.current.set(discardKey, node); else rows.current.delete(discardKey); }}
-                              active={sheetOpen && activeId === fileId}
-                              className={isDraggingRow ? 'opacity-45' : undefined}
-                              onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
-                              onSelect={(event) => clickFile(event, file)}
-                              onPointerDown={(event) => {
-                                const target = event.target as { closest?: (s: string) => unknown } | null;
-                                if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
-                                  return;
-                                }
-                                const descriptor = buildFileLabelDragDescriptor({
-                                  sourceId: dragSourceId,
-                                  filePath: file.path,
-                                  workspaceRoot: root,
-                                  isDiff: true,
-                                });
-                                startPendingLabelDrag(event, descriptor);
-                              }}
-                            >
-                              {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
-                                title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
-                              <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
-                              {writable && !conflict && (
-                                <div
-                                  data-slot="git-row-actions-reveal"
-                                  className={cn(
-                                    'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
-                                    confirmDiscard === discardKey
-                                      ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
-                                      : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
-                                  )}
-                                >
-                                  <div
-                                    className={cn(
-                                      'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
-                                      confirmDiscard === discardKey
-                                        ? 'translate-x-0'
-                                        : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
-                                    )}
-                                  >
-                                    <button type="button" disabled={busy}
-                                      className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                      title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                                      aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
-                                      {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </GitChangeRow>
-                          );
+                        {groupFlatItems.map((groupItem) => {
+                          if (groupItem.kind === 'dir-row') {
+                            if (remainingSingleBudget <= 0) return null;
+                            return <React.Fragment key={groupItem.key}>{renderDirRow(groupItem)}</React.Fragment>;
+                          }
+                          if (groupItem.kind === 'file-row') {
+                            if (remainingSingleBudget <= 0) return null;
+                            remainingSingleBudget -= 1;
+                            return (
+                              <React.Fragment key={groupItem.key}>
+                                {renderSingleFileRow(
+                                  groupItem.file,
+                                  groupItem.fileId,
+                                  conflict,
+                                  groupItem.depth,
+                                )}
+                              </React.Fragment>
+                            );
+                          }
+                          return null;
                         })}
                       </section>
                     );
@@ -1919,6 +2264,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   )}
                 </>
               )}
+              </div>
             </div>
             {gitStatus?.isGitRepo && gitStatus.ahead > 0 && (
               <section

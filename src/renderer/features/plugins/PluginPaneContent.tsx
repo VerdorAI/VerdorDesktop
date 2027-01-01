@@ -773,7 +773,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     enabled: Boolean(deferredCachedView) && !railHeaderOnly,
     animateOnMount: sawPlaceholderBeforeViewRef.current,
     radiusPx: 2.4,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 200,
   });

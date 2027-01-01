@@ -170,7 +170,7 @@ const SduiStackConditionalContent: React.FC<{
               key={childKey}
               animateOnMount={newlyRevealed && !skipOuterRevealBlur}
               radiusPx={2.6}
-              yPx={3}
+              yPx={0}
               fromOpacity={0.34}
               durationMs={200}
               className={
@@ -250,7 +250,7 @@ const SduiSliceMarkdownNode: React.FC<{
   const slicePhase = loading && !mermaidCode && !contentText ? 'loading' : 'ready';
   const sliceBlurRef = useSduiBlurTransition<HTMLDivElement>(slicePhase, {
     radiusPx: 2.4,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 190,
   });
@@ -307,7 +307,7 @@ const SduiRootToolbarOverlayBody: React.FC<{
 }> = ({ modeKey, isEdgeViewportFill, overlay, children }) => {
   const blurRef = useSduiBlurTransition<HTMLDivElement>(modeKey, {
     radiusPx: 2.5,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 195,
   });
@@ -348,6 +348,73 @@ const SduiRootToolbarOverlayBody: React.FC<{
 export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
   onAction: SduiActionHandler;
 };
+
+/**
+ * 归一化 `toolbar` 子节点：当同栏已存在带 `accountCardDataKey` 的账号弹出卡按钮时，
+ * 收纳紧邻的独立图标刷新按钮（如旧版 Daemon 下发的 `gh-refresh-btn`），避免顶栏与卡片内出现双刷新图标；
+ * 若账号弹出卡自身未声明 `refreshActionId`，则自动把被收纳按钮的 `refresh` 动作补注给账号弹出卡。
+ */
+function normalizeToolbarChildrenWithAccountPopover(
+  children: readonly PluginViewNodeDto[],
+  state: Readonly<Record<string, unknown>>,
+): readonly PluginViewNodeDto[] {
+  let hasAccountPopover = false;
+  let standaloneRefreshActionId = '';
+  let standaloneRefreshLabel = '';
+
+  for (const child of children) {
+    if (!evaluateSafeBool(child.visibleWhen, state, true)) continue;
+    if ((child.kind ?? '').toLowerCase() !== 'button') continue;
+    const cp = parseSduiProps(child.propsJson);
+    if (typeof cp.accountCardDataKey === 'string' && cp.accountCardDataKey.trim()) {
+      hasAccountPopover = true;
+    } else if (
+      cp.icon === 'refresh-cw' &&
+      cp.iconOnly === true &&
+      typeof child.actionId === 'string' &&
+      child.actionId.trim() === 'refresh'
+    ) {
+      standaloneRefreshActionId = child.actionId.trim();
+      standaloneRefreshLabel = (child.label || child.text || '').trim();
+    }
+  }
+
+  if (!hasAccountPopover || !standaloneRefreshActionId) {
+    return children;
+  }
+
+  const next: PluginViewNodeDto[] = [];
+  for (const child of children) {
+    if ((child.kind ?? '').toLowerCase() === 'button') {
+      const cp = parseSduiProps(child.propsJson);
+      if (
+        cp.icon === 'refresh-cw' &&
+        cp.iconOnly === true &&
+        typeof child.actionId === 'string' &&
+        child.actionId.trim() === 'refresh'
+      ) {
+        continue;
+      }
+      if (
+        typeof cp.accountCardDataKey === 'string' &&
+        cp.accountCardDataKey.trim() &&
+        !(typeof cp.refreshActionId === 'string' && cp.refreshActionId.trim())
+      ) {
+        next.push({
+          ...child,
+          propsJson: JSON.stringify({
+            ...cp,
+            refreshActionId: standaloneRefreshActionId,
+            ...(standaloneRefreshLabel ? { refreshLabel: standaloneRefreshLabel } : {}),
+          }),
+        });
+        continue;
+      }
+    }
+    next.push(child);
+  }
+  return next;
+}
 
 /**
  * `[Renderer]` 递归渲染单个 `ui.sdui@v1` 声明式视图节点。
@@ -469,12 +536,22 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({
         />
       );
 
-    case 'toolbar':
+    case 'toolbar': {
+      const toolbarChildren = normalizeToolbarChildrenWithAccountPopover(children, state);
       return (
         <SduiToolbarNode node={node} props={props} titleText={text || label}>
-          {renderChildren()}
+          {toolbarChildren.map((child, idx) => (
+            <SduiNode
+              key={child.id || `${node.id}-ch-${idx}`}
+              node={child}
+              state={state}
+              onStateChange={onStateChange}
+              onAction={onAction}
+            />
+          ))}
         </SduiToolbarNode>
       );
+    }
 
     case 'segmented':
       return (
@@ -738,7 +815,7 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({
           <SduiBlurReveal
             triggerKey={activeTab}
             radiusPx={2.6}
-            yPx={3}
+            yPx={0}
             fromOpacity={0.34}
             durationMs={200}
             className="min-w-0"
@@ -794,7 +871,18 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({
             {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             <span>{label || t('plugins.sdui.toggleCollapse')}</span>
           </button>
-          {!collapsed ? <div className="space-y-2 border-t border-border p-3">{renderChildren()}</div> : null}
+          {!collapsed ? (
+            <SduiBlurReveal
+              animateOnMount
+              radiusPx={2.2}
+              yPx={0}
+              fromOpacity={0.38}
+              durationMs={185}
+              className="space-y-2 border-t border-border p-3"
+            >
+              {renderChildren()}
+            </SduiBlurReveal>
+          ) : null}
         </div>
       );
     }
@@ -1225,12 +1313,6 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({
               typeof props.refreshActionId === 'string' ? props.refreshActionId : undefined
             }
             refreshLabel={typeof props.refreshLabel === 'string' ? props.refreshLabel : undefined}
-            disconnectActionId={
-              typeof props.disconnectActionId === 'string' ? props.disconnectActionId : undefined
-            }
-            disconnectLabel={
-              typeof props.disconnectLabel === 'string' ? props.disconnectLabel : undefined
-            }
             onAction={onAction}
           />
         );

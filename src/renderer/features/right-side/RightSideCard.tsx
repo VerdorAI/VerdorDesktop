@@ -17,7 +17,8 @@ import {
   cancelElementMotion,
   clampTransientBlurPx,
   clampTransientDurationMs,
-  createViewSwitchMotionPreset,
+  clearInlineMotionFilter,
+  createBlurViewSwitchMotionPreset,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
 import {
@@ -124,7 +125,7 @@ interface ImperativeBlurSlot {
 
 interface ImperativeBlurConfig {
   radiusPx: number; // full 档模糊半径（将经 clampTransientBlurPx 钳制）
-  yPx: number; // full 档初始垂直位移
+  yPx?: number; // 可选垂直位移（默认 0，RSide 统一采用原地高斯模糊切换）
   fromOpacity: number; // full 档起始不透明度
   durationMs: number; // 动画时长（毫秒，将经 clampTransientDurationMs 钳制）
 }
@@ -171,6 +172,16 @@ function startImperativeBlurSlot(
     effectiveMode === 'reduced' ? Math.min(REDUCED_FADE_MAX_MS, clampedDurationMs) : clampedDurationMs;
 
   const effectiveRadius = clampTransientBlurPx(config.radiusPx);
+  const yOffset = config.yPx ?? 0;
+  const fullKeyframes: Record<string, readonly (number | string)[]> = {
+    opacity: [config.fromOpacity, 1],
+  };
+  if (yOffset !== 0) {
+    fullKeyframes.y = [yOffset, 0];
+  }
+  if (effectiveRadius > 0) {
+    fullKeyframes.filter = [`blur(${effectiveRadius}px)`, 'blur(0px)'];
+  }
   const controls =
     effectiveMode === 'reduced'
       ? animate(
@@ -183,16 +194,7 @@ function startImperativeBlurSlot(
         )
       : animate(
           element,
-          effectiveRadius > 0
-            ? {
-                opacity: [config.fromOpacity, 1],
-                y: [config.yPx, 0],
-                filter: [`blur(${effectiveRadius}px)`, 'blur(0px)'],
-              }
-            : {
-                opacity: [config.fromOpacity, 1],
-                y: [config.yPx, 0],
-              },
+          fullKeyframes,
           {
             duration: actualDurationMs / 1000,
             ease: EASE_OUT_EXPO,
@@ -281,6 +283,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   const cardRef = React.useRef<HTMLElement | null>(null);
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const stageMotionRef = React.useRef<HTMLDivElement | null>(null);
   const headerTitleRef = React.useRef<HTMLDivElement | null>(null);
   const dragCleanupRef = React.useRef<(() => void) | null>(null);
 
@@ -293,7 +296,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const viewSwitchPreset = React.useMemo(
-    () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
+    () => createBlurViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
     [isWindowVisible, resolvedMotionMode],
   );
   const effectiveActiveTab = getEffectiveActiveTab(pane);
@@ -437,6 +440,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   } | null>(null);
   const canExitPreviousNonKeepAlive = Boolean(
     !deferred &&
+      isCurrentNonKeepAliveTab &&
       frozenNonKeepAliveRef.current &&
       frozenNonKeepAliveRef.current.key !== paneTransitionKey &&
       !isAlreadyMountedKeepAlive,
@@ -735,10 +739,18 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     stopImperativeBlurSlot(headerBlurSlotRef);
     stopImperativeBlurSlot(sheetBodyBlurSlotRef);
     resetTransientBlurStyles(bodyRef.current);
+    resetTransientBlurStyles(stageMotionRef.current);
     resetTransientBlurStyles(headerTitleRef.current);
     setIsBlurAnimating(false);
     setIsSheetBodyBlurAnimating(false);
   }, [effectiveMotionMode]);
+
+  // 稳态 idle 下确保非保活切换容器不残留内联 filter: blur(0px)（spec/0008 GPU 滤镜及时回收，防 fixed 浮层偏移）。
+  React.useEffect(() => {
+    if (paneTransition.stage === 'idle') {
+      clearInlineMotionFilter(stageMotionRef.current);
+    }
+  }, [paneTransition.stage, paneTransitionKey]);
 
   // 命令式分层瞬时高斯模糊状态机：区分整卡模式切换模糊与 Sheet 保持展开态的局部切换模糊（绝不切换 bodyRef key）。
   const prevSnapshotRef = React.useRef<RightBlurTransitionSnapshot | null>(null);
@@ -763,9 +775,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       Boolean(prevSnapshot.inlineDetail) === Boolean(currentSnapshot.inlineDetail) &&
       (currentSnapshot.sheetOpen || Boolean(currentSnapshot.inlineDetail));
 
+    // 仅当目标确实由非保活 stage-motion 承载（git / files / artifacts / 非保活插件）时交由其原地高斯模糊切换，
+    // 其余（保活 Tab 首次/复切、启动台、fsViewMode 等）统一由整卡原地高斯模糊承接，保证 RSide 全链路无死角。
     const handledByPaneViewSwitch =
       prevSnapshot !== null &&
       prevSnapshot.activeTab !== currentSnapshot.activeTab &&
+      isCurrentNonKeepAliveTab &&
       !isAlreadyMountedKeepAlive &&
       currentSnapshot.activeTab !== null;
 
@@ -786,7 +801,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       stopImperativeBlurSlot(sheetBodyBlurSlotRef);
       setIsSheetBodyBlurAnimating(false);
       // BUG 0190：Sheet 开关期间 .tx-sheet 同步执行 420ms width 过渡；跳过整卡 GPU filter: blur()
-      // 改为纯合成层淡入微移，彻底消除布局重排 × 全画布高斯模糊离屏光栅化双杀。
+      // 改为纯合成层原地淡入，彻底消除布局重排 × 全画布高斯模糊离屏光栅化双杀。
       const isSheetWidthTransition = prevSnapshot !== null && prevSnapshot.sheetOpen !== currentSnapshot.sheetOpen;
 
       const started = startImperativeBlurSlot(
@@ -795,7 +810,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         effectiveMotionMode,
         {
           radiusPx: isSheetWidthTransition ? 0 : 3.5,
-          yPx: isSheetWidthTransition ? 0 : 4,
+          yPx: 0,
           fromOpacity: isSheetWidthTransition ? 0.88 : 0.72,
           durationMs: isSheetWidthTransition ? 180 : 240,
         },
@@ -810,7 +825,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     if (shouldItemBlur) {
       startImperativeBlurSlot(headerBlurSlotRef, headerTitleRef.current, effectiveMotionMode, {
         radiusPx: 2.5,
-        yPx: -5,
+        yPx: 0,
         fromOpacity: 0.25,
         durationMs: 200,
       });
@@ -826,7 +841,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         effectiveMotionMode,
         {
           radiusPx: 3,
-          yPx: 3,
+          yPx: 0,
           fromOpacity: 0.72,
           durationMs: 220,
         },
@@ -971,7 +986,9 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   const nonKeepAliveAnimateTarget = isPaneExiting
     ? viewSwitchPreset.exit.animate
-    : viewSwitchPreset.enter.animate;
+    : paneTransition.stage === 'entering'
+      ? viewSwitchPreset.enter.animate
+      : { opacity: 1 };
   const nonKeepAliveTransition = isPaneExiting
     ? viewSwitchPreset.exit.transition
     : paneTransition.stage === 'entering'
@@ -1155,6 +1172,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             />
           ) : renderedNonKeepAlive ? (
             <m.div
+              ref={stageMotionRef}
               key={`right-pane-stage:${renderedNonKeepAlive.key}`}
               data-slot="right-pane-stage-motion"
               data-stage={paneTransition.stage}
@@ -1163,6 +1181,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               transition={nonKeepAliveTransition}
               onAnimationComplete={() => {
                 if (paneTransition.stage === 'entering') {
+                  clearInlineMotionFilter(stageMotionRef.current);
                   paneTransition.markEnterSettled();
                 }
               }}

@@ -187,7 +187,7 @@ const BG_QUAD_INDICATOR_IDLE = (
   <span
     data-slot="session-bg-running-indicator"
     aria-hidden="true"
-    className="verdor-sidebar-bg-quad"
+    className="session-row-time verdor-sidebar-bg-quad"
   >
     {BG_QUAD_CELLS}
   </span>
@@ -198,7 +198,7 @@ const BG_QUAD_INDICATOR_ACTIVE = (
     data-slot="session-bg-running-indicator"
     data-active="true"
     aria-hidden="true"
-    className="verdor-sidebar-bg-quad"
+    className="session-row-time verdor-sidebar-bg-quad"
   >
     {BG_QUAD_CELLS}
   </span>
@@ -375,8 +375,9 @@ export interface SidebarSessionRowProps {
   readonly effectiveForegroundPhase?: SessionSummary__Output['foregroundPhase'] | null;
   /**
    * 当前会话是否存在后台运行中的任务（后台子智能体 / 派生子会话 / `WAITING_ASYNC` / 会话级后台终端与定时任务）。
-   * 仅在普通态与选中态为 `true` 时在卡片右上角边框拐角处挂载 12×12px 微凸四格小 R 角顺时针运行指示器，
-   * 待审批/失败/归档/编辑/拖拽/离线态自动暂隐；省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
+   * 仅在普通态与选中态为 `true` 时复用第 1 行右侧时间槽位替换展示 11×11px 四格小 R 角顺时针运行指示器（不显示相对时间，
+   * Hover / 键盘聚焦 / 菜单展开时与时间一致左滑淡出让位于快捷操作按钮），
+   * 待审批/失败/归档/编辑/拖拽/离线态自动暂隐并恢复显示相对时间；省略时按 `foregroundPhase === WAITING_ASYNC` 或 `activeSubSessionCount > 0` 推导以兼容独立渲染。
    */
   readonly hasBackgroundTaskRunning?: boolean;
   /** 会话所属节点 ID（纯标量，供多设备混排路由与标识使用，确保 `React.memo` 零重渲）。 */
@@ -729,9 +730,17 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             data-slot="session-meta-time"
             className={indicator === 'unread' ? META_TIME_UNREAD_CLASS : META_TIME_BASE_CLASS}
           >
-            <span className="session-row-time font-mono text-[10.5px] text-muted-foreground/75 tabular">
-              {relativeTimeLabel}
-            </span>
+            {showBackgroundIndicator ? (
+              isActive ? (
+                BG_QUAD_INDICATOR_ACTIVE
+              ) : (
+                BG_QUAD_INDICATOR_IDLE
+              )
+            ) : (
+              <span className="session-row-time font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                {relativeTimeLabel}
+              </span>
+            )}
 
             {isPinned ? (
               <span
@@ -997,13 +1006,6 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           {cardContent}
         </button>
       )}
-
-      {/* 后台任务运行中：仅此时按需在卡片右上角边框拐角挂载 12×12px 微凸四格小 R 角顺时针角标（常态空闲行 0 额外 DOM，BUG 0191） */}
-      {showBackgroundIndicator
-        ? isActive
-          ? BG_QUAD_INDICATOR_ACTIVE
-          : BG_QUAD_INDICATOR_IDLE
-        : null}
 
       {/* Hover / 键盘聚焦 / 菜单展开态右上角快捷操作按钮组（滚动期虚拟列表内严格 0 挂载，BUG 0191） */}
       {!isArchiving && !isEditing && hoverActionsMounted ? (

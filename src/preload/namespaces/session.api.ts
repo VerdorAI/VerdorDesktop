@@ -24,6 +24,7 @@ import type {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetSessionCommandResultInput,
+  GetTurnCheckpointDetailInput,
   GetTurnCheckpointDiffInput,
   ListSessionsInput,
   ListTurnCheckpointsInput,
@@ -94,6 +95,7 @@ export type SessionPreloadApi = Pick<
   | 'rollbackSession'
   | 'redoSession'
   | 'listTurnCheckpoints'
+  | 'getTurnCheckpointDetail'
   | 'getTurnCheckpointDiff'
   | 'prepareContinuation'
   | 'readContinuationPreview'
@@ -183,6 +185,8 @@ export function createSessionApi(
     redoSession: (req: RedoSessionInput) => invoke(IPC_INVOKE.sessionRedo, req),
     listTurnCheckpoints: (req: ListTurnCheckpointsInput) =>
       invoke(IPC_INVOKE.sessionListTurnCheckpoints, req),
+    getTurnCheckpointDetail: (req: GetTurnCheckpointDetailInput) =>
+      invoke(IPC_INVOKE.sessionGetTurnCheckpointDetail, req),
     getTurnCheckpointDiff: (req: GetTurnCheckpointDiffInput) =>
       invoke(IPC_INVOKE.sessionGetTurnCheckpointDiff, req),
     prepareContinuation: (req: PrepareContinuationInput) =>

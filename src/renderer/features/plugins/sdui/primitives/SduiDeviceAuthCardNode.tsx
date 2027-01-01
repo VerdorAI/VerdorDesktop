@@ -25,6 +25,7 @@ import {
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
 import type { SduiActionHandler } from './context';
+import { SduiBlurReveal, useSduiBlurTransition } from './SduiBlurTransition';
 import { SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
@@ -193,6 +194,14 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
     }
   };
 
+  const authStatePhase = isConnected ? 'connected' : userCode ? 'code' : status || 'idle';
+  const authStateBlurRef = useSduiBlurTransition<HTMLDivElement>(authStatePhase, {
+    radiusPx: 2.4,
+    yPx: 0,
+    fromOpacity: 0.36,
+    durationMs: 190,
+  });
+
   return (
     <div
       data-sdui-node={node.id}
@@ -211,6 +220,7 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
         ) : null}
       </div>
 
+      <div ref={authStateBlurRef} data-slot="sdui-device-auth-body">
       {isConnected ? (
         <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -342,6 +352,7 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
           ) : null}
         </div>
       )}
+      </div>
 
       {!isConnected && props.allowManualPat !== false && savePatActionId ? (
         <div className="space-y-2 border-t border-border/60 pt-2">
@@ -373,7 +384,14 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
             ) : null}
           </div>
           {patExpanded ? (
-            <div className="flex items-center gap-1.5">
+            <SduiBlurReveal
+              animateOnMount
+              radiusPx={2.2}
+              yPx={0}
+              fromOpacity={0.38}
+              durationMs={180}
+              className="flex items-center gap-1.5"
+            >
               <input
                 type="password"
                 data-sdui-pat-input="true"
@@ -403,10 +421,17 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
               >
                 {String(props.patSaveLabel ?? '保存令牌')}
               </button>
-            </div>
+            </SduiBlurReveal>
           ) : null}
           {clientIdExpanded && saveOAuthClientIdActionId ? (
-            <div className="flex items-center gap-1.5">
+            <SduiBlurReveal
+              animateOnMount
+              radiusPx={2.2}
+              yPx={0}
+              fromOpacity={0.38}
+              durationMs={180}
+              className="flex items-center gap-1.5"
+            >
               <input
                 type="text"
                 data-sdui-oauth-client-input="true"
@@ -433,7 +458,7 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
               >
                 {String(props.oauthClientIdSaveLabel ?? '应用')}
               </button>
-            </div>
+            </SduiBlurReveal>
           ) : null}
         </div>
       ) : null}

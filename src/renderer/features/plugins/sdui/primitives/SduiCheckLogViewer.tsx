@@ -280,7 +280,7 @@ export const SduiCheckLogViewer: React.FC<SduiCheckLogViewerProps> = ({
   useSduiBlurTransition<HTMLDivElement>(logTransitionKey, {
     externalRef: scrollContainerRef,
     radiusPx: 2.5,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 200,
   });

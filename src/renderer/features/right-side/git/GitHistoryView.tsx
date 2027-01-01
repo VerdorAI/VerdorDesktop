@@ -32,9 +32,7 @@ import {
   Info,
   MessageSquarePlus,
   RefreshCw,
-  Search,
   Tag,
-  X,
 } from 'lucide-react';
 import type {
   GetGitStatusResponse__Output,
@@ -60,16 +58,24 @@ import {
   type GitSubView,
   type SelectedGitCommitRef,
 } from '@/stores/workspace.store';
+import { splitGitChanges } from '@/stores/workspace/helpers';
 import { MountRepoSwitcher } from '../MountRepoSwitcher';
 import { GitCommitInfoCard } from './GitCommitInfoCard';
 import {
   LANE_WIDTH,
   MAX_RENDERED_LANES,
-  ROW_HEIGHT,
-  clampLane,
   type CommitGraphRowLayout,
-  type GraphCurveSegment,
 } from './commitGraphLayout';
+import {
+  CommitGraphSvg,
+  GIT_TIMELINE_COMPACT_ROW_HEIGHT,
+  GIT_TIMELINE_HOVER_PLATE_CLASS,
+  GIT_TIMELINE_ROW_BASE_CLASS,
+  GitTimelineBadge,
+  GitTimelineCompactRowContent,
+  GitTimelineSearchInput,
+  LocalChangesGraphSvg,
+} from './GitTimelineRowPrimitives';
 
 // ==============================
 // 导出公共类型与挂载解析纯函数
@@ -135,6 +141,8 @@ export interface GitHistoryViewProps {
   readonly onSelectCommit: (root: string, commit: GitCommitSummary__Output) => void;
   /** 点击父提交短哈希胶囊跳转的回调。 */
   readonly onSelectParentCommit?: (parentHash: string) => void;
+  /** 点击顶部「本地未提交变更（HEAD）」工作区行跳转至变更视图的回调。 */
+  readonly onInspectLocalChanges?: (root: string) => void;
   /** 关闭移动端详情弹层回调。 */
   readonly onCloseInfoCard?: () => void;
   /** 可选附加容器类名。 */
@@ -223,8 +231,7 @@ export function resolveDefaultHistoryMountId(
 /** 宽屏单行镜像列表紧凑行高（px），贴近 VS Code Git Graph 密度。 */
 const SPLIT_ROW_HEIGHT = 28;
 /** 窄栏/移动端双行紧凑列表行高（px），复用布局算法基线。 */
-const COMPACT_ROW_HEIGHT = ROW_HEIGHT;
-const GRAPH_PADDING_X = 4;
+const COMPACT_ROW_HEIGHT = GIT_TIMELINE_COMPACT_ROW_HEIGHT;
 const LOAD_MORE_THRESHOLD = 15;
 const SEARCH_DEBOUNCE_MS = 250;
 const MAX_VISIBLE_REF_BADGES = 2;
@@ -252,44 +259,6 @@ const EMPTY_BUCKET: GitHistoryBucket = {
 };
 
 type NormalizedRefKind = 'head' | 'local' | 'remote' | 'tag';
-
-function laneColorVar(colorSlot: number): string {
-  const normalized = ((Math.trunc(colorSlot) % MAX_RENDERED_LANES) + MAX_RENDERED_LANES) % MAX_RENDERED_LANES;
-  return `var(--git-lane-${normalized})`;
-}
-
-function laneCenterX(lane: number): number {
-  return clampLane(lane) * LANE_WIDTH + LANE_WIDTH / 2 + GRAPH_PADDING_X;
-}
-
-function buildSegmentPath(seg: GraphCurveSegment, rowHeight: number): string {
-  const fromX = laneCenterX(seg.fromLane);
-  const toX = laneCenterX(seg.toLane);
-  const half = rowHeight / 2;
-
-  switch (seg.kind) {
-    case 'pass':
-      return `M ${fromX} 0 L ${fromX} ${rowHeight}`;
-    case 'incoming':
-    case 'merge-in': {
-      if (fromX === toX) {
-        return `M ${toX} 0 L ${toX} ${half}`;
-      }
-      const c1y = Math.round(half * 0.55 * 10) / 10;
-      const c2y = Math.round(half * 0.45 * 10) / 10;
-      return `M ${fromX} 0 C ${fromX} ${c1y}, ${toX} ${c2y}, ${toX} ${half}`;
-    }
-    case 'outgoing':
-    case 'fork-out': {
-      if (fromX === toX) {
-        return `M ${fromX} ${half} L ${fromX} ${rowHeight}`;
-      }
-      const c1y = Math.round((half + half * 0.55) * 10) / 10;
-      const c2y = Math.round((half + half * 0.45) * 10) / 10;
-      return `M ${fromX} ${half} C ${fromX} ${c1y}, ${toX} ${c2y}, ${toX} ${rowHeight}`;
-    }
-  }
-}
 
 function classifyRefKind(ref: GitRefDecoration__Output): NormalizedRefKind {
   const kind = (ref.kind || '').toLowerCase();
@@ -391,100 +360,160 @@ function priorityOrderForRef(ref: GitRefDecoration__Output): number {
 }
 
 // ==============================
-// 私有泳道图与行组件
+// 私有行组件（泳道 SVG 与紧凑行原语复用自 GitTimelineRowPrimitives）
 // ==============================
 
-interface CommitGraphSvgProps {
-  readonly layout: CommitGraphRowLayout;
-  readonly width: number;
-  readonly rowHeight: number;
-  readonly isHead: boolean;
+interface LocalChangesSummary {
+  readonly fileCount: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly branch: string;
 }
 
-const CommitGraphSvg = React.memo(function CommitGraphSvg({
-  layout,
-  width,
+interface GitHistoryLocalRowProps {
+  readonly summary: LocalChangesSummary;
+  readonly headLane: number;
+  readonly headColorSlot: number;
+  readonly hasCommitsBelow: boolean;
+  readonly graphWidth: number;
+  readonly rowHeight: number;
+  readonly mode: 'split' | 'compact';
+  readonly onHoverRow?: (target: HTMLElement) => void;
+  readonly onInspect?: () => void;
+}
+
+const GitHistoryLocalRow = React.memo(function GitHistoryLocalRow({
+  summary,
+  headLane,
+  headColorSlot,
+  hasCommitsBelow,
+  graphWidth,
   rowHeight,
-  isHead,
-}: CommitGraphSvgProps) {
-  const dotX = laneCenterX(layout.lane);
-  const dotY = rowHeight / 2;
-  const dotColor = laneColorVar(layout.colorSlot);
+  mode,
+  onHoverRow,
+  onInspect,
+}: GitHistoryLocalRowProps) {
+  const { t } = useAppTranslation('rightSide');
+  const fileCountLabel = t('git.history.localChangesFiles', { count: summary.fileCount });
+  const branchLabel = summary.branch || 'HEAD';
 
   return (
-    <svg
-      data-slot="git-history-graph-svg"
-      width={width}
-      height={rowHeight}
-      viewBox={`0 0 ${width} ${rowHeight}`}
-      aria-hidden="true"
-      className="block shrink-0"
+    <div
+      role={onInspect ? 'button' : undefined}
+      tabIndex={onInspect ? 0 : undefined}
+      data-slot="git-history-local-head-row"
+      data-row-mode={mode}
+      title={onInspect ? t('git.history.localChangesHint') : undefined}
+      onPointerEnter={(event) => onHoverRow?.(event.currentTarget)}
+      onClick={() => onInspect?.()}
+      onKeyDown={(event) => {
+        if (!onInspect) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onInspect();
+        }
+      }}
+      className={cn(
+        'flex h-full w-full items-stretch text-left tx-fast select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+        onInspect && 'cursor-pointer',
+      )}
     >
-      {layout.segments.map((seg, idx) => (
-        <path
-          key={idx}
-          d={buildSegmentPath(seg, rowHeight)}
-          fill="none"
-          stroke={laneColorVar(seg.colorSlot)}
-          strokeWidth={1.5}
-          strokeLinecap="round"
-        />
-      ))}
-      {layout.isTruncatedParent ? (
-        <line
-          x1={dotX}
-          y1={dotY + 4}
-          x2={dotX}
-          y2={rowHeight}
-          stroke={dotColor}
-          strokeWidth={1.4}
-          strokeDasharray="2 2.5"
-          opacity={0.78}
-        />
-      ) : null}
-      {isHead ? (
+      {mode === 'split' ? (
         <>
-          <circle
-            cx={dotX}
-            cy={dotY}
-            r={5.75}
-            fill="none"
-            stroke={dotColor}
-            strokeOpacity={0.35}
-            strokeWidth={1.75}
-          />
-          <circle
-            cx={dotX}
-            cy={dotY}
-            r={3.2}
-            fill={dotColor}
-            stroke="var(--card)"
-            strokeWidth={1.4}
-          />
-        </>
-      ) : layout.isMerge ? (
-        <>
-          <circle
-            cx={dotX}
-            cy={dotY}
-            r={3.9}
-            fill="var(--card)"
-            stroke={dotColor}
-            strokeWidth={1.65}
-          />
-          <circle cx={dotX} cy={dotY} r={1.6} fill={dotColor} />
+          <div
+            data-slot="git-history-row-info"
+            className="flex min-w-0 flex-1 items-center gap-2.5 px-3"
+          >
+            <span className="w-[64px] shrink-0 truncate text-[11px] leading-tight text-emphasis/90">
+              {t('git.history.localChangesTime')}
+            </span>
+            <span
+              className="w-[100px] shrink-0 truncate font-mono text-[11px] leading-tight text-muted-foreground"
+              title={branchLabel}
+            >
+              {branchLabel}
+            </span>
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 leading-tight">
+              <span className="min-w-0 truncate text-right text-[12px] font-medium leading-tight text-foreground">
+                {t('git.history.localChangesTitle')}
+              </span>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {fileCountLabel}
+              </span>
+              {summary.additions > 0 || summary.deletions > 0 ? (
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                  {summary.additions > 0 ? (
+                    <span className="text-diff-add-fg">+{summary.additions}</span>
+                  ) : null}
+                  {summary.deletions > 0 ? (
+                    <span className="text-diff-del-fg">-{summary.deletions}</span>
+                  ) : null}
+                </span>
+              ) : null}
+              <span className="inline-flex shrink-0 items-center rounded-sm border border-emphasis/35 bg-emphasis/12 px-1 py-px font-mono text-[10px] font-medium leading-tight text-emphasis">
+                {t('git.history.localChangesBadge')}
+              </span>
+            </div>
+          </div>
+          <div
+            data-slot="git-history-row-graph"
+            className="flex w-[280px] shrink-0 items-center justify-between gap-2 border-l border-border/50 px-2"
+          >
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <LocalChangesGraphSvg
+                lane={headLane}
+                colorSlot={headColorSlot}
+                width={graphWidth}
+                rowHeight={rowHeight}
+                connectDown={hasCommitsBelow}
+              />
+            </div>
+            <span className="w-[64px] shrink-0 text-right font-mono text-[11px] font-medium leading-tight tabular-nums text-emphasis">
+              HEAD*
+            </span>
+          </div>
         </>
       ) : (
-        <circle
-          cx={dotX}
-          cy={dotY}
-          r={2.9}
-          fill={dotColor}
-          stroke="var(--card)"
-          strokeWidth={1.2}
+        <GitTimelineCompactRowContent
+          graph={
+            <LocalChangesGraphSvg
+              lane={headLane}
+              colorSlot={headColorSlot}
+              width={graphWidth}
+              rowHeight={rowHeight}
+              connectDown={hasCommitsBelow}
+            />
+          }
+          leadingBadges={
+            <GitTimelineBadge tone="head">{t('git.history.localChangesBadge')}</GitTimelineBadge>
+          }
+          title={t('git.history.localChangesTitle')}
+          emphasized
+          meta={
+            <>
+              <span className="shrink-0 font-mono font-medium tabular-nums text-emphasis">
+                HEAD*
+              </span>
+              <span aria-hidden="true" className="opacity-50">·</span>
+              <span className="shrink-0 tabular-nums">{fileCountLabel}</span>
+              {summary.additions > 0 || summary.deletions > 0 ? (
+                <>
+                  <span aria-hidden="true" className="opacity-50">·</span>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums">
+                    {summary.additions > 0 ? (
+                      <span className="text-diff-add-fg">+{summary.additions}</span>
+                    ) : null}
+                    {summary.deletions > 0 ? (
+                      <span className="text-diff-del-fg">-{summary.deletions}</span>
+                    ) : null}
+                  </span>
+                </>
+              ) : null}
+            </>
+          }
         />
       )}
-    </svg>
+    </div>
   );
 });
 
@@ -607,6 +636,8 @@ interface GitHistoryRowProps {
   readonly rowHeight: number;
   readonly selected: boolean;
   readonly mode: 'split' | 'compact';
+  readonly localIncomingColorSlot?: number | null;
+  readonly localPassThrough?: { readonly lane: number; readonly colorSlot: number } | null;
   readonly onHoverRow?: (target: HTMLElement) => void;
   readonly onSelect: () => void;
   readonly onSelectParentCommit?: (parentHash: string) => void;
@@ -620,6 +651,8 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
   rowHeight,
   selected,
   mode,
+  localIncomingColorSlot = null,
+  localPassThrough = null,
   onHoverRow,
   onSelect,
   onSelectParentCommit,
@@ -748,7 +781,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                     }
                   }}
                   className={cn(
-                    'flex h-full w-full cursor-pointer items-stretch text-left tx-fast select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                    GIT_TIMELINE_ROW_BASE_CLASS,
                     selected && 'bg-emphasis/12 text-foreground',
                   )}
                 />
@@ -797,6 +830,8 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                     width={graphWidth}
                     rowHeight={rowHeight}
                     isHead={commit.isHead}
+                    localIncomingColorSlot={localIncomingColorSlot}
+                    localPassThrough={localPassThrough}
                   />
                 </div>
                 <span className="w-[64px] shrink-0 text-right font-mono text-[11px] leading-tight tabular-nums text-foreground/80 select-text">
@@ -805,27 +840,24 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
               </div>
             </>
           ) : (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2">
-              <CommitGraphSvg
-                layout={layout}
-                width={graphWidth}
-                rowHeight={rowHeight}
-                isHead={commit.isHead}
-              />
-              <div className="min-w-0 flex-1 overflow-hidden">
-                <div className="flex min-w-0 items-center gap-1.5 leading-tight">
-                  <CommitRefBadges refs={commit.refs} maxBadgeWidthClass="max-w-[92px]" />
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1 truncate text-[12px] leading-tight select-text',
-                      selected || commit.isHead ? 'font-medium text-foreground' : 'text-foreground/92',
-                    )}
-                    title={commit.subject}
-                  >
-                    {commit.subject || t('git.history.noSubject')}
-                  </span>
-                </div>
-                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] leading-tight text-muted-foreground">
+            <GitTimelineCompactRowContent
+              graph={
+                <CommitGraphSvg
+                  layout={layout}
+                  width={graphWidth}
+                  rowHeight={rowHeight}
+                  isHead={commit.isHead}
+                  localIncomingColorSlot={localIncomingColorSlot}
+                  localPassThrough={localPassThrough}
+                />
+              }
+              leadingBadges={<CommitRefBadges refs={commit.refs} maxBadgeWidthClass="max-w-[92px]" />}
+              title={commit.subject || t('git.history.noSubject')}
+              titleTooltip={commit.subject}
+              emphasized={selected || commit.isHead}
+              selectableTitle
+              meta={
+                <>
                   <span className="shrink-0 font-mono tabular-nums text-foreground/75 select-text">
                     {shortHash}
                   </span>
@@ -841,9 +873,9 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                       <span className="shrink-0 tabular-nums">{relativeTime}</span>
                     </>
                   ) : null}
-                </div>
-              </div>
-            </div>
+                </>
+              }
+            />
           )}
         </PreviewCard.Trigger>
 
@@ -960,6 +992,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   onSelectMount,
   onSelectCommit,
   onSelectParentCommit,
+  onInspectLocalChanges,
   onCloseInfoCard,
   className,
 }) => {
@@ -968,8 +1001,15 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   const rowHeight = isSplit ? SPLIT_ROW_HEIGHT : COMPACT_ROW_HEIGHT;
   const safeActiveRoot = sanitizeWorkspaceRpcRoot(activeHistoryRoot || root);
   const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
+  const gitStatusRoot = useWorkspaceStore((state) => state.gitStatusRoot);
+  const fallbackGitStatus = useWorkspaceStore((state) => state.gitStatus);
   const historyByRoot = useWorkspaceStore((state) => state.historyByRoot);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const bucket = safeActiveRoot ? (historyByRoot[safeActiveRoot] ?? EMPTY_BUCKET) : EMPTY_BUCKET;
+  const activeGitStatus = safeActiveRoot
+    ? (gitStatusByRoot[safeActiveRoot] ??
+        (gitStatusRoot === safeActiveRoot ? fallbackGitStatus : null))
+    : null;
 
   const { disabledMountIds, nonGitMountIds } = React.useMemo(
     () => resolveHistoryMountAvailability(mounts, gitStatusByRoot, historyByRoot),
@@ -1029,11 +1069,31 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
     loadMoreTriggeredKeyRef.current = '';
   }, [safeActiveRoot]);
 
-  // 初次进入或切换仓库根时拉取历史首页（Store 内置幂等去重与请求序号取消）。
+  // 进入、切换仓库根或应用窗口回到前台时自动开启文件监听并静默同步本地 HEAD 状态与最新提交历史，无需手动刷新。
+  const prevWindowVisibleRef = React.useRef(isWindowVisible);
   React.useEffect(() => {
     if (!safeActiveRoot) return;
-    void useWorkspaceStore.getState().loadGitHistory(safeActiveRoot);
-  }, [safeActiveRoot]);
+    const store = useWorkspaceStore.getState();
+    store.ensureWorkspaceWatch(safeActiveRoot);
+    void store.loadWorkspaceGit(safeActiveRoot, {
+      silent: true,
+      background: safeActiveRoot !== sanitizeWorkspaceRpcRoot(root),
+    });
+    void store.loadGitHistory(safeActiveRoot, { forceRefresh: true, silent: true });
+  }, [root, safeActiveRoot]);
+
+  React.useEffect(() => {
+    const wasVisible = prevWindowVisibleRef.current;
+    prevWindowVisibleRef.current = isWindowVisible;
+    if (!wasVisible && isWindowVisible && safeActiveRoot) {
+      const store = useWorkspaceStore.getState();
+      void store.loadWorkspaceGit(safeActiveRoot, {
+        silent: true,
+        background: safeActiveRoot !== sanitizeWorkspaceRpcRoot(root),
+      });
+      void store.loadGitHistory(safeActiveRoot, { forceRefresh: true, silent: true });
+    }
+  }, [isWindowVisible, root, safeActiveRoot]);
 
   const handleSearchChange = (nextValue: string) => {
     setSearchInput(nextValue);
@@ -1099,30 +1159,104 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
     return { local, remote, tags };
   }, [bucket.availableRefs]);
 
+  const namedCurrentBranch = React.useMemo(() => {
+    const raw = activeGitStatus?.branch?.trim() ?? '';
+    return raw && raw !== 'HEAD' ? raw : '';
+  }, [activeGitStatus?.branch]);
+
   const activeRefLabel = React.useMemo(() => {
     if (!bucket.refFilter) return t('git.history.allBranches');
+    if (bucket.refFilter === 'HEAD') {
+      return namedCurrentBranch
+        ? t('git.history.currentHeadBranch', { branch: namedCurrentBranch })
+        : t('git.history.currentHead');
+    }
     const matched = bucket.availableRefs.find((r) => r.fullRef === bucket.refFilter);
     return matched?.name || bucket.refFilter.replace(/^refs\/(heads|remotes|tags)\//, '');
-  }, [bucket.availableRefs, bucket.refFilter, t]);
+  }, [bucket.availableRefs, bucket.refFilter, namedCurrentBranch, t]);
+
+  // 实时汇总本地 HEAD 之上的工作区未提交变更（直接订阅 gitStatus，随本地编辑/提交自动联动）。
+  const localChangesSummary = React.useMemo<LocalChangesSummary | null>(() => {
+    if (!activeGitStatus?.isGitRepo) return null;
+    const changes = splitGitChanges(activeGitStatus.changes ?? []);
+    if (changes.length === 0) return null;
+    let additions = 0;
+    let deletions = 0;
+    for (const item of changes) {
+      additions += item.additions ?? 0;
+      deletions += item.deletions ?? 0;
+    }
+    return {
+      fileCount: changes.length,
+      additions,
+      deletions,
+      branch: activeGitStatus.branch || '',
+    };
+  }, [activeGitStatus]);
+
+  const refFilterIncludesHead = React.useMemo(() => {
+    if (!bucket.refFilter || bucket.refFilter === 'HEAD') return true;
+    if (!namedCurrentBranch) return false;
+    return (
+      bucket.refFilter === namedCurrentBranch ||
+      bucket.refFilter === `refs/heads/${namedCurrentBranch}`
+    );
+  }, [bucket.refFilter, namedCurrentBranch]);
+
+  const showLocalChangesRow = Boolean(
+    localChangesSummary && !bucket.searchQuery.trim() && refFilterIncludesHead,
+  );
+
+  const headGraphPlacement = React.useMemo(() => {
+    const headIdx = bucket.commits.findIndex((c) => c.isHead);
+    const headLayout = headIdx >= 0 ? bucket.layouts[headIdx] : bucket.layouts[0];
+    return {
+      headIndex: headIdx,
+      lane: headLayout?.lane ?? 0,
+      colorSlot: headLayout?.colorSlot ?? 0,
+    };
+  }, [bucket.commits, bucket.layouts]);
+
+  const lastHandledScrollNonceRef = React.useRef<number | null>(null);
+  const prevCommitsLenRef = React.useRef<number>(bucket.commits.length);
+  React.useEffect(() => {
+    lastHandledScrollNonceRef.current = null;
+  }, [safeActiveRoot]);
+  // 筛选/排序/HEAD 重置导致列表回到首页或变短时，清空分页防重入键防止死锁在 80 条。
+  React.useEffect(() => {
+    if (bucket.commits.length < prevCommitsLenRef.current) {
+      loadMoreTriggeredKeyRef.current = '';
+    }
+    prevCommitsLenRef.current = bucket.commits.length;
+  }, [bucket.commits.length]);
+  React.useEffect(() => {
+    loadMoreTriggeredKeyRef.current = '';
+  }, [bucket.headCommit, bucket.refFilter, bucket.searchQuery, bucket.sortOrder]);
 
   const maxLaneSeen = React.useMemo(() => {
-    let max = 0;
+    let max = showLocalChangesRow ? headGraphPlacement.lane : 0;
     for (const layout of bucket.layouts) {
       if (layout.maxLane > max) max = layout.maxLane;
     }
     return max;
-  }, [bucket.layouts]);
+  }, [bucket.layouts, headGraphPlacement.lane, showLocalChangesRow]);
 
   const graphWidth =
     (Math.min(Math.max(maxLaneSeen, 0), MAX_RENDERED_LANES - 1) + 1) * LANE_WIDTH + 8;
 
+  const totalRowCount = (showLocalChangesRow ? 1 : 0) + bucket.commits.length;
+
   const virtualizer = useVirtualizer({
-    count: bucket.commits.length,
+    count: totalRowCount,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => rowHeight,
     overscan: 10,
     initialRect: { width: isSplit ? 880 : 320, height: 520 },
-    getItemKey: (index) => bucket.commits[index]?.hash ?? index,
+    getItemKey: (index) => {
+      if (showLocalChangesRow && index === 0) return '__local_head_changes__';
+      const commitIdx = showLocalChangesRow ? index - 1 : index;
+      return bucket.commits[commitIdx]?.hash ?? index;
+    },
   });
 
   // 切换展开/折叠模式时同步重新测量虚拟列表行高（28px ↔ 44px）。
@@ -1133,8 +1267,9 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   const virtualItems = virtualizer.getVirtualItems();
   const lastVirtualIndex =
     virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : -1;
+  const lastCommitVirtualIndex = showLocalChangesRow ? lastVirtualIndex - 1 : lastVirtualIndex;
 
-  // 距末尾 <= 15 行时防重入触发下一页加载。
+  // 距末尾 <= 15 行时防重入触发下一页加载（键含 headCommit/筛选/nextSkip，自动刷新回首页绝不死锁）。
   React.useEffect(() => {
     if (
       !safeActiveRoot ||
@@ -1143,12 +1278,12 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
       bucket.loadingMore ||
       bucket.unimplemented ||
       bucket.commits.length === 0 ||
-      lastVirtualIndex < 0
+      lastCommitVirtualIndex < 0
     ) {
       return;
     }
-    if (lastVirtualIndex >= bucket.commits.length - LOAD_MORE_THRESHOLD) {
-      const triggerKey = `${safeActiveRoot}::${bucket.commits.length}`;
+    if (lastCommitVirtualIndex >= bucket.commits.length - LOAD_MORE_THRESHOLD) {
+      const triggerKey = `${safeActiveRoot}::${bucket.headCommit}::${bucket.refFilter}::${bucket.searchQuery}::${bucket.sortOrder}::${bucket.nextSkip}::${bucket.commits.length}`;
       if (loadMoreTriggeredKeyRef.current === triggerKey) return;
       loadMoreTriggeredKeyRef.current = triggerKey;
       void useWorkspaceStore.getState().loadMoreGitHistory(safeActiveRoot);
@@ -1156,21 +1291,28 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   }, [
     bucket.commits.length,
     bucket.hasMore,
+    bucket.headCommit,
     bucket.loading,
     bucket.loadingMore,
+    bucket.nextSkip,
+    bucket.refFilter,
+    bucket.searchQuery,
+    bucket.sortOrder,
     bucket.unimplemented,
-    lastVirtualIndex,
+    lastCommitVirtualIndex,
     safeActiveRoot,
   ]);
 
-  // 外部父提交定位请求：当目标哈希位于已加载序列时平滑滚动至视口中央。
+  // 外部提交定位请求按 nonce 单次消费，翻页/静默刷新/本地工作区变脏时绝不重复将用户拉回旧提交。
   React.useEffect(() => {
     if (!scrollToCommitRequest?.hash) return;
+    if (lastHandledScrollNonceRef.current === scrollToCommitRequest.nonce) return;
     const targetIdx = bucket.commits.findIndex((c) => c.hash === scrollToCommitRequest.hash);
     if (targetIdx >= 0) {
-      virtualizer.scrollToIndex(targetIdx, { align: 'center' });
+      lastHandledScrollNonceRef.current = scrollToCommitRequest.nonce;
+      virtualizer.scrollToIndex(targetIdx + (showLocalChangesRow ? 1 : 0), { align: 'center' });
     }
-  }, [bucket.commits, scrollToCommitRequest, virtualizer]);
+  }, [bucket.commits, scrollToCommitRequest, showLocalChangesRow, virtualizer]);
 
   const noAvailableRepo = mounts.length > 0 && !safeActiveRoot;
   const selectedCommitMatchesRoot = Boolean(
@@ -1234,6 +1376,26 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               >
                 <span className="truncate">{t('git.history.allBranches')}</span>
                 {!bucket.refFilter ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
+              </button>
+              <button
+                type="button"
+                role="option"
+                data-slot="git-history-ref-head-option"
+                aria-selected={bucket.refFilter === 'HEAD'}
+                onClick={() => handleSelectRefFilter('HEAD')}
+                className={cn(
+                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent',
+                  bucket.refFilter === 'HEAD' && 'bg-emphasis/10 font-medium text-emphasis',
+                )}
+              >
+                <span className="truncate font-mono">
+                  {namedCurrentBranch
+                    ? t('git.history.currentHeadBranch', { branch: namedCurrentBranch })
+                    : t('git.history.currentHead')}
+                </span>
+                {bucket.refFilter === 'HEAD' ? (
+                  <Check className="size-3 shrink-0" strokeWidth={2} />
+                ) : null}
               </button>
 
               {groupedRefs.local.length > 0 ? (
@@ -1368,22 +1530,6 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
         </button>
       </div>
 
-      <button
-        type="button"
-        data-slot="git-history-refresh-btn"
-        disabled={!safeActiveRoot || bucket.loading}
-        aria-label={t('git.history.refreshHistory')}
-        title={t('git.history.refreshHistory')}
-        onClick={handleRefresh}
-        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-40"
-      >
-        <RefreshCw
-          className={cn('size-3.5', bucket.loading && 'animate-spin')}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </button>
-
       {!isSplit && onExpandSplit ? (
         <button
           type="button"
@@ -1400,34 +1546,16 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   );
 
   const searchBox = (
-    <div className="relative flex min-w-0 flex-1 items-center">
-      <Search
-        className="pointer-events-none absolute left-2 size-3 text-muted-foreground"
-        strokeWidth={1.75}
-        aria-hidden="true"
-      />
-      <input
-        type="text"
-        data-slot="git-history-search-input"
-        aria-label={t('git.history.searchAria')}
-        placeholder={t('git.history.searchPlaceholder')}
-        value={searchInput}
-        onChange={(event) => handleSearchChange(event.target.value)}
-        className="h-6 w-full rounded-md bg-muted/55 pl-6.5 pr-6 text-[11px] text-foreground placeholder:text-muted-foreground outline-none select-text tx-fast focus:bg-muted/80 focus:ring-1 focus:ring-ring/50"
-      />
-      {searchInput ? (
-        <button
-          type="button"
-          data-slot="git-history-search-clear"
-          aria-label={t('common:actions.clearSearch')}
-          title={t('common:actions.clearSearch')}
-          onClick={handleClearSearch}
-          className="absolute right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-        >
-          <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      ) : null}
-    </div>
+    <GitTimelineSearchInput
+      value={searchInput}
+      onChange={handleSearchChange}
+      onClear={handleClearSearch}
+      placeholder={t('git.history.searchPlaceholder')}
+      ariaLabel={t('git.history.searchAria')}
+      clearLabel={t('common:actions.clearSearch')}
+      inputDataSlot="git-history-search-input"
+      clearDataSlot="git-history-search-clear"
+    />
   );
 
   return (
@@ -1568,18 +1696,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
         </div>
       ) : (
         <>
-          {/* 顶部全宽状态条（跨越左右两栏，确保下方行 1:1 持平） */}
-          {bucket.latestHeadHint ? (
-            <button
-              type="button"
-              data-slot="git-history-stale-banner"
-              onClick={handleRefresh}
-              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b border-emphasis/20 bg-emphasis/8 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/14"
-            >
-              <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('git.history.updatedRefresh')}</span>
-            </button>
-          ) : null}
+          {/* 顶部全宽状态条（历史已自动静默刷新，不再弹人工刷新横幅） */}
           {bucket.isShallow && bucket.commits.length > 0 ? (
             <div
               data-slot="git-history-shallow-banner"
@@ -1650,7 +1767,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                 <span>{t('common:actions.retry')}</span>
               </button>
             </div>
-          ) : bucket.commits.length === 0 ? (
+          ) : totalRowCount === 0 ? (
             <div
               data-slot="git-history-empty"
               className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
@@ -1682,17 +1799,58 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   ref={historyHoverPlate.plateRef}
                   data-slot="git-history-hover-plate"
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-0 left-0 bg-accent/55 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                  className={GIT_TIMELINE_HOVER_PLATE_CLASS}
                 />
                 {virtualItems.map((virtualRow) => {
-                  const commit = bucket.commits[virtualRow.index];
-                  const layout = bucket.layouts[virtualRow.index];
+                  if (showLocalChangesRow && virtualRow.index === 0 && localChangesSummary) {
+                    return (
+                      <div
+                        key={virtualRow.key}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: `${rowHeight}px`,
+                          transform: `translateY(${virtualRow.start}px)`,
+                        }}
+                      >
+                        <GitHistoryLocalRow
+                          summary={localChangesSummary}
+                          headLane={headGraphPlacement.lane}
+                          headColorSlot={headGraphPlacement.colorSlot}
+                          hasCommitsBelow={headGraphPlacement.headIndex >= 0}
+                          graphWidth={graphWidth}
+                          rowHeight={rowHeight}
+                          mode={mode}
+                          onHoverRow={historyHoverPlate.moveTo}
+                          onInspect={
+                            onInspectLocalChanges
+                              ? () => onInspectLocalChanges(safeActiveRoot)
+                              : undefined
+                          }
+                        />
+                      </div>
+                    );
+                  }
+                  const commitIndex = showLocalChangesRow ? virtualRow.index - 1 : virtualRow.index;
+                  const commit = bucket.commits[commitIndex];
+                  const layout = bucket.layouts[commitIndex];
                   if (!commit || !layout) return null;
                   const isSelected = Boolean(
                     selectedCommit &&
                       sanitizeWorkspaceRpcRoot(selectedCommit.root) === safeActiveRoot &&
                       selectedCommit.hash === commit.hash,
                   );
+                  const hasLocalLink = showLocalChangesRow && headGraphPlacement.headIndex >= 0;
+                  const localIncomingColorSlot =
+                    hasLocalLink && commitIndex === headGraphPlacement.headIndex
+                      ? headGraphPlacement.colorSlot
+                      : null;
+                  const localPassThrough =
+                    hasLocalLink && commitIndex < headGraphPlacement.headIndex
+                      ? { lane: headGraphPlacement.lane, colorSlot: headGraphPlacement.colorSlot }
+                      : null;
                   return (
                     <div
                       key={virtualRow.key}
@@ -1713,6 +1871,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                         rowHeight={rowHeight}
                         selected={isSelected}
                         mode={mode}
+                        localIncomingColorSlot={localIncomingColorSlot}
+                        localPassThrough={localPassThrough}
                         onHoverRow={historyHoverPlate.moveTo}
                         onSelect={() => onSelectCommit(safeActiveRoot, commit)}
                         onSelectParentCommit={onSelectParentCommit}

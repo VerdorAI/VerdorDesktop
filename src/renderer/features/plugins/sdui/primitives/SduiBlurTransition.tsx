@@ -37,7 +37,7 @@ export interface SduiBlurTransitionOptions {
   readonly animateOnMount?: boolean;
   /** `'full'` 档起始高斯模糊半径（`px`，自动钳制至 `[0, 3.5]`）。 @defaultValue `2.6` */
   readonly radiusPx?: number;
-  /** `'full'` 档起始垂直微位移（`px`，默认 `3`；设为 `0` 仅保留纯柔焦淡入）。 @defaultValue `3` */
+  /** `'full'` 档起始垂直微位移（`px`，默认 `0`，遵循默认纯原地高斯模糊切换范式）。 @defaultValue `0` */
   readonly yPx?: number;
   /** `'full'` 档起始不透明度（范围 `[0, 1]`）。 @defaultValue `0.34` */
   readonly fromOpacity?: number;
@@ -75,7 +75,7 @@ export function useSduiBlurTransition<T extends HTMLElement>(
   const enabled = options?.enabled ?? true;
   const animateOnMount = options?.animateOnMount ?? false;
   const radiusPx = options?.radiusPx ?? 2.6;
-  const yPx = options?.yPx ?? 3;
+  const yPx = options?.yPx ?? 0;
   const fromOpacity = options?.fromOpacity ?? 0.34;
   const durationMs = options?.durationMs ?? 200;
 
@@ -202,7 +202,7 @@ export const SduiBlurReveal: React.FC<SduiBlurRevealProps> = ({
   enabled = true,
   animateOnMount = false,
   radiusPx = 2.6,
-  yPx = 3,
+  yPx = 0,
   fromOpacity = 0.34,
   durationMs = 200,
   className,

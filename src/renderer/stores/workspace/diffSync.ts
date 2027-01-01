@@ -75,8 +75,12 @@ export interface ProgressiveDiffSelectionInput {
   readonly fileDiffCache: Readonly<Record<string, FileDiffData>>;
   /** 已由 `GitDiffSection` 负责高/普通优先加载的当前挂载窗口，跳过避免重复入队。 */
   readonly excludeWindow?: { readonly start: number; readonly end: number };
-  /** 最大规划条数，默认预留 4 槽余量以避免与高频点选互踢 LRU 缓存。 */
+  /** 缓存总预算上限（含已命中缓存），默认预留 4 槽余量以避免与高频点选互踢 LRU 缓存。 */
   readonly maxEntries?: number;
+  /** 本轮最多额外挑选的未缓存目标文件数（独立于已缓存数，避免周围已缓存满额导致后续预拉归零）。 */
+  readonly maxTargets?: number;
+  /** 可选过滤谓词（如跳过未手动展开的删除/超大文件门控项，避免白占目标配额）。 */
+  readonly shouldSkip?: (file: ProgressiveDiffFileEntry) => boolean;
 }
 
 /**
@@ -89,7 +93,9 @@ export function selectProgressiveDiffTargets(
   const { root, files, fileDiffCache } = input;
   if (!root || files.length === 0) return [];
   const cap = Math.max(0, Math.min(files.length, input.maxEntries ?? FILE_DIFF_CACHE_MAX_ENTRIES - 4));
-  if (cap === 0) return [];
+  const maxTargets =
+    input.maxTargets !== undefined ? Math.max(0, Math.min(files.length, input.maxTargets)) : undefined;
+  if (cap === 0 || maxTargets === 0) return [];
 
   const clampedAnchor = Math.max(0, Math.min(files.length - 1, input.anchorIndex));
   const orderedIndices: number[] = [];
@@ -117,6 +123,7 @@ export function selectProgressiveDiffTargets(
     if (ex && idx >= ex.start && idx <= ex.end) continue;
     const file = files[idx]!;
     if (file.isBinary) continue;
+    if (input.shouldSkip?.(file)) continue;
     const key = fileDiffKey(root, file.path, file.staged);
     const cached = fileDiffCache[key];
     if (cached && cached.source === 'daemon_rpc') {
@@ -125,6 +132,7 @@ export function selectProgressiveDiffTargets(
     }
     if (cachedCount + targets.length >= cap) break;
     targets.push(file);
+    if (maxTargets !== undefined && targets.length >= maxTargets) break;
   }
   return targets;
 }

@@ -238,10 +238,15 @@ export function findVerdorDaemonBinary(
   const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
   const isolated = options.isolated === true;
   const allowLiveRuntime = (env.VERDOR_ALLOW_LIVE_RUNTIME || '').trim() === '1';
-  const forbiddenRoots =
-    isolated && !allowLiveRuntime
-      ? options.forbiddenLiveVerdorRoots ?? resolveForbiddenLiveVerdorRoots()
-      : [];
+  // 若调用方显式传入 forbiddenLiveVerdorRoots（含由 runtime-isolation 裁决后的非空或空数组），严格以入参为准；
+  // 防止宿主机终端残留 VERDOR_ALLOW_LIVE_RUNTIME=1 绕过隔离态护栏。
+  const forbiddenRoots = isolated
+    ? options.forbiddenLiveVerdorRoots !== undefined
+      ? options.forbiddenLiveVerdorRoots
+      : allowLiveRuntime
+        ? []
+        : resolveForbiddenLiveVerdorRoots()
+    : [];
 
   const assertNotForbidden = (candidate: string, sourceLabel: string): void => {
     if (forbiddenRoots.length === 0) {

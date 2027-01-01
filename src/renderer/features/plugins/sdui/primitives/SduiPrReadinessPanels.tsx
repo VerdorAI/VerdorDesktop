@@ -778,7 +778,7 @@ export const SduiPrReadinessDetailPanel: React.FC<SduiPrReadinessDetailPanelProp
   const { t } = useAppTranslation('rightSide');
   const contentBlurRef = useSduiBlurTransition<HTMLDivElement>(activeTab, {
     radiusPx: 2.3,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.4,
     durationMs: 185,
   });

@@ -11,6 +11,7 @@ import { ChevronRight } from 'lucide-react';
 import type { DirectoryEntry__Output } from '@shared/types/index';
 import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons';
 import { shouldSuppressLabelDragClick } from '@/components/label-drag';
+import { useHorizontalRailFade } from '@/components/ui/useHorizontalRailFade';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { FileGitStatusBadge, normalizeFileGitStatus } from '@/features/right-side/files/FileGitStatusBadge';
 import {
@@ -341,7 +342,9 @@ export function FileTree({
   const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  const hoverPlate = useHoverPlate();
+  const hoverPlate = useHoverPlate({
+    rowSelector: '[data-slot="file-tree-row"]',
+  });
 
   const revealKey = revealPath ? `${revealNonce ?? 0}::${revealPath}` : null;
   const [stagedReveal, setStagedReveal] = React.useState<{
@@ -372,6 +375,7 @@ export function FileTree({
         readonly hasBadge: boolean;
         readonly left: number;
         readonly right: number;
+        readonly baseRight: number;
       }
     >
   >(new Map());
@@ -380,7 +384,8 @@ export function FileTree({
   const [horizontalMetrics, setHorizontalMetrics] = React.useState<{
     readonly contentWidthPx: number | null;
     readonly overflowing: boolean;
-  }>({ contentWidthPx: null, overflowing: false });
+    readonly defaultRailWidthPx: number;
+  }>({ contentWidthPx: null, overflowing: false, defaultRailWidthPx: 28 });
   const prevExpandedForDrawerRef = React.useRef<Set<string> | null>(null);
   const pendingUserCloseFolderRef = React.useRef<string | null>(null);
   const pendingColdExpandRef = React.useRef<{ readonly folderId: string; readonly ts: number } | null>(null);
@@ -1041,7 +1046,7 @@ export function FileTree({
       setHorizontalMetrics((prev) =>
         prev.contentWidthPx === null && !prev.overflowing
           ? prev
-          : { contentWidthPx: null, overflowing: false },
+          : { contentWidthPx: null, overflowing: false, defaultRailWidthPx: 28 },
       );
       return;
     }
@@ -1058,12 +1063,17 @@ export function FileTree({
           : entry.gitStatus;
         const hasBadge = Boolean(normalizeFileGitStatus(rawGit));
         const rightEl = rowRightElementsRef.current.get(entry.path);
+        const actionsReveal = rightEl?.querySelector<HTMLElement>('[data-slot="file-tree-row-actions-reveal"]');
+        const rawRightW = rightEl ? Math.ceil(rightEl.offsetWidth) : 0;
+        const currentActionsW = actionsReveal ? Math.ceil(actionsReveal.offsetWidth) : 0;
+        const baseRightW = Math.max(0, rawRightW - currentActionsW);
         measuredRowWidthsRef.current.set(entry.path, {
           name: entry.name,
           level: item.getItemMeta().level,
           hasBadge,
           left: Math.ceil(leftEl.scrollWidth),
-          right: rightEl ? Math.ceil(rightEl.offsetWidth) : 0,
+          right: rawRightW,
+          baseRight: baseRightW,
         });
       }
     }
@@ -1110,10 +1120,13 @@ export function FileTree({
       maxLeftWidthPx,
       maxPinnedRightWidthPx,
     });
+    const nextDefaultRail = Math.max(0, maxPinnedRightWidthPx);
     setHorizontalMetrics((prev) =>
-      prev.contentWidthPx === next.contentWidthPx && prev.overflowing === next.overflowing
+      prev.contentWidthPx === next.contentWidthPx &&
+      prev.overflowing === next.overflowing &&
+      prev.defaultRailWidthPx === nextDefaultRail
         ? prev
-        : next,
+        : { ...next, defaultRailWidthPx: nextDefaultRail },
     );
   }, [
     actionsOnDirs,
@@ -1125,6 +1138,14 @@ export function FileTree({
     scrollViewportWidth,
     virtualRangeSig,
   ]);
+
+  useHorizontalRailFade({
+    scrollRef,
+    enabled: items.length > 0,
+    defaultRailWidthPx: horizontalMetrics.defaultRailWidthPx,
+    overflowing: horizontalMetrics.overflowing,
+    contentSig: `${horizontalMetrics.contentWidthPx ?? 0}:${scrollViewportWidth}:${virtualRangeSig}`,
+  });
 
   return (
     <div
@@ -1190,6 +1211,25 @@ export function FileTree({
           const isRevealArrived = !isFolder && arrivedPath === entry.path;
           const isDraggingEntry = Boolean(draggingEntryPath && draggingEntryPath === entry.path);
           const isRowSelected = selectedPath === entry.path;
+          const hasHoverRevealAction =
+            !hasAlwaysVisibleRight || (hasGitBadge && !isFolder && actionsNode !== null && actionsNode !== undefined);
+          const measuredRow = measuredRowWidthsRef.current.get(entry.path);
+          const measuredBaseRightW =
+            measuredRow && measuredRow.hasBadge === hasGitBadge ? measuredRow.baseRight : 0;
+          const baseRightRailPx = !hasRightRail
+            ? 0
+            : isFolder && actionsNode !== null && actionsNode !== undefined
+              ? measuredBaseRightW > 0
+                ? measuredBaseRightW
+                : estimatedActionsWidthPx + 14
+              : hasGitBadge
+                ? measuredBaseRightW > 0
+                  ? measuredBaseRightW
+                  : 30
+                : 0;
+          const hoverExtraRailPx = !hasRightRail || !hasHoverRevealAction
+            ? 0
+            : estimatedActionsWidthPx + (baseRightRailPx === 0 ? 14 : 4);
           return (
             <div
               {...itemProps}
@@ -1213,6 +1253,7 @@ export function FileTree({
               data-reveal-stepping={isSteppingFolder ? 'true' : undefined}
               data-reveal-arrived={isRevealArrived ? 'true' : undefined}
               data-label-dragging-source={isDraggingEntry ? 'true' : undefined}
+              data-has-hover-actions={hoverExtraRailPx > 0 ? 'true' : undefined}
               title={getEntryTitle ? getEntryTitle(entry) : entry.path}
               aria-selected={isRowSelected}
               onMouseEnter={(event) => {
@@ -1290,25 +1331,42 @@ export function FileTree({
               style={{
                 height: row.size,
                 transform: `translateY(${row.start}px)`,
+                ...(hasRightRail
+                  ? ({
+                      '--verdor-row-rail-w': `${baseRightRailPx}px`,
+                      ...(hoverExtraRailPx > 0
+                        ? { '--verdor-row-hover-extra': `${hoverExtraRailPx}px` }
+                        : {}),
+                    } as React.CSSProperties)
+                  : {}),
               }}
             >
               <div
-                ref={(node) => {
-                  if (node) rowLeftElementsRef.current.set(entry.path, node);
-                  else rowLeftElementsRef.current.delete(entry.path);
-                }}
-                data-slot="file-tree-row-content"
-                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap"
-                style={{ paddingLeft: 8 + item.getItemMeta().level * 14 }}
-              >
-                {renderLeading?.(entry, isVisuallyExpanded) ?? (
-                  <FileTreeEntryLeading isFolder={isFolder} expanded={isVisuallyExpanded} path={entry.path} />
+                data-slot="file-tree-row-left-track"
+                className={cn(
+                  'flex flex-1 items-center',
+                  horizontalMetrics.overflowing
+                    ? cn('min-w-max', hasRightRail && 'verdor-hscroll-left-mask')
+                    : cn('min-w-0 overflow-hidden', hasRightRail && 'verdor-rail-left-clip'),
                 )}
-                <span data-slot="file-tree-entry-name" className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]">
-                  {renderName ? renderName(entry) : entry.name}
-                </span>
+              >
+                <div
+                  ref={(node) => {
+                    if (node) rowLeftElementsRef.current.set(entry.path, node);
+                    else rowLeftElementsRef.current.delete(entry.path);
+                  }}
+                  data-slot="file-tree-row-content"
+                  className="flex shrink-0 items-center gap-1.5 whitespace-nowrap pr-2"
+                  style={{ paddingLeft: 8 + item.getItemMeta().level * 14 }}
+                >
+                  {renderLeading?.(entry, isVisuallyExpanded) ?? (
+                    <FileTreeEntryLeading isFolder={isFolder} expanded={isVisuallyExpanded} path={entry.path} />
+                  )}
+                  <span data-slot="file-tree-entry-name" className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]">
+                    {renderName ? renderName(entry) : entry.name}
+                  </span>
+                </div>
               </div>
-              <div className="min-w-2 flex-1" aria-hidden="true" />
               {hasRightRail ? (
                 <div
                   ref={(node) => {
@@ -1316,22 +1374,7 @@ export function FileTree({
                     else rowRightElementsRef.current.delete(entry.path);
                   }}
                   data-slot="file-tree-row-right-rail"
-                  className={cn(
-                    'sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 pl-1.5 pr-2',
-                    isRowSelected
-                      ? 'bg-accent'
-                      : isSteppingFolder
-                        ? 'bg-[color-mix(in_srgb,var(--accent)_70%,var(--card))]'
-                        : isRevealArrived
-                          ? 'bg-[color-mix(in_srgb,var(--emphasis)_12%,var(--card))]'
-                          : hasAlwaysVisibleRight
-                            ? 'bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]'
-                            : 'bg-transparent group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]',
-                    horizontalMetrics.overflowing &&
-                      hasAlwaysVisibleRight &&
-                      !isRowSelected &&
-                      'shadow-[-10px_0_10px_-6px_var(--card)]',
-                  )}
+                  className="sticky right-0 z-[1] flex h-full shrink-0 items-center bg-transparent pl-1.5 pr-2"
                 >
                   {actionsNode}
                   <FileGitStatusBadge

@@ -2,8 +2,8 @@
 /**
  * 顶栏账号头像弹出卡片（基础档案 + 实时 API 剩余额度）单元测试（严守 `spec/0003` 单文件 <= 400 行、零跳过）：
  * 1. 未展开时零查询切片；点击展开后懒加载 `account:profile` 并完整展示基础信息、统计数字、授权范围与分级进度条；
- * 2. 限流冷却徽标、手动强制刷新（`force: true`）、打开个人主页与断开连接动作闭环；
- * 3. `SduiNode` 对声明 `accountCardDataKey` 的 `button` 自动路由至弹出卡原语，且双语零裸键。
+ * 2. 限流冷却徽标、手动强制刷新（`force: true`）、打开个人主页且不渲染底部 footer/断开连接栏；
+ * 3. `SduiNode` 对声明 `accountCardDataKey` 的 `button` 自动路由至弹出卡原语，并收纳同栏重复独立刷新按钮，双语零裸键。
  */
 
 import * as React from 'react';
@@ -34,8 +34,26 @@ vi.mock('react', async () => {
       hookBridge.current ? hookBridge.current.useEffect(...x) : a.useLayoutEffect(...x)) as typeof a.useLayoutEffect,
     useContext: ((...x: Parameters<typeof a.useContext>) =>
       hookBridge.current ? hookBridge.current.useContext(...x) : a.useContext(...x)) as typeof a.useContext,
+    useSyncExternalStore: ((
+      sub: Parameters<typeof a.useSyncExternalStore>[0],
+      getSnap: () => unknown,
+      getServer?: () => unknown,
+    ) =>
+      hookBridge.current ? getSnap() : a.useSyncExternalStore(sub, getSnap, getServer)) as typeof a.useSyncExternalStore,
   };
   return { ...w, default: w };
+});
+
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') return (inner: unknown) => createLive(inner as never);
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (s: unknown) => unknown) =>
+      selector ? selector(store.getState()) : store.getState();
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return { ...actual, create: createLive };
 });
 
 import { changeRendererLanguage, rendererI18n } from '@/i18n';
@@ -134,7 +152,7 @@ describe('SduiAccountPopoverButton & SduiNode toolbar account popover', () => {
     expect(html).not.toContain('sdui.accountPopover.');
   });
 
-  it('lazy-loads account:profile only when opened, displays profile details and tiered quota levels, and supports refresh/profile/disconnect actions', async () => {
+  it('lazy-loads account:profile only when opened, displays profile details and tiered quota levels, omits footer/disconnect, and supports refresh/profile actions', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const slicePayload = buildRichAccountSlice(nowSec);
     const reloadSpy = vi.fn();
@@ -159,8 +177,6 @@ describe('SduiAccountPopoverButton & SduiNode toolbar account popover', () => {
       authMethod: 'oauth_device',
       authMethodLabel: 'OAuth 授权',
       profileWebUrl: 'https://github.com/xiao_lfeng',
-      disconnectActionId: 'disconnect_auth',
-      disconnectLabel: '断开连接',
       onAction,
     });
 
@@ -199,21 +215,17 @@ describe('SduiAccountPopoverButton & SduiNode toolbar account popover', () => {
     expect(reloadSpy).toHaveBeenCalledTimes(1);
     expect(sliceCalls[sliceCalls.length - 1]?.params).toMatchObject({ force: true });
 
-    // 点击打开个人主页与断开连接
+    // 点击打开个人主页；且卡片底部不渲染 footer 与断开连接按钮
     const openProfileBtn = findElement(tree, (el) => el.props['data-sdui-account-open-profile'] === 'true');
     (openProfileBtn!.props.onClick as () => void)();
     const disconnectBtn = findElement(tree, (el) => el.props['data-sdui-account-disconnect'] === 'true');
-    await (disconnectBtn!.props.onClick as () => Promise<void>)();
+    expect(disconnectBtn).toBeNull();
 
+    expect(onAction).toHaveBeenCalledTimes(1);
     expect(onAction).toHaveBeenCalledWith({
       actionId: 'open_account_profile',
       actionKind: 'open_link',
       payloadJson: JSON.stringify({ url: 'https://github.com/xiao_lfeng' }),
-    });
-    expect(onAction).toHaveBeenCalledWith({
-      actionId: 'disconnect_auth',
-      actionKind: 'call_plugin_action',
-      payloadJson: '{}',
     });
 
     // 切换英文语言后同样零裸键
@@ -258,5 +270,64 @@ describe('SduiAccountPopoverButton & SduiNode toolbar account popover', () => {
       payloadJson: '{}',
     });
     harness.unmount();
+  });
+
+  it('absorbs redundant standalone refresh icon button in toolbar when sibling account popover is present', () => {
+    const toolbarNode: PluginViewNodeDto = {
+      id: 'gh-toolbar',
+      kind: 'toolbar',
+      label: '',
+      text: '',
+      tone: 'default',
+      surface: 'base',
+      visibleWhen: '',
+      disabledWhen: '',
+      stateKey: '',
+      actionId: '',
+      actionKind: '',
+      actionPayloadJson: '',
+      propsJson: '',
+      clientOnly: false,
+      linkTargetId: '',
+      optimisticSheetJson: '',
+      dataKey: '',
+      children: [
+        makeAccountButtonNode(),
+        {
+          id: 'gh-refresh-btn',
+          kind: 'button',
+          label: '刷新',
+          text: '',
+          tone: 'default',
+          surface: 'base',
+          visibleWhen: '',
+          disabledWhen: '',
+          stateKey: '',
+          actionId: 'refresh',
+          actionKind: '',
+          actionPayloadJson: '',
+          propsJson: JSON.stringify({ icon: 'refresh-cw', iconOnly: true }),
+          clientOnly: false,
+          linkTargetId: '',
+          optimisticSheetJson: '',
+          dataKey: '',
+          children: [],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(
+        I18nextProvider,
+        { i18n: rendererI18n },
+        React.createElement(SduiNode, {
+          node: toolbarNode,
+          state: {},
+          onStateChange: () => {},
+          onAction: () => true,
+        }),
+      ),
+    );
+    expect(html).toContain('data-sdui-node="gh-account-btn"');
+    expect(html).not.toContain('data-sdui-node="gh-refresh-btn"');
   });
 });

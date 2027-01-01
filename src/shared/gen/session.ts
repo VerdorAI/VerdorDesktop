@@ -168,6 +168,8 @@ export interface ProtoGrpcType {
         GetSessionRightSideStateResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
+        GetTurnCheckpointDetailRequest: MessageTypeDefinition
+        GetTurnCheckpointDetailResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition
         GetTurnCheckpointDiffResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition

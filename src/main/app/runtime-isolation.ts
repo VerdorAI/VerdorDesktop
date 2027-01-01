@@ -58,7 +58,7 @@ export interface DesktopRuntimeContext {
   readonly scope: IsolatedRuntimeScope | null;
   /** 最终生效的 Verdor 运行时根目录（生产态为 `~/.verdor`，隔离态为独立绝对路径）。 */
   readonly verdorRootDir: string;
-  /** 宿主机真实线上 `~/.verdor` 规范路径黑名单（权威来源为 `os.userInfo().homedir/.verdor`）。 */
+  /** 宿主机真实线上 `~/.verdor` 规范路径黑名单（权威来源为 `os.userInfo().homedir/.verdor`；开发态显式设置 `VERDOR_ALLOW_LIVE_RUNTIME=1` 时置空放行）。 */
   readonly forbiddenLiveVerdorRoots: readonly string[];
   /** 是否允许在当前实例注册系统 `verdor://` 协议。 */
   readonly allowDeepLinkProtocolRegistration: boolean;
@@ -220,22 +220,29 @@ export function resolveDesktopRuntimeContext(
   }
 
   const allowLiveRuntime = (env.VERDOR_ALLOW_LIVE_RUNTIME || '').trim() === '1';
-  if (
-    !allowLiveRuntime &&
-    isPathInForbiddenRoots(verdorRootDir, forbiddenLiveVerdorRoots, {
-      platform,
-      allowParentOverlap: true,
-    })
-  ) {
+  const targetsLiveRoot = isPathInForbiddenRoots(verdorRootDir, forbiddenLiveVerdorRoots, {
+    platform,
+    allowParentOverlap: true,
+  });
+  if (!allowLiveRuntime && targetsLiveRoot) {
     throw new IsolatedRuntimeGuardError(
       `开发/测试模式禁止复用线上 ~/.verdor 运行时（解析结果: ${verdorRootDir}）；请移除 VERDOR_HOME 使用默认隔离目录，或显式设置 VERDOR_ALLOW_LIVE_RUNTIME=1 确认风险。`,
     );
   }
 
-  const electronUserDataOverride =
-    (scope === 'project' || scope === 'custom') && !hasCliUserDataDir
-      ? pathMod.join(verdorRootDir, 'electron-user-data')
-      : null;
+  // 仅当同时满足「显式指向线上根」与「显式确认 VERDOR_ALLOW_LIVE_RUNTIME=1」时才放行下游线上护栏，
+  // 防止终端残留环境变量把默认隔离启动的护栏静默清空。
+  const allowLiveForTarget = allowLiveRuntime && targetsLiveRoot;
+
+  // 直连线上 ~/.verdor 且未传 --user-data-dir 时，严禁向生产 ~/.verdor/electron-user-data 倾倒 Chromium 缓存，
+  // 统一落入临时目录，避免污染生产目录结构。
+  const electronUserDataOverride = hasCliUserDataDir
+    ? null
+    : allowLiveForTarget
+      ? pathMod.join(os.tmpdir(), 'verdor-desktop-dev-live-userdata')
+      : scope === 'project' || scope === 'custom'
+        ? pathMod.join(verdorRootDir, 'electron-user-data')
+        : null;
 
   const allowDeepLinkProtocolRegistration =
     (env.VERDOR_REGISTER_PROTOCOL_IN_DEV || '').trim() === '1';
@@ -244,7 +251,7 @@ export function resolveDesktopRuntimeContext(
     profile: 'isolated',
     scope,
     verdorRootDir,
-    forbiddenLiveVerdorRoots,
+    forbiddenLiveVerdorRoots: allowLiveForTarget ? [] : forbiddenLiveVerdorRoots,
     allowDeepLinkProtocolRegistration,
     electronUserDataOverride,
   };

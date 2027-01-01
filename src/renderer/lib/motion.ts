@@ -1295,6 +1295,109 @@ export function createViewSwitchMotionPreset(
   };
 }
 
+/**
+ * 构造右侧协作面板（RSide）专属的「原地瞬态高斯模糊」视图切换动效 Preset（零位移）。
+ *
+ * @remarks
+ * 严格遵循 `spec/0008` 与 `spec/0020` 瞬态模糊预算与三档降级红线：
+ * - `'full'`：全程原地 `opacity` + `filter: blur(<= 3.5px)` 柔焦切换（退场 `blur(3px) / 110ms`，入场 `blur(3.5px) → blur(0px) / 180ms`），零 `x` / `y` 位移；调用方需在动画落稳后回收内联 `filter`；
+ * - `'reduced'`：移除全部高斯模糊与位移，收敛为 `<= 120ms` 纯透明度淡入淡出；
+ * - `'off'`（或窗口不可见）：退化为 `0ms` 瞬态切态，仍保留 `1000ms` 延迟静态骨架防闪屏。
+ *
+ * @param mode - Store 中解析后的动效档位
+ * @param isWindowVisible - 当前宿主窗口是否可见，默认 `true`
+ * @returns 右侧面板原地高斯模糊视图切换 Preset
+ */
+export function createBlurViewSwitchMotionPreset(
+  mode: ResolvedMotionMode,
+  isWindowVisible = true,
+): ViewSwitchMotionPreset {
+  const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
+
+  if (effectiveMode === 'off') {
+    return {
+      exit: {
+        animate: { opacity: 1, filter: 'none' },
+        transition: TRANSITION_INSTANT,
+      },
+      enter: {
+        initial: false,
+        animate: { opacity: 1, filter: 'none' },
+        transition: TRANSITION_INSTANT,
+      },
+      skeleton: {
+        initial: false,
+        animate: { opacity: 1, filter: 'none' },
+        exit: { opacity: 1, filter: 'none' },
+        transition: TRANSITION_INSTANT,
+        enabled: false,
+        effectiveMode,
+      },
+      exitDurationMs: 0,
+      enterDurationMs: 0,
+      enabled: false,
+      effectiveMode,
+    };
+  }
+
+  if (effectiveMode === 'reduced') {
+    const exitSec = VIEW_SWITCH_EXIT_REDUCED_MS / 1000;
+    const enterSec = VIEW_SWITCH_ENTER_REDUCED_MS / 1000;
+    const skelSec = Math.min(REDUCED_FADE_MAX_MS, 100) / 1000;
+    return {
+      exit: {
+        animate: { opacity: 0 },
+        transition: { duration: exitSec, ease: 'easeOut' },
+      },
+      enter: {
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition: { duration: enterSec, ease: 'easeOut' },
+      },
+      skeleton: {
+        initial: { opacity: 0 },
+        animate: { opacity: 1, filter: 'none' },
+        exit: { opacity: 0 },
+        transition: { duration: skelSec, ease: 'easeOut' },
+        enabled: true,
+        effectiveMode,
+      },
+      exitDurationMs: VIEW_SWITCH_EXIT_REDUCED_MS,
+      enterDurationMs: VIEW_SWITCH_ENTER_REDUCED_MS,
+      enabled: true,
+      effectiveMode,
+    };
+  }
+
+  const exitBlurPx = clampTransientBlurPx(3.0);
+  const enterBlurPx = clampTransientBlurPx(3.5);
+  const skeletonBlurPx = clampTransientBlurPx(2.4);
+
+  return {
+    exit: {
+      animate: { opacity: 0, filter: `blur(${exitBlurPx}px)` },
+      transition: { duration: VIEW_SWITCH_EXIT_DURATION_MS / 1000, ease: EASE_MICRO },
+    },
+    enter: {
+      initial: { opacity: 0, filter: `blur(${enterBlurPx}px)` },
+      animate: { opacity: 1, filter: 'blur(0px)' },
+      transition: { duration: VIEW_SWITCH_ENTER_DURATION_MS / 1000, ease: EASE_OUT_EXPO },
+    },
+    skeleton: {
+      initial: { opacity: 0, filter: `blur(${skeletonBlurPx}px)` },
+      animate: { opacity: 1, filter: 'none' },
+      exit: { opacity: 0, filter: 'blur(2px)', transition: { duration: 0.12, ease: EASE_MICRO } },
+      transition: { duration: VIEW_SWITCH_SKELETON_FADE_MS / 1000, ease: EASE_OUT_EXPO },
+      enabled: true,
+      effectiveMode,
+    },
+    exitDurationMs: VIEW_SWITCH_EXIT_DURATION_MS,
+    enterDurationMs: VIEW_SWITCH_ENTER_DURATION_MS,
+    enabled: true,
+    effectiveMode,
+  };
+}
+
 // ==============================
 // 实况看板模块级差量演进编排常量与纯计算函数（design/0011 · spec/0020 · plan/0107）
 // ==============================

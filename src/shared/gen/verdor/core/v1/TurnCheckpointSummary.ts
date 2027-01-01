@@ -14,6 +14,10 @@ export interface TurnCheckpointSummary {
   'cumulativeDeletions'?: (number);
   'files'?: (_verdor_core_v1_CheckpointFileChange)[];
   'skippedLargeFiles'?: (string)[];
+  'statsComputed'?: (boolean);
+  'turnFilesChanged'?: (number);
+  'turnAdditions'?: (number);
+  'turnDeletions'?: (number);
 }
 
 export interface TurnCheckpointSummary__Output {
@@ -27,4 +31,8 @@ export interface TurnCheckpointSummary__Output {
   'cumulativeDeletions': (number);
   'files': (_verdor_core_v1_CheckpointFileChange__Output)[];
   'skippedLargeFiles': (string)[];
+  'statsComputed': (boolean);
+  'turnFilesChanged': (number);
+  'turnAdditions': (number);
+  'turnDeletions': (number);
 }

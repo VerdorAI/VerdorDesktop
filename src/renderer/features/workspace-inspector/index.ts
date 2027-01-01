@@ -48,3 +48,8 @@ export {
 export { GitChangesTab, type GitChangesTabProps } from './GitChangesTab';
 export { WorktreesTab, type WorktreesTabProps } from './WorktreesTab';
 export { CheckpointsTab, type CheckpointsTabProps } from './CheckpointsTab';
+export {
+  CheckpointDiffSheet,
+  type CheckpointDiffSheetProps,
+  type CheckpointDiffTarget,
+} from './CheckpointDiffSheet';

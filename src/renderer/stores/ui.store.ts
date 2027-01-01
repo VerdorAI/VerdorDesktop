@@ -52,6 +52,7 @@ export type {
   SidebarKindFilter,
   SidebarSessionIndicator,
   SidebarViewMode,
+  GitChangesViewMode,
   SupportedLocale,
   ThemeMode,
   UiLanguagePreference,

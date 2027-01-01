@@ -65,6 +65,7 @@ import type { UiStoreState } from './types';
  * - **重置与 DOM 同步**：调用 `reset()` 会将主题与动效属性重新同步至 `document.documentElement`。
  */
 const SIDEBAR_VIEW_MODE_STORAGE_KEY = 'verdor.sidebarViewMode';
+const GIT_CHANGES_VIEW_MODE_STORAGE_KEY = 'verdor.gitChangesViewMode';
 
 function readInitialSidebarViewMode(): 'status' | 'workspace' | 'free' {
   if (typeof window === 'undefined') return 'status';
@@ -74,6 +75,17 @@ function readInitialSidebarViewMode(): 'status' | 'workspace' | 'free' {
     return 'status';
   } catch {
     return 'status';
+  }
+}
+
+function readInitialGitChangesViewMode(): 'tree' | 'list' {
+  if (typeof window === 'undefined') return 'tree';
+  try {
+    const raw = window.localStorage?.getItem(GIT_CHANGES_VIEW_MODE_STORAGE_KEY);
+    if (raw === 'list' || raw === 'tree') return raw;
+    return 'tree';
+  } catch {
+    return 'tree';
   }
 }
 
@@ -101,6 +113,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   sessionReadSeq: {},
 
   rightOpen: false,
+  gitChangesViewMode: readInitialGitChangesViewMode(),
   rightBaseWidth: RIGHT_BASE_WIDTH_DEFAULT,
   rightSplit: false,
   splitRatio: SPLIT_RATIO_DEFAULT,
@@ -217,6 +230,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       localSessionAliases: {},
       sessionReadSeq: {},
       rightOpen: false,
+      gitChangesViewMode: 'tree',
       rightBaseWidth: RIGHT_BASE_WIDTH_DEFAULT,
       rightSplit: false,
       splitRatio: SPLIT_RATIO_DEFAULT,

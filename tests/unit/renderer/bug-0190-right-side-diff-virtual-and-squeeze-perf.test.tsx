@@ -138,12 +138,29 @@ describe('BUG 0190 · RightSide 大批量 Diff 虚拟化、动画门控与挤压
       collapsedMountIds: new Set(['m2']),
       rowHeight: 28,
     });
-    expect(multi.items).toHaveLength(1 + 1 + 200 + 1);
-    expect(multi.totalHeight).toBe(
-      2 * GIT_MULTI_REPO_HEADER_HEIGHT_PX + GIT_MULTI_GROUP_HEADER_HEIGHT_PX + 200 * 28,
-    );
-    expect(multi.indexByRootAndFileId.get(`/repo-a::${gitFileId(files[199]!)}`)).toBe(201);
+    // 多仓无冲突时省略冗余「变更」子分组头（仓库头已展示总文件数与总 Diff），仅保留 2 仓库头 + 200 文件行
+    expect(multi.items).toHaveLength(1 + 200 + 1);
+    expect(multi.totalHeight).toBe(2 * GIT_MULTI_REPO_HEADER_HEIGHT_PX + 200 * 28);
+    expect(multi.indexByRootAndFileId.get(`/repo-a::${gitFileId(files[199]!)}`)).toBe(200);
     expect(multi.indexByRootAndFileId.has(`/repo-b::${gitFileId(files[200]!)}`)).toBe(false);
+
+    // 存在合并冲突时正常生成「冲突」与「变更」双子分组头以清晰区隔
+    const multiWithConflict = flattenMultiMountGitList({
+      entries: [
+        {
+          mount: { mountId: 'm1', root: '/repo-a', label: 'RepoA', isMissing: false },
+          status: { isGitRepo: true, branch: 'main', headCommit: '', dirty: true, ahead: 0, behind: 0, unpushedCommits: [], changes: [] },
+          allFiles: [{ path: 'conflict.ts', status: 'UU', staged: false }, files[0]!],
+          visible: [{ path: 'conflict.ts', status: 'UU', staged: false }, files[0]!],
+        },
+      ],
+      collapsedMountIds: new Set(),
+      rowHeight: 28,
+    });
+    expect(multiWithConflict.items.filter((i) => i.kind === 'group-header')).toHaveLength(2);
+    expect(multiWithConflict.totalHeight).toBe(
+      GIT_MULTI_REPO_HEADER_HEIGHT_PX + 2 * GIT_MULTI_GROUP_HEADER_HEIGHT_PX + 2 * 28,
+    );
   });
 
   it('RightSide 拖拽调宽与上下分栏拖拽期间零磁盘落盘，松手后合并为单次持久化', () => {

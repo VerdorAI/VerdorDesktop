@@ -166,11 +166,13 @@ describe('GitHub SDUI 高斯模糊切换与内联对话标签实时状态同步'
     const { calls, cancel } = attachFakeAnimate(harness.getTree());
     expect(calls).toHaveLength(0);
 
-    // full 档位切页：自动夹紧至 <= 3.5px / <= 300ms，严禁 fill: 'forwards'
+    // full 档位切页：自动夹紧至 <= 3.5px / <= 300ms，纯原地零位移（yPx = 0），严禁 fill: 'forwards'
     harness.rerender({ triggerKey: 'issues', radiusPx: 6, durationMs: 600, children: React.createElement('div', null, 'issues') });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.keyframes[0]?.filter).toBe('blur(3.5px)');
     expect(calls[0]!.keyframes[1]?.filter).toBe('none');
+    expect(calls[0]!.keyframes[0]?.transform).toBeUndefined();
+    expect(calls[0]!.keyframes[1]?.transform).toBeUndefined();
     expect(Number(calls[0]!.options.duration)).toBeLessThanOrEqual(300);
     expect(calls[0]!.options.fill).toBeUndefined();
 

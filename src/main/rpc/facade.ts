@@ -94,6 +94,8 @@ import type {
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
+  GetTurnCheckpointDetailInput,
+  GetTurnCheckpointDetailResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   GetPlatformAICapabilityStatusResponse__Output,
@@ -1327,6 +1329,14 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<ListTurnCheckpointsResponse__Output> {
     return this.sessionService.listTurnCheckpoints(req, nodeId);
+  }
+
+  /** 按需查询单个轮次检查点的详细文件变更清单，详见 {@link SessionRpcService.getTurnCheckpointDetail}。 */
+  public getTurnCheckpointDetail(
+    req: GetTurnCheckpointDetailInput,
+    nodeId?: string,
+  ): Promise<GetTurnCheckpointDetailResponse__Output> {
+    return this.sessionService.getTurnCheckpointDetail(req, nodeId);
   }
 
   /** 查询指定轮次检查点相对当前实时工作区 Unified Diff，详见 {@link SessionRpcService.getTurnCheckpointDiff}。 */

@@ -35,6 +35,8 @@ import type {
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
+  GetTurnCheckpointDetailInput,
+  GetTurnCheckpointDetailResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListSessionForkPointsResponse__Output,
@@ -316,6 +318,11 @@ export interface SessionForkBridge {
 
   /** 查询指定会话各轮次的可回退检查点摘要、累计变更文件统计与外部手改状态。 */
   listTurnCheckpoints(req: ListTurnCheckpointsInput): Promise<ListTurnCheckpointsResponse__Output>;
+
+  /** 按需查询单个指定轮次检查点的累计变更统计、详细文件清单与外部手改状态。 */
+  getTurnCheckpointDetail(
+    req: GetTurnCheckpointDetailInput,
+  ): Promise<GetTurnCheckpointDetailResponse__Output>;
 
   /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
   getTurnCheckpointDiff(

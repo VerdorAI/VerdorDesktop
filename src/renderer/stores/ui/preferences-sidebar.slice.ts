@@ -596,6 +596,7 @@ type PreferencesSidebarActions = Pick<
   | 'setSidebarPeekOpen'
   | 'setSidebarQuery'
   | 'setSidebarViewMode'
+  | 'setGitChangesViewMode'
   | 'setSidebarWorkspaceGroupLimit'
   | 'setSidebarWorkspaceOrder'
   | 'setSidebarKindFilter'
@@ -1359,6 +1360,17 @@ export const createPreferencesSidebarSlice: StateCreator<
     if (typeof window !== 'undefined') {
       try {
         window.localStorage?.setItem('verdor.sidebarViewMode', sidebarViewMode);
+      } catch {
+        // 忽略隐私浏览或受限存储写入失败
+      }
+    }
+  },
+
+  setGitChangesViewMode: (gitChangesViewMode) => {
+    set({ gitChangesViewMode });
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage?.setItem('verdor.gitChangesViewMode', gitChangesViewMode);
       } catch {
         // 忽略隐私浏览或受限存储写入失败
       }

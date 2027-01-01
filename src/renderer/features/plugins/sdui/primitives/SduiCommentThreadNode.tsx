@@ -1661,7 +1661,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     isInitialLoading ? 'loading' : 'ready',
     {
       radiusPx: 2.4,
-      yPx: 2,
+      yPx: 0,
       fromOpacity: 0.36,
       durationMs: 190,
     },
@@ -1670,7 +1670,7 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
     `${filterMode}::${isDiscussionAsyncLoading ? 'async-loading' : 'ready'}`,
     {
       radiusPx: 2.2,
-      yPx: 2,
+      yPx: 0,
       fromOpacity: 0.4,
       durationMs: 180,
     },

@@ -15,6 +15,7 @@ import { FileTypeColorIcon } from '@/components/icons';
 import { VerdorMarkdown } from '@/components/markdown';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice } from './context';
+import { useSduiBlurTransition } from './SduiBlurTransition';
 
 // ==============================
 // 私有数据解析辅助
@@ -83,6 +84,17 @@ export const SduiFilePreviewNode: React.FC<SduiFilePreviewNodeProps> = ({
     [node.text, props, sliceData],
   );
   const renderAsMarkdown = props.renderAs === 'markdown';
+  const previewPhase =
+    loading && !preview.content ? 'loading' : !preview.content ? 'empty' : 'ready';
+  const previewBlurRef = useSduiBlurTransition<HTMLDivElement>(
+    `${previewPhase}::${preview.path}::${renderAsMarkdown ? 'md' : 'code'}`,
+    {
+      radiusPx: 2.4,
+      yPx: 0,
+      fromOpacity: 0.36,
+      durationMs: 190,
+    },
+  );
 
   return (
     <div
@@ -133,7 +145,7 @@ export const SduiFilePreviewNode: React.FC<SduiFilePreviewNodeProps> = ({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-auto select-text">
+      <div ref={previewBlurRef} className="min-h-0 flex-1 overflow-auto select-text">
         {loading && !preview.content ? (
           <div className="px-3.5 py-6 text-center text-[12px] text-muted-foreground select-none">
             正在读取文件内容…

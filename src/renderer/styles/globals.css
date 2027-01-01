@@ -3240,61 +3240,146 @@ html[data-motion='reduced'] .session-row-pin {
   transition: none;
 }
 
-/* 右侧 Git 变更列表固定右栏：左侧 32px 平滑曲线羽化淡出，替代硬竖线截断并与行底色/滑板无缝融合 */
+/* 右侧 Git 变更列表、文件树与文件搜索列表固定右栏透明化 + 左侧内容 Alpha 羽化裁切：
+ * 右侧固定栏恒为 transparent，彻底消除不透明遮罩截断底层 useHoverPlate 滑板导致的左右割裂；
+ * 长文件名发生水平溢出或 Hover 展开操作按钮贴近右栏时，改由左侧文字自身通过 mask-image 柔隐淡出防叠字。 */
 .verdor-git-rail-fade {
-  --git-rail-bg: var(--card);
-  background-color: var(--git-rail-bg);
-  transition: background-color 150ms ease-out;
+  background-color: transparent;
 }
 
-.verdor-git-rail-fade::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 100%;
-  width: 32px;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    transparent 0%,
-    color-mix(in srgb, var(--git-rail-bg) 38%, transparent) 38%,
-    color-mix(in srgb, var(--git-rail-bg) 82%, transparent) 72%,
-    var(--git-rail-bg) 100%
+/* 未水平溢出态：左侧 flex-1 轨道末端 10px 柔隐，仅在 Hover 展开行尾按钮挤窄文本间隙时无感淡出 */
+.verdor-rail-left-clip {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    transparent 0px,
+    rgb(0 0 0 / 55%) 4px,
+    black 10px
+  );
+  mask-image: linear-gradient(
+    to left,
+    transparent 0px,
+    rgb(0 0 0 / 55%) 4px,
+    black 10px
   );
 }
 
-[data-slot='git-file-row']:hover > .verdor-git-rail-fade,
-[data-slot='git-file-row']:focus-within > .verdor-git-rail-fade,
-[data-slot='git-repo-header-row']:hover > .verdor-git-rail-fade,
-[data-slot='git-repo-header-row']:focus-within > .verdor-git-rail-fade {
-  --git-rail-bg: color-mix(in srgb, var(--accent) 60%, var(--card));
+/* 水平溢出态：按滚动容器同步的视口宽、水平滚距与该行右栏宽度，在文字进入透明右栏前 24px 柔隐至 alpha=0；
+ * 滚到最右端时（hscroll-max - hscroll-left = 0）羽化宽度自动归零，确保最长文件名末尾字符 100% 锐利可见。 */
+[data-horizontal-overflow='true'] .verdor-hscroll-left-mask {
+  --_rail-w: calc(
+    var(--verdor-row-rail-w, var(--verdor-hscroll-rail-w, 64px))
+    + var(--_rail-hover-extra, 0px)
+  );
+  --_cut: max(
+    0px,
+    calc(
+      var(--verdor-hscroll-left, 0px)
+      + var(--verdor-hscroll-vp, 9999px)
+      - var(--verdor-row-inset-left, 0px)
+      - var(--_rail-w)
+    )
+  );
+  --_fade: clamp(
+    0px,
+    calc(var(--verdor-hscroll-max, 0px) - var(--verdor-hscroll-left, 0px)),
+    24px
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    black 0,
+    black max(0px, calc(var(--_cut) - var(--_fade))),
+    rgb(0 0 0 / 42%) max(0px, calc(var(--_cut) - var(--_fade) * 0.42)),
+    transparent var(--_cut)
+  );
+  mask-image: linear-gradient(
+    to right,
+    black 0,
+    black max(0px, calc(var(--_cut) - var(--_fade))),
+    rgb(0 0 0 / 42%) max(0px, calc(var(--_cut) - var(--_fade) * 0.42)),
+    transparent var(--_cut)
+  );
 }
 
-[data-slot='git-list-scroll'][data-scrolling='true']
-  [data-slot='git-file-row']:hover
-  > .verdor-git-rail-fade,
-[data-slot='git-list-scroll'][data-scrolling='true']
-  [data-slot='git-repo-header-row']:hover
-  > .verdor-git-rail-fade {
-  --git-rail-bg: var(--card);
+/* 水平溢出态下，带 Hover 展开按钮的行在悬停/聚焦时同步左移裁切边界，避免长文本透出在刚展开的按钮下方 */
+[data-horizontal-overflow='true']:not([data-scrolling='true'])
+  [data-has-hover-actions='true']:hover
+  .verdor-hscroll-left-mask,
+[data-horizontal-overflow='true']
+  [data-has-hover-actions='true']:focus-within
+  .verdor-hscroll-left-mask {
+  --_rail-hover-extra: var(--verdor-row-hover-extra, 24px);
 }
 
-[data-slot='git-file-row'][data-active='true'] > .verdor-git-rail-fade {
-  --git-rail-bg: var(--accent);
+/* 多仓 Git 列表缩进 pl-2（8px）补偿行左缘偏移，保持裁切边界与视口右栏像素对齐 */
+[data-slot='git-multi-mount-list'] [data-slot='git-file-row'] {
+  --verdor-row-inset-left: 8px;
 }
 
-.verdor-git-rail-fade[data-conflict-header='true'] {
-  --git-rail-bg: color-mix(in srgb, var(--amber) 8%, var(--card));
+/* 水平溢出态下 sticky 左固定的仓库头按钮限宽避让透明右栏，自带 truncate 省略且绝不叠字 */
+[data-slot='git-list-scroll'][data-horizontal-overflow='true']
+  [data-slot='git-repo-header-row']
+  > button {
+  max-width: max(0px, calc(var(--verdor-hscroll-vp, 100%) - var(--verdor-row-rail-w, 108px)));
 }
 
-html[data-motion='reduced'] .verdor-git-rail-fade {
+/* 文件搜索列表：未水平溢出时允许左侧路径按钮自然收缩防撞右栏，溢出时保持 min-w-max 撑开水平滚动 */
+[data-slot='file-search-scroll'][data-horizontal-overflow='false']
+  [data-slot='right-files-search-open-btn'] {
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to left,
+    transparent 0px,
+    rgb(0 0 0 / 55%) 4px,
+    black 10px
+  );
+  mask-image: linear-gradient(
+    to left,
+    transparent 0px,
+    rgb(0 0 0 / 55%) 4px,
+    black 10px
+  );
+}
+
+/* 文件树渐入操作区右侧存在 Git 徽标时留出 4px 呼吸距，无徽标时右缘与列表右基准线齐平 */
+[data-slot='file-tree-row-actions-reveal']:not(:last-child) {
+  margin-right: 4px;
+}
+
+/* 滚动静默期冻结右侧列表行尾 Hover 按钮（FileTree @ / 定位渐入、Git 撤销滑入），防止快速滚轮扫过时闪烁 */
+[data-scrolling='true'] .group:hover [data-slot='file-tree-row-actions-reveal'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+[data-scrolling='true'] .group:hover [data-slot='git-row-actions-reveal'] {
+  grid-template-columns: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+html[data-motion='reduced'] [data-slot='file-tree-row-actions-reveal'],
+html[data-motion='reduced'] [data-slot='git-row-actions-reveal'],
+html[data-motion='reduced'] [data-slot='git-row-actions-reveal'] > div {
+  transform: none;
+  transition: opacity 100ms ease-out;
+}
+
+html[data-motion='off'] [data-slot='file-tree-row-actions-reveal'],
+html[data-motion='off'] [data-slot='git-row-actions-reveal'],
+html[data-motion='off'] [data-slot='git-row-actions-reveal'] > div {
+  transform: none;
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .verdor-git-rail-fade {
-    transition: none;
+  html:not([data-motion='full']) [data-slot='file-tree-row-actions-reveal'],
+  html:not([data-motion='full']) [data-slot='git-row-actions-reveal'],
+  html:not([data-motion='full']) [data-slot='git-row-actions-reveal'] > div {
+    transform: none;
+    transition: opacity 100ms ease-out;
   }
 }
 
@@ -3317,10 +3402,10 @@ html[data-motion='off'] .session-row-actions {
   transition: none;
 }
 
-/* 侧栏会话卡片后台任务右上角边框拐角四格小 R 角顺时针指示器（子智能体 / WAITING_ASYNC / 会话级后台终端与定时任务）：
- * 收敛原整卡高亮绕边至跨卡片右上角 border 拐角的 12×12px 微凸十字四等分角标（top/right: -2px，
- * 十字中心略靠内对应 8px 圆角弧顶且严守行间 2px 安全间距；外角取用七档阶梯 --verdor-radius-xs = 2px，
- * 内角 0 配 1.5px 十字切缝，零遮挡时间 / Pin / Hover 按钮），
+/* 侧栏会话卡片后台任务时间槽四格小 R 角顺时针指示器（子智能体 / WAITING_ASYNC / 会话级后台终端与定时任务）：
+ * 置于第 1 行右侧时间槽位（替换相对时间文本，复用 .session-row-time 的 Hover / 聚焦 / 菜单左滑淡出与滚动冻结规则）；
+ * 采用 11×11px 整数像素栅格（每格 5×5px + 1px 十字切缝，外角取用七档阶梯 --verdor-radius-xs = 2px、内角 0），
+ * 与左侧 14px Agent 图标、10.5px 时间体量及右侧 Pin 图标比例协调且 1x/2x 屏均锐利清晰；
  * 四块按左上(0)→右上(1)→右下(2)→左下(3) 顺时针柔和接力亮起，纯合成层 opacity 关键帧（零重排、零 blur、零 GPU 遮罩）；
  * 滚动/拖拽/离屏自动暂停，reduced/off 保留静态阶梯明暗降级。 */
 @keyframes verdor-sidebar-bg-quad-step {
@@ -3345,18 +3430,19 @@ html[data-motion='off'] .session-row-actions {
 }
 
 .verdor-sidebar-bg-quad {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  z-index: 3;
   display: inline-grid;
   grid-template-columns: repeat(2, 1fr);
   grid-template-rows: repeat(2, 1fr);
-  gap: 1.5px;
-  width: 12px;
-  height: 12px;
+  gap: 1px;
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
   pointer-events: none;
   color: color-mix(in srgb, var(--primary) 82%, var(--muted-foreground));
+}
+
+.verdor-sidebar-bg-quad:not(:last-child) {
+  margin-right: 2px;
 }
 
 .verdor-sidebar-bg-quad[data-active='true'] {
@@ -3448,6 +3534,30 @@ html[data-motion='off'] .verdor-sidebar-bg-quad-cell[data-quad-step='3'] {
   html:not([data-motion='full']) .verdor-sidebar-bg-quad-cell[data-quad-step='3'] {
     opacity: 0.16;
   }
+}
+
+/* 侧栏跨语义域隔离细线（置顶 / 活跃状态 / 历史时间轴 · 极轻羽化发丝线，100% 语义 Token 双主题自适应） */
+.verdor-sidebar-zone-divider-line {
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 6%, transparent) 18%,
+    color-mix(in srgb, var(--foreground) 6%, transparent) 82%,
+    transparent 100%
+  );
+}
+
+.dark .verdor-sidebar-zone-divider-line,
+html[data-theme='dark'] .verdor-sidebar-zone-divider-line {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 5%, transparent) 18%,
+    color-mix(in srgb, var(--foreground) 5%, transparent) 82%,
+    transparent 100%
+  );
 }
 
 /* 统一文件内悬浮查找高亮（CSS Custom Highlight API + 行锚点兜底，BUG 0139） */

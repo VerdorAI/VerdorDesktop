@@ -289,7 +289,7 @@ describe('Sidebar 虚拟滚动与动效稳定性回归守护', () => {
 
     const layoutA = flattenSidebarSectionsToVirtualRows(sections, {});
     expect(layoutA.sessionRowTopByKey.get('node-a::shared-1')).toBe(26);
-    expect(layoutA.sessionRowTopByKey.get('node-b::shared-1')).toBe(118);
+    expect(layoutA.sessionRowTopByKey.get('node-b::shared-1')).toBe(124);
 
     // 同组同高两张卡片互换顺序，geometrySignature 保持恒定（避免无谓 virtualizer.measure()）
     const s1 = makeSessionSummary({ sessionId: 'eq-1', title: '同组一', latestSeq: '1', lastReadSeq: '1', updatedUnixMs: String(nowMs) });

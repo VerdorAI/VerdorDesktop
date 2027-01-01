@@ -187,6 +187,8 @@ import {
   type GetQuickShellTranscriptResponse__Output,
   GetSessionCommandResultInput,
   GetSessionCommandResultResponse__Output,
+  GetTurnCheckpointDetailInput,
+  GetTurnCheckpointDetailResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListTurnCheckpointsInput,
@@ -1081,6 +1083,16 @@ export class ElectronIpcAdapter implements VerdorClient {
       hasExternalUncommittedDrift: false,
       externalDriftFiles: [],
     });
+  }
+
+  /** 按需查询单个指定轮次检查点的累计变更统计、文件明细清单与外部手改状态。 */
+  getTurnCheckpointDetail(
+    req: GetTurnCheckpointDetailInput,
+  ): Promise<GetTurnCheckpointDetailResponse__Output> {
+    if (typeof this.bridge.getTurnCheckpointDetail === 'function') {
+      return this.bridge.getTurnCheckpointDetail(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.GetTurnCheckpointDetail'));
   }
 
   /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */

@@ -1,11 +1,11 @@
 /**
- * `[Test]` 侧栏会话卡片后台运行右上角四格 R 角方格指示器（子智能体 / `WAITING_ASYNC` / 会话级后台终端与定时任务）全链路单测。
+ * `[Test]` 侧栏会话卡片时间槽四格 R 角方格后台指示器（子智能体 / `WAITING_ASYNC` / 会话级后台终端与定时任务）全链路单测。
  *
  * @remarks
  * 严守 `spec/0003`（`<= 400` 行）、`spec/0008` 与 `spec/0015`：覆盖 `isSessionBackgroundTaskRunning` 分类门控、
  * `selectSidebarRunningBgTaskSig` 多节点隔离与低频稳定性、`applyBackgroundTaskNotice` /
  * `refreshActiveSessionTasks` 单调序号跨机时钟免疫与防提前闪烁、`hydrateSessionTasks`/`refreshSessionTasks`
- * 节点分桶隔离及 `SidebarSessionRow` 右上角四格指示器共存/暂隐与顺时针四步相位矩阵。
+ * 节点分桶隔离及 `SidebarSessionRow` 时间槽四格指示器替换时间/复用 Hover 淡出/置顶共存/暂隐与顺时针四步相位矩阵。
  */
 
 import fs from 'node:fs';
@@ -281,31 +281,35 @@ describe('isSessionBackgroundTaskRunning 与多节点低频签名选择器', () 
   });
 });
 
-describe('SidebarSessionRow 右上角边框四格小 R 角后台指示器矩阵', () => {
-  it('普通空闲行与仅主对话常规回复行不挂载指示器，后台任务行在普通态、选中态与置顶态均独立挂载卡片右上角角标', () => {
+describe('SidebarSessionRow 时间槽四格小 R 角后台指示器矩阵', () => {
+  it('普通空闲行与仅主对话常规回复行显示相对时间且不挂载四格，后台任务行在时间槽位替换时间并复用 session-row-time Hover 淡出', () => {
     const idleHtml = renderRow(makeRowProps(makeSession('s-idle')));
     expect(idleHtml).not.toContain('data-slot="session-bg-running-indicator"');
     expect(idleHtml).not.toContain('data-slot="session-bg-orbit"');
     expect(idleHtml).not.toContain('data-bg-running="true"');
+    expect(idleHtml).toContain('>1m<');
 
     const mainRunningHtml = renderRow(makeRowProps(makeSession('s-main'), { indicator: 'running', hasBackgroundTaskRunning: false }));
     expect(mainRunningHtml).not.toContain('data-slot="session-bg-running-indicator"');
     expect(mainRunningHtml).toContain('data-slot="session-status-spine"');
+    expect(mainRunningHtml).toContain('>1m<');
 
     const bgIdleHtml = renderRow(makeRowProps(makeSession('s-bg-idle'), { hasBackgroundTaskRunning: true }));
     expect(bgIdleHtml).toContain('data-slot="session-bg-running-indicator"');
     expect(bgIdleHtml).toContain('data-bg-running="true"');
     expect(bgIdleHtml).not.toContain('data-slot="session-bg-orbit"');
-    // 独立挂在按钮外层（卡片右上角边框拐角），且 2×2 网格 DOM 顺时针映射顺序：左上(0) -> 右上(1) -> 左下(3) -> 右下(2)
+    // 挂在 session-meta-time 内部替换相对时间文本，携带 session-row-time 随 Hover 淡出，且 2×2 顺时针顺序为 0 -> 1 -> 3 -> 2
+    expect(bgIdleHtml).not.toContain('>1m<');
     expect(bgIdleHtml).toMatch(
-      /<\/button><span[^>]*data-slot="session-bg-running-indicator"[\s\S]*data-quad-step="0"[\s\S]*data-quad-step="1"[\s\S]*data-quad-step="3"[\s\S]*data-quad-step="2"/,
+      /data-slot="session-meta-time"[^>]*><span[^>]*data-slot="session-bg-running-indicator"[^>]*class="session-row-time verdor-sidebar-bg-quad"[\s\S]*data-quad-step="0"[\s\S]*data-quad-step="1"[\s\S]*data-quad-step="3"[\s\S]*data-quad-step="2"/,
     );
 
     const bgActiveHtml = renderRow(makeRowProps(makeSession('s-bg-active'), { isActive: true, hasBackgroundTaskRunning: true }));
     expect(bgActiveHtml).toContain('data-slot="session-bg-running-indicator"');
     expect(bgActiveHtml).toContain('data-active="true"');
+    expect(bgActiveHtml).not.toContain('>1m<');
 
-    // 已置顶 + +N -M + 标签胶囊共存时，独立角标不改变第 1 行时间/Pin 与第 2 行联合槽任何结构
+    // 已置顶 + +N -M + 标签胶囊共存时，四格位于置顶图标左侧替换时间，不破坏第 2 行联合槽结构
     const bgPinnedWithRightSlotHtml = renderRow(
       makeRowProps(
         makeSession('s-bg-pinned', {
@@ -327,6 +331,10 @@ describe('SidebarSessionRow 右上角边框四格小 R 角后台指示器矩阵'
     expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-pin-indicator"');
     expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-sidebar-right-slot"');
     expect(bgPinnedWithRightSlotHtml).toContain('data-slot="session-bg-running-indicator"');
+    expect(bgPinnedWithRightSlotHtml).not.toContain('>1m<');
+    expect(bgPinnedWithRightSlotHtml.indexOf('data-slot="session-bg-running-indicator"')).toBeLessThan(
+      bgPinnedWithRightSlotHtml.indexOf('data-slot="session-pin-indicator"'),
+    );
 
     expect(
       renderRow(makeRowProps(makeSession('s-wait', { foregroundPhase: 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' }))),

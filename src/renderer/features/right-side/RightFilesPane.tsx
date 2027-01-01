@@ -41,6 +41,7 @@ import {
   type ContextMenuActionItem,
 } from '@/components/ui/local-file-actions-menu';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useHorizontalRailFade } from '@/components/ui/useHorizontalRailFade';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
@@ -1406,24 +1407,29 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     const target = resolveEntryTarget(entry.path);
     const displayPath = target.mountLabel ? `${target.mountLabel}/${target.relPath}` : target.relPath;
     return (
-      <button
-        type="button"
-        className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-        title={t('files.tree.quotePath', { path: displayPath })}
-        aria-label={t('files.tree.quotePath', { path: displayPath })}
-        onPointerDown={(event) => {
-          event.stopPropagation();
-        }}
-        onMouseDown={(event) => {
-          event.stopPropagation();
-        }}
-        onClick={(event) => {
-          event.stopPropagation();
-          quote(target.relPath, target.mountLabel);
-        }}
+      <div
+        data-slot="file-tree-row-actions-reveal"
+        className="flex shrink-0 items-center opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
       >
-        <AtSign className="size-3" />
-      </button>
+        <button
+          type="button"
+          className={action}
+          title={t('files.tree.quotePath', { path: displayPath })}
+          aria-label={t('files.tree.quotePath', { path: displayPath })}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+          }}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            quote(target.relPath, target.mountLabel);
+          }}
+        >
+          <AtSign className="size-3" />
+        </button>
+      </div>
     );
   };
 
@@ -1964,7 +1970,16 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 
   const hasWorkspace = activeRoots.length > 0;
   const activeLabelDrag = useActiveLabelDrag();
-  const searchHoverPlate = useHoverPlate();
+  const searchScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const searchHoverPlate = useHoverPlate({
+    rowSelector: '[data-slot="right-files-search-row"]',
+  });
+  useHorizontalRailFade({
+    scrollRef: searchScrollRef,
+    enabled: Boolean(flat && !isSearchTreeMode),
+    defaultRailWidthPx: 54,
+    contentSig: `${renderedFoundEntries.length}:${term}:${isMultiMount ? 'multi' : 'single'}`,
+  });
   const draggingTreeEntryPath =
     activeLabelDrag?.phase === 'dragging' &&
     activeLabelDrag.source.id.startsWith(`file-tree:${paneIdx}:`)
@@ -2319,7 +2334,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         ? `${target.mountLabel}/${target.relPath}`
                         : target.relPath;
                       return (
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                        <div
+                          data-slot="file-tree-row-actions-reveal"
+                          className="flex shrink-0 items-center gap-0.5 opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+                        >
                           <button
                             type="button"
                             data-slot="right-files-search-locate-btn"
@@ -2368,7 +2386,11 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               </div>
             ) : flat ? (
               <div
-                ref={searchHoverPlate.containerRef}
+                ref={(node) => {
+                  searchScrollRef.current = node;
+                  searchHoverPlate.containerRef.current = node;
+                }}
+                data-slot="file-search-scroll"
                 onMouseLeave={searchHoverPlate.hide}
                 className="relative min-h-0 flex-1 overflow-auto"
               >
@@ -2428,7 +2450,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       <button
                         type="button"
                         data-slot="right-files-search-open-btn"
-                        className="flex min-w-max flex-1 cursor-pointer items-center gap-1.5 pl-2 pr-2 text-left whitespace-nowrap"
+                        className="verdor-hscroll-left-mask flex min-w-max flex-1 cursor-pointer items-center gap-1.5 pl-2 pr-2 text-left whitespace-nowrap"
                         onPointerDown={(event) => {
                           const descriptor = buildFileLabelDragDescriptor({
                             sourceId: `file-search:${paneIdx}:${item.root}:${item.path}`,
@@ -2462,12 +2484,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       </button>
                       <div
                         data-slot="right-files-search-row-right-rail"
-                        className={cn(
-                          'sticky right-0 z-[1] flex h-full shrink-0 items-center gap-1 rounded-r-md pl-1.5 pr-2',
-                          isRowSelected
-                            ? 'bg-accent'
-                            : 'bg-card group-hover:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))] group-focus-within:bg-[color-mix(in_srgb,var(--accent)_60%,var(--card))]',
-                        )}
+                        className="sticky right-0 z-[1] flex h-full shrink-0 items-center rounded-r-md bg-transparent pl-1.5 pr-2"
                       >
                       {!unsupported && (
                         <button
@@ -2490,27 +2507,28 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           <LocateFixed className="size-3.5" />
                         </button>
                       )}
-                      <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
-                        <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
-                          <button
-                            type="button"
-                            className={action}
-                            title={t('files.tree.quotePath', { path: displayPath })}
-                            aria-label={t('files.tree.quotePath', { path: displayPath })}
-                            onPointerDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onMouseDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              quote(item.path, item.mountLabel);
-                            }}
-                          >
-                            <AtSign className="size-3" />
-                          </button>
-                        </div>
+                      <div
+                        data-slot="file-tree-row-actions-reveal"
+                        className="flex shrink-0 items-center opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+                      >
+                        <button
+                          type="button"
+                          className={action}
+                          title={t('files.tree.quotePath', { path: displayPath })}
+                          aria-label={t('files.tree.quotePath', { path: displayPath })}
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onMouseDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            quote(item.path, item.mountLabel);
+                          }}
+                        >
+                          <AtSign className="size-3" />
+                        </button>
                       </div>
                       <FileGitStatusBadge
                         status={rowGitStatus}

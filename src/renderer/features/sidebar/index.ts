@@ -78,6 +78,7 @@ export {
   SIDEBAR_SECTION_GAP_PX,
   SIDEBAR_SESSION_ROW_GAP_PX,
   SIDEBAR_SESSION_ROW_HEIGHT_PX,
+  SIDEBAR_ZONE_DIVIDER_GAP_PX,
   buildSidebarStatusSections,
   buildSidebarWorkspaceSections,
   computeStableNameHash,
@@ -117,6 +118,7 @@ export {
   type SidebarCardLayoutSnapshot,
   type SidebarCardMotionPlan,
   type SidebarCardMotionRole,
+  type SidebarHeaderLayoutSnapshot,
   type UseSidebarActivePlateOptions,
   type UseSidebarCardChoreographyOptions,
 } from './useSidebarMotion';

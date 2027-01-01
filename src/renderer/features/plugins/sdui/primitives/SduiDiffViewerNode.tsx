@@ -785,7 +785,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   useSduiBlurTransition<HTMLDivElement>(`${mode}::${diffViewportPhase}`, {
     externalRef: scrollRef,
     radiusPx: 2.4,
-    yPx: 2,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 190,
   });

@@ -41,6 +41,8 @@ import type { GetSessionRightSideStateRequest as _verdor_core_v1_GetSessionRight
 import type { GetSessionRightSideStateResponse as _verdor_core_v1_GetSessionRightSideStateResponse, GetSessionRightSideStateResponse__Output as _verdor_core_v1_GetSessionRightSideStateResponse__Output } from '../../../verdor/core/v1/GetSessionRightSideStateResponse';
 import type { GetSessionSnapshotRequest as _verdor_core_v1_GetSessionSnapshotRequest, GetSessionSnapshotRequest__Output as _verdor_core_v1_GetSessionSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionSnapshotRequest';
 import type { GetSessionSnapshotResponse as _verdor_core_v1_GetSessionSnapshotResponse, GetSessionSnapshotResponse__Output as _verdor_core_v1_GetSessionSnapshotResponse__Output } from '../../../verdor/core/v1/GetSessionSnapshotResponse';
+import type { GetTurnCheckpointDetailRequest as _verdor_core_v1_GetTurnCheckpointDetailRequest, GetTurnCheckpointDetailRequest__Output as _verdor_core_v1_GetTurnCheckpointDetailRequest__Output } from '../../../verdor/core/v1/GetTurnCheckpointDetailRequest';
+import type { GetTurnCheckpointDetailResponse as _verdor_core_v1_GetTurnCheckpointDetailResponse, GetTurnCheckpointDetailResponse__Output as _verdor_core_v1_GetTurnCheckpointDetailResponse__Output } from '../../../verdor/core/v1/GetTurnCheckpointDetailResponse';
 import type { GetTurnCheckpointDiffRequest as _verdor_core_v1_GetTurnCheckpointDiffRequest, GetTurnCheckpointDiffRequest__Output as _verdor_core_v1_GetTurnCheckpointDiffRequest__Output } from '../../../verdor/core/v1/GetTurnCheckpointDiffRequest';
 import type { GetTurnCheckpointDiffResponse as _verdor_core_v1_GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output as _verdor_core_v1_GetTurnCheckpointDiffResponse__Output } from '../../../verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { ListSessionForkPointsRequest as _verdor_core_v1_ListSessionForkPointsRequest, ListSessionForkPointsRequest__Output as _verdor_core_v1_ListSessionForkPointsRequest__Output } from '../../../verdor/core/v1/ListSessionForkPointsRequest';
@@ -260,6 +262,15 @@ export interface SessionServiceClient extends grpc.Client {
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
+  
+  GetTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  getTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  getTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  getTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
+  getTurnCheckpointDetail(argument: _verdor_core_v1_GetTurnCheckpointDetailRequest, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDetailResponse__Output>): grpc.ClientUnaryCall;
   
   GetTurnCheckpointDiff(argument: _verdor_core_v1_GetTurnCheckpointDiffRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDiffResponse__Output>): grpc.ClientUnaryCall;
   GetTurnCheckpointDiff(argument: _verdor_core_v1_GetTurnCheckpointDiffRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetTurnCheckpointDiffResponse__Output>): grpc.ClientUnaryCall;
@@ -507,6 +518,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   
   GetSessionSnapshot: grpc.handleUnaryCall<_verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse>;
   
+  GetTurnCheckpointDetail: grpc.handleUnaryCall<_verdor_core_v1_GetTurnCheckpointDetailRequest__Output, _verdor_core_v1_GetTurnCheckpointDetailResponse>;
+  
   GetTurnCheckpointDiff: grpc.handleUnaryCall<_verdor_core_v1_GetTurnCheckpointDiffRequest__Output, _verdor_core_v1_GetTurnCheckpointDiffResponse>;
   
   ListSessionForkPoints: grpc.handleUnaryCall<_verdor_core_v1_ListSessionForkPointsRequest__Output, _verdor_core_v1_ListSessionForkPointsResponse>;
@@ -576,6 +589,7 @@ export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   GetSessionCommandResult: MethodDefinition<_verdor_core_v1_GetSessionCommandResultRequest, _verdor_core_v1_GetSessionCommandResultResponse, _verdor_core_v1_GetSessionCommandResultRequest__Output, _verdor_core_v1_GetSessionCommandResultResponse__Output>
   GetSessionRightSideState: MethodDefinition<_verdor_core_v1_GetSessionRightSideStateRequest, _verdor_core_v1_GetSessionRightSideStateResponse, _verdor_core_v1_GetSessionRightSideStateRequest__Output, _verdor_core_v1_GetSessionRightSideStateResponse__Output>
   GetSessionSnapshot: MethodDefinition<_verdor_core_v1_GetSessionSnapshotRequest, _verdor_core_v1_GetSessionSnapshotResponse, _verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse__Output>
+  GetTurnCheckpointDetail: MethodDefinition<_verdor_core_v1_GetTurnCheckpointDetailRequest, _verdor_core_v1_GetTurnCheckpointDetailResponse, _verdor_core_v1_GetTurnCheckpointDetailRequest__Output, _verdor_core_v1_GetTurnCheckpointDetailResponse__Output>
   GetTurnCheckpointDiff: MethodDefinition<_verdor_core_v1_GetTurnCheckpointDiffRequest, _verdor_core_v1_GetTurnCheckpointDiffResponse, _verdor_core_v1_GetTurnCheckpointDiffRequest__Output, _verdor_core_v1_GetTurnCheckpointDiffResponse__Output>
   ListSessionForkPoints: MethodDefinition<_verdor_core_v1_ListSessionForkPointsRequest, _verdor_core_v1_ListSessionForkPointsResponse, _verdor_core_v1_ListSessionForkPointsRequest__Output, _verdor_core_v1_ListSessionForkPointsResponse__Output>
   ListSessionMessages: MethodDefinition<_verdor_core_v1_ListSessionMessagesRequest, _verdor_core_v1_ListSessionMessagesResponse, _verdor_core_v1_ListSessionMessagesRequest__Output, _verdor_core_v1_ListSessionMessagesResponse__Output>

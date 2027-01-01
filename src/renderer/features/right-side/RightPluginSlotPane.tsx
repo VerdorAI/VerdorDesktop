@@ -78,7 +78,7 @@ export interface RightPluginSlotPaneProps {
  * 1:1 对齐原生 `RightGitPane` 历史镜像双栏工艺，避免右侧再叠一层空轨。
  */
 function hasActiveMirroredGitGraph(
-  node: PluginViewNodeDto | undefined,
+  node: PluginViewNodeDto | null | undefined,
   state: Record<string, unknown>,
 ): boolean {
   if (!node) return false;
@@ -254,7 +254,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
     () =>
       createTransientBlurPreset(resolvedMotionMode, {
         radiusPx: 3,
-        yPx: 4,
+        yPx: 0,
         durationMs: 220,
         isWindowVisible,
       }),
@@ -504,7 +504,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const railBlurRef = useSduiBlurTransition<HTMLDivElement>(railTransitionKey, {
     enabled: !hideCompactList,
     radiusPx: 2.6,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.34,
     durationMs: 200,
   });
@@ -520,7 +520,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const sheetSlotBlurRef = useSduiBlurTransition<HTMLDivElement>(sheetSlotTransitionKey, {
     enabled: showSheet,
     radiusPx: 2.4,
-    yPx: 3,
+    yPx: 0,
     fromOpacity: 0.36,
     durationMs: 200,
   });

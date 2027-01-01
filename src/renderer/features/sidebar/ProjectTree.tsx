@@ -11,11 +11,18 @@ import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
+  Activity,
+  AlertCircle,
   Archive,
+  CalendarDays,
+  CheckCircle2,
   ChevronDown,
-  ChevronRight,
+  Clock,
+  Folder,
   Folders,
+  History,
   Loader2,
+  MessageSquare,
   Pin,
   Plus,
 } from 'lucide-react';
@@ -130,6 +137,7 @@ import {
   useSidebarActivePlate,
   useSidebarCardChoreography,
   type SidebarCardLayoutSnapshot,
+  type SidebarHeaderLayoutSnapshot,
 } from './useSidebarMotion';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
 import { makeScopedSessionKey } from '@/stores/ui.store';
@@ -183,6 +191,7 @@ const EMPTY_FLAT_LAYOUT: FlattenedSidebarVirtualLayout = {
   geometrySignature: '',
   orderSignature: '',
   virtualCards: [],
+  virtualHeaders: [],
   sessionRowIndexByKey: new Map(),
   sessionRowIndexById: new Map(),
   sessionRowTopByKey: new Map(),
@@ -195,8 +204,10 @@ const LARGE_SESSION_LIST_THRESHOLD = 60;
 export const SIDEBAR_GROUP_HEADER_HEIGHT_PX = 22;
 /** 侧边栏虚拟列表分组标题与首条会话行间距（像素，对应 `space-y-1`）。 */
 export const SIDEBAR_GROUP_HEADER_GAP_PX = 4;
-/** 侧边栏虚拟列表相邻状态分组之间的垂直间距（像素，对应 `space-y-3`）。 */
+/** 侧边栏虚拟列表相邻同域分组之间的垂直间距（像素，对应 `space-y-3`）。 */
 export const SIDEBAR_SECTION_GAP_PX = 12;
+/** 侧边栏虚拟列表跨语义域隔离分隔带（置顶 / 活跃状态 / 历史时间轴，或工作区 / 兜底）总高度（像素）。 */
+export const SIDEBAR_ZONE_DIVIDER_GAP_PX = 18;
 /** 侧边栏单条恒高会话卡片高度（像素，对应 `h-[54px]`）。 */
 export const SIDEBAR_SESSION_ROW_HEIGHT_PX = 54;
 /** 侧边栏相邻会话卡片行间距（像素，对应 `space-y-0.5`）。 */
@@ -268,6 +279,10 @@ export type FlatSidebarVirtualItem =
       readonly height: number;
       readonly paddingTopPx: number;
       readonly paddingBottomPx: number;
+      /** 当前分组头上方是否跨越不同语义域（如置顶↔状态、状态↔历史），需展示隔离分隔带。 */
+      readonly hasLeadingDivider: boolean;
+      /** 跨语义域分隔带标识（例如 `'pinned:active'`、`'active:history'`），无分隔带时为 `null`。 */
+      readonly dividerBetween: string | null;
       readonly hasApproval: boolean;
       readonly hasFailed: boolean;
       readonly hasRunning: boolean;
@@ -348,10 +363,142 @@ export interface FlattenedSidebarVirtualLayout {
   readonly orderSignature: string;
   /** 全量业务卡片坐标快照（按槽位唯一键索引），供纯数据 FLIP 编排使用（P0-03 / P1-04）。 */
   readonly virtualCards: readonly SidebarCardLayoutSnapshot[];
+  /** 全量分组头（含上方跨语义域分隔线）坐标快照，供同步挤压推移与 `hr` 轻柔显隐动效使用。 */
+  readonly virtualHeaders: readonly SidebarHeaderLayoutSnapshot[];
   readonly sessionRowIndexByKey: ReadonlyMap<string, number>;
   readonly sessionRowIndexById: ReadonlyMap<string, number>;
   readonly sessionRowTopByKey: ReadonlyMap<string, number>;
   readonly sessionRowTopById: ReadonlyMap<string, number>;
+}
+
+type SidebarSectionZone = 'pinned' | 'active' | 'history' | 'workspace' | 'fallback';
+
+/**
+ * 解析侧栏分组所属的顶层语义域：
+ * - 状态视图：`pinned`（已置顶） / `active`（需处理·进行中·已完成待查看） / `history`（今天·近 7 天·更早）；
+ * - 分组视图：`workspace`（虚拟工作区） / `fallback`（其他项目·自由对话）。
+ */
+function resolveSidebarSectionZone(section: SidebarStatusSection): SidebarSectionZone {
+  if (section.kind === 'workspace') return 'workspace';
+  if (section.kind === 'fallback') return 'fallback';
+  if (section.id === 'pinned') return 'pinned';
+  if (
+    section.id === 'attention' ||
+    section.id === 'running' ||
+    section.id === 'completed_unread'
+  ) {
+    return 'active';
+  }
+  return 'history';
+}
+
+/** 渲染侧栏分组标题左侧的语义状态/域图标（统一 `12px` / `1.75px` 线性秩序）。 */
+function renderSidebarSectionLeadingIcon(
+  section: SidebarStatusSection,
+  flags: { readonly hasApproval: boolean; readonly hasFailed: boolean },
+): React.ReactNode {
+  if (section.kind === 'workspace') {
+    return (
+      <Folders
+        data-slot="sidebar-section-icon"
+        className="size-3 shrink-0 text-emphasis/85"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+    );
+  }
+  switch (section.id) {
+    case 'pinned':
+      return (
+        <Pin
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/80"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'attention':
+      return (
+        <AlertCircle
+          data-slot="sidebar-section-icon"
+          className={cn(
+            'size-3 shrink-0',
+            flags.hasApproval
+              ? 'text-[var(--verdor-amber)]'
+              : flags.hasFailed
+                ? 'text-destructive'
+                : 'text-muted-foreground/80',
+          )}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'running':
+      return (
+        <Activity
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-primary"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'completed_unread':
+      return (
+        <CheckCircle2
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-[var(--verdor-done)]"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'today':
+      return (
+        <Clock
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/70"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'week':
+      return (
+        <CalendarDays
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/70"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'earlier':
+      return (
+        <History
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/70"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'ungrouped_projects':
+      return (
+        <Folder
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/75"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    case 'free_chats':
+      return (
+        <MessageSquare
+          data-slot="sidebar-section-icon"
+          className="size-3 shrink-0 text-muted-foreground/75"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      );
+    default:
+      return null;
+  }
 }
 
 /**
@@ -365,6 +512,7 @@ export function flattenSidebarSectionsToVirtualRows(
 ): FlattenedSidebarVirtualLayout {
   const rows: FlatSidebarVirtualItem[] = [];
   const virtualCards: SidebarCardLayoutSnapshot[] = [];
+  const virtualHeaders: SidebarHeaderLayoutSnapshot[] = [];
   const sessionRowIndexByKey = new Map<string, number>();
   const sessionRowIndexById = new Map<string, number>();
   const sessionRowTopByKey = new Map<string, number>();
@@ -381,9 +529,19 @@ export function flattenSidebarSectionsToVirtualRows(
 
   for (let secIdx = 0; secIdx < sections.length; secIdx += 1) {
     const section = sections[secIdx]!;
+    const prevSection = secIdx > 0 ? sections[secIdx - 1]! : null;
+    const prevZone = prevSection ? resolveSidebarSectionZone(prevSection) : null;
+    const currentZone = resolveSidebarSectionZone(section);
+    const hasLeadingDivider = Boolean(prevZone && prevZone !== currentZone);
+    const dividerBetween = hasLeadingDivider ? `${prevZone}:${currentZone}` : null;
     const isCollapsed = Boolean(collapsedGroups[section.id]);
     const isWorkspaceGroupedSection = section.kind === 'workspace' || section.kind === 'fallback';
-    const paddingTopPx = secIdx === 0 ? 0 : SIDEBAR_SECTION_GAP_PX;
+    const paddingTopPx =
+      secIdx === 0
+        ? 0
+        : hasLeadingDivider
+          ? SIDEBAR_ZONE_DIVIDER_GAP_PX
+          : SIDEBAR_SECTION_GAP_PX;
     const paddingBottomPx =
       !isCollapsed && section.items.length > 0 ? SIDEBAR_GROUP_HEADER_GAP_PX : 0;
     const headerHeight = paddingTopPx + SIDEBAR_GROUP_HEADER_HEIGHT_PX + paddingBottomPx;
@@ -408,20 +566,29 @@ export function flattenSidebarSectionsToVirtualRows(
       height: headerHeight,
       paddingTopPx,
       paddingBottomPx,
+      hasLeadingDivider,
+      dividerBetween,
       hasApproval,
       hasFailed,
       hasRunning,
       hasUnread,
       slotStyle: {
         transform: `translate3d(0, ${runningTop}px, 0)`,
-        ...(paddingTopPx > 0 ? { paddingTop: `${paddingTopPx}px` } : {}),
+        ...(!hasLeadingDivider && paddingTopPx > 0 ? { paddingTop: `${paddingTopPx}px` } : {}),
         ...(paddingBottomPx > 0 ? { paddingBottom: `${paddingBottomPx}px` } : {}),
       },
     });
+    virtualHeaders.push({
+      sectionId: section.id,
+      headerTop: runningTop + paddingTopPx,
+      height: headerHeight,
+      hasLeadingDivider,
+    });
     runningTop += headerHeight;
 
+    const geomPrefix = hasLeadingDivider ? 'd:' : '';
     if (isCollapsed) {
-      geomParts.push(`${section.id}:c`);
+      geomParts.push(`${geomPrefix}${section.id}:c`);
       orderParts.push(`${section.id}:c`);
       continue;
     }
@@ -439,8 +606,8 @@ export function flattenSidebarSectionsToVirtualRows(
 
     geomParts.push(
       remainingInGroup > 0
-        ? `${section.id}:${renderedItems.length}+m`
-        : `${section.id}:${renderedItems.length}`,
+        ? `${geomPrefix}${section.id}:${renderedItems.length}+m`
+        : `${geomPrefix}${section.id}:${renderedItems.length}`,
     );
     totalVisibleRows += renderedItems.length;
     const sectionKeys: string[] = [];
@@ -571,6 +738,7 @@ export function flattenSidebarSectionsToVirtualRows(
     geometrySignature: geomParts.join('|'),
     orderSignature: orderParts.join('|'),
     virtualCards,
+    virtualHeaders,
     sessionRowIndexByKey,
     sessionRowIndexById,
     sessionRowTopByKey,
@@ -2979,10 +3147,12 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
     disabled: isSidebarDragging,
     onWillAnimate: handleContainerMouseLeave,
     virtualCards: flatLayout.virtualCards,
+    virtualHeaders: flatLayout.virtualHeaders,
     layoutOrderKey: flatLayout.orderSignature,
     scrollElementRef: listRef,
     isScrollingRef,
     dragSourceKey: suppressFlipRowKey,
+    dragSourceSectionId: draggingSectionId,
     isDragReordering: isDragReordering || Boolean(suppressFlipRowKey),
   });
 
@@ -3072,6 +3242,11 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
           const isWorkspaceDraggable = sidebarViewMode === 'workspace' && sections.length > 1;
           const isSectionDragSource = draggingSectionId === section.id;
 
+          const leadingIcon = renderSidebarSectionLeadingIcon(section, {
+            hasApproval,
+            hasFailed,
+          });
+
           return (
             <div
               key={flatRow.key}
@@ -3086,29 +3261,35 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               style={flatRow.slotStyle}
               className="absolute top-0 left-0 right-0 z-[2]"
             >
-              <div
-                data-slot="sidebar-section-header"
+              <div data-slot="sidebar-section-motion">
+                {flatRow.hasLeadingDivider ? (
+                  <div
+                    data-slot="sidebar-zone-divider"
+                    data-divider-between={flatRow.dividerBetween ?? undefined}
+                    role="separator"
+                    aria-orientation="horizontal"
+                    className="pointer-events-none flex h-[18px] items-center px-2 select-none"
+                  >
+                    <span
+                      data-slot="sidebar-zone-divider-line"
+                      aria-hidden="true"
+                      className="verdor-sidebar-zone-divider-line"
+                    />
+                  </div>
+                ) : null}
+
+                <div
+                  data-slot="sidebar-section-header"
                 className="group/ws-header flex h-[22px] items-center justify-between gap-1.5 px-2 text-[11px] font-medium text-muted-foreground select-none"
               >
                 {collapsible ? (
                   <button
                     type="button"
                     onClick={() => toggleGroupCollapsed(section.id)}
-                    className="inline-flex min-w-0 flex-1 items-center gap-1 text-left text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
                     aria-expanded={!isCollapsed}
                   >
-                    {isCollapsed ? (
-                      <ChevronRight className="size-3 shrink-0" strokeWidth={1.75} />
-                    ) : (
-                      <ChevronDown className="size-3 shrink-0" strokeWidth={1.75} />
-                    )}
-                    {isWorkspaceSection ? (
-                      <Folders
-                        className="size-3 shrink-0 text-emphasis/85"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    ) : null}
+                    {leadingIcon}
                     <span className="truncate">{section.label}</span>
                     {wsDeviceTone ? (
                       <span
@@ -3119,7 +3300,10 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
                     ) : null}
                   </button>
                 ) : (
-                  <span className="truncate">{section.label}</span>
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                    {leadingIcon}
+                    <span className="truncate">{section.label}</span>
+                  </span>
                 )}
 
                 <div className="flex shrink-0 items-center gap-1">
@@ -3258,7 +3442,29 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
                       {section.items.length}
                     </span>
                   )}
+
+                  {collapsible ? (
+                    <button
+                      type="button"
+                      data-slot="sidebar-section-collapse-btn"
+                      data-no-sidebar-drag="true"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      onClick={() => toggleGroupCollapsed(section.id)}
+                      className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/75 tx-fast cursor-pointer group-hover/ws-header:text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                    >
+                      <ChevronDown
+                        className={cn(
+                          'size-3 shrink-0 tx-fast',
+                          isCollapsed && '-rotate-90',
+                        )}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : null}
                 </div>
+              </div>
               </div>
             </div>
           );
