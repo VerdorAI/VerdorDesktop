@@ -13,7 +13,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  ChevronsRight,
   ExternalLink,
   Globe,
   Loader2,
@@ -489,10 +488,6 @@ export const RightSideBrowserTab: React.FC<{
   function handleCloseTab(event: React.MouseEvent, tabId: string) {
     event.stopPropagation();
     useBrowserStore.getState().closeTab(paneKey, tabId);
-  }
-
-  function handleCollapseSheet() {
-    useUiStore.getState().collapsePaneSheet(paneIdx);
   }
 
   function handleTabPointerDown(
@@ -1227,26 +1222,10 @@ export const RightSideBrowserTab: React.FC<{
                 </button>
               </div>
             </div>
-
-            {/* 紧凑 50px 图标轨底栏：收起网页回到标签列表（>>） */}
-            {isOverlaySheet ? (
-              <div className="flex h-9 shrink-0 items-center justify-center border-t border-border/70">
-                <button
-                  type="button"
-                  data-slot="right-browser-collapse-sheet"
-                  aria-label={t('browser.collapseToTabsAria')}
-                  title={t('browser.collapseToTabsTitle')}
-                  onClick={handleCollapseSheet}
-                  className={toolbarIconButton}
-                >
-                  <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
-            ) : null}
           </>
         ) : (
           <>
-            {/* 展开态右侧标签栏顶栏：左侧图标+标题+计数，右侧放置收起标签栏与 >> 收起网页按钮 */}
+            {/* 展开态右侧标签栏顶栏：左侧图标+标题+计数，右侧放置收起标签栏按钮（收起详情统一归口卡片右上角） */}
             <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
               <div className="flex min-w-0 items-center gap-1.5">
                 <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -1271,18 +1250,6 @@ export const RightSideBrowserTab: React.FC<{
                   >
                     <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
-                  {isOverlaySheet ? (
-                    <button
-                      type="button"
-                      data-slot="right-browser-collapse-sheet"
-                      aria-label={t('browser.collapseToTabsAria')}
-                      title={t('browser.collapseToTabsTitle')}
-                      onClick={handleCollapseSheet}
-                      className={toolbarIconButton}
-                    >
-                      <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
             </div>

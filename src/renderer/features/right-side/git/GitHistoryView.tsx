@@ -25,7 +25,6 @@ import {
   Check,
   ChevronDown,
   ChevronsLeft,
-  ChevronsRight,
   Copy,
   GitBranch,
   GitCommitHorizontal,
@@ -103,8 +102,6 @@ export interface GitHistorySplitHeaderProps {
   readonly worktreeLabel?: string | null;
   /** 返回主仓回调。 */
   readonly onExitWorktree?: () => void;
-  /** 收起宽屏镜像视图回调（仅覆盖式 Sheet 态提供）。 */
-  readonly onCollapseSplit?: () => void;
 }
 
 /**
@@ -1628,18 +1625,6 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                     {splitHeader.ahead > 0 && splitHeader.behind > 0 ? ' ' : ''}
                     {splitHeader.behind > 0 ? `↓${splitHeader.behind}` : ''}
                   </StatusMicroBadge>
-                ) : null}
-                {splitHeader.onCollapseSplit ? (
-                  <button
-                    type="button"
-                    data-slot="git-history-collapse-split"
-                    aria-label={t('git.history.collapseSplitView')}
-                    title={t('git.history.collapseSplitView')}
-                    onClick={splitHeader.onCollapseSplit}
-                    className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-                  >
-                    <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
                 ) : null}
               </div>
               <nav aria-label={t('git.pane.subViewAria')} className="shrink-0">

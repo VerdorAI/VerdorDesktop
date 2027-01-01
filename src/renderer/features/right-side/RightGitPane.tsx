@@ -16,7 +16,6 @@ import type { TimelineItem } from '@/entities/timeline';
 import {
   ChevronDown,
   ChevronRight,
-  ChevronsRight,
   FolderGit2,
   FolderPlus,
   FolderTree,
@@ -1745,7 +1744,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   ws().setGitTargetRoot(null);
                 }
               : undefined,
-            onCollapseSplit: isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined,
           }}
         />
       ) : (
@@ -1870,18 +1868,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
             </button>
           )}
-          {isOverlaySheet ? (
-            <button
-              type="button"
-              data-slot="git-collapse-detail-btn"
-              className={action}
-              title={t('shell.collapseDetail')}
-              aria-label={t('shell.collapseDetail')}
-              onClick={() => ui().collapsePaneSheet(paneIdx)}
-            >
-              <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          ) : null}
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel={t('git.pane.emptyModuleLabel')} />

@@ -220,11 +220,11 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
   }, [options, patchOptions, t]);
 
   return (
-    <div data-slot="files-search-controls" className="px-2 pb-2 select-none">
+    <div data-slot="files-search-controls" className="px-2 pt-2 pb-1.5 select-none">
       <div
         data-slot="search-filter-input"
         className={cn(
-          'relative flex h-8 items-center gap-1 rounded-md border border-input bg-card px-2 text-foreground tx-fast focus-within:border-ring/70',
+          'relative flex h-7 items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 text-foreground tx-fast hover:border-border focus-within:border-ring/70 focus-within:bg-background/80',
           syntaxError && 'border-destructive/70 focus-within:border-destructive',
           disabled && 'opacity-55',
         )}
@@ -245,7 +245,7 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
               updateValue('', true);
             }
           }}
-          className="h-full min-w-0 flex-1 select-text bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground/80 focus:outline-none"
+          className="h-full min-w-0 flex-1 select-text bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/80 focus:outline-none"
         />
         {value.length > 0 && !disabled ? (
           <button
@@ -254,9 +254,9 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
             onClick={() => updateValue('', true)}
             aria-label={t('common:actions.clearSearch')}
             title={t('common:actions.clear')}
-            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
           >
-            <X className="size-3.5" strokeWidth={1.75} />
+            <X className="size-3" strokeWidth={1.75} />
           </button>
         ) : null}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
@@ -270,13 +270,13 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
                 aria-label={t('files.search.filterMenuAria')}
                 title={t('files.search.filterMenuTitle')}
                 className={cn(
-                  'relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
+                  'relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
                   (filterOpen || activeFilterCount > 0) && 'bg-accent text-foreground',
                 )}
               />
             }
           >
-            <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
+            <SlidersHorizontal className="size-3" strokeWidth={1.75} />
             {activeFilterCount > 0 ? (
               <span
                 aria-hidden="true"

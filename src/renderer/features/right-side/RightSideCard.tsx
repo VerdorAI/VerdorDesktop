@@ -346,6 +346,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const isOverlaySheet = pane.sheetOpen && !isInlineDetail && !activeTabInactive;
   const siblingOverlaySheetOpen = Boolean(rightSplit && siblingPaneSheetOpen && !isInlineDetail);
   const isFilePreviewMaximized = !isMobileViewport && filePreviewMaximizedPane === paneIdx;
+  const effectiveInlineDetail = isInlineDetail || isFilePreviewMaximized;
   const isSiblingFilePreviewMaximized =
     !isMobileViewport && filePreviewMaximizedPane !== null && filePreviewMaximizedPane !== paneIdx;
   // Windows / Linux 无边框桌面态下，RSide 全高悬浮卡占据窗口右上角：
@@ -1115,14 +1116,14 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             <RightSideTerminalTab
               paneIdx={paneIdx}
               visible={!activeTabInactive && effectiveActiveTab === 'terminal' && paneContentActive && isPaneLiveVisible && !deferred}
-              inlineDetail={isInlineDetail}
+              inlineDetail={effectiveInlineDetail}
             />
           ) : null}
           {shouldMountBrowser ? (
             <RightSideBrowserTab
               paneIdx={paneIdx}
               visible={!activeTabInactive && effectiveActiveTab === 'browser' && paneContentActive && isPaneLiveVisible && !deferred}
-              inlineDetail={isInlineDetail}
+              inlineDetail={effectiveInlineDetail}
             />
           ) : null}
           {keepAlivePluginSlotsToMount.map((pluginSlot) => {
@@ -1155,7 +1156,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                     pane={isolatedPane}
                     slot={pluginSlot}
                     isMobileViewport={isMobileViewport}
-                    inlineDetail={isInlineDetail}
+                    inlineDetail={effectiveInlineDetail}
                     isSlotVisible={isPluginVisible && rightOpen}
                   />
                 </div>
@@ -1196,28 +1197,28 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                   pane={pane}
                   slot={renderedNonKeepAlive.pluginSlot}
                   isMobileViewport={isMobileViewport}
-                  inlineDetail={isInlineDetail}
+                  inlineDetail={effectiveInlineDetail}
                   isSlotVisible={!isPaneExiting && isPaneLiveVisible && rightOpen}
                 />
               ) : renderedNonKeepAlive.tab === 'git' ? (
                 <RightGitPane
                   paneIdx={paneIdx}
                   pane={pane}
-                  inlineDetail={isInlineDetail}
+                  inlineDetail={effectiveInlineDetail}
                   isMobileViewport={isMobileViewport}
                 />
               ) : renderedNonKeepAlive.tab === 'artifacts' ? (
                 <RightArtifactsPane
                   paneIdx={paneIdx}
                   pane={pane}
-                  inlineDetail={isInlineDetail}
+                  inlineDetail={effectiveInlineDetail}
                   isMobileViewport={isMobileViewport}
                 />
               ) : (
                 <RightFilesPane
                   paneIdx={paneIdx}
                   pane={pane}
-                  inlineDetail={isInlineDetail}
+                  inlineDetail={effectiveInlineDetail}
                   isMobileViewport={isMobileViewport}
                 />
               )}

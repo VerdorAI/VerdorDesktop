@@ -13,12 +13,13 @@ import {
   AtSign,
   ChevronRight,
   ChevronsDownUp,
-  ChevronsRight,
   Copy,
   ExternalLink,
   FilePlus2,
+  Folder,
   FolderGit2,
   FolderOpen,
+  Home,
   Link2,
   LocateFixed,
   PanelRightClose,
@@ -274,7 +275,10 @@ const EMPTY_MENTIONS_CACHE: Record<string, readonly MentionCandidate__Output[]> 
 /** 兜底静默对账周期（ms）：配合 watcher + Git 增量感知 + 回合结算刷新，避免高频多仓轮询（BUG 0087）。 */
 const FALLBACK_REVALIDATE_INTERVAL_MS = 12_000;
 const MOUNT_NODE_SEP = '::';
-const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-emphasis cursor-pointer';
+const action =
+  'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-emphasis';
+const headerAction =
+  'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35';
 
 function encodeMountNodeId(mountId: string, relPath: string): string {
   return `${mountId}${MOUNT_NODE_SEP}${relPath}`;
@@ -1964,10 +1968,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ui().setFilesTreeCollapsed(false);
   }, [isPaneMaximized, ui]);
 
-  const handleToggleMaximize = React.useCallback(() => {
-    ui().toggleFilePreviewMaximize(paneIdx);
-  }, [paneIdx, ui]);
-
   const hasWorkspace = activeRoots.length > 0;
   const activeLabelDrag = useActiveLabelDrag();
   const searchScrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -2022,22 +2022,11 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 { isExternal: isExternalSheet },
               )
             }
-            hideCollapseButton={!isOverlaySheet || isPaneMaximized}
             isTreeCollapsed={effectiveFilesTreeCollapsed}
             onExpandTree={canCollapseFilesTree ? handleExpandFilesTree : undefined}
-            isMaximized={isPaneMaximized}
-            onToggleMaximize={!isMobileViewport ? handleToggleMaximize : undefined}
           />
         ) : (
           <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-            {isOverlaySheet ? (
-              <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
-                <button type="button" className={action} title={t('files.tree.collapsePreview')} aria-label={t('files.tree.collapsePreview')}
-                  onClick={() => ui().collapsePaneSheet(paneIdx)}>
-                  <ChevronsRight className="size-4" />
-                </button>
-              </div>
-            ) : null}
             <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
               {t('files.tree.selectFileHint')}
             </div>
@@ -2092,23 +2081,35 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           showDetail ? 'w-[280px] shrink-0' : 'flex-1',
         )}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
+        <div
+          data-slot="right-files-list-header"
+          className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 text-xs select-none"
+        >
           <span
-            className="truncate font-mono text-[length:var(--code-font-size)]"
+            className="flex min-w-0 flex-1 items-center gap-1.5"
             title={isMultiMount ? mountItems.map((m) => m.root).join('\n') : root}
           >
-            {isMultiMount
-              ? t('files.tree.workspaceProjectsCount', { count: mountItems.length })
-              : isHomeRoot
-                ? t('files.tree.homeRootLabel')
-                : activeMount?.mountAlias || getFileBasename(root) || t('files.tree.unmountedProject')}
+            {isMultiMount ? (
+              <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+            ) : isHomeRoot ? (
+              <Home className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Folder className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)] text-foreground/92">
+              {isMultiMount
+                ? t('files.tree.workspaceProjectsCount', { count: mountItems.length })
+                : isHomeRoot
+                  ? t('files.tree.homeRootLabel')
+                  : activeMount?.mountAlias || getFileBasename(root) || t('files.tree.unmountedProject')}
+            </span>
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
             {canPickLocalFile ? (
               <button
                 type="button"
                 data-slot="files-open-external-btn"
-                className={action}
+                className={headerAction}
                 title={t('files.tree.openExternalFile')}
                 aria-label={t('files.tree.openExternalFile')}
                 onClick={() => void handlePickExternalFile()}
@@ -2119,7 +2120,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             <button
               type="button"
               data-slot="files-refresh-btn"
-              className={action}
+              className={headerAction}
               title={t('files.tree.refreshFileList')}
               aria-label={t('files.tree.refreshFileList')}
               disabled={!hasWorkspace || refreshing}
@@ -2129,19 +2130,19 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             </button>
             <button
               type="button"
-              className={action}
+              className={headerAction}
               title={t('files.tree.collapseAll')}
               aria-label={t('files.tree.collapseAll')}
               disabled={!hasWorkspace || !hasAnyExpanded}
               onClick={handleCollapseAll}
             >
-              <ChevronsDownUp className="size-4" strokeWidth={1.75} />
+              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
             </button>
             {canCollapseFilesTree ? (
               <button
                 type="button"
                 data-slot="files-tree-collapse-btn"
-                className={action}
+                className={headerAction}
                 title={t('files.tree.collapseFileTree')}
                 aria-label={t('files.tree.collapseFileTree')}
                 onClick={handleCollapseFilesTree}

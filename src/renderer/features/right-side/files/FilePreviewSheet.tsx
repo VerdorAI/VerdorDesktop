@@ -17,16 +17,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  ChevronsRight,
   ClipboardCopy,
   Copy,
-  Maximize2,
-  MessageSquarePlus,
-  MessageSquareQuote,
-  Minimize2,
   PanelRightOpen,
-  RotateCcw,
-  Save,
   Search,
   SlidersHorizontal,
   WrapText,
@@ -35,10 +28,7 @@ import {
   PROSE_FONT_SIZE_MAX,
   PROSE_FONT_SIZE_MIN,
 } from '@shared/font-sanitize';
-import {
-  hasArtifactsV1Capability,
-  type CommentThreadDto,
-} from '@shared/types/artifact';
+import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import type { GetFileDiffContentsResponse__Output } from '@shared/types/index';
 import type { CodeEditorFindHandle } from '@/components/code-editor';
 import type {
@@ -62,7 +52,11 @@ import {
 } from '@/components/markdown';
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
 import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
-import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
+import {
+  LocalFileActionsMenuButton,
+  type ContextMenuActionItem,
+} from '@/components/ui/local-file-actions-menu';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolvePhysicalLocalPath, useCanOpenLocalFiles } from '@/lib/localFileActions';
 import {
@@ -73,7 +67,7 @@ import {
 import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
-import { commentTargetKey, useArtifactStore } from '@/stores/artifact.store';
+import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveSessionMounts,
@@ -96,7 +90,6 @@ import {
   workspaceCacheKey,
 } from '@/stores/workspace.store';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
-import { UnifiedCommentThreadPopover } from '../artifacts/UnifiedCommentThreadPopover';
 import { buildWorkspaceFileTargetId } from '../artifacts/viewer-types';
 import { FileLoadError } from '../FileLoadError';
 import {
@@ -129,8 +122,11 @@ const LazyRibbonDiffEditor = React.lazy(() =>
   import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
 );
 
-const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
-const EMPTY_UNIFIED_THREADS: readonly CommentThreadDto[] = [];
+const toolbarIconButton =
+  'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35';
+const toolbarDividerClass = 'mx-0.5 h-3.5 w-px shrink-0 bg-border/80';
+const inlineActionButton =
+  'rounded-md px-2 py-1 text-xs text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
 
 /** {@link FilePreviewSheet} 右侧文件精读浮层属性契约。 */
 interface FilePreviewSheetProps {
@@ -145,16 +141,10 @@ interface FilePreviewSheetProps {
   hasDiff: boolean;
   staged: boolean;
   onQuote: () => void;
-  /** 宽屏内嵌直显态隐藏覆盖型「收起预览」按钮。 */
-  hideCollapseButton?: boolean;
   /** 右侧文件树当前是否处于折叠收纳态（为真时在预览头部显示「展开文件树」按钮，`BUG 0178`）。 */
   isTreeCollapsed?: boolean;
   /** 点击「展开文件树」按钮回调。 */
   onExpandTree?: () => void;
-  /** 当前文件预览是否处于应用内最大化聚焦浏览态（`BUG 0178`）。 */
-  isMaximized?: boolean;
-  /** 点击进入或退出应用内最大化浏览按钮回调（移动视口不传以自动隐藏）。 */
-  onToggleMaximize?: () => void;
   /** 是否禁用内联审阅批注（Welcome 主目录或无关联会话时关闭批注，但保留常规编辑与保存）。 */
   disableReviewComments?: boolean;
 }
@@ -169,11 +159,8 @@ export function FilePreviewSheet({
   hasDiff,
   staged,
   onQuote,
-  hideCollapseButton = false,
   isTreeCollapsed = false,
   onExpandTree,
-  isMaximized = false,
-  onToggleMaximize,
   disableReviewComments = false,
 }: FilePreviewSheetProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
@@ -246,8 +233,6 @@ export function FilePreviewSheet({
   const [copiedContent, setCopiedContent] = React.useState(false);
   const copiedContentTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [conflictDiffOpen, setConflictDiffOpen] = React.useState(false);
-  const [openCommentSeq, setOpenCommentSeq] = React.useState(0);
-  const [unifiedCommentsOpen, setUnifiedCommentsOpen] = React.useState(false);
   const [reviewDockOpen, setReviewDockOpen] = React.useState(false);
   const [sendingReview, setSendingReview] = React.useState(false);
   const sheetRootRef = React.useRef<HTMLDivElement | null>(null);
@@ -350,13 +335,6 @@ export function FilePreviewSheet({
     };
   }, [activeSessionObj, path, projectsById, registeredRepos, root, unifiedCommentsSupported]);
 
-  const workspaceCommentKey = workspaceCommentTarget.targetId
-    ? commentTargetKey('WORKSPACE_FILE', workspaceCommentTarget.targetId)
-    : '';
-  const unifiedFileThreads = useArtifactStore((state) =>
-    workspaceCommentKey ? (state.commentsByTargetKey[workspaceCommentKey] ?? EMPTY_UNIFIED_THREADS) : EMPTY_UNIFIED_THREADS,
-  );
-
   // `artifacts.v1` 节点打开工作区 Markdown 文件时自动加载持久化评论线程；旧版 Daemon 保持原内存流零倒退。
   React.useEffect(() => {
     if (!unifiedCommentsSupported || !workspaceCommentTarget.targetId) return;
@@ -367,11 +345,6 @@ export function FilePreviewSheet({
     });
   }, [unifiedCommentsSupported, workspaceCommentTarget.targetId]);
 
-  const syncWorkspaceUnsentAfterCommentMutation = React.useCallback(() => {
-    const sid = (activeSessionId ?? '').trim();
-    if (!sid || !unifiedCommentsSupported) return;
-    void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(sid);
-  }, [activeSessionId, unifiedCommentsSupported]);
   const isCompleteReadableFile = Boolean(
     preview && !preview.isBinary && !preview.truncated && preview.loadedFromStart !== false,
   );
@@ -400,16 +373,7 @@ export function FilePreviewSheet({
       !diffContents.isBinary &&
       !diffContents.truncated,
   );
-  const showCodeEditBar = isUnifiedSourceView;
 
-  const isDirty = Boolean(
-    !isExternal &&
-      fileDraft &&
-      (fileDraft.saveState === 'dirty' ||
-        fileDraft.saveState === 'conflict' ||
-        fileDraft.saveState === 'deleted' ||
-        fileDraft.saveState === 'error'),
-  );
   const effectiveSaving = Boolean(fileDraft?.inFlight || fileDraft?.saveState === 'saving');
   const activeText =
     !isExternal && fileDraft && (fileDraft.saveState !== 'saved' || fileDraft.inFlight)
@@ -429,8 +393,6 @@ export function FilePreviewSheet({
     setDiffAttempt(0);
     setActualSize(false);
     setDimensions('');
-    setOpenCommentSeq(0);
-    setUnifiedCommentsOpen(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
@@ -560,11 +522,6 @@ export function FilePreviewSheet({
       retry();
     }
   }, [fileDraft, path, preview?.sha256, preview?.textContent, retry, root, t, ui]);
-
-  const handleDiscardDraft = React.useCallback(() => {
-    if (!preview || isExternal) return;
-    useWorkspaceStore.getState().discardFileDraft(root, path);
-  }, [isExternal, path, preview, root]);
 
   const handleAddParagraphComment = React.useCallback(
     (target: ParagraphReviewDraftTarget, comment: string) => {
@@ -843,13 +800,110 @@ export function FilePreviewSheet({
     hasEditorSelection,
   });
 
+  const modeBlurRef = useTransientLocalBlur<HTMLDivElement>(currentMode, {
+    radiusPx: 2.2,
+    durationMs: 185,
+    fromOpacity: 0.45,
+  });
+  const setViewportRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollContainerRef.current = node;
+      modeBlurRef.current = node;
+    },
+    [modeBlurRef],
+  );
+
+  const modeOptions = React.useMemo(
+    () => [
+      {
+        value: 'source' as const,
+        label: t('files.preview.modeSource'),
+        disabled: false,
+        dataSlot: 'file-preview-mode-btn',
+        dataAttributes: { 'data-mode': 'source' },
+      },
+      {
+        value: 'diff' as const,
+        label: t('files.preview.modeDiff'),
+        disabled: !effectiveHasDiff,
+        dataSlot: 'file-preview-mode-btn',
+        dataAttributes: { 'data-mode': 'diff' },
+      },
+      {
+        value: 'render' as const,
+        label: t('files.preview.modeRender'),
+        disabled: !canRender,
+        dataSlot: 'file-preview-mode-btn',
+        dataAttributes: { 'data-mode': 'render' },
+      },
+    ],
+    [canRender, effectiveHasDiff, t],
+  );
+
+  const handleCopyPath = React.useCallback(() => {
+    void navigator.clipboard
+      .writeText(displayPath)
+      .then(
+        () =>
+          ui().pushToast({
+            message: t('files.tree.copiedPath'),
+            level: 'success',
+            dedupeKey: 'clipboard-copy',
+          }),
+        () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
+      );
+  }, [displayPath, t, ui]);
+
+  const moreFileActionItems = React.useMemo<readonly ContextMenuActionItem[]>(
+    () => [
+      {
+        kind: 'item',
+        id: 'quote-to-chat',
+        label: t('files.preview.atQuote'),
+        icon: <AtSign className="size-3.5" strokeWidth={1.75} />,
+        dataSlot: 'file-preview-quote-action',
+        onSelect: onQuote,
+      },
+      {
+        kind: 'item',
+        id: 'copy-path',
+        label: t('files.preview.copyPath'),
+        icon: <Copy className="size-3.5" strokeWidth={1.75} />,
+        dataSlot: 'file-preview-copy-path-action',
+        onSelect: handleCopyPath,
+      },
+    ],
+    [handleCopyPath, onQuote, t],
+  );
+
+  const showMarkdownToc = Boolean(isMarkdownRender && docMeta.headings.length >= 3);
+  const showWrapBtn = Boolean(isUnifiedSourceView || currentMode === 'diff');
+  const showSourceCopyBtn = Boolean(isUnifiedSourceView);
+  const showTypographyBtn = Boolean(isMarkdownRender || isUnifiedSourceView);
+  const hasDynamicControls = Boolean(
+    canRenderRibbonDiff ||
+      showMarkdownToc ||
+      showWrapBtn ||
+      showSourceCopyBtn ||
+      showTypographyBtn,
+  );
+  const physicalLocalPath = canOpenLocalFiles
+    ? resolvePhysicalLocalPath({
+        filePath: path,
+        workspaceRoot: isExternal ? undefined : root,
+      })
+    : null;
+
   return (
     <div
       ref={sheetRootRef}
       data-slot="right-files-sheet"
       className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 text-xs select-none">
+      <div
+        data-slot="file-preview-toolbar"
+        className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border px-2.5 text-xs select-none"
+      >
         <FileTypeColorIcon filePath={path} size={15} className="shrink-0" />
         <AnimatePresence initial={false}>
           {isExternal ? (
@@ -860,7 +914,7 @@ export function FilePreviewSheet({
             >
               <span
                 data-slot="file-preview-external-badge"
-                className="shrink-0 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+                className="shrink-0 rounded-sm border border-border/80 bg-muted/70 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
               >
                 {t('files.preview.externalReadOnly')}
               </span>
@@ -874,404 +928,192 @@ export function FilePreviewSheet({
           isExternal={isExternal}
         />
 
-        {/* 动态操作区（Markdown 保存状态 / 源码编辑工具）：采用划入 + 渐入渐出，禁止整组模糊 */}
-        <AnimatePresence initial={false}>
-          {canEditMarkdownRender ? (
-            <ToolbarActionSlide
-              key="markdown-save-status"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <span
-                data-slot="markdown-save-status"
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
-                  fileDraft?.saveState === 'conflict' || fileDraft?.saveState === 'deleted'
-                    ? 'bg-amber/14 text-amber-foreground'
-                    : fileDraft?.saveState === 'dirty'
-                      ? 'bg-emphasis/12 text-emphasis'
-                      : 'text-muted-foreground',
-                )}
-              >
-                {fileDraft?.saveState === 'saving' || fileDraft?.inFlight
-                  ? t('files.preview.saving')
-                  : fileDraft?.saveState === 'conflict'
-                    ? t('files.preview.modifiedElsewhere')
-                    : fileDraft?.saveState === 'deleted'
-                      ? t('files.preview.deletedOnDisk')
-                      : fileDraft?.saveState === 'dirty'
-                        ? t('files.preview.unsavedChanges')
-                        : t('files.preview.saved')}
-              </span>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {canEditMarkdownRender && (isDirty || !markdownAutoSave) ? (
-            <ToolbarActionSlide
-              key="markdown-save-btn"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <button
-                type="button"
-                data-slot="markdown-editor-save-btn"
-                disabled={effectiveSaving || (!isDirty && markdownAutoSave)}
-                title={t('files.preview.saveShortcut')}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
-                  isDirty
-                    ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
-                    : 'border border-border bg-secondary text-foreground cursor-pointer hover:bg-accent disabled:opacity-45',
-                )}
-                onClick={() => void handleSaveFile()}
-              >
-                <Save className="size-3" />
-                <span>{effectiveSaving ? t('files.preview.savingShort') : t('common:actions.save')}</span>
-              </button>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {showCodeEditBar && canWrite && isDirty ? (
-            <ToolbarActionSlide
-              key="source-dirty-badge"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <span
-                data-slot="source-editor-dirty-badge"
-                className="inline-flex shrink-0 items-center gap-1 rounded bg-emphasis/12 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
-              >
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                {t('files.preview.unsavedChanges')}
-              </span>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {showCodeEditBar && canWrite ? (
-            <ToolbarActionSlide
-              key="source-save-btn"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <button
-                type="button"
-                data-slot="source-editor-save-btn"
-                disabled={!isDirty || effectiveSaving}
-                title={t('files.preview.saveShortcut')}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
-                  isDirty
-                    ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
-                    : 'text-muted-foreground opacity-45',
-                )}
-                onClick={() => void handleSaveFile()}
-              >
-                <Save className="size-3" />
-                <span>{effectiveSaving ? t('files.preview.savingShort') : t('common:actions.save')}</span>
-              </button>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {showCodeEditBar && canWrite && isDirty ? (
-            <ToolbarActionSlide
-              key="source-discard-btn"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <button
-                type="button"
-                data-slot="source-editor-discard-btn"
-                disabled={effectiveSaving}
-                title={t('files.preview.revertUnsaved')}
-                aria-label={t('files.preview.revertUnsaved')}
-                className={button}
-                onClick={handleDiscardDraft}
-              >
-                <RotateCcw className="size-3.5" />
-              </button>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {canRenderRibbonDiff ? (
-            <ToolbarActionSlide
-              key="ribbon-diff-controls"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <div className="inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  data-slot="file-diff-prev-hunk-btn"
-                  title={t('common:diff.prevChange')}
-                  aria-label={t('common:diff.prevChange')}
-                  className={button}
-                  onClick={() => ribbonDiffHandleRef.current?.navigateHunk('prev')}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 区域 1：左侧动态区（随文件类型与当前模式滑入/滑出：目录 / Diff 导航 / 换行 / 复制内容 / 排版设置） */}
+          <div data-slot="file-preview-dynamic-actions" className="inline-flex items-center">
+            <AnimatePresence initial={false}>
+              {canRenderRibbonDiff ? (
+                <ToolbarActionSlide
+                  key="ribbon-diff-controls"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-action-motion"
                 >
-                  <ChevronUp className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-slot="file-diff-next-hunk-btn"
-                  title={t('common:diff.nextChange')}
-                  aria-label={t('common:diff.nextChange')}
-                  className={button}
-                  onClick={() => ribbonDiffHandleRef.current?.navigateHunk('next')}
+                  <div className="inline-flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      data-slot="file-diff-prev-hunk-btn"
+                      title={t('common:diff.prevChange')}
+                      aria-label={t('common:diff.prevChange')}
+                      className={toolbarIconButton}
+                      onClick={() => ribbonDiffHandleRef.current?.navigateHunk('prev')}
+                    >
+                      <ChevronUp className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      data-slot="file-diff-next-hunk-btn"
+                      title={t('common:diff.nextChange')}
+                      aria-label={t('common:diff.nextChange')}
+                      className={toolbarIconButton}
+                      onClick={() => ribbonDiffHandleRef.current?.navigateHunk('next')}
+                    >
+                      <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  {!previewSingleSide ? (
+                    <SegmentedControl<DiffLayoutMode>
+                      role="group"
+                      size="xs"
+                      dataSlot="file-diff-layout-toggle"
+                      ariaLabel={t('common:diff.viewModeGroup')}
+                      value={diffLayoutMode}
+                      onChange={setDiffLayoutMode}
+                      className="rounded-md bg-muted/75 p-0.5"
+                      itemClassName="h-6 min-h-0 rounded-sm px-2 py-0 text-[11px] font-medium"
+                      options={[
+                        { value: 'ribbon', label: t('common:diff.ribbonView') },
+                        { value: 'aligned', label: t('common:diff.alignedView') },
+                        { value: 'unified', label: t('common:diff.unifiedView') },
+                      ]}
+                    />
+                  ) : null}
+                </ToolbarActionSlide>
+              ) : null}
+
+              {showMarkdownToc ? (
+                <ToolbarActionSlide
+                  key="markdown-toc-popover"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-action-motion"
                 >
-                  <ChevronDown className="size-3.5" />
-                </button>
-                {!previewSingleSide ? (
+                  <DocumentTocPopover
+                    headings={docMeta.headings}
+                    activeHeadingId={activeHeadingId}
+                    onSelectHeading={handleSelectHeading}
+                  />
+                </ToolbarActionSlide>
+              ) : null}
+
+              {showWrapBtn ? (
+                <ToolbarActionSlide
+                  key="source-wrap-btn"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-action-motion"
+                >
                   <button
                     type="button"
-                    data-slot="file-diff-layout-toggle"
-                    className={cn(button, 'text-[11px] text-muted-foreground')}
-                    onClick={() =>
-                      setDiffLayoutMode((prev) =>
-                        prev === 'ribbon' ? 'aligned' : prev === 'aligned' ? 'unified' : 'ribbon',
-                      )
-                    }
+                    data-slot="source-wrap-btn"
+                    title={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+                    aria-label={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+                    aria-pressed={globalCodeWrap}
+                    className={cn(toolbarIconButton, globalCodeWrap && 'bg-accent text-emphasis')}
+                    onClick={() => ui().toggleCodeWrap()}
                   >
-                    {diffLayoutMode === 'ribbon'
-                      ? t('common:diff.ribbonView')
-                      : diffLayoutMode === 'aligned'
-                        ? t('common:diff.alignedView')
-                        : t('common:diff.unifiedView')}
+                    <WrapText className="size-3.5" strokeWidth={1.75} />
                   </button>
-                ) : null}
-              </div>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {isUnifiedSourceView && !reviewDisabled ? (
-            <ToolbarActionSlide
-              key="source-comment-btn"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <button
-                type="button"
-                data-slot="source-editor-comment-btn"
-                title={t('files.preview.commentCurrentLine')}
-                aria-label={t('files.preview.commentCurrentLine')}
-                className={button}
-                onClick={() => setOpenCommentSeq((v) => v + 1)}
-              >
-                <MessageSquarePlus className="size-3.5" />
-              </button>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {isUnifiedSourceView || currentMode === 'diff' ? (
-            <ToolbarActionSlide
-              key="source-utility-btns"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <button
-                type="button"
-                data-slot="source-wrap-btn"
-                title={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-                aria-label={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-                aria-pressed={globalCodeWrap}
-                className={cn(
-                  button,
-                  'inline-flex items-center gap-1',
-                  globalCodeWrap && 'bg-accent text-emphasis',
-                )}
-                onClick={() => ui().toggleCodeWrap()}
-              >
-                <WrapText className="size-3.5" />
-              </button>
-              {isUnifiedSourceView ? (
-                <button
-                  type="button"
-                  data-slot="source-copy-btn"
-                  title={t('files.preview.copyFileContent')}
-                  aria-label={t('files.preview.copyFileContent')}
-                  className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-emphasis')}
-                  onClick={() => void handleCopySourceContent()}
-                >
-                  {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
-                </button>
+                </ToolbarActionSlide>
               ) : null}
-            </ToolbarActionSlide>
-          ) : null}
-        </AnimatePresence>
 
-        {(
-          [
-            ['source', t('files.preview.modeSource'), true],
-            ['diff', 'Diff', effectiveHasDiff],
-            ['render', t('files.preview.modeRender'), canRender],
-          ] as const
-        ).map(([value, label, enabled]) => (
-          <button
-            key={value}
-            type="button"
-            data-slot="file-preview-mode-btn"
-            data-mode={value}
-            aria-pressed={currentMode === value}
-            disabled={!enabled}
-            className={cn(button, currentMode === value && 'bg-accent text-foreground')}
-            onClick={() => ui().setPaneFsViewMode(paneIdx, value)}
-          >
-            {label}
-          </button>
-        ))}
+              {showSourceCopyBtn ? (
+                <ToolbarActionSlide
+                  key="source-copy-btn"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-action-motion"
+                >
+                  <button
+                    type="button"
+                    data-slot="source-copy-btn"
+                    title={t('files.preview.copyFileContent')}
+                    aria-label={t('files.preview.copyFileContent')}
+                    className={cn(toolbarIconButton, copiedContent && 'text-emphasis')}
+                    onClick={() => void handleCopySourceContent()}
+                  >
+                    {copiedContent ? (
+                      <Check className="size-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ClipboardCopy className="size-3.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                </ToolbarActionSlide>
+              ) : null}
 
-        <AnimatePresence initial={false}>
-          {isMarkdownRender && docMeta.headings.length > 0 ? (
-            <ToolbarActionSlide
-              key="markdown-toc-popover"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
+              {showTypographyBtn ? (
+                <ToolbarActionSlide
+                  key="reader-typography-popover"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-action-motion"
+                >
+                  <ReaderTypographyPopover
+                    mode={isMarkdownRender ? 'render' : 'source'}
+                    isMarkdownFile={isMarkdownFile}
+                  />
+                </ToolbarActionSlide>
+              ) : null}
+
+              {hasDynamicControls ? (
+                <ToolbarActionSlide
+                  key="dynamic-actions-divider"
+                  motionMode={effectiveMotionMode}
+                  slot="file-toolbar-divider-motion"
+                >
+                  <span aria-hidden="true" className={toolbarDividerClass} />
+                </ToolbarActionSlide>
+              ) : null}
+            </AnimatePresence>
+          </div>
+
+          {/* 区域 2：固定视图模式分段胶囊（源码 / 差异 / 渲染，不可用模式灰显禁用不占位抖动） */}
+          <SegmentedControl<RightPaneState['fsViewMode']>
+            role="group"
+            size="xs"
+            dataSlot="file-preview-mode-group"
+            ariaLabel={t('files.preview.modeSource')}
+            value={currentMode}
+            onChange={(nextMode) => ui().setPaneFsViewMode(paneIdx, nextMode)}
+            className="rounded-md bg-muted/75 p-0.5"
+            itemClassName="h-6 min-h-0 rounded-sm px-2 py-0 text-[11px] font-medium"
+            options={modeOptions}
+          />
+
+          {/* 区域 3：右侧固定 ButtonGroup（[🔍 ···]，折叠树时附带展开树；最大化收归卡片右上角顶栏） */}
+          <span aria-hidden="true" className={toolbarDividerClass} />
+          <div data-slot="file-preview-fixed-actions" className="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              data-slot="file-preview-find-btn"
+              disabled={findViewMode === 'none'}
+              aria-pressed={findController.open}
+              className={cn(toolbarIconButton, findController.open && 'bg-accent text-emphasis')}
+              title={
+                findViewMode === 'source' && canWrite
+                  ? t('files.preview.findAndReplaceShortcut')
+                  : t('files.preview.findShortcut')
+              }
+              aria-label={t('files.preview.findInFileAria')}
+              onClick={findController.toggleFind}
             >
-              <DocumentTocPopover
-                headings={docMeta.headings}
-                activeHeadingId={activeHeadingId}
-                onSelectHeading={handleSelectHeading}
-              />
-            </ToolbarActionSlide>
-          ) : null}
-
-          {unifiedCommentsSupported ? (
-            <ToolbarActionSlide
-              key="unified-file-comments-btn"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
+              <Search className="size-3.5" strokeWidth={1.75} />
+            </button>
+            <LocalFileActionsMenuButton
+              physicalPath={physicalLocalPath}
+              dataSlot="file-preview-local-actions"
+              buttonClassName={toolbarIconButton}
+              extraItems={moreFileActionItems}
+            />
+            {isTreeCollapsed && onExpandTree ? (
               <button
                 type="button"
-                data-slot="file-unified-comments-btn"
-                aria-pressed={unifiedCommentsOpen}
-                title={t('artifacts.comments.title')}
-                aria-label={t('artifacts.comments.title')}
-                onClick={() => setUnifiedCommentsOpen((prev) => !prev)}
-                className={cn(
-                  button,
-                  'inline-flex items-center gap-1 cursor-pointer tx-fast',
-                  unifiedCommentsOpen && 'bg-accent text-[var(--verdor-lapis)]',
-                )}
+                data-slot="files-tree-expand-btn"
+                className={toolbarIconButton}
+                title={t('files.preview.expandFileTree')}
+                aria-label={t('files.preview.expandFileTree')}
+                onClick={onExpandTree}
               >
-                <MessageSquareQuote className="size-3.5" strokeWidth={1.75} />
-                {unifiedFileThreads.length > 0 ? (
-                  <span className="text-[10.5px] font-medium text-[var(--verdor-lapis)] tabular">
-                    {unifiedFileThreads.length}
-                  </span>
-                ) : null}
+                <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
               </button>
-            </ToolbarActionSlide>
-          ) : null}
-
-          {isMarkdownRender || isUnifiedSourceView ? (
-            <ToolbarActionSlide
-              key="reader-typography-popover"
-              motionMode={effectiveMotionMode}
-              slot="file-toolbar-action-motion"
-            >
-              <ReaderTypographyPopover
-                mode={isMarkdownRender ? 'render' : 'source'}
-                isMarkdownFile={isMarkdownFile}
-              />
-            </ToolbarActionSlide>
-          ) : null}
-        </AnimatePresence>
-
-        <button
-          type="button"
-          data-slot="file-preview-find-btn"
-          disabled={findViewMode === 'none'}
-          aria-pressed={findController.open}
-          className={cn(button, findController.open && 'bg-accent text-emphasis')}
-          title={
-            findViewMode === 'source' && canWrite
-              ? t('files.preview.findAndReplaceShortcut')
-              : t('files.preview.findShortcut')
-          }
-          aria-label={t('files.preview.findInFileAria')}
-          onClick={findController.toggleFind}
-        >
-          <Search className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          className={button}
-          title={t('files.preview.atQuote')}
-          aria-label={t('files.preview.atQuote')}
-          onClick={onQuote}
-        >
-          <AtSign className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          className={button}
-          title={t('files.preview.copyPath')}
-          aria-label={t('files.preview.copyPath')}
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(displayPath)
-              .then(
-                () =>
-                  ui().pushToast({
-                    message: t('files.tree.copiedPath'),
-                    level: 'success',
-                    dedupeKey: 'clipboard-copy',
-                  }),
-                () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
-              )
-          }
-        >
-          <Copy className="size-3.5" />
-        </button>
-        {canOpenLocalFiles ? (
-          <LocalFileActionsMenuButton
-            physicalPath={resolvePhysicalLocalPath({
-              filePath: path,
-              workspaceRoot: isExternal ? undefined : root,
-            })}
-            dataSlot="file-preview-local-actions"
-            buttonClassName={button}
-          />
-        ) : null}
-        {onToggleMaximize ? (
-          <button
-            type="button"
-            data-slot="file-preview-maximize-btn"
-            aria-pressed={isMaximized}
-            className={cn(button, 'cursor-pointer tx-fast', isMaximized && 'bg-accent text-emphasis')}
-            title={isMaximized ? t('files.preview.exitMaximizeShortcut') : t('files.preview.maximizeInApp')}
-            aria-label={isMaximized ? t('files.preview.exitMaximize') : t('files.preview.maximizeInApp')}
-            onClick={onToggleMaximize}
-          >
-            {isMaximized ? (
-              <Minimize2 className="size-3.5" strokeWidth={1.75} />
-            ) : (
-              <Maximize2 className="size-3.5" strokeWidth={1.75} />
-            )}
-          </button>
-        ) : null}
-        {isTreeCollapsed && onExpandTree ? (
-          <button
-            type="button"
-            data-slot="files-tree-expand-btn"
-            className={cn(button, 'cursor-pointer tx-fast')}
-            title={t('files.preview.expandFileTree')}
-            aria-label={t('files.preview.expandFileTree')}
-            onClick={onExpandTree}
-          >
-            <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
-          </button>
-        ) : null}
-        {!hideCollapseButton && !isMaximized ? (
-          <button
-            type="button"
-            className={button}
-            title={t('files.tree.collapsePreview')}
-            aria-label={t('files.tree.collapsePreview')}
-            onClick={() => ui().collapsePaneSheet(paneIdx)}
-          >
-            <ChevronsRight className="size-4" />
-          </button>
-        ) : null}
+            ) : null}
+          </div>
+        </div>
       </div>
 
       {/* 全文本统一外部冲突条 */}
@@ -1353,34 +1195,8 @@ export function FilePreviewSheet({
       {/* 内容画布区 + 右上角统一悬浮查找替换条（绝不挤压正文流，BUG 0139） */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <FloatingFindBar {...findController.findBarProps} />
-        {unifiedCommentsSupported && unifiedCommentsOpen && workspaceCommentTarget.targetId ? (
-          <div className="pointer-events-auto absolute right-3 top-3 z-[var(--z-popover)] w-[min(392px,calc(100%-24px))]">
-            <UnifiedCommentThreadPopover
-              open={unifiedCommentsOpen}
-              onOpenChange={setUnifiedCommentsOpen}
-              targetKind="WORKSPACE_FILE"
-              targetId={workspaceCommentTarget.targetId}
-              targetTitle={path}
-              sessionId={activeSessionId}
-              anchor={{
-                mountId: workspaceCommentTarget.mountId,
-                relativePath: path,
-                path,
-                anchorKind: 'paragraph',
-                startBlock: 1,
-                endBlock: 1,
-                contentSha256: preview?.sha256 ?? '',
-              }}
-              threads={unifiedFileThreads}
-              readOnly={isExternal}
-              onThreadCreated={syncWorkspaceUnsentAfterCommentMutation}
-              onThreadUpdated={syncWorkspaceUnsentAfterCommentMutation}
-              onThreadDeleted={syncWorkspaceUnsentAfterCommentMutation}
-            />
-          </div>
-        ) : null}
         <div
-          ref={scrollContainerRef}
+          ref={setViewportRef}
           tabIndex={-1}
           data-slot={
             isUnifiedSourceView
@@ -1501,7 +1317,7 @@ export function FilePreviewSheet({
                     </span>
                     <button
                       type="button"
-                      className={button}
+                      className={inlineActionButton}
                       onClick={() => setActualSize((prev) => !prev)}
                     >
                       {actualSize ? t('files.preview.fitWindow') : '1:1'}
@@ -1530,7 +1346,7 @@ export function FilePreviewSheet({
                   {preview.binaryObjectUrl && (
                     <dd>
                       <button
-                        className={button}
+                        className={inlineActionButton}
                         type="button"
                         onClick={() => ui().setPaneFsViewMode(paneIdx, 'render')}
                       >
@@ -1638,7 +1454,6 @@ export function FilePreviewSheet({
                       onQuoteLines={handleQuoteCodeLines}
                       onRemoveComment={!reviewDisabled ? handleRemoveSourceComment : undefined}
                       revealLineRequest={matchingSourceRevealRequest}
-                      openCommentRequest={openCommentSeq}
                       findHandleRef={codeFindHandleRef}
                       onSelectionHasRangeChange={setHasEditorSelection}
                     />
@@ -1769,7 +1584,7 @@ function FileBreadcrumbPath({
     <div
       title={pathTitle}
       data-slot="file-preview-breadcrumb"
-      className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+      className="min-w-16 flex-1 truncate font-mono text-[length:var(--code-font-size)] text-foreground/92"
     >
       {diff.unchangedPrefix ? (
         <span data-slot="file-breadcrumb-unchanged">{diff.unchangedPrefix}</span>
@@ -1792,7 +1607,7 @@ function ToolbarActionSlide({
 }) {
   if (motionMode === 'off') {
     return (
-      <span data-slot={slot} className="inline-flex shrink-0 items-center gap-1">
+      <span data-slot={slot} className="inline-flex shrink-0 items-center gap-0.5 pl-0.5 first:pl-0">
         {children}
       </span>
     );
@@ -1802,15 +1617,15 @@ function ToolbarActionSlide({
   return (
     <m.span
       data-slot={slot}
-      initial={isReduced ? { opacity: 0 } : { opacity: 0, x: 8, width: 0 }}
+      initial={isReduced ? { opacity: 0 } : { opacity: 0, x: 10, width: 0 }}
       animate={isReduced ? { opacity: 1 } : { opacity: 1, x: 0, width: 'auto' }}
-      exit={isReduced ? { opacity: 0 } : { opacity: 0, x: 6, width: 0 }}
+      exit={isReduced ? { opacity: 0 } : { opacity: 0, x: 10, width: 0 }}
       transition={
-        isReduced ? TRANSITION_REDUCED_FADE : { duration: 0.2, ease: EASE_OUT_EXPO }
+        isReduced ? TRANSITION_REDUCED_FADE : { duration: 0.22, ease: EASE_OUT_EXPO }
       }
       className="inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap"
     >
-      <span className="inline-flex shrink-0 items-center gap-1">{children}</span>
+      <span className="inline-flex shrink-0 items-center gap-0.5 pl-0.5">{children}</span>
     </m.span>
   );
 }
@@ -1884,7 +1699,7 @@ function ReaderTypographyPopover({
         title={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
         aria-label={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
         data-slot="reader-typography-trigger"
-        className={cn(button, open && 'bg-accent text-foreground')}
+        className={cn(toolbarIconButton, open && 'bg-accent text-foreground')}
       >
         <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
       </Popover.Trigger>

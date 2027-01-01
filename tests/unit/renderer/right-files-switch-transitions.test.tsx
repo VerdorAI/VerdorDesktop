@@ -174,6 +174,123 @@ describe('right-side files granular switch transitions', () => {
     expect(html).toContain('data-slot="file-breadcrumb-changed"');
     expect(html).toContain('bugs › 0121-demo.md');
     expect(html).toContain('data-slot="file-toolbar-action-motion"');
-    expect(html).toContain('data-slot="markdown-save-status"');
+    // 未修改干净态的 Markdown 不显示多余「已保存」提示与保存按钮；产生未保存草稿后才滑入显现
+    expect(html).not.toContain('data-slot="markdown-save-status"');
+    expect(html).not.toContain('data-slot="markdown-editor-save-btn"');
+
+    const mdDraftKey = workspaceCacheKey(root, path);
+    useWorkspaceStore.setState((prev) => ({
+      ...prev,
+      fileDrafts: {
+        ...prev.fileDrafts,
+        [mdDraftKey]: {
+          key: mdDraftKey,
+          workspaceRoot: root,
+          filePath: path,
+          baseSha256: 'sha-demo',
+          savedContent: '# Demo\n\nHello',
+          draftContent: '# Demo\n\nHello edited',
+          draftRevision: 1,
+          savingRevision: null,
+          inFlight: false,
+          requestGen: 0,
+          lastWrittenSha256: 'sha-demo',
+          saveState: 'dirty',
+          loadedFromStart: true,
+          isComplete: true,
+        },
+      },
+    }));
+    const dirtyMdHtml = renderToStaticMarkup(
+      <FilePreviewSheet
+        root={root}
+        path={path}
+        paneIdx={0}
+        mode="render"
+        hasDiff={false}
+        staged={false}
+        onQuote={() => {}}
+      />,
+    );
+    // 统一由自动保存接管，顶栏不再展示「已保存/未保存」提示与手动保存按钮
+    expect(dirtyMdHtml).not.toContain('data-slot="markdown-save-status"');
+    expect(dirtyMdHtml).not.toContain('data-slot="markdown-editor-save-btn"');
+    expect(html).toContain('data-slot="file-preview-dynamic-actions"');
+    expect(html).toContain('data-slot="file-preview-mode-group"');
+    expect(html).toContain('data-slot="file-preview-fixed-actions"');
+    expect(html).toContain('data-mode="source"');
+    expect(html).toContain('data-mode="diff"');
+    expect(html).toContain('差异');
+    expect(html).toContain('data-mode="render"');
+    expect(html).toMatch(/disabled=""[^>]*data-mode="diff"|data-mode="diff"[^>]*disabled=""/);
+    // 严格顺序：左侧动态区 -> 固定三态视图模式分段（源码·差异·渲染） -> 右侧固定组（🔍 ··· ⤢）
+    const dynIdx = html.indexOf('data-slot="file-preview-dynamic-actions"');
+    const modeIdx = html.indexOf('data-slot="file-preview-mode-group"');
+    const fixedIdx = html.indexOf('data-slot="file-preview-fixed-actions"');
+    expect(dynIdx).toBeGreaterThan(-1);
+    expect(modeIdx).toBeGreaterThan(dynIdx);
+    expect(fixedIdx).toBeGreaterThan(modeIdx);
+  });
+
+  it('always renders fixed 源码/差异/渲染 mode group with unavailable modes disabled while hiding idle save ghost button', () => {
+    const root = '/repo/demo';
+    const path = 'config/device.json';
+    useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
+    useWorkspaceStore.setState({
+      supportsFileWriteRpc: true,
+      filePreviewCache: {
+        [workspaceCacheKey(root, path)]: {
+          path,
+          textContent: '{"deviceId":"demo"}\n',
+          sha256: 'sha-json',
+          totalBytes: 20,
+          truncated: false,
+          isBinary: false,
+          detectedMime: 'application/json',
+          fetchedUnixMs: Date.now(),
+          loadedFromStart: true,
+        },
+      },
+    });
+
+    const plainHtml = renderToStaticMarkup(
+      <FilePreviewSheet
+        root={root}
+        path={path}
+        paneIdx={0}
+        mode="source"
+        hasDiff={false}
+        staged={false}
+        onQuote={() => {}}
+      />,
+    );
+    expect(plainHtml).toContain('data-slot="file-preview-toolbar"');
+    expect(plainHtml).toContain('data-slot="file-preview-mode-group"');
+    expect(plainHtml).toContain('差异');
+    expect(plainHtml).toMatch(/disabled=""[^>]*data-mode="diff"|data-mode="diff"[^>]*disabled=""/);
+    expect(plainHtml).toMatch(/disabled=""[^>]*data-mode="render"|data-mode="render"[^>]*disabled=""/);
+    expect(plainHtml).not.toContain('data-slot="source-editor-save-btn"');
+    expect(plainHtml).toContain('data-slot="file-preview-dynamic-actions"');
+    expect(plainHtml).toContain('data-slot="file-preview-fixed-actions"');
+    expect(plainHtml).toContain('data-slot="file-preview-find-btn"');
+    expect(plainHtml).toContain('data-slot="file-preview-local-actions"');
+    expect(plainHtml).not.toContain('data-slot="file-preview-quote-btn"');
+
+    const diffableHtml = renderToStaticMarkup(
+      <FilePreviewSheet
+        root={root}
+        path={path}
+        paneIdx={0}
+        mode="source"
+        hasDiff
+        staged={false}
+        onQuote={() => {}}
+      />,
+    );
+    expect(diffableHtml).toContain('data-slot="file-preview-mode-group"');
+    expect(diffableHtml).toContain('data-mode="source"');
+    expect(diffableHtml).toContain('data-mode="diff"');
+    expect(diffableHtml).not.toMatch(/disabled=""[^>]*data-mode="diff"|data-mode="diff"[^>]*disabled=""/);
+    expect(diffableHtml).toMatch(/disabled=""[^>]*data-mode="render"|data-mode="render"[^>]*disabled=""/);
   });
 });

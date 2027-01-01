@@ -17,7 +17,6 @@ import {
   ArrowDownToLine,
   ArrowUpRight,
   ChevronRight,
-  ChevronsRight,
   Clock,
   Eraser,
   Globe,
@@ -1255,10 +1254,6 @@ export function RightSideTerminalTab({
     }
   };
 
-  const collapseSheet = () => {
-    useUiStore.getState().collapsePaneSheet(paneIdx);
-  };
-
   const selectSessionInList = (taskId: string) => {
     startTransition(() => {
       useTerminalStore.getState().setActiveTask(taskId);
@@ -2259,18 +2254,6 @@ export function RightSideTerminalTab({
                   >
                     <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
-                  {isOverlaySheet ? (
-                    <button
-                      type="button"
-                      data-slot="right-terminal-collapse-sheet"
-                      aria-label={t('terminal.tab.collapseToCompact')}
-                      title={t('terminal.tab.collapseToCompactTitle')}
-                      onClick={collapseSheet}
-                      className={toolbarIconButton}
-                    >
-                      <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
             </>
@@ -2584,22 +2567,6 @@ export function RightSideTerminalTab({
                 </button>
               ))}
             </div>
-          </div>
-        ) : null}
-
-        {/* 50px 极简图标轨底栏 >> 收起回列表入口（1:1 对齐浏览器） */}
-        {isCompactRail && isOverlaySheet ? (
-          <div className="flex h-9 shrink-0 items-center justify-center border-t border-border/70">
-            <button
-              type="button"
-              data-slot="right-terminal-collapse-sheet"
-              aria-label={t('terminal.tab.collapseToCompact')}
-              title={t('terminal.tab.collapseToCompactTitle')}
-              onClick={collapseSheet}
-              className={toolbarIconButton}
-            >
-              <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
           </div>
         ) : null}
       </aside>

@@ -147,16 +147,23 @@ describe('BUG 0178 · 偏好持久化与最大化状态守卫', () => {
     expect(client.updatePreferences).toHaveBeenLastCalledWith({ filesTreeCollapsed: true });
   });
 
-  it('最大化仅允许文件预览态进入，联动原生浏览器遮挡并在全量边界动作自动退出', () => {
+  it('最大化支持全模块与插件统一进入，空白启动台禁入，正确联动浏览器遮挡并在边界动作自动退出', () => {
     const ui = useUiStore.getState;
     ui().enterFilePreviewMaximize(0);
     expect(ui().filePreviewMaximizedPane).toBeNull();
 
+    // 右侧已展开但尚未打开任何标签（空白启动台）时不允许进入最大化
     ui().setRightOpen(true);
-    ui().openModuleInPane(0, 'files');
+    ui().closeTabInPane(0, ui().panes[0].activeTab ?? 'files');
+    for (const tab of [...ui().panes[0].openTabs]) {
+      ui().closeTabInPane(0, tab);
+    }
+    expect(ui().panes[0].activeTab).toBeNull();
     ui().enterFilePreviewMaximize(0);
     expect(ui().filePreviewMaximizedPane).toBeNull();
 
+    // 任意激活模块（如 files / git / browser）均支持全屏最大化
+    ui().openModuleInPane(0, 'files');
     ui().openFileTabInPane(0, ROOT, 'README.md', { pinned: true });
     ui().openFileTabInPane(0, ROOT, 'src/main.ts', { pinned: true });
     ui().enterFilePreviewMaximize(0);
@@ -164,9 +171,17 @@ describe('BUG 0178 · 偏好持久化与最大化状态守卫', () => {
     expect(selectGlobalOverlayOccluded(ui())).toBe(true);
     expect(selectPaneOccludedForBrowser(ui(), 1)).toBe(true);
 
-    ui().closeFileTabInPane(0, ROOT, 'src/main.ts');
+    // 最大化态切换同分栏其他标签（如切到 browser / git）保持全屏，且全屏浏览器本身不被全局遮挡冻结
+    ui().openModuleInPane(0, 'browser');
     expect(ui().filePreviewMaximizedPane).toBe(0);
-    ui().closeFileTabInPane(0, ROOT, 'README.md');
+    expect(selectGlobalOverlayOccluded(ui())).toBe(false);
+    expect(selectPaneOccludedForBrowser(ui(), 0)).toBe(false);
+    expect(selectPaneOccludedForBrowser(ui(), 1)).toBe(true);
+
+    // 关闭最后一个标签退回空启动台时自动退出最大化
+    for (const tab of [...ui().panes[0].openTabs]) {
+      ui().closeTabInPane(0, tab);
+    }
     expect(ui().filePreviewMaximizedPane).toBeNull();
     expect(selectGlobalOverlayOccluded(ui())).toBe(false);
 
@@ -177,8 +192,6 @@ describe('BUG 0178 · 偏好持久化与最大化状态守卫', () => {
       expect(ui().filePreviewMaximizedPane).toBe(0);
     };
 
-    reenter(); ui().openModuleInPane(0, 'git'); expect(ui().filePreviewMaximizedPane).toBeNull();
-    reenter(); ui().selectFolderInFilesPane(0, 'src'); expect(ui().filePreviewMaximizedPane).toBeNull();
     reenter(); ui().setRightSplit(true); expect(ui().filePreviewMaximizedPane).toBeNull();
 
     ui().openFileTabInPane(1, ROOT, 'README.md', { pinned: true });
@@ -215,7 +228,6 @@ describe('BUG 0178 · RightFilesPane 零卸载折叠、防白屏与禅模式覆�
       const collapseBtn = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'files-tree-collapse-btn')!;
       let sheetEl = findElement(harness.getTree(), (el) => el.type === FilePreviewSheet)!;
       expect(sheetEl.props.isTreeCollapsed).toBe(false);
-      expect(sheetEl.props.hideCollapseButton).toBe(false);
 
       // 点击收起：保持 right-files-list 零卸载，外层切 inert + w-0
       (collapseBtn.props.onClick as () => void)();
@@ -243,9 +255,11 @@ describe('BUG 0178 · RightFilesPane 零卸载折叠、防白屏与禅模式覆�
       tree = rerenderPane();
       expect(useUiStore.getState().filesTreeCollapsed).toBe(false);
       expect(findElement(tree, (el) => el.props['data-slot'] === 'right-files-list-shell')!.props['data-collapsed']).toBe('true');
+      expect(
+        findElement(tree, (el) => el.props['data-slot'] === 'right-files-pane')!.props['data-file-preview-maximized'],
+      ).toBe('true');
       sheetEl = findElement(tree, (el) => el.type === FilePreviewSheet)!;
-      expect(sheetEl.props.isMaximized).toBe(true);
-      expect(sheetEl.props.hideCollapseButton).toBe(true);
+      expect(sheetEl.props.isTreeCollapsed).toBe(true);
 
       (sheetEl.props.onExpandTree as () => void)();
       tree = rerenderPane();
@@ -260,24 +274,20 @@ describe('BUG 0178 · RightFilesPane 零卸载折叠、防白屏与禅模式覆�
     }
   });
 
-  it('FilePreviewSheet 渲染展开树与最大化按钮，RightSideCardHeader 在 macOS Electron 最大化下避让交通灯', () => {
+  it('FilePreviewSheet 渲染展开树按钮，RightSideCardHeader 在右上角承载最大化切换并在 macOS Electron 最大化下避让交通灯', () => {
     createMockClient();
     const onExpandTree = vi.fn();
-    const onToggleMaximize = vi.fn();
     const sheetHarness = mountHookHarness(hookBridge, FilePreviewSheet, {
       root: ROOT, path: 'README.md', paneIdx: 0, mode: 'render', hasDiff: false, staged: false,
-      onQuote: vi.fn(), hideCollapseButton: true, isTreeCollapsed: true, onExpandTree, isMaximized: true, onToggleMaximize,
+      onQuote: vi.fn(), isTreeCollapsed: true, onExpandTree,
     });
     try {
       const expandBtn = findElement(sheetHarness.getTree(), (el) => el.props['data-slot'] === 'files-tree-expand-btn')!;
-      const maxBtn = findElement(sheetHarness.getTree(), (el) => el.props['data-slot'] === 'file-preview-maximize-btn')!;
+      expect(findElement(sheetHarness.getTree(), (el) => el.props['data-slot'] === 'file-preview-maximize-btn')).toBeNull();
+      expect(findElement(sheetHarness.getTree(), (el) => el.props['aria-label'] === '收起预览')).toBeNull();
       expect(expandBtn.props['aria-label']).toBe('展开文件树');
-      expect(maxBtn.props['aria-label']).toBe('退出最大化');
-      expect(maxBtn.props['aria-pressed']).toBe(true);
       (expandBtn.props.onClick as () => void)();
-      (maxBtn.props.onClick as () => void)();
       expect(onExpandTree).toHaveBeenCalledTimes(1);
-      expect(onToggleMaximize).toHaveBeenCalledTimes(1);
     } finally {
       sheetHarness.unmount();
     }
@@ -291,6 +301,7 @@ describe('BUG 0178 · RightFilesPane 零卸载折叠、防白屏与禅模式覆�
     try {
       useUiStore.getState().setRightOpen(true);
       useUiStore.getState().openFileTabInPane(0, ROOT, 'README.md', { pinned: true });
+      useUiStore.getState().enterFilePreviewMaximize(0);
       const headerHarness = mountHookHarness(hookBridge, RightSideCardHeader, {
         paneIdx: 0, pane: useUiStore.getState().panes[0], effectiveActiveTab: 'files',
         registeredPluginSlots: [], activePluginSlot: null, isMobileViewport: false,
@@ -303,6 +314,16 @@ describe('BUG 0178 · RightFilesPane 零卸载折叠、防白屏与禅模式覆�
         expect(String(headerEl.props.className)).toContain('pl-[92px]');
         expect(String(headerEl.props.className)).toContain('verdor-drag-region');
         expect(findElement(headerHarness.getTree(), (el) => el.props['aria-label'] === '收起详情')).toBeNull();
+
+        const maxBtn = findElement(
+          headerHarness.getTree(),
+          (el) => el.props['data-slot'] === 'file-preview-maximize-btn',
+        )!;
+        expect(maxBtn).not.toBeNull();
+        expect(maxBtn.props['aria-label']).toBe('退出最大化');
+        expect(maxBtn.props['aria-pressed']).toBe(true);
+        (maxBtn.props.onClick as () => void)();
+        expect(useUiStore.getState().filePreviewMaximizedPane).toBeNull();
 
         useUiStore.getState().setWindowFullscreen(true);
         headerEl = findElement(headerHarness.rerender(), (el) => el.props['data-pane-header'] === 0)!;

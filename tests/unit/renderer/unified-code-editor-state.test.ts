@@ -187,6 +187,8 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
 
     const ui = useUiStore.getState;
     const ws = useWorkspaceStore.getState;
+    expect(ui().sourceAutoSave).toBe(true);
+    useUiStore.setState({ sourceAutoSave: false });
     expect(ui().sourceAutoSave).toBe(false);
 
     // 打开未固定预览标签 a.ts 并产生脏草稿
@@ -233,7 +235,7 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
     expect(ui().panes[0].openFileTabs.some((tab) => tab.path === 'c.ts')).toBe(false);
   });
 
-  it('sourceAutoSave 缺省 false，主进程 DesktopStore、Web localStorage 与 useUiStore 严格清洗非法值', async ({
+  it('sourceAutoSave 缺省 true，主进程 DesktopStore、Web localStorage 与 useUiStore 严格清洗非法值', async ({
     onTestFinished,
   }) => {
     const baseDefaults: DesktopPreferences = {
@@ -244,24 +246,24 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
       terminalOpen: false,
       clientId: 'cid-source-autosave',
     };
-    expect(sanitizePreferences({}, baseDefaults).sourceAutoSave).toBe(false);
-    expect(sanitizePreferences({ sourceAutoSave: true }, baseDefaults).sourceAutoSave).toBe(true);
+    expect(sanitizePreferences({}, baseDefaults).sourceAutoSave).toBe(true);
+    expect(sanitizePreferences({ sourceAutoSave: false }, baseDefaults).sourceAutoSave).toBe(false);
     expect(
       sanitizePreferences(
         { sourceAutoSave: 'yes' as unknown as boolean },
-        { ...baseDefaults, sourceAutoSave: true },
+        { ...baseDefaults, sourceAutoSave: false },
       ).sourceAutoSave,
-    ).toBe(true);
+    ).toBe(false);
 
     // Electron DesktopStore
     const homeDir = mkdtempSync(join(tmpdir(), 'verdor-src-autosave-'));
     onTestFinished(() => rmSync(homeDir, { recursive: true, force: true }));
     const store = new DesktopStore(resolveVerdorPaths({ homeDir, machineId: 'm1' }));
-    expect(store.loadPreferences().sourceAutoSave).toBe(false);
-    expect(store.updatePreferences({ sourceAutoSave: true }).sourceAutoSave).toBe(true);
+    expect(store.loadPreferences().sourceAutoSave).toBe(true);
+    expect(store.updatePreferences({ sourceAutoSave: false }).sourceAutoSave).toBe(false);
     expect(
       store.updatePreferences({ sourceAutoSave: 42 as unknown as boolean }).sourceAutoSave,
-    ).toBe(true);
+    ).toBe(false);
 
     // Web localStorage
     let rawJson: string | null = null;
@@ -273,26 +275,26 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
         },
       },
     });
-    expect(readPreferencesFromStorage().sourceAutoSave).toBe(false);
-    expect(patchPreferencesInStorage({ sourceAutoSave: true }).sourceAutoSave).toBe(true);
+    expect(readPreferencesFromStorage().sourceAutoSave).toBe(true);
+    expect(patchPreferencesInStorage({ sourceAutoSave: false }).sourceAutoSave).toBe(false);
     expect(
       patchPreferencesInStorage({ sourceAutoSave: 'bad' as unknown as boolean }).sourceAutoSave,
-    ).toBe(true);
+    ).toBe(false);
 
     // useUiStore
     const updatePreferences = vi.fn().mockResolvedValue({});
     setVerdorClientForTests({
-      getPreferences: vi.fn().mockResolvedValue({ ...baseDefaults, sourceAutoSave: true }),
+      getPreferences: vi.fn().mockResolvedValue({ ...baseDefaults, sourceAutoSave: false }),
       updatePreferences,
     } as unknown as VerdorClient);
     await useUiStore.getState().hydrateFromPreferences();
-    expect(useUiStore.getState().sourceAutoSave).toBe(true);
-    useUiStore.getState().setSourceAutoSave('invalid' as unknown as boolean);
-    expect(useUiStore.getState().sourceAutoSave).toBe(true);
-    expect(updatePreferences).not.toHaveBeenCalled();
-    useUiStore.getState().setSourceAutoSave(false);
     expect(useUiStore.getState().sourceAutoSave).toBe(false);
-    expect(updatePreferences).toHaveBeenCalledWith({ sourceAutoSave: false });
+    useUiStore.getState().setSourceAutoSave('invalid' as unknown as boolean);
+    expect(useUiStore.getState().sourceAutoSave).toBe(false);
+    expect(updatePreferences).not.toHaveBeenCalled();
+    useUiStore.getState().setSourceAutoSave(true);
+    expect(useUiStore.getState().sourceAutoSave).toBe(true);
+    expect(updatePreferences).toHaveBeenCalledWith({ sourceAutoSave: true });
   });
 
   it('审阅扩展移除独立 + Gutter 列并保留已批注行高亮与原地批注嵌卡装饰', () => {

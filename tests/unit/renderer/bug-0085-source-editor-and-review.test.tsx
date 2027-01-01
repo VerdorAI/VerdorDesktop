@@ -87,8 +87,49 @@ describe('BUG 0085 · 源码模式直接编辑与行选评论对话框', () => {
     expect(editableHtml).toContain('data-can-review="true"');
     expect(editableHtml).not.toContain('data-slot="workspace-source-textarea"');
     expect(editableHtml).not.toContain('data-slot="source-editor-toggle-readonly-btn"');
-    expect(editableHtml).toContain('data-slot="source-editor-save-btn"');
-    expect(editableHtml).toContain('data-slot="source-editor-comment-btn"');
+    // 未修改干净态不显示常驻灰显「保存」按钮；顶栏不再提供冗余行评论按钮（行批注统一走代码选中/行号轨）
+    expect(editableHtml).not.toContain('data-slot="source-editor-save-btn"');
+    expect(editableHtml).not.toContain('data-slot="source-editor-comment-btn"');
+
+    const draftKey = workspaceCacheKey(root, rel);
+    useWorkspaceStore.setState((prev) => ({
+      ...prev,
+      fileDrafts: {
+        ...prev.fileDrafts,
+        [draftKey]: {
+          key: draftKey,
+          workspaceRoot: root,
+          filePath: rel,
+          baseSha256: 'sha-init',
+          savedContent: 'export const x = 1;\nexport const y = 2;\n',
+          draftContent: 'export const x = 2;\nexport const y = 2;\n',
+          draftRevision: 1,
+          savingRevision: null,
+          inFlight: false,
+          requestGen: 0,
+          lastWrittenSha256: 'sha-init',
+          saveState: 'dirty',
+          loadedFromStart: true,
+          isComplete: true,
+        },
+      },
+    }));
+
+    const dirtyEditableHtml = renderToStaticMarkup(
+      <FilePreviewSheet
+        root={root}
+        path={rel}
+        paneIdx={0}
+        mode="source"
+        hasDiff={false}
+        staged={false}
+        onQuote={vi.fn()}
+      />,
+    );
+    // 统一走自动保存与 ⌘/Ctrl+S，顶栏不再渲染任何保存/脏态/撤销按钮
+    expect(dirtyEditableHtml).not.toContain('data-slot="source-editor-dirty-badge"');
+    expect(dirtyEditableHtml).not.toContain('data-slot="source-editor-save-btn"');
+    expect(dirtyEditableHtml).not.toContain('data-slot="source-editor-discard-btn"');
 
     const externalHtml = renderToStaticMarkup(
       <FilePreviewSheet

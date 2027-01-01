@@ -250,24 +250,24 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     );
     expect(sameEditorDom).toBe(true);
 
-    // 3. 在真实 EditorView 内直编并保存落盘
+    // 3. 在真实 EditorView 内直编并通过 ⌘/Ctrl+S 或自动保存落盘（顶栏无多余手动保存按钮）
     await app.page.evalJs(`
       const content = document.querySelector('${fileSheet} .cm-editor .cm-content');
       content.focus();
       document.execCommand('insertText', false, '// edited\\n');
+      content.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 's',
+        code: 'KeyS',
+        metaKey: ${process.platform === 'darwin' ? 'true' : 'false'},
+        ctrlKey: ${process.platform === 'darwin' ? 'false' : 'true'},
+        bubbles: true,
+        cancelable: true,
+      }));
     `);
     await waitInPage(
       app.page,
-      `Boolean(document.querySelector('${fileSheet} [data-slot="source-editor-dirty-badge"]'))`,
-      '编辑后出现未保存标记',
-    );
-    await click(app.page, `${fileSheet} [data-slot="source-editor-save-btn"]`);
-    await waitInPage(
-      app.page,
-      `!document.querySelector('${fileSheet} [data-slot="source-editor-dirty-badge"]') && ` +
-        `document.querySelector('${fileSheet} [data-slot="source-editor-save-btn"]')?.textContent?.trim() === '保存' && ` +
-        `document.querySelector('${fileSheet} [data-slot="source-editor-save-btn"]')?.disabled === true`,
-      '保存落盘完成且按钮回到已保存禁用态',
+      `!document.querySelector('[data-slot="files-open-tab-dirty-dot"]')`,
+      '编辑保存落盘完成且标签未保存红点消除',
     );
     expect(fs.readFileSync(path.join(root, 'sample.ts'), 'utf8')).toContain('// edited');
 
@@ -390,7 +390,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(row) + ')', '对侧 Git 变更');
     await click(app.page, row);
     await waitInPage(app.page, hasFrozenImage, '对侧 Sheet 冻结原生视图');
-    await click(app.page, lower + ' [data-slot="right-git-sheet"] [aria-label="收起详情"]');
+    await click(app.page, lower + ' [aria-label="收起详情"]');
     // 上下全高 Sheet 互斥，展开 Git Sheet 会收起上方浏览器 Sheet；再次点击保活标签页即恢复原生视图
     await click(app.page, upper + ' [data-slot="right-browser-tab-item"]');
     await waitInPage(app.page, '!' + snapshot, '关闭对侧 Sheet 后重开保活标签恢复原生视图');

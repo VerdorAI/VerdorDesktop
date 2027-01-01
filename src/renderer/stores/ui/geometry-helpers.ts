@@ -329,12 +329,18 @@ export function deriveSidebarSessionIndicator(params: {
  * @param state - 遮挡信号只读快照
  * @returns 若需要触发全局冻结遮挡则返回 `true`
  */
+function isMaximizedPaneShowingBrowser(state: OverlayOcclusionSnapshot): boolean {
+  if (state.filePreviewMaximizedPane == null) return false;
+  const pane = state.panes[state.filePreviewMaximizedPane];
+  return Boolean(pane && !pane.activePluginTabId && pane.activeTab === 'browser');
+}
+
 export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): boolean {
   return (
     state.commandPaletteOpen ||
     Boolean(state.settingsModalOpen) ||
     Boolean(state.editSessionModalId) ||
-    state.filePreviewMaximizedPane != null ||
+    (state.filePreviewMaximizedPane != null && !isMaximizedPaneShowingBrowser(state)) ||
     state.popoverOpenCount > 0 ||
     state.modalOpenCount > 0 ||
     state.rightDragging
@@ -354,6 +360,9 @@ export function selectPaneOccludedForBrowser(
 ): boolean {
   if (selectGlobalOverlayOccluded(state)) {
     return true;
+  }
+  if (state.filePreviewMaximizedPane != null) {
+    return state.filePreviewMaximizedPane !== paneIdx;
   }
   if (!state.rightSplit) {
     return false;

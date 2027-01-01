@@ -197,7 +197,6 @@ describe('GitHistoryView mirrored split layout and multi-mount states', () => {
           subView: 'history',
           tabs: [['changes', '变更'], ['history', '历史'], ['checkpoints', '对话记录']],
           onChangeSubView: vi.fn(),
-          onCollapseSplit: vi.fn(),
         }}
       />,
     );
@@ -205,7 +204,7 @@ describe('GitHistoryView mirrored split layout and multi-mount states', () => {
     expect(html).toContain('data-history-mode="split"');
     expect(html).toContain('data-row-height="28"');
     expect(html).toContain('data-slot="git-history-hover-plate"');
-    expect(html).toContain('data-slot="git-history-collapse-split"');
+    expect(html).not.toContain('data-slot="git-history-collapse-split"');
 
     const timeIdx = html.indexOf('>时间<');
     const authorIdx = html.indexOf('>作者<');

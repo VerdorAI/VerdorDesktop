@@ -1341,27 +1341,30 @@ describe('两段式发送闭环、formatPendingReviewForComposer、mentions 防�
         targetId: 'repo:repo-core:docs/plan.md',
         includeResolved: true,
       });
-      const commentsBtn = findElement(
+      const moreActionsEl = findElement(
         sheet.getTree(),
-        (el) => el.props['data-slot'] === 'file-unified-comments-btn',
+        (el) => el.props['dataSlot'] === 'file-preview-local-actions',
       )!;
-      expect(commentsBtn).not.toBeNull();
-
-      // 点击打开工作区文档统一评论线程浮层
-      (commentsBtn.props.onClick as () => void)();
-      sheet.rerender();
-      const popover = findElement(
-        sheet.getTree(),
-        (el) => el.type === UnifiedCommentThreadPopover,
-      )!;
-      expect(popover).not.toBeNull();
-      expect(popover.props.targetKind).toBe('WORKSPACE_FILE');
-      expect(popover.props.targetId).toBe('repo:repo-core:docs/plan.md');
+      expect(moreActionsEl).not.toBeNull();
+      const extraItems = (moreActionsEl.props.extraItems ?? []) as Array<{
+        readonly kind: string;
+        readonly label?: string;
+        readonly dataSlot?: string;
+      }>;
+      expect(
+        extraItems.find((item) => item.kind === 'item' && item.dataSlot === 'file-preview-quote-action')
+          ?.label,
+      ).toBe('引用到对话');
+      // 预览顶栏与更多菜单不再保留独立「评论与批注」入口（批注统一走正文行号/段落轨）
+      expect(
+        extraItems.find((item) => item.kind === 'item' && item.dataSlot === 'file-unified-comments-btn'),
+      ).toBeUndefined();
     } finally {
       sheet.unmount();
     }
 
-    // 切回无 artifacts.v1 能力位的旧版 Daemon：不渲染统一评论按钮，零倒退
+    // 切回无 artifacts.v1 能力位的旧版 Daemon：不再触发 listCommentThreads，零倒退
+    listCommentThreads.mockClear();
     useConnectionStore.setState((prev) => ({
       ...prev,
       connection: {
@@ -1384,12 +1387,8 @@ describe('两段式发送闭环、formatPendingReviewForComposer、mentions 防�
       onQuote: vi.fn(),
     });
     try {
-      expect(
-        findElement(
-          legacySheet.getTree(),
-          (el) => el.props['data-slot'] === 'file-unified-comments-btn',
-        ),
-      ).toBeNull();
+      await flushMicrotasks();
+      expect(listCommentThreads).not.toHaveBeenCalled();
     } finally {
       legacySheet.unmount();
     }

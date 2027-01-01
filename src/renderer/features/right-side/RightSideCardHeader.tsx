@@ -12,6 +12,8 @@ import {
   ArrowLeft,
   ChevronsRight,
   ExternalLink,
+  Maximize2,
+  Minimize2,
   PanelRightClose,
   X,
 } from 'lucide-react';
@@ -225,6 +227,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const closePluginViewTabInPane = useUiStore((s) => s.closePluginViewTabInPane);
   const reorderPluginViewTabInPane = useUiStore((s) => s.reorderPluginViewTabInPane);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
+  const toggleFilePreviewMaximize = useUiStore((s) => s.toggleFilePreviewMaximize);
   const { activeDrag, dropTarget, startTabPointerDown } = useRightTabDragContext();
   const fileDrafts = useWorkspaceStore((s) => s.fileDrafts);
   const [unsavedClosePrompt, setUnsavedClosePrompt] = React.useState<{
@@ -423,6 +426,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !activePluginSlot &&
     effectiveActiveTab === 'files' &&
     visibleFileTabs.length > 0;
+  const showPaneMaximizeBtn = Boolean(
+    !activeTabInactive && !isMobileViewport && effectiveActiveTab !== null,
+  );
   const visiblePluginViewTabs = React.useMemo(() => {
     if (!activePluginSlot || !allowPluginDetail) return [];
     return (pane.openPluginViewTabs ?? []).filter(
@@ -863,7 +869,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             </div>
           </div>
 
-          {/* 右侧控制按钮组：常驻添加模块弹出菜单 + 收起 Sheet + 关闭右侧面板 / 移动端关闭 */}
+          {/* 右侧标准四项控制按钮组：+ 添加模块 / ⤢ 全屏聚焦 / » 收起详情 / ◧ 关闭面板（全模块与插件统一归口） */}
           <div
             style={
               isElectronRuntime
@@ -880,6 +886,35 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               align="end"
               placement="trailing"
             />
+
+            {showPaneMaximizeBtn ? (
+              <button
+                type="button"
+                data-slot="file-preview-maximize-btn"
+                aria-pressed={isFilePreviewMaximized}
+                onClick={() => toggleFilePreviewMaximize(paneIdx)}
+                aria-label={
+                  isFilePreviewMaximized
+                    ? t('files.preview.exitMaximize')
+                    : t('files.preview.maximizeInApp')
+                }
+                title={
+                  isFilePreviewMaximized
+                    ? t('files.preview.exitMaximizeShortcut')
+                    : t('files.preview.maximizeInApp')
+                }
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+                  isFilePreviewMaximized && 'bg-accent text-emphasis',
+                )}
+              >
+                {isFilePreviewMaximized ? (
+                  <Minimize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
 
             {!activeTabInactive && !isMobileViewport && activePluginSlot && popOutBlueprint ? (
               <button
@@ -898,11 +933,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             {!activeTabInactive &&
             !isMobileViewport &&
             isOverlaySheet &&
-            !isFilePreviewMaximized &&
-            !(
-              !activePluginSlot &&
-              (effectiveActiveTab === 'terminal' || effectiveActiveTab === 'browser')
-            ) ? (
+            !isFilePreviewMaximized ? (
               <button
                 type="button"
                 onClick={() => collapsePaneSheet(paneIdx)}

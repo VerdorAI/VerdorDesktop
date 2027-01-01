@@ -94,9 +94,9 @@ describe('右侧浏览器单行垂直标签、悬浮控制条与实时终端开�
     expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
     expect(html).toContain('data-slot="right-browser-tab-ai-dot"');
 
-    // 3. 右侧标签栏顶栏具备收起图标轨按钮与收起网页 >> 按钮，+ 新建按钮在列表下方，且具备 Sidebar 同款滑板、Diff 同款滑入关闭、全出血零内框与 label-drag 可拖拽标签
+    // 3. 右侧标签栏顶栏保留收起图标轨按钮，不再重复渲染 >> 收起按钮（统一归口卡片右上角标准四项）
     expect(html).toContain('data-slot="right-browser-rail-toggle"');
-    expect(html).toContain('data-slot="right-browser-collapse-sheet"');
+    expect(html).not.toContain('data-slot="right-browser-collapse-sheet"');
     expect(html).toContain('data-slot="right-browser-tab-hover-plate"');
     expect(html).toContain('data-slot="right-browser-close-tab-reveal"');
     expect(html).toContain('grid-cols-[0fr]');

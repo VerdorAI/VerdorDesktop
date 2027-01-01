@@ -229,13 +229,13 @@ describe('xterm 视口与链接策略', () => {
     expect(listHtml).toContain('智能体后台');
     expect(listHtml).not.toContain('lucide-trash-2');
 
-    // 2. 展开大屏态：40px 融合顶栏、折叠图标轨钮、>> 收起钮、无停止方块与无垃圾桶
+    // 2. 展开大屏态：40px 融合顶栏、折叠图标轨钮、不再重复渲染 >> 收起钮（统一归口卡片右上角标准四项）、无停止方块与无垃圾桶
     ui.selectItemForSheet(0, 'user-term-1');
     const expandedHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
     expect(expandedHtml).toContain('data-slot="right-terminal-sheet-wrap"');
     expect(expandedHtml).toContain('data-slot="right-terminal-sheet"');
     expect(expandedHtml).toContain('data-slot="right-terminal-rail-toggle"');
-    expect(expandedHtml).toContain('data-slot="right-terminal-collapse-sheet"');
+    expect(expandedHtml).not.toContain('data-slot="right-terminal-collapse-sheet"');
     expect(expandedHtml).toContain('data-slot="right-terminal-clear"');
     expect(expandedHtml).toContain('data-slot="right-terminal-quote"');
     expect(expandedHtml).toContain('data-slot="terminal-toolbar-close"');

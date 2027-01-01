@@ -41,6 +41,8 @@ export interface LocalFileActionsMenuButtonProps {
   readonly buttonClassName?: string;
   /** 菜单水平对齐方式（默认 `'end'`）。 */
   readonly align?: 'start' | 'center' | 'end';
+  /** 可选追加至菜单顶部的扩展操作条目（如复制路径），即使在非本机环境也会呈现菜单入口。 */
+  readonly extraItems?: readonly ContextMenuActionItem[];
   /** 可选浮层展开状态变更通知（如供 `FileHoverCard` 保持悬浮窗不提前关闭）。 */
   readonly onOpenChange?: (open: boolean) => void;
   /** 触发动作前可选回调（如关闭外层悬浮预览卡）。 */
@@ -57,6 +59,7 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
   label,
   buttonClassName,
   align = 'end',
+  extraItems,
   onOpenChange,
   onActionTriggered,
 }: LocalFileActionsMenuButtonProps) {
@@ -96,15 +99,18 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
     };
   }, []);
 
+  const hasLocalActions = canOpenLocal && Boolean(physicalPath);
+  const hasExtraItems = Boolean(extraItems && extraItems.length > 0);
+
   React.useEffect(() => {
-    if ((!canOpenLocal || !physicalPath) && popoverWasOpenRef.current) {
+    if (!hasLocalActions && !hasExtraItems && popoverWasOpenRef.current) {
       setOpen(false);
       syncOcclusion(false);
       onOpenChange?.(false);
     }
-  }, [canOpenLocal, onOpenChange, physicalPath, syncOcclusion]);
+  }, [hasExtraItems, hasLocalActions, onOpenChange, syncOcclusion]);
 
-  if (!canOpenLocal || !physicalPath) {
+  if (!hasLocalActions && !hasExtraItems) {
     return null;
   }
 
@@ -147,7 +153,43 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
             className="popover-glass min-w-[208px] rounded-xl border border-border bg-popover p-1.5 text-[12.5px] text-popover-foreground shadow-[var(--shadow-menu)] outline-none select-none"
           >
             <div className="space-y-0.5">
-              {!isFolder ? (
+              {hasExtraItems
+                ? extraItems!.map((item) => {
+                    if (item.kind === 'separator') {
+                      return <div key={item.id} role="separator" className="my-1 h-px bg-border/80" />;
+                    }
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        data-slot={item.dataSlot}
+                        onClick={() => {
+                          handleOpenChange(false);
+                          onActionTriggered?.();
+                          item.onSelect();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground outline-none tx-fast hover:bg-accent focus-visible:bg-accent"
+                      >
+                        {item.icon ? (
+                          <span className="inline-flex shrink-0 text-muted-foreground" aria-hidden="true">
+                            {item.icon}
+                          </span>
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {item.trailing ? (
+                          <span className="shrink-0">{item.trailing}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                : null}
+
+              {hasExtraItems && hasLocalActions ? (
+                <div role="separator" className="my-1 h-px bg-border/80" />
+              ) : null}
+
+              {hasLocalActions && physicalPath && !isFolder ? (
                 <button
                   type="button"
                   role="menuitem"
@@ -168,24 +210,26 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
                 </button>
               ) : null}
 
-              <button
-                type="button"
-                role="menuitem"
-                data-slot="local-file-action-reveal"
-                onClick={() => {
-                  handleOpenChange(false);
-                  onActionTriggered?.();
-                  void revealLocalPathWithFeedback(physicalPath);
-                }}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground outline-none tx-fast hover:bg-accent focus-visible:bg-accent"
-              >
-                <FolderOpen
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <span>{revealLabel}</span>
-              </button>
+              {hasLocalActions && physicalPath ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-slot="local-file-action-reveal"
+                  onClick={() => {
+                    handleOpenChange(false);
+                    onActionTriggered?.();
+                    void revealLocalPathWithFeedback(physicalPath);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground outline-none tx-fast hover:bg-accent focus-visible:bg-accent"
+                >
+                  <FolderOpen
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span>{revealLabel}</span>
+                </button>
+              ) : null}
             </div>
           </Popover.Popup>
         </Popover.Positioner>
@@ -209,6 +253,7 @@ export type ContextMenuActionItem =
       readonly id: string;
       readonly label: string;
       readonly icon?: React.ReactNode;
+      readonly trailing?: React.ReactNode;
       readonly dataSlot?: string;
       readonly onSelect: () => void;
     };

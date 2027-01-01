@@ -15,7 +15,6 @@ import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import {
   ChevronDown,
-  ChevronsRight,
   CloudOff,
   Eye,
   FileCode2,
@@ -986,29 +985,19 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                   </>
                 ) : null}
 
-                {!isMobileViewport && (isOverlaySheet || inlineDetail) ? (
+                {!isMobileViewport && inlineDetail ? (
                   <button
                     type="button"
-                    data-slot={
-                      isOverlaySheet ? 'artifact-collapse-sheet-btn' : 'artifact-close-inline-btn'
-                    }
-                    aria-label={
-                      isOverlaySheet ? t('shell.collapseDetail') : t('artifacts.actions.close')
-                    }
-                    title={
-                      isOverlaySheet ? t('shell.collapseDetail') : t('artifacts.actions.close')
-                    }
+                    data-slot="artifact-close-inline-btn"
+                    aria-label={t('artifacts.actions.close')}
+                    title={t('artifacts.actions.close')}
                     onClick={() => {
                       setLocalSelectedVersion(null);
                       collapsePaneSheet(paneIdx);
                     }}
                     className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                   >
-                    {isOverlaySheet ? (
-                      <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    ) : (
-                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    )}
+                    <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 ) : null}
               </div>

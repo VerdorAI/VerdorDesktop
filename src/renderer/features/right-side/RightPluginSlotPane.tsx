@@ -8,7 +8,7 @@
 
 import * as React from 'react';
 import { m } from 'motion/react';
-import { ArrowLeft, ChevronsRight, ExternalLink, RefreshCw } from 'lucide-react';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
 import type { PluginViewNodeDto } from '@shared/types/index';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -124,8 +124,6 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 }) => {
   const { t } = useAppTranslation('rightSide');
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
-  const closePluginTabInPane = useUiStore((s) => s.closePluginTabInPane);
-  const pushToast = useUiStore((s) => s.pushToast);
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
@@ -159,48 +157,6 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
     (s) => s.plugins.find((p) => p.pluginId === slot.pluginId) ?? null,
   );
   const hasLivePlugin = Boolean(livePlugin);
-  const popOutBlueprint = React.useMemo(() => {
-    if (!livePlugin || !livePlugin.enabled || !livePlugin.trusted) return null;
-    if (!livePlugin.abilitiesProvides.includes('ui.window@v1')) return null;
-    return (
-      livePlugin.windows?.find((w) => w.preset === 'panel' && w.allowPopOutFromTab) ?? null
-    );
-  }, [livePlugin]);
-  const handlePopOutFromSheet = React.useCallback(async () => {
-    if (!livePlugin || !popOutBlueprint) return;
-    const res = await usePluginStore.getState().popOutPluginTab({
-      pluginId: livePlugin.pluginId,
-      pluginDisplayName: livePlugin.displayName || slot.title,
-      pluginIcon: popOutBlueprint.icon || slot.icon,
-      workspaceRoot: livePlugin.workspaceRoot || workspaceRoot,
-      windowKey: popOutBlueprint.windowKey,
-      blueprint: popOutBlueprint,
-      title: popOutBlueprint.title || slot.title,
-      uiMode: popOutBlueprint.uiMode,
-      viewId: (pane.selectedItemPath && pane.selectedItemPath !== 'main'
-        ? pane.selectedItemPath
-        : popOutBlueprint.viewId) || 'main',
-      entry: popOutBlueprint.entry,
-      grantedPermissions: livePlugin.grantedPermissions,
-    });
-    if (res.ok) {
-      closePluginTabInPane(paneIdx, slot.tabId);
-    } else {
-      pushToast(t('shell.popOutToWindowFailed'), 'warning');
-    }
-  }, [
-    closePluginTabInPane,
-    livePlugin,
-    pane.selectedItemPath,
-    paneIdx,
-    popOutBlueprint,
-    pushToast,
-    slot.icon,
-    slot.tabId,
-    slot.title,
-    t,
-    workspaceRoot,
-  ]);
   const rawSelectedViewId = (pane.selectedItemPath ?? '').trim();
   const hasSelectedDetail = Boolean(rawSelectedViewId && rawSelectedViewId !== 'main');
   const sheetViewId = hasSelectedDetail ? rawSelectedViewId : 'main';
@@ -600,30 +556,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   </span>
                 ) : null}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {popOutBlueprint ? (
-                  <button
-                    type="button"
-                    data-slot="right-plugin-sheet-pop-out-btn"
-                    onClick={() => void handlePopOutFromSheet()}
-                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    title={t('shell.popOutToWindow')}
-                    aria-label={t('shell.popOutToWindow')}
-                  >
-                    <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                ) : null}
-                {isOverlaySheet ? (
-                  <button
-                    type="button"
-                    onClick={() => collapsePaneSheet(paneIdx)}
-                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    title={t('shell.collapseDetail')}
-                    aria-label={t('shell.collapseDetail')}
-                  >
-                    <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                ) : showInlineCloseButton ? (
+              {showInlineCloseButton ? (
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     data-slot="right-plugin-inline-close-btn"
@@ -635,8 +569,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                     <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     <span>{t('shell.backToList')}</span>
                   </button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </div>
           ) : showNarrowSheetBar ? (
             <div

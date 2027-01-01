@@ -108,7 +108,7 @@ function createDefaultPreferences(): DesktopPreferences {
     sidebarOpen: true,
     markdownScale: 'md',
     markdownAutoSave: true,
-    sourceAutoSave: false,
+    sourceAutoSave: true,
     filesTreeCollapsed: false,
     filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
     artifactWebOfflineOnly: false,
@@ -415,7 +415,7 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       sourceAutoSave:
         typeof candidate.sourceAutoSave === 'boolean'
           ? candidate.sourceAutoSave
-          : (fallback.sourceAutoSave ?? false),
+          : (fallback.sourceAutoSave ?? true),
       filesTreeCollapsed:
         typeof candidate.filesTreeCollapsed === 'boolean'
           ? candidate.filesTreeCollapsed

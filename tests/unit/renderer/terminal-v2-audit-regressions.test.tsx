@@ -256,10 +256,11 @@ describe('Carbon 终端与浏览器审计回归验证（Q-01 ~ Q-17）', () => {
     const desktopHeader = renderToStaticMarkup(
       React.createElement(RightSideCardHeader, { ...commonProps, isMobileViewport: false, isMobileFullscreenSheet: false }),
     );
-    expect(desktopHeader).not.toContain('aria-label="收起详情"');
+    // 终端与浏览器桌面端豁免外层副标题栏，同时统一承载右上角标准四项（含全屏 ⤢ 与收起详情 >>）
+    expect(desktopHeader).toContain('data-slot="file-preview-maximize-btn"');
+    expect(desktopHeader).toContain('aria-label="收起详情"');
     expect(desktopHeader).not.toContain('data-sheet-header-bar="0"');
 
-    // 浏览器桌面端同样豁免外层副标题栏与重复 >>，避免顶部多出冗余标题行
     const browserDesktopHeader = renderToStaticMarkup(
       React.createElement(RightSideCardHeader, {
         ...commonProps,
@@ -270,7 +271,8 @@ describe('Carbon 终端与浏览器审计回归验证（Q-01 ~ Q-17）', () => {
       }),
     );
     expect(browserDesktopHeader).not.toContain('data-sheet-header-bar="0"');
-    expect(browserDesktopHeader).not.toContain('aria-label="收起详情"');
+    expect(browserDesktopHeader).toContain('data-slot="file-preview-maximize-btn"');
+    expect(browserDesktopHeader).toContain('aria-label="收起详情"');
 
     const mobileHeader = renderToStaticMarkup(
       React.createElement(RightSideCardHeader, { ...commonProps, isMobileViewport: true, isMobileFullscreenSheet: true }),

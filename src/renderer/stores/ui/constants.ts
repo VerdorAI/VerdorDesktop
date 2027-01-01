@@ -311,7 +311,7 @@ export const INITIAL_MARKDOWN_AUTO_SAVE = true;
  *
  * @internal
  */
-export const INITIAL_SOURCE_AUTO_SAVE = false;
+export const INITIAL_SOURCE_AUTO_SAVE = true;
 
 /**
  * 文件预览打开时右侧文件树默认是否折叠收纳（`BUG 0178`），默认展开（`false`）。

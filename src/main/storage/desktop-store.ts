@@ -118,7 +118,7 @@ export class DesktopStore {
       terminalHeight: 240,
       terminalOpen: false,
       markdownAutoSave: true,
-      sourceAutoSave: false,
+      sourceAutoSave: true,
       filesTreeCollapsed: false,
       filesTreeWidthPx: FILES_TREE_WIDTH_DEFAULT,
       renderFrameRateMode: 'native',

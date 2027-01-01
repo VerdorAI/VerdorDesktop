@@ -356,7 +356,7 @@ export function sanitizePreferences(
         ? input.sourceAutoSave
         : typeof defaults.sourceAutoSave === 'boolean'
           ? defaults.sourceAutoSave
-          : false,
+          : true,
     filesTreeCollapsed:
       typeof input.filesTreeCollapsed === 'boolean'
         ? input.filesTreeCollapsed

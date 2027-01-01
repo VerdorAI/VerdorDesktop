@@ -182,7 +182,7 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
       />,
     );
     expect(sourceHtml).toContain('源码与渲染共享草稿正文。');
-    expect(sourceHtml).toContain('有未保存修改');
+    expect(sourceHtml).not.toContain('data-slot="source-editor-save-btn"');
 
     useWorkspaceStore.getState().addPendingReviewComment({
       workspaceRoot: ROOT,
