@@ -59,6 +59,7 @@ import { SessionDetailHoverCard } from '@/features/sidebar/SessionDetailHoverCar
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -438,20 +439,21 @@ const BoardStatusRow: React.FC<{
         <span className="max-w-[96px] truncate">{pluginLabel}</span>
       ) : null}
       {canRemove ? (
-        <button
-          type="button"
-          data-slot="board-status-untrack-btn"
-          aria-label={untrackAriaLabel}
-          title={untrackAriaLabel}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onUntrackRow(item);
-          }}
-          className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 tx-fast cursor-pointer group-hover/status-row:opacity-100 focus-visible:opacity-100 hover:bg-background/80 hover:text-destructive"
-        >
-          <X className="size-3" strokeWidth={1.75} />
-        </button>
+        <ActionTooltip content={untrackAriaLabel} side="left">
+          <button
+            type="button"
+            data-slot="board-status-untrack-btn"
+            aria-label={untrackAriaLabel}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onUntrackRow(item);
+            }}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 tx-fast cursor-pointer group-hover/status-row:opacity-100 focus-visible:opacity-100 hover:bg-background/80 hover:text-destructive"
+          >
+            <X className="size-3" strokeWidth={1.75} />
+          </button>
+        </ActionTooltip>
       ) : null}
     </span>
   );

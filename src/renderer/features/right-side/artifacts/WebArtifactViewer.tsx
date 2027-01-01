@@ -40,6 +40,7 @@ import {
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { detectRuntime } from '@/platform/runtime';
 import {
   artifactVersionDetailKey,
@@ -669,42 +670,47 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
           </div>
 
           {/* 纯离线模式切换按钮 */}
-          <button
-            type="button"
-            data-slot="web-artifact-offline-toggle"
-            aria-pressed={effectiveOfflineOnly}
-            aria-label={t('artifacts.viewer.offlineOnlyToggleAria')}
-            title={
+          <ActionTooltip
+            content={
               effectiveOfflineOnly
                 ? t('artifacts.viewer.offlineOnlyOnHint')
                 : t('artifacts.viewer.offlineOnlyOffHint')
             }
-            onClick={handleToggleOfflineOnly}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer',
-              effectiveOfflineOnly
-                ? 'border-emphasis/45 bg-emphasis/12 text-emphasis'
-                : 'border-border bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
+            side="bottom"
           >
-            {effectiveOfflineOnly ? (
-              <WifiOff className="size-3" strokeWidth={1.8} />
-            ) : (
-              <Wifi className="size-3" strokeWidth={1.8} />
-            )}
-            <span>{t('artifacts.viewer.offlineOnlyLabel')}</span>
-          </button>
+            <button
+              type="button"
+              data-slot="web-artifact-offline-toggle"
+              aria-pressed={effectiveOfflineOnly}
+              aria-label={t('artifacts.viewer.offlineOnlyToggleAria')}
+              onClick={handleToggleOfflineOnly}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer',
+                effectiveOfflineOnly
+                  ? 'border-emphasis/45 bg-emphasis/12 text-emphasis'
+                  : 'border-border bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+            >
+              {effectiveOfflineOnly ? (
+                <WifiOff className="size-3" strokeWidth={1.8} />
+              ) : (
+                <Wifi className="size-3" strokeWidth={1.8} />
+              )}
+              <span>{t('artifacts.viewer.offlineOnlyLabel')}</span>
+            </button>
+          </ActionTooltip>
 
-          <button
-            type="button"
-            data-slot="web-artifact-reload-btn"
-            title={t('artifacts.viewer.reload')}
-            aria-label={t('artifacts.viewer.reload')}
-            onClick={() => setReloadNonce((n) => n + 1)}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} />
-          </button>
+          <ActionTooltip content={t('artifacts.viewer.reload')} side="bottom">
+            <button
+              type="button"
+              data-slot="web-artifact-reload-btn"
+              aria-label={t('artifacts.viewer.reload')}
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </ActionTooltip>
         </div>
       </div>
 

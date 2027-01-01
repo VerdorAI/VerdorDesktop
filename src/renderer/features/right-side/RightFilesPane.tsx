@@ -80,6 +80,7 @@ import {
 } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FileLoadError } from './FileLoadError';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
@@ -1415,24 +1416,25 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         data-slot="file-tree-row-actions-reveal"
         className="flex shrink-0 items-center opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
       >
-        <button
-          type="button"
-          className={action}
-          title={t('files.tree.quotePath', { path: displayPath })}
-          aria-label={t('files.tree.quotePath', { path: displayPath })}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-          }}
-          onMouseDown={(event) => {
-            event.stopPropagation();
-          }}
-          onClick={(event) => {
-            event.stopPropagation();
-            quote(target.relPath, target.mountLabel);
-          }}
-        >
-          <AtSign className="size-3" />
-        </button>
+        <ActionTooltip content={t('files.tree.quotePath', { path: displayPath })} side="left">
+          <button
+            type="button"
+            className={action}
+            aria-label={t('files.tree.quotePath', { path: displayPath })}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+            }}
+            onMouseDown={(event) => {
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              quote(target.relPath, target.mountLabel);
+            }}
+          >
+            <AtSign className="size-3" />
+          </button>
+        </ActionTooltip>
       </div>
     );
   };
@@ -2106,49 +2108,53 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
             {canPickLocalFile ? (
-              <button
-                type="button"
-                data-slot="files-open-external-btn"
-                className={headerAction}
-                title={t('files.tree.openExternalFile')}
-                aria-label={t('files.tree.openExternalFile')}
-                onClick={() => void handlePickExternalFile()}
-              >
-                <FilePlus2 className="size-3.5" strokeWidth={1.75} />
-              </button>
+              <ActionTooltip content={t('files.tree.openExternalFile')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="files-open-external-btn"
+                  className={headerAction}
+                  aria-label={t('files.tree.openExternalFile')}
+                  onClick={() => void handlePickExternalFile()}
+                >
+                  <FilePlus2 className="size-3.5" strokeWidth={1.75} />
+                </button>
+              </ActionTooltip>
             ) : null}
-            <button
-              type="button"
-              data-slot="files-refresh-btn"
-              className={headerAction}
-              title={t('files.tree.refreshFileList')}
-              aria-label={t('files.tree.refreshFileList')}
-              disabled={!hasWorkspace || refreshing}
-              onClick={refreshFiles}
-            >
-              <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className={headerAction}
-              title={t('files.tree.collapseAll')}
-              aria-label={t('files.tree.collapseAll')}
-              disabled={!hasWorkspace || !hasAnyExpanded}
-              onClick={handleCollapseAll}
-            >
-              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
-            </button>
-            {canCollapseFilesTree ? (
+            <ActionTooltip content={t('files.tree.refreshFileList')} side="bottom">
               <button
                 type="button"
-                data-slot="files-tree-collapse-btn"
+                data-slot="files-refresh-btn"
                 className={headerAction}
-                title={t('files.tree.collapseFileTree')}
-                aria-label={t('files.tree.collapseFileTree')}
-                onClick={handleCollapseFilesTree}
+                aria-label={t('files.tree.refreshFileList')}
+                disabled={!hasWorkspace || refreshing}
+                onClick={refreshFiles}
               >
-                <PanelRightClose className="size-3.5" strokeWidth={1.75} />
+                <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} strokeWidth={1.75} />
               </button>
+            </ActionTooltip>
+            <ActionTooltip content={t('files.tree.collapseAll')} side="bottom">
+              <button
+                type="button"
+                className={headerAction}
+                aria-label={t('files.tree.collapseAll')}
+                disabled={!hasWorkspace || !hasAnyExpanded}
+                onClick={handleCollapseAll}
+              >
+                <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </ActionTooltip>
+            {canCollapseFilesTree ? (
+              <ActionTooltip content={t('files.tree.collapseFileTree')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="files-tree-collapse-btn"
+                  className={headerAction}
+                  aria-label={t('files.tree.collapseFileTree')}
+                  onClick={handleCollapseFilesTree}
+                >
+                  <PanelRightClose className="size-3.5" strokeWidth={1.75} />
+                </button>
+              </ActionTooltip>
             ) : null}
           </div>
         </div>
@@ -2339,46 +2345,48 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           data-slot="file-tree-row-actions-reveal"
                           className="flex shrink-0 items-center gap-0.5 opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
                         >
-                          <button
-                            type="button"
-                            data-slot="right-files-search-locate-btn"
-                            className={action}
-                            title={t('files.tree.revealInOriginTree')}
-                            aria-label={t('files.tree.revealPath', { path: displayPath })}
-                            onPointerDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onMouseDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!entry.isDir) {
-                                openFileInRoot(target.targetRoot, target.relPath);
-                              }
-                              locate(target.targetRoot, target.relPath);
-                            }}
-                          >
-                            <LocateFixed className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            className={action}
-                            title={t('files.tree.quotePath', { path: displayPath })}
-                            aria-label={t('files.tree.quotePath', { path: displayPath })}
-                            onPointerDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onMouseDown={(event) => {
-                              event.stopPropagation();
-                            }}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              quote(target.relPath, target.mountLabel);
-                            }}
-                          >
-                            <AtSign className="size-3" />
-                          </button>
+                          <ActionTooltip content={t('files.tree.revealInOriginTree')} side="top">
+                            <button
+                              type="button"
+                              data-slot="right-files-search-locate-btn"
+                              className={action}
+                              aria-label={t('files.tree.revealPath', { path: displayPath })}
+                              onPointerDown={(event) => {
+                                event.stopPropagation();
+                              }}
+                              onMouseDown={(event) => {
+                                event.stopPropagation();
+                              }}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (!entry.isDir) {
+                                  openFileInRoot(target.targetRoot, target.relPath);
+                                }
+                                locate(target.targetRoot, target.relPath);
+                              }}
+                            >
+                              <LocateFixed className="size-3.5" />
+                            </button>
+                          </ActionTooltip>
+                          <ActionTooltip content={t('files.tree.quotePath', { path: displayPath })} side="top">
+                            <button
+                              type="button"
+                              className={action}
+                              aria-label={t('files.tree.quotePath', { path: displayPath })}
+                              onPointerDown={(event) => {
+                                event.stopPropagation();
+                              }}
+                              onMouseDown={(event) => {
+                                event.stopPropagation();
+                              }}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                quote(target.relPath, target.mountLabel);
+                              }}
+                            >
+                              <AtSign className="size-3" />
+                            </button>
+                          </ActionTooltip>
                         </div>
                       );
                     }}
@@ -2488,48 +2496,50 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         className="sticky right-0 z-[1] flex h-full shrink-0 items-center rounded-r-md bg-transparent pl-1.5 pr-2"
                       >
                       {!unsupported && (
-                        <button
-                          type="button"
-                          className={action}
-                          title={t('files.tree.revealInTree')}
-                          aria-label={t('files.tree.revealPath', { path: displayPath })}
-                          onPointerDown={(event) => {
-                            event.stopPropagation();
-                          }}
-                          onMouseDown={(event) => {
-                            event.stopPropagation();
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openFileInRoot(item.root, item.path);
-                            locate(item.root, item.path);
-                          }}
-                        >
-                          <LocateFixed className="size-3.5" />
-                        </button>
+                        <ActionTooltip content={t('files.tree.revealInTree')} side="top">
+                          <button
+                            type="button"
+                            className={action}
+                            aria-label={t('files.tree.revealPath', { path: displayPath })}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openFileInRoot(item.root, item.path);
+                              locate(item.root, item.path);
+                            }}
+                          >
+                            <LocateFixed className="size-3.5" />
+                          </button>
+                        </ActionTooltip>
                       )}
                       <div
                         data-slot="file-tree-row-actions-reveal"
                         className="flex shrink-0 items-center opacity-0 pointer-events-none transition-opacity duration-150 ease-out group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
                       >
-                        <button
-                          type="button"
-                          className={action}
-                          title={t('files.tree.quotePath', { path: displayPath })}
-                          aria-label={t('files.tree.quotePath', { path: displayPath })}
-                          onPointerDown={(event) => {
-                            event.stopPropagation();
-                          }}
-                          onMouseDown={(event) => {
-                            event.stopPropagation();
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            quote(item.path, item.mountLabel);
-                          }}
-                        >
-                          <AtSign className="size-3" />
-                        </button>
+                        <ActionTooltip content={t('files.tree.quotePath', { path: displayPath })} side="top">
+                          <button
+                            type="button"
+                            className={action}
+                            aria-label={t('files.tree.quotePath', { path: displayPath })}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              quote(item.path, item.mountLabel);
+                            }}
+                          >
+                            <AtSign className="size-3" />
+                          </button>
+                        </ActionTooltip>
                       </div>
                       <FileGitStatusBadge
                         status={rowGitStatus}

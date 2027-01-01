@@ -7,6 +7,7 @@ import { Popover } from '@base-ui/react/popover';
 import { ListTree } from 'lucide-react';
 import { PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useUiStore } from '@/stores/ui.store';
 import type { TocHeading } from '../types';
 
@@ -102,18 +103,19 @@ export const DocumentTocPopover = React.memo(function DocumentTocPopover({
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
-      <Popover.Trigger
-        data-slot="markdown-toc-trigger"
-        title="文档目录"
-        aria-label="文档目录"
-        className={cn(
-          'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
-          open && 'bg-accent text-foreground',
-          className,
-        )}
-      >
-        <ListTree className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </Popover.Trigger>
+      <ActionTooltip content="文档目录" side="bottom" disabled={open}>
+        <Popover.Trigger
+          data-slot="markdown-toc-trigger"
+          aria-label="文档目录"
+          className={cn(
+            'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+            open && 'bg-accent text-foreground',
+            className,
+          )}
+        >
+          <ListTree className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </Popover.Trigger>
+      </ActionTooltip>
 
       <Popover.Portal>
         <Popover.Positioner

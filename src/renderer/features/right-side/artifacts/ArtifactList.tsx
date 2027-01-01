@@ -41,6 +41,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { resolveEffectiveMotionMode, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import type { ArtifactListScope, ArtifactWithNodeDto } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -399,31 +400,33 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              data-slot="artifact-open-trash-btn"
-              onClick={onOpenTrash}
-              aria-label={t('artifacts.filters.trash')}
-              title={t('artifacts.filters.trash')}
-              className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-            >
-              <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-slot="artifact-refresh-btn"
-              onClick={onRefresh}
-              disabled={loadingList}
-              aria-label={t('artifacts.actions.refresh')}
-              title={t('artifacts.actions.refresh')}
-              className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-50"
-            >
-              <RefreshCw
-                className={cn('size-3.5', loadingList && 'animate-spin')}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </button>
+            <ActionTooltip content={t('artifacts.filters.trash')} side="bottom">
+              <button
+                type="button"
+                data-slot="artifact-open-trash-btn"
+                onClick={onOpenTrash}
+                aria-label={t('artifacts.filters.trash')}
+                className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              >
+                <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </ActionTooltip>
+            <ActionTooltip content={t('artifacts.actions.refresh')} side="bottom">
+              <button
+                type="button"
+                data-slot="artifact-refresh-btn"
+                onClick={onRefresh}
+                disabled={loadingList}
+                aria-label={t('artifacts.actions.refresh')}
+                className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={cn('size-3.5', loadingList && 'animate-spin')}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
+            </ActionTooltip>
           </div>
         </div>
 

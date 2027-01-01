@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   LANE_WIDTH,
   MAX_RENDERED_LANES,
@@ -497,16 +498,17 @@ export const GitTimelineSearchInput: React.FC<GitTimelineSearchInputProps> = ({
       className="h-6 w-full rounded-md bg-muted/55 pl-6.5 pr-6 text-[11px] text-foreground placeholder:text-muted-foreground outline-none select-text tx-fast focus:bg-muted/80 focus:ring-1 focus:ring-ring/50"
     />
     {value ? (
-      <button
-        type="button"
-        data-slot={clearDataSlot}
-        aria-label={clearLabel}
-        title={clearLabel}
-        onClick={onClear}
-        className="absolute right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-      >
-        <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-      </button>
+      <ActionTooltip content={clearLabel} side="bottom">
+        <button
+          type="button"
+          data-slot={clearDataSlot}
+          aria-label={clearLabel}
+          onClick={onClear}
+          className="absolute right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </ActionTooltip>
     ) : null}
   </div>
 );

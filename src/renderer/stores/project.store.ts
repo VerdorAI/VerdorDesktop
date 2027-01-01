@@ -209,7 +209,11 @@ export function useHasTempCloneWorktreeCapability(nodeId?: string): boolean {
 }
 
 function normalizeWorktreePathKey(rawPath: string | null | undefined): string {
-  return (rawPath ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  return (rawPath ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
 }
 
 function isTempCloneDraftSpec(spec: DraftMountSpec | null | undefined): boolean {

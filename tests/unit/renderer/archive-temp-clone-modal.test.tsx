@@ -376,18 +376,9 @@ describe('Wave 4B · 审批增强、归档阶段 4 临时克隆、重克恢复�
     } as unknown as RightPaneState;
     const gitHarness = mountHookHarness(hookBridge, RightGitPane, { paneIdx: 0, pane });
     const gitTree = gitHarness.getTree();
-    expect(bySlot(gitTree, 'git-worktree-discovery-banner')).not.toBeNull();
-
-    await (bySlot(gitTree, 'git-worktree-discovery-attach-btn')!.props.onClick as () => Promise<void>)();
-    expect(attachMount).toHaveBeenCalledWith({
-      projectId: 'proj-1', repoId: 'repo-1',
-      worktreePath: '/Users/dev/.verdor-worktrees/feat-wt',
-      worktreeBranch: 'feat/wt', parentMountId: 'm-main',
-    });
-    (bySlot(gitTree, 'git-worktree-discovery-dismiss-btn')!.props.onClick as () => void)();
-    expect(dismissDiscoveredWorktree).toHaveBeenCalledWith('proj-1', '/Users/dev/.verdor-worktrees/feat-wt');
-    await (bySlot(gitTree, 'git-worktree-discovery-refresh-btn')!.props.onClick as () => Promise<void>)();
-    expect(discoverProjectWorktrees).toHaveBeenCalledWith({ projectId: 'proj-1' });
+    // 独立工作目录发现仅归口挂载目录面板，Git 面板不再展示冗余发现横幅与扫描按钮
+    expect(bySlot(gitTree, 'git-worktree-discovery-banner')).toBeNull();
+    expect(bySlot(gitTree, 'git-discover-worktrees-btn')).toBeNull();
     gitHarness.unmount();
   });
 });

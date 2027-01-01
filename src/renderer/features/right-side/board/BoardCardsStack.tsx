@@ -37,6 +37,7 @@ import {
 import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   isBrowserAsyncRenderRuntime,
   scheduleAfterPaintTransition,
@@ -1053,26 +1054,26 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       { isWindowVisible },
     );
     return (
-      <m.button
-        type="button"
-        data-slot="floating-board-compact-pill"
-        data-board-sync-pending={syncPending ? 'true' : undefined}
-        aria-label={t('board.expandFromPillAria')}
-        title={t('board.expandFromPillTitle')}
-        onClick={() => onOverlayCompactChange?.(false)}
-        initial={visible && !deferred && effectiveMotionMode !== 'off' ? pillHidden : false}
-        animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
-        transition={pillTransition}
-        className={`board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary ${
-          visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
-        }`}
-      >
-        <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
-        <span data-board-sync-layer="" className="max-w-[132px] truncate font-medium">
-          <BlurSwapText text={pillTitle} crossfade />
-        </span>
-        {pct !== null ? (
-          <>
+      <ActionTooltip content={t('board.expandFromPillTitle')} side="left" disabled={!visible}>
+        <m.button
+          type="button"
+          data-slot="floating-board-compact-pill"
+          data-board-sync-pending={syncPending ? 'true' : undefined}
+          aria-label={t('board.expandFromPillAria')}
+          onClick={() => onOverlayCompactChange?.(false)}
+          initial={visible && !deferred && effectiveMotionMode !== 'off' ? pillHidden : false}
+          animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
+          transition={pillTransition}
+          className={`board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary ${
+            visible && !deferred ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
+          <span data-board-sync-layer="" className="max-w-[132px] truncate font-medium">
+            <BlurSwapText text={pillTitle} crossfade />
+          </span>
+          {pct !== null ? (
+            <>
             <span aria-hidden="true" className="h-3 w-px bg-border/80" />
             <span
               data-board-sync-layer=""
@@ -1107,6 +1108,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         ) : null}
         <Maximize2 className="ml-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       </m.button>
+      </ActionTooltip>
     );
   }
 

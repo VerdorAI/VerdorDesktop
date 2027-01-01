@@ -17,6 +17,8 @@ import type {
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
+import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 
 const LazyRibbonDiffEditor = React.lazy(() =>
   import('@/components/code-editor/diff').then((m) => ({ default: m.RibbonDiffEditor })),
@@ -210,6 +212,8 @@ export function FileConflictDiffDialog({
           data-slot="file-conflict-diff-dialog"
           className="fixed left-1/2 top-1/2 z-[var(--z-modal)] flex h-[min(82vh,760px)] w-[min(1080px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl outline-none select-none"
         >
+          <ModalLayerContext.Provider value={true}>
+          <ModalOcclusionTracker />
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-sm font-semibold text-foreground">
@@ -250,24 +254,26 @@ export function FileConflictDiffDialog({
                 ))}
               </div>
 
-              <button
-                type="button"
-                title={t('common:diff.prevChange')}
-                aria-label={t('common:diff.prevChange')}
-                onClick={() => diffRef.current?.navigateHunk('prev')}
-                className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <ChevronUp className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                title={t('common:diff.nextChange')}
-                aria-label={t('common:diff.nextChange')}
-                onClick={() => diffRef.current?.navigateHunk('next')}
-                className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <ChevronDown className="size-3.5" />
-              </button>
+              <ActionTooltip content={t('common:diff.prevChange')} side="bottom">
+                <button
+                  type="button"
+                  aria-label={t('common:diff.prevChange')}
+                  onClick={() => diffRef.current?.navigateHunk('prev')}
+                  className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <ChevronUp className="size-3.5" />
+                </button>
+              </ActionTooltip>
+              <ActionTooltip content={t('common:diff.nextChange')} side="bottom">
+                <button
+                  type="button"
+                  aria-label={t('common:diff.nextChange')}
+                  onClick={() => diffRef.current?.navigateHunk('next')}
+                  className="inline-flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <ChevronDown className="size-3.5" />
+                </button>
+              </ActionTooltip>
 
               <Dialog.Close
                 aria-label={t('files.conflictDialog.closeAria')}
@@ -332,6 +338,7 @@ export function FileConflictDiffDialog({
               {t('files.preview.keepMyChanges')}
             </button>
           </div>
+          </ModalLayerContext.Provider>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

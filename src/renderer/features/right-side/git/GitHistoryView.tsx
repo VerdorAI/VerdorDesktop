@@ -47,6 +47,8 @@ import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
+import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -1528,16 +1530,17 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
       </div>
 
       {!isSplit && onExpandSplit ? (
-        <button
-          type="button"
-          data-slot="git-history-expand-split"
-          aria-label={t('git.history.expandSplitHistory')}
-          title={t('git.history.expandSplitHistory')}
-          onClick={onExpandSplit}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-        >
-          <ChevronsLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        <ActionTooltip content={t('git.history.expandSplitHistory')} side="bottom">
+          <button
+            type="button"
+            data-slot="git-history-expand-split"
+            aria-label={t('git.history.expandSplitHistory')}
+            onClick={onExpandSplit}
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+          >
+            <ChevronsLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </ActionTooltip>
       ) : null}
     </div>
   );
@@ -1891,16 +1894,19 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               data-slot="git-commit-mobile-sheet"
               className="popover-glass verdor-baseui-popup fixed inset-x-3 bottom-3 z-[var(--z-modal)] overflow-hidden rounded-xl border border-border shadow-[var(--shadow-popover)] outline-none select-none"
             >
-              <GitCommitInfoCard
-                embedded
-                root={safeActiveRoot}
-                commitHash={selectedCommit.hash}
-                summaryHint={selectedCommitSummaryHint}
-                onClose={() => onCloseInfoCard?.()}
-                onSelectParentCommit={(parentHash) => onSelectParentCommit?.(parentHash)}
-                onQuoteToComposer={appendCommitReferenceToComposerDraft}
-                className="w-full"
-              />
+              <ModalLayerContext.Provider value={true}>
+                <ModalOcclusionTracker />
+                <GitCommitInfoCard
+                  embedded
+                  root={safeActiveRoot}
+                  commitHash={selectedCommit.hash}
+                  summaryHint={selectedCommitSummaryHint}
+                  onClose={() => onCloseInfoCard?.()}
+                  onSelectParentCommit={(parentHash) => onSelectParentCommit?.(parentHash)}
+                  onQuoteToComposer={appendCommitReferenceToComposerDraft}
+                  className="w-full"
+                />
+              </ModalLayerContext.Provider>
             </Dialog.Popup>
           </Dialog.Portal>
         </Dialog.Root>

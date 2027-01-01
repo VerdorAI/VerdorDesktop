@@ -35,11 +35,11 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useWorkspaceSelector } from './useWorkspaceSelector';
 import { ProjectCommandPopoverBody, formatShortDisplayPath } from './ProjectCommandPopoverBody';
 import { TempCloneDetachConfirmModal } from './TempCloneDetachConfirmModal';
 import { TempClonePromoteModal } from './TempClonePromoteModal';
-import { WorktreeDiscoveredBanner } from './WorktreeDiscoveredBanner';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -218,7 +218,12 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     if (!isSessionMode || !supportsTempCloneWorktree || !session?.projectId) return [];
     const raw = discoveredWorktreesByProjectId[session.projectId] ?? [];
     if (raw.length === 0) return [];
-    const norm = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    const norm = (p: string) =>
+      p
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/\/+$/, '')
+        .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
     const mountedPaths = new Set(
       mounts
         .filter((m) => m.status !== 'detached' && m.mountKind !== 'temp_clone')
@@ -257,8 +262,9 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const popupRef = React.useRef<HTMLDivElement | null>(null);
   const lastRequestIdRef = React.useRef(mountPopoverRequestId);
-  const expandedMountIdRef = React.useRef<string | null>(expandedMountId);
-  expandedMountIdRef.current = expandedMountId;
+  const wtRequestSeqRef = React.useRef<Record<string, number>>({});
+  const mountsRef = React.useRef(mounts);
+  mountsRef.current = mounts;
   const { isPortaled, portalStyle } = useAnchoredPortalPosition({
     open,
     anchorRef: containerRef,
@@ -270,6 +276,9 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   React.useEffect(() => {
     if (!open) {
       setExpandedMountId(null);
+      setWorktreesByMountId({});
+      setLoadingWtMountId(null);
+      wtRequestSeqRef.current = {};
       return;
     }
     if (isSessionMode && supportsTempCloneWorktree && session?.projectId) {
@@ -318,13 +327,12 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     };
   }, [open]);
 
-  // 点击外部或按 Escape 关闭 Popover（放行嵌套二级分支卡片 Portal 内部点击与单层 Esc 消费）。
+  // 点击外部或按 Escape 关闭 Popover（放行模态确认弹窗内部点击；子表单自行 preventDefault 消费 Escape）。
   React.useEffect(() => {
     if (!open) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Element | null;
       if (
-        target?.closest?.('[data-slot="project-branch-popover"]') ||
         target?.closest?.('[data-slot="dialog-content"]') ||
         target?.closest?.('[data-slot="dialog-overlay"]')
       ) {
@@ -340,9 +348,6 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
-        if (expandedMountIdRef.current) {
-          return;
-        }
         event.stopPropagation();
         setOpen(false);
       }
@@ -523,26 +528,61 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setExpandedMountId((prev) => (!mountId || prev === mountId ? null : prev));
   }, []);
 
-  const handleToggleWorktreeDrawer = async (mount: ProjectMount__Output) => {
-    if (expandedMountId === mount.mountId) {
-      setExpandedMountId(null);
-      return;
-    }
-    setExpandedMountId(mount.mountId);
-    setErrorText(null);
-    const targetPath = mount.originRootPath || mount.activeTargetPath;
-    if (!targetPath) return;
+  const loadWorktreesForMount = React.useCallback(
+    async (mount: ProjectMount__Output) => {
+      const targetPath = (mount.originRootPath || mount.activeTargetPath || '').trim();
+      const seq = (wtRequestSeqRef.current[mount.mountId] ?? 0) + 1;
+      wtRequestSeqRef.current[mount.mountId] = seq;
 
-    setLoadingWtMountId(mount.mountId);
-    try {
-      const list = await getScopedClient().listWorktrees(targetPath);
-      setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: list }));
-    } catch {
-      setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: [] }));
-    } finally {
-      setLoadingWtMountId(null);
-    }
-  };
+      if (!targetPath) {
+        setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: [] }));
+        setLoadingWtMountId((prev) => (prev === mount.mountId ? null : prev));
+        return;
+      }
+
+      setLoadingWtMountId(mount.mountId);
+      try {
+        const list = await getScopedClient().listWorktrees(targetPath);
+        if (wtRequestSeqRef.current[mount.mountId] !== seq) return;
+        const normRoot = targetPath
+          .replace(/\\/g, '/')
+          .replace(/\/+$/, '')
+          .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
+        setWorktreesByMountId((prev) => {
+          const next = { ...prev, [mount.mountId]: list };
+          for (const sibling of mountsRef.current) {
+            if (sibling.mountId === mount.mountId || sibling.mountKind === 'temp_clone') continue;
+            const siblingRoot = (sibling.originRootPath || sibling.activeTargetPath || '')
+              .trim()
+              .replace(/\\/g, '/')
+              .replace(/\/+$/, '')
+              .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
+            if (siblingRoot && siblingRoot === normRoot) {
+              next[sibling.mountId] = list;
+            }
+          }
+          return next;
+        });
+      } catch {
+        if (wtRequestSeqRef.current[mount.mountId] !== seq) return;
+        setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: [] }));
+      } finally {
+        if (wtRequestSeqRef.current[mount.mountId] === seq) {
+          setLoadingWtMountId((prev) => (prev === mount.mountId ? null : prev));
+        }
+      }
+    },
+    [getScopedClient],
+  );
+
+  const handleToggleWorktreeDrawer = React.useCallback(
+    async (mount: ProjectMount__Output) => {
+      setExpandedMountId(mount.mountId);
+      setErrorText(null);
+      await loadWorktreesForMount(mount);
+    },
+    [loadWorktreesForMount],
+  );
 
   const handleClearAllMounts = async () => {
     if (!isSessionMode || !session?.projectId) {
@@ -692,6 +732,9 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       const branchLabel =
         res.mount?.activeWorktreeBranch || (opts.resetToOrigin ? t('common.mainDir') : t('common.worktree'));
       pushToast(t('capsule.switchedBranchToast', { name: mount.mountAlias, branch: branchLabel }));
+      if (opts.createBranch?.trim()) {
+        void loadWorktreesForMount(mount);
+      }
     } catch (err) {
       const presented = presentError(err);
       const dirtyWorktree = presented.reason === ERROR_REASONS.WORKTREE_DIRTY;
@@ -770,6 +813,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
             name: res.mount?.mountAlias || branchName || t('common.worktree'),
           }),
         );
+        void loadWorktreesForMount(mount);
         return;
       }
 
@@ -807,6 +851,9 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           name: res.mount?.mountAlias || targetBranch || t('common.worktree'),
         }),
       );
+      if (branchName) {
+        void loadWorktreesForMount(mount);
+      }
     } catch (err) {
       if (createdWorktreePath && originRoot && typeof scopedClient.removeWorktree === 'function') {
         void scopedClient
@@ -1003,76 +1050,74 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       data-slot="project-mount-capsule"
       className={cn('relative inline-flex shrink-0 items-center gap-1.5', className)}
     >
-      <button
-        type="button"
-        data-slot="project-mount-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={capsuleDisplay.title}
-        onClick={() => setOpen((prev) => !prev)}
-        className={cn(
-          'inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-full border px-2.5 text-[12px] tx-fast cursor-pointer',
-          capsuleDisplay.hasMissing
-            ? 'border-amber/50 bg-amber/10 text-amber hover:bg-amber/15'
-            : capsuleDisplay.empty
-              ? 'border-dashed border-border bg-transparent text-muted-foreground hover:border-emphasis/50 hover:bg-accent hover:text-foreground'
-              : 'border-border bg-card/85 text-foreground hover:bg-accent',
-        )}
-      >
-        {capsuleDisplay.hasMissing ? (
-          <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-        ) : capsuleDisplay.empty ? (
-          <FolderPlus className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
-        ) : capsuleDisplay.isTempClone ? (
-          <Globe className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
-        ) : (
-          <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
-        )}
-
-        <span className="min-w-0 truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
-
-        {capsuleDisplay.isTempClone ? (
-          <span
-            data-slot="capsule-temp-clone-badge"
-            className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
-          >
-            {t('tempClone.badge')}
-          </span>
-        ) : null}
-
-        {capsuleDisplay.branch ? (
-          <span className="inline-flex max-w-[96px] items-center gap-0.5 truncate rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-            <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">{capsuleDisplay.branch}</span>
-          </span>
-        ) : null}
-
-        {capsuleDisplay.extraCount > 0 ? (
-          <span className="shrink-0 rounded-full bg-emphasis/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-emphasis tabular">
-            +{capsuleDisplay.extraCount}
-          </span>
-        ) : null}
-
-        <ChevronDown
+      <ActionTooltip content={capsuleDisplay.title} side="bottom" disabled={open}>
+        <button
+          type="button"
+          data-slot="project-mount-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={capsuleDisplay.title}
+          onClick={() => setOpen((prev) => !prev)}
           className={cn(
-            'size-3 shrink-0 text-muted-foreground transition-transform duration-150',
-            open && 'rotate-180',
+            'inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-full border px-2.5 text-[12px] tx-fast cursor-pointer',
+            capsuleDisplay.hasMissing
+              ? 'border-amber/50 bg-amber/10 text-amber hover:bg-amber/15'
+              : capsuleDisplay.empty
+                ? 'border-dashed border-border bg-transparent text-muted-foreground hover:border-emphasis/50 hover:bg-accent hover:text-foreground'
+                : 'border-border bg-card/85 text-foreground hover:bg-accent',
           )}
-          strokeWidth={1.75}
-        />
-      </button>
+        >
+          {capsuleDisplay.hasMissing ? (
+            <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+          ) : capsuleDisplay.empty ? (
+            <FolderPlus className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+          ) : capsuleDisplay.isTempClone ? (
+            <Globe className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+          ) : (
+            <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+          )}
 
-      {/* 顶栏挂载胶囊旁：新发现独立工作目录紧凑提示条 */}
-      {isSessionMode && session?.projectId && discoveredCandidates.length > 0 ? (
-        <WorktreeDiscoveredBanner
-          projectId={session.projectId}
-          candidates={discoveredCandidates}
-          attachingPath={attachingWorktreePath}
-          onAttach={handleAttachDiscoveredWorktree}
-          onDismiss={handleDismissDiscoveredWorktree}
-          variant="compact"
-        />
-      ) : null}
+          <span className="min-w-0 truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
+
+          {capsuleDisplay.isTempClone ? (
+            <span
+              data-slot="capsule-temp-clone-badge"
+              className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+            >
+              {t('tempClone.badge')}
+            </span>
+          ) : null}
+
+          {capsuleDisplay.branch ? (
+            <span className="inline-flex max-w-[96px] items-center gap-0.5 truncate rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+              <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{capsuleDisplay.branch}</span>
+            </span>
+          ) : null}
+
+          {capsuleDisplay.extraCount > 0 ? (
+            <span className="shrink-0 rounded-full bg-emphasis/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-emphasis tabular">
+              +{capsuleDisplay.extraCount}
+            </span>
+          ) : null}
+
+          {discoveredCandidates.length > 0 ? (
+            <span
+              data-slot="capsule-discovered-dot"
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-emphasis"
+            />
+          ) : null}
+
+          <ChevronDown
+            className={cn(
+              'size-3 shrink-0 text-muted-foreground transition-transform duration-150',
+              open && 'rotate-180',
+            )}
+            strokeWidth={1.75}
+          />
+        </button>
+      </ActionTooltip>
 
       {open
         ? renderAnchoredPortal(
@@ -1083,7 +1128,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
               data-slot="project-mount-popover"
               style={portalStyle}
               className={cn(
-                'popover-glass z-[var(--z-popover)] w-[min(396px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+                'popover-glass z-[var(--z-popover)] max-h-[calc(100dvh-24px)] w-[min(672px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground sm:overflow-hidden',
                 !isPortaled && 'absolute top-[calc(100%+6px)]',
                 !isPortaled && (align === 'end' ? 'right-0' : 'left-0'),
               )}

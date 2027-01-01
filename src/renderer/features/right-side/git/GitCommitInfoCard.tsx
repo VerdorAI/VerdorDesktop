@@ -29,6 +29,7 @@ import type {
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatDateTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useUiStore } from '@/stores/ui.store';
 import { commitDetailKey, useWorkspaceStore } from '@/stores/workspace.store';
 
@@ -265,16 +266,17 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
               </span>
             ) : null}
           </div>
-          <button
-            type="button"
-            data-slot="git-commit-info-close"
-            aria-label={t('git.commitInfo.closeAria')}
-            title={t('git.commitInfo.closeAria')}
-            onClick={onClose}
-            className="-my-1 -mr-[7px] inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          <ActionTooltip content={t('git.commitInfo.closeAria')} side="bottom">
+            <button
+              type="button"
+              data-slot="git-commit-info-close"
+              aria-label={t('git.commitInfo.closeAria')}
+              onClick={onClose}
+              className="-my-1 -mr-[7px] inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-foreground/[0.06] hover:text-foreground"
+            >
+              <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </ActionTooltip>
         </div>
 
         <div className="mt-2.5 space-y-1.5">
@@ -336,20 +338,21 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
         <div className="mt-2.5 flex items-center gap-1.5">
           <div className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.045] px-2 py-1 font-mono text-[10.5px] text-foreground/80">
             <span className="break-all select-text">{effectiveHash}</span>
-            <button
-              type="button"
-              data-slot="git-commit-copy-hash"
-              aria-label={t('git.history.copyFullHash')}
-              title={t('git.history.copyFullHash')}
-              onClick={handleCopyFullHash}
-              className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-foreground/[0.08] hover:text-foreground"
-            >
-              {copiedHash ? (
-                <Check className="size-3 text-[var(--verdor-done)]" strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
+            <ActionTooltip content={t('git.history.copyFullHash')} side="top">
+              <button
+                type="button"
+                data-slot="git-commit-copy-hash"
+                aria-label={t('git.history.copyFullHash')}
+                onClick={handleCopyFullHash}
+                className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-foreground/[0.08] hover:text-foreground"
+              >
+                {copiedHash ? (
+                  <Check className="size-3 text-[var(--verdor-done)]" strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </ActionTooltip>
           </div>
         </div>
 
@@ -394,16 +397,20 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] leading-none">
             <span className="text-[10.5px] text-muted-foreground/80">{t('git.commitInfo.parentsLabel')}</span>
             {(commit?.parentHashes ?? []).map((parentHash) => (
-              <button
+              <ActionTooltip
                 key={parentHash}
-                type="button"
-                data-slot="git-commit-parent-pill"
-                title={t('git.commitInfo.jumpToParentTitle', { hash: parentHash })}
-                onClick={() => onSelectParentCommit(parentHash)}
-                className="cursor-pointer rounded-sm bg-foreground/[0.055] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground/80 tx-fast hover:bg-[var(--verdor-lapis)]/12 hover:text-[var(--verdor-lapis)]"
+                content={t('git.commitInfo.jumpToParentTitle', { hash: parentHash })}
+                side="top"
               >
-                {parentHash.slice(0, 7)}
-              </button>
+                <button
+                  type="button"
+                  data-slot="git-commit-parent-pill"
+                  onClick={() => onSelectParentCommit(parentHash)}
+                  className="cursor-pointer rounded-sm bg-foreground/[0.055] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground/80 tx-fast hover:bg-[var(--verdor-lapis)]/12 hover:text-[var(--verdor-lapis)]"
+                >
+                  {parentHash.slice(0, 7)}
+                </button>
+              </ActionTooltip>
             ))}
           </div>
         ) : null}

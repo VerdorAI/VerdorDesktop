@@ -13,6 +13,7 @@ import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { ExternalLink, FolderOpen, MoreHorizontal } from 'lucide-react';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   getRevealInFileManagerLabel,
@@ -118,22 +119,23 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
-      <Popover.Trigger
-        type="button"
-        data-slot={dataSlot}
-        title={resolvedLabel}
-        aria-label={resolvedLabel}
-        onClick={(event) => {
-          event.stopPropagation();
-        }}
-        className={cn(
-          'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
-          open && 'bg-accent text-foreground',
-          buttonClassName,
-        )}
-      >
-        <MoreHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </Popover.Trigger>
+      <ActionTooltip content={resolvedLabel} side="bottom" disabled={open}>
+        <Popover.Trigger
+          type="button"
+          data-slot={dataSlot}
+          aria-label={resolvedLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+          }}
+          className={cn(
+            'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+            open && 'bg-accent text-foreground',
+            buttonClassName,
+          )}
+        >
+          <MoreHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </Popover.Trigger>
+      </ActionTooltip>
 
       <Popover.Portal>
         <Popover.Positioner

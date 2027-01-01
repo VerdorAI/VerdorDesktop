@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { Check, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -141,29 +142,30 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
 
   return (
     <Popover open={pickerOpen} onOpenChange={handlePickerOpenChange}>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            data-slot={
-              placement === 'inline'
-                ? 'right-side-tab-add-btn'
-                : 'right-side-toolbar-add-btn'
-            }
-            data-picker-placement={placement}
-            aria-label={t('shell.addOrSwitchModule')}
-            aria-haspopup="menu"
-            aria-expanded={pickerOpen}
-            title={t('shell.openModuleTitle')}
-            className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
-              triggerClassName,
-            )}
-          />
-        }
-      >
-        <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-      </PopoverTrigger>
+      <ActionTooltip content={t('shell.openModuleTitle')} side="bottom" disabled={pickerOpen}>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              data-slot={
+                placement === 'inline'
+                  ? 'right-side-tab-add-btn'
+                  : 'right-side-toolbar-add-btn'
+              }
+              data-picker-placement={placement}
+              aria-label={t('shell.addOrSwitchModule')}
+              aria-haspopup="menu"
+              aria-expanded={pickerOpen}
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+                triggerClassName,
+              )}
+            />
+          }
+        >
+          <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </PopoverTrigger>
+      </ActionTooltip>
       <PopoverContent
         align={align}
         sideOffset={6}

@@ -1,19 +1,24 @@
 /**
- * `[Renderer]` 项目与分支切换无头命令面板主体及二级 Worktree 选择卡（`design/0016`、`design/0051`、`design/0057`）。
+ * `[Renderer]` 项目与独立工作目录双栏检视弹出层（方向 C · 一卡双轨）及二级分支卡片（`design/0016`、`design/0051`、`design/0057`、`design/0105`）。
  */
 
 import * as React from 'react';
+import { m } from 'motion/react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
-import { Popover } from '@base-ui/react/popover';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
-  ChevronRight,
+  CopyPlus,
+  CornerDownLeft,
   FolderPlus,
   GitBranch,
   Globe,
+  Layers,
   Loader2,
   Plus,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DiscoveredWorktreeItem__Output,
@@ -28,17 +33,22 @@ import {
   PopoverSearchRow,
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  clearInlineMotionFilter,
+  createBlurViewSwitchMotionPreset,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   buildDraftProjectMounts,
   formatMountDisplayTarget,
   resolveEffectiveDraftMountSpecs,
 } from '@/stores/project.store';
+import { useUiStore } from '@/stores/ui.store';
 import { projectSelection, workspaceRows } from './workspaceSelection';
 import { WorkspaceCommandRow } from './WorkspaceCommandRow';
 import { TempCloneInlineForm } from './TempCloneInlineForm';
-import { WorktreeDiscoveredBanner } from './WorktreeDiscoveredBanner';
 import type { useWorkspaceSelector } from './useWorkspaceSelector';
 
 // ==============================
@@ -54,7 +64,7 @@ export interface WorktreeCandidate {
 }
 
 /**
- * {@link ProjectBranchPopoverCard} 二级分支选择卡片的输入属性。
+ * {@link ProjectBranchPopoverCard} 分支与独立工作目录管理视图的输入属性。
  */
 export interface ProjectBranchPopoverCardProps {
   /** 目标已关联项目挂载对象。 */
@@ -79,6 +89,14 @@ export interface ProjectBranchPopoverCardProps {
   ) => Promise<void> | void;
   /** 当前虚拟项目中已并列挂载的全部目录路径（用于标记「已并列」并避免重复并列添加）。 */
   mountedTargetPaths?: readonly string[];
+  /** 归属于当前仓库的新发现未挂载独立工作目录列表（`design/0105`）。 */
+  discoveredWorktrees?: readonly DiscoveredWorktreeItem__Output[];
+  /** 正在执行一键并列挂入的新发现工作目录路径。 */
+  attachingWorktreePath?: string | null;
+  /** 并列挂入新发现独立工作目录回调。 */
+  onAttachDiscoveredWorktree?: (item: DiscoveredWorktreeItem__Output) => Promise<void> | void;
+  /** 忽略新发现独立工作目录提示回调。 */
+  onDismissDiscoveredWorktree?: (item: DiscoveredWorktreeItem__Output) => void;
   /** 是否在底部展示「自动挂入后续新建工作目录」开关（仅会话态 Git 主项目可用，`design/0105`）。 */
   showAutoAttachSwitch?: boolean;
   /** 当前是否开启自动挂入后续新建工作目录。 */
@@ -90,7 +108,9 @@ export interface ProjectBranchPopoverCardProps {
     mount: ProjectMount__Output,
     enabled: boolean,
   ) => Promise<void> | void;
-  /** 请求关闭当前二级分支卡片回调。 */
+  /** 渲染形态：`'popover'` 用于欢迎页轻量气泡，`'inspector'` 用于主从双栏右侧检视面板。 */
+  variant?: 'popover' | 'inspector';
+  /** 请求关闭当前分支卡片回调。 */
   onClose?: () => void;
 }
 
@@ -112,13 +132,13 @@ export interface ProjectCommandPopoverBodyProps {
   draftMountSpecs?: readonly DraftMountSpec[];
   /** 当前连接节点是否支持 `temp_clone_worktree_v1` 能力位（`design/0105`）。 */
   supportsTempCloneWorktree?: boolean;
-  /** 会话模式下的当前虚拟项目 ID（供临时克隆内联表单与新工作目录发现条使用）。 */
+  /** 会话模式下的当前虚拟项目 ID（供临时克隆内联表单与新工作目录发现使用）。 */
   projectId?: string;
   /** 可选目标设备节点 ID。 */
   targetNodeId?: string;
   /** 当前忙碌操作键（用于局部加载指示与防重锁）。 */
   busyKey: string | null;
-  /** 当前打开二级分支卡片的 `mountId`。 */
+  /** 当前选中并在右侧检视的 `mountId`。 */
   expandedMountId: string | null;
   /** 正在拉取独立工作目录列表的 `mountId`。 */
   loadingWtMountId: string | null;
@@ -128,9 +148,9 @@ export interface ProjectCommandPopoverBodyProps {
   onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
   /** 可选一键取消全部关联回调。 */
   onClearAll?: () => Promise<void> | void;
-  /** 打开或收起某已关联项目的二级分支选择卡片。 */
+  /** 选中并加载某已关联项目的独立工作目录列表。 */
   onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
-  /** 可选显式关闭指定（或当前）二级分支卡片回调，用于避免跨行切换竞态。 */
+  /** 可选显式关闭/清空当前选中的分支检视态回调。 */
   onCloseWorktree?: (mountId?: string) => void;
   /** 切换已有独立工作目录、切回主目录或新建分支目录。 */
   onSwitchWorktree: (
@@ -163,7 +183,7 @@ export interface ProjectCommandPopoverBodyProps {
   onDismissDiscoveredWorktree?: (item: DiscoveredWorktreeItem__Output) => void;
   /** 临时克隆完成或加入草稿后的可选回调。 */
   onTempCloneAttached?: () => void;
-  /** 是否在二级分支卡片底部允许原地输入新建分支目录。 */
+  /** 是否在分支检视底部允许原地输入新建分支目录。 */
   allowCreateBranch?: boolean;
   /** 可选悬空失效目录告警列表。 */
   missingMounts?: readonly ProjectMount__Output[];
@@ -199,22 +219,23 @@ export function formatShortDisplayPath(rawPath: string): string {
   return `${prefix}/…/${tail}`;
 }
 
-/**
- * 归一化路径并兼容 macOS `/private/tmp` 与 `/tmp`、`/private/var` 与 `/var` 别名比对。
- */
-function isSameNormalizedPath(a?: string, b?: string): boolean {
-  if (!a || !b) return false;
-  const norm = (value: string) =>
-    value
-      .replace(/\\/g, '/')
-      .replace(/\/+$/, '')
-      .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
-  return norm(a) === norm(b);
+// ==============================
+// 私有路径归一化与列表项模型
+// ==============================
+
+function normalizeComparablePath(value?: string): string {
+  if (!value) return '';
+  return value
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
 }
 
-// ==============================
-// 内部列表项模型
-// ==============================
+function isSameNormalizedPath(a?: string, b?: string): boolean {
+  const na = normalizeComparablePath(a);
+  const nb = normalizeComparablePath(b);
+  return Boolean(na && nb && na === nb);
+}
 
 interface CommandRepoRow {
   readonly rowKey: string;
@@ -224,309 +245,36 @@ interface CommandRepoRow {
   readonly shortPath: string;
   readonly checked: boolean;
   readonly matchedMount?: ProjectMount__Output;
-  /** 用于触发二级分支卡片的目标挂载对象（含草稿态未勾选 Git 仓库直选工作目录占位）。 */
   readonly branchMount?: ProjectMount__Output;
   readonly branchLabel?: string;
   readonly isCoexistingMount?: boolean;
   readonly isTempClone: boolean;
   readonly isMissing: boolean;
+  readonly isGitRepo: boolean;
+  readonly discoveredCount: number;
 }
 
-interface CommandRepoRowItemProps {
-  row: CommandRepoRow;
-  isSessionMode: boolean;
-  supportsTempCloneWorktree: boolean;
-  flatIndex: number;
-  isFocused: boolean;
-  isRowBusy: boolean;
-  anyBusy: boolean;
-  isExpanded: boolean;
-  wtList: readonly WorktreeCandidate[];
-  loadingWt: boolean;
-  allowCreateBranch: boolean;
-  mountedTargetPaths: readonly string[];
-  autoAttachBusy: boolean;
-  onHover: (index: number) => void;
-  onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
-  onRemoveTempClone?: (mount: ProjectMount__Output) => Promise<void> | void;
-  onPromoteTempClone?: (mount: ProjectMount__Output) => void;
-  onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
-  onCloseBranchPopover: (mount?: ProjectMount__Output) => void;
-  onSwitchWorktree: (
-    mount: ProjectMount__Output,
-    opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
-  ) => Promise<void> | void;
-  onAttachWorktree?: (
-    mount: ProjectMount__Output,
-    opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
-  ) => Promise<void> | void;
-  onToggleAutoAttachNewWorktrees?: (
-    mount: ProjectMount__Output,
-    enabled: boolean,
-  ) => Promise<void> | void;
-  onOpenProjectSettings?: () => void;
-  onCloseMain?: () => void;
+interface UnifiedWorktreeEntry {
+  readonly path: string;
+  readonly branch?: string;
+  readonly isCurrent: boolean;
+  readonly isOrigin: boolean;
+  readonly alreadyMountedElsewhere: boolean;
+  readonly discoveredItem?: DiscoveredWorktreeItem__Output;
 }
-
-const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
-  row,
-  isSessionMode,
-  supportsTempCloneWorktree,
-  flatIndex,
-  isFocused,
-  isRowBusy,
-  anyBusy,
-  isExpanded,
-  wtList,
-  loadingWt,
-  allowCreateBranch,
-  mountedTargetPaths,
-  autoAttachBusy,
-  onHover,
-  onToggleRepo,
-  onRemoveTempClone,
-  onPromoteTempClone,
-  onToggleWorktree,
-  onCloseBranchPopover,
-  onSwitchWorktree,
-  onAttachWorktree,
-  onToggleAutoAttachNewWorktrees,
-  onOpenProjectSettings,
-  onCloseMain,
-}) => {
-  const { t } = useAppTranslation('projects');
-  // 锚定到整行容器（覆盖主卡片全宽内缩 8px），确保二级分支卡片无论向右还是碰撞向左翻转都停靠在主卡片外侧 8px，绝不遮挡主卡片
-  const rowRef = React.useRef<HTMLDivElement | null>(null);
-  const showAutoAttachSwitch = Boolean(
-    isSessionMode &&
-      supportsTempCloneWorktree &&
-      row.matchedMount &&
-      !row.isTempClone &&
-      !row.matchedMount.isWorktree &&
-      onToggleAutoAttachNewWorktrees,
-  );
-
-  return (
-    <div
-      ref={rowRef}
-      data-focused={isFocused}
-      data-slot={row.matchedMount ? 'mounted-repo-item' : undefined}
-      data-mount-kind={row.isTempClone ? 'temp_clone' : undefined}
-      onMouseEnter={() => onHover(flatIndex)}
-      className={cn(
-        'group flex items-center gap-2 rounded-md px-2.5 py-2 tx-fast',
-        isExpanded
-          ? 'bg-accent/90 ring-1 ring-border/70'
-          : isFocused
-            ? 'bg-accent/80'
-            : row.checked
-              ? 'bg-accent/35'
-              : 'hover:bg-accent/65',
-      )}
-    >
-      {/* 左侧主勾选区域 */}
-      <button
-        type="button"
-        disabled={anyBusy}
-        data-slot="repo-mount-option"
-        data-repo-id={row.repoId}
-        data-mount-id={row.matchedMount?.mountId}
-        aria-pressed={row.checked}
-        onClick={() => {
-          if (isExpanded && row.branchMount) {
-            onCloseBranchPopover(row.branchMount);
-          }
-          if (row.isTempClone && row.matchedMount && onRemoveTempClone) {
-            void onRemoveTempClone(row.matchedMount);
-            return;
-          }
-          void onToggleRepo(row.repoId, row.matchedMount);
-        }}
-        className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer disabled:opacity-60"
-      >
-        <span
-          className={cn(
-            'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
-            row.checked
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-input bg-background/70 group-hover:border-muted-foreground/60',
-          )}
-        >
-          {isRowBusy ? (
-            <Loader2 className="size-3 spin-slow" strokeWidth={2} />
-          ) : row.checked ? (
-            <Check className="size-3" strokeWidth={2.4} />
-          ) : null}
-        </span>
-
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-[12.5px] font-medium text-foreground">
-              {row.displayName}
-            </span>
-            {row.isTempClone ? (
-              <span
-                data-slot="temp-clone-badge"
-                title={t('tempClone.badgeTooltip')}
-                className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
-              >
-                {t('tempClone.badge')}
-              </span>
-            ) : null}
-            {row.isCoexistingMount && !row.isTempClone ? (
-              <span
-                data-slot="coexisting-mount-badge"
-                className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
-              >
-                {row.matchedMount?.isWorktree ? t('popover.coexistingBranch') : t('common.mainDir')}
-              </span>
-            ) : null}
-            {row.isMissing ? (
-              <span className="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber">
-                {t('popover.dirMissing')}
-              </span>
-            ) : null}
-          </span>
-          <span
-            className="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground"
-            title={row.rawPath}
-          >
-            {row.shortPath}
-          </span>
-        </span>
-      </button>
-
-      {/* 临时克隆挂载：隐藏分支切换器，提供只读引用徽标与「转正保存到项目库」入口 */}
-      {row.isTempClone && row.matchedMount ? (
-        <div className="flex shrink-0 items-center gap-1">
-          {row.branchLabel ? (
-            <span
-              data-slot="temp-clone-ref-pill"
-              className="inline-flex max-w-[84px] items-center gap-1 truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-            >
-              <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{row.branchLabel}</span>
-            </span>
-          ) : null}
-          {isSessionMode && onPromoteTempClone ? (
-            <button
-              type="button"
-              disabled={anyBusy}
-              data-slot="temp-clone-promote-btn"
-              title={t('tempClone.promoteAction')}
-              onClick={() => {
-                onCloseMain?.();
-                onPromoteTempClone(row.matchedMount!);
-              }}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 text-[10.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/18 disabled:opacity-50"
-            >
-              <FolderPlus className="size-3 shrink-0" strokeWidth={1.75} />
-              <span className="max-w-[96px] truncate">{t('tempClone.promoteAction')}</span>
-            </button>
-          ) : null}
-        </div>
-      ) : row.branchMount ? (
-        row.isMissing ? (
-          onOpenProjectSettings ? (
-            <button
-              type="button"
-              onClick={() => {
-                onCloseMain?.();
-                onOpenProjectSettings();
-              }}
-              className="shrink-0 rounded-md border border-amber/35 bg-amber/12 px-2 py-1 text-[11px] font-medium text-amber tx-fast cursor-pointer hover:bg-amber/20"
-            >
-              {t('popover.relocate')}
-            </button>
-          ) : null
-        ) : (
-          <Popover.Root
-            open={isExpanded}
-            onOpenChange={(nextOpen) => {
-              if (!row.branchMount) return;
-              if (nextOpen) {
-                if (!isExpanded) {
-                  void onToggleWorktree(row.branchMount);
-                }
-              } else if (isExpanded) {
-                onCloseBranchPopover(row.branchMount);
-              }
-            }}
-          >
-            <Popover.Trigger
-              type="button"
-              disabled={anyBusy}
-              data-slot="project-branch-pill"
-              aria-expanded={isExpanded}
-              title={t('popover.branchPillTitle')}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-sm border px-2 py-0.5 font-mono text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-60',
-                isExpanded
-                  ? 'border-[color-mix(in_srgb,var(--verdor-lapis)_55%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_24%,transparent)] text-[var(--label-file)] shadow-xs'
-                  : 'border-[color-mix(in_srgb,var(--verdor-lapis)_34%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_13%,transparent)] text-[var(--label-file)] hover:bg-[color-mix(in_srgb,var(--verdor-lapis)_21%,transparent)]',
-              )}
-            >
-              <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
-              <span className="max-w-[96px] truncate">{row.branchLabel || t('common.mainDir')}</span>
-              <ChevronRight
-                className={cn(
-                  'size-3 shrink-0 opacity-75 transition-transform duration-150',
-                  isExpanded && 'translate-x-0.5 opacity-100',
-                )}
-                strokeWidth={1.85}
-              />
-            </Popover.Trigger>
-
-            <Popover.Portal>
-              <Popover.Positioner
-                anchor={rowRef}
-                side="right"
-                align="start"
-                sideOffset={16}
-                alignOffset={-8}
-                collisionPadding={12}
-                className="z-[calc(var(--z-popover)+1)]"
-              >
-                <Popover.Popup
-                  data-slot="project-branch-popover"
-                  aria-label={t('popover.branchPopoverAria', { name: row.displayName })}
-                  className="prokit-sub-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
-                >
-                  <ProjectBranchPopoverCard
-                    mount={row.branchMount}
-                    worktrees={wtList}
-                    loading={loadingWt}
-                    busy={anyBusy}
-                    allowCreateBranch={allowCreateBranch}
-                    onSwitchWorktree={onSwitchWorktree}
-                    onAttachWorktree={onAttachWorktree}
-                    mountedTargetPaths={mountedTargetPaths}
-                    showAutoAttachSwitch={showAutoAttachSwitch}
-                    autoAttachNewWorktrees={Boolean(row.matchedMount?.autoAttachNewWorktrees)}
-                    autoAttachBusy={autoAttachBusy}
-                    onToggleAutoAttachNewWorktrees={onToggleAutoAttachNewWorktrees}
-                    onClose={() => onCloseBranchPopover(row.branchMount)}
-                  />
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-        )
-      ) : null}
-    </div>
-  );
-};
 
 // ==============================
-// 导出二级分支与独立工作目录选择卡片
+// 导出分支与独立工作目录管理视图（双栏右侧检视 + 欢迎页卡片共用）
 // ==============================
 
 /**
- * `[Renderer]` 二级侧滑弹出卡片：独立承载单个项目的分支与独立工作目录切换、搜索与原地新建。
+ * `[Renderer]` 单个项目的分支与独立工作目录管理视图。
  *
  * @remarks
- * 通过与一级文件夹命令面板空间解耦，确保主项目列表高度稳定不被挤压，同时赋予多分支切换、
- * 路径核对与新建分支充裕的阅读和交互空间。
+ * - 统一承载「当前已挂载 / 新发现的工作目录 / 其他工作目录」三段语义清单，彻底避免在一级列表堆叠重复条目；
+ * - 每条未挂载工作目录默认全宽展示分支名，悬停或聚焦时右侧柔显「切换 / 并列挂入（+ 忽略）」紧凑图标按钮，
+ *   全部挂载受控 {@link ActionTooltip} 显示完整说明文字，零原生 `title` 延迟；
+ * - 底部提供简洁的新建分支内联表单（「新建并切换」「新建并并列挂入」双图标按钮 + Tooltip）与「自动挂入后续新建工作目录」开关。
  */
 export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> = ({
   mount,
@@ -537,30 +285,293 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
   onSwitchWorktree,
   onAttachWorktree,
   mountedTargetPaths = [],
+  discoveredWorktrees = [],
+  attachingWorktreePath = null,
+  onAttachDiscoveredWorktree,
+  onDismissDiscoveredWorktree,
   showAutoAttachSwitch = false,
   autoAttachNewWorktrees = false,
   autoAttachBusy = false,
   onToggleAutoAttachNewWorktrees,
+  variant = 'popover',
   onClose,
 }) => {
   const { t } = useAppTranslation('projects');
   const [branchQuery, setBranchQuery] = React.useState('');
   const [newBranchName, setNewBranchName] = React.useState('');
 
+  React.useEffect(() => {
+    setBranchQuery('');
+    setNewBranchName('');
+  }, [mount.mountId]);
+
+  // 合并 git listWorktrees 与后台扫描到的 discoveredWorktrees，按归一化路径去重
+  const unifiedEntries = React.useMemo<UnifiedWorktreeEntry[]>(() => {
+    const discoveredByNormPath = new Map<string, DiscoveredWorktreeItem__Output>();
+    for (const item of discoveredWorktrees) {
+      const key = normalizeComparablePath(item.worktreePath);
+      if (key) discoveredByNormPath.set(key, item);
+    }
+
+    const seen = new Set<string>();
+    const list: UnifiedWorktreeEntry[] = [];
+
+    const pushCandidate = (path: string, branch?: string) => {
+      const key = normalizeComparablePath(path);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const isCurrent = isSameNormalizedPath(path, mount.activeTargetPath);
+      const isOrigin = isSameNormalizedPath(path, mount.originRootPath);
+      const alreadyMountedElsewhere =
+        !isCurrent &&
+        mountedTargetPaths.some((mountedPath) => isSameNormalizedPath(mountedPath, path));
+      const discoveredItem =
+        !isCurrent && !alreadyMountedElsewhere ? discoveredByNormPath.get(key) : undefined;
+      list.push({
+        path,
+        branch: branch || discoveredItem?.branch,
+        isCurrent,
+        isOrigin,
+        alreadyMountedElsewhere,
+        discoveredItem,
+      });
+    };
+
+    for (const wt of worktrees) {
+      pushCandidate(wt.path, wt.branch);
+    }
+    for (const item of discoveredWorktrees) {
+      pushCandidate(item.worktreePath, item.branch);
+    }
+    return list;
+  }, [discoveredWorktrees, mount.activeTargetPath, mount.originRootPath, mountedTargetPaths, worktrees]);
+
   const trimmedBranchQuery = branchQuery.trim().toLowerCase();
-  const filteredWorktrees = React.useMemo(() => {
-    if (!trimmedBranchQuery) return worktrees;
-    return worktrees.filter((wt) => {
-      const hay = `${wt.branch ?? ''} ${wt.path}`.toLowerCase();
+  const filteredEntries = React.useMemo(() => {
+    if (!trimmedBranchQuery) return unifiedEntries;
+    return unifiedEntries.filter((entry) => {
+      const hay = `${entry.branch ?? ''} ${entry.path}`.toLowerCase();
       return hay.includes(trimmedBranchQuery);
     });
-  }, [trimmedBranchQuery, worktrees]);
+  }, [trimmedBranchQuery, unifiedEntries]);
 
-  const showFilterBar = !loading && worktrees.length >= 4;
+  const mountedEntries = React.useMemo(
+    () => filteredEntries.filter((e) => e.isCurrent || e.alreadyMountedElsewhere),
+    [filteredEntries],
+  );
+  const discoveredEntries = React.useMemo(
+    () => filteredEntries.filter((e) => !e.isCurrent && !e.alreadyMountedElsewhere && Boolean(e.discoveredItem)),
+    [filteredEntries],
+  );
+  const otherEntries = React.useMemo(
+    () => filteredEntries.filter((e) => !e.isCurrent && !e.alreadyMountedElsewhere && !e.discoveredItem),
+    [filteredEntries],
+  );
+
+  const hasGroupedSections = variant === 'inspector' || discoveredEntries.length > 0;
+  const showFilterBar = !loading && (unifiedEntries.length >= 4 || Boolean(branchQuery));
+  const isInspector = variant === 'inspector';
+  const trimmedNewBranch = newBranchName.trim();
+
+  const renderWorktreeRow = (entry: UnifiedWorktreeEntry) => {
+    const branchTitle = entry.branch || formatShortDisplayPath(entry.path);
+    const shortPath = formatShortDisplayPath(entry.path);
+    const isAttachingThis =
+      Boolean(attachingWorktreePath) &&
+      isSameNormalizedPath(attachingWorktreePath ?? undefined, entry.path);
+    const canAttachParallel = Boolean(
+      (entry.discoveredItem && onAttachDiscoveredWorktree) || onAttachWorktree,
+    );
+    const canDismiss = Boolean(entry.discoveredItem && onDismissDiscoveredWorktree);
+    const rowDisabled = busy || Boolean(attachingWorktreePath);
+
+    const handleParallelClick = async (event: React.MouseEvent) => {
+      event.stopPropagation();
+      if (rowDisabled) return;
+      if (entry.discoveredItem && onAttachDiscoveredWorktree) {
+        await onAttachDiscoveredWorktree(entry.discoveredItem);
+        return;
+      }
+      if (onAttachWorktree) {
+        await onAttachWorktree(mount, {
+          targetWorktreePath: entry.path,
+          worktreeBranch: entry.branch,
+        });
+        if (!isInspector) onClose?.();
+      }
+    };
+
+    const handleSwitchClick = async (event?: React.MouseEvent) => {
+      event?.stopPropagation();
+      if (rowDisabled || entry.isCurrent) return;
+      await onSwitchWorktree(mount, { targetWorktreePath: entry.path });
+      if (!isInspector) onClose?.();
+    };
+
+    return (
+      <div
+        key={entry.path}
+        data-slot={entry.discoveredItem ? 'discovered-worktree-row' : 'worktree-row'}
+        className={cn(
+          'group relative flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 tx-fast',
+          entry.isCurrent
+            ? 'bg-emphasis/12 text-emphasis'
+            : 'text-foreground/90 hover:bg-accent/70',
+        )}
+      >
+        <button
+          type="button"
+          data-slot="branch-option-row"
+          data-current={entry.isCurrent ? 'true' : 'false'}
+          disabled={rowDisabled || entry.isCurrent}
+          onClick={() => void handleSwitchClick()}
+          className="flex min-w-0 flex-1 items-start gap-2 text-left cursor-pointer disabled:cursor-default"
+        >
+          <GitBranch
+            className={cn(
+              'mt-0.5 size-3.5 shrink-0',
+              entry.isCurrent
+                ? 'text-emphasis'
+                : 'text-muted-foreground group-hover:text-foreground',
+            )}
+            strokeWidth={1.75}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-mono text-[12px] font-medium">{branchTitle}</span>
+              {entry.isOrigin ? (
+                <span className="shrink-0 rounded-sm bg-muted/85 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground">
+                  {t('common.mainDir')}
+                </span>
+              ) : null}
+              {entry.alreadyMountedElsewhere ? (
+                <span
+                  data-slot="branch-already-mounted-badge"
+                  className="shrink-0 rounded-sm bg-muted/85 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
+                >
+                  {t('popover.alreadyParallel')}
+                </span>
+              ) : null}
+            </div>
+            <div
+              className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground/75"
+              title={entry.path}
+            >
+              {shortPath}
+            </div>
+          </div>
+        </button>
+
+        {entry.isCurrent ? (
+          <span className="inline-flex shrink-0 items-center px-1 text-emphasis">
+            <Check className="size-3.5" strokeWidth={2.2} />
+          </span>
+        ) : entry.alreadyMountedElsewhere ? null : (
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-1 tx-fast',
+              entry.discoveredItem
+                ? 'opacity-85 group-hover:opacity-100 group-focus-within:opacity-100'
+                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+            )}
+          >
+            <ActionTooltip content={t('popover.switchWorktreeTitle')} side="top">
+              <button
+                type="button"
+                data-slot="branch-switch-btn"
+                aria-label={t('popover.switchWorktreeTitle')}
+                disabled={rowDisabled}
+                onClick={(e) => void handleSwitchClick(e)}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-border/75 bg-card/90 text-muted-foreground tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-emphasis/12 hover:text-emphasis disabled:pointer-events-none disabled:opacity-45"
+              >
+                <ArrowLeftRight className="size-3" strokeWidth={1.85} aria-hidden="true" />
+              </button>
+            </ActionTooltip>
+
+            {canAttachParallel ? (
+              <ActionTooltip content={t('popover.attachParallelTitle')} side="top">
+                <button
+                  type="button"
+                  data-slot="branch-parallel-attach-btn"
+                  aria-label={t('popover.attachParallelTitle')}
+                  disabled={rowDisabled}
+                  onClick={(e) => void handleParallelClick(e)}
+                  className={cn(
+                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md border tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+                    entry.discoveredItem
+                      ? 'border-emphasis/35 bg-emphasis/12 text-emphasis hover:bg-emphasis/20'
+                      : 'border-border/75 bg-card/90 text-muted-foreground hover:border-emphasis/45 hover:bg-emphasis/12 hover:text-emphasis',
+                  )}
+                >
+                  {isAttachingThis ? (
+                    <Loader2 className="size-3 spin-slow" strokeWidth={1.9} aria-hidden="true" />
+                  ) : (
+                    <CopyPlus className="size-3" strokeWidth={1.85} aria-hidden="true" />
+                  )}
+                </button>
+              </ActionTooltip>
+            ) : null}
+
+            {canDismiss && entry.discoveredItem ? (
+              <ActionTooltip content={t('popover.dismissDiscoveredTitle')} side="top">
+                <button
+                  type="button"
+                  data-slot="worktree-discovered-dismiss-btn"
+                  aria-label={t('popover.dismissDiscoveredTitle')}
+                  disabled={rowDisabled}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDismissDiscoveredWorktree?.(entry.discoveredItem!);
+                  }}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                >
+                  <X className="size-3" strokeWidth={1.85} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
+            ) : null}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div data-slot="project-branch-card" className="flex flex-col overflow-hidden">
-      {/* 1. 顶部无头锚点：>= 4 条分支用内嵌柔底搜索行，< 4 条用无底色微标题 */}
+    <div data-slot="project-branch-card" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* 1. 顶栏标题（检视态展示仓库名+分支数+短路径；浮泡态保持精简） */}
+      {isInspector ? (
+        <div className="mb-2 flex items-start justify-between gap-2 px-1">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[12.5px] font-semibold text-foreground">
+                {mount.mountAlias}
+              </span>
+              {!loading && unifiedEntries.length > 0 ? (
+                <span className="shrink-0 rounded-sm bg-muted/85 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground tabular">
+                  {t('popover.branchCountBadge', { count: unifiedEntries.length })}
+                </span>
+              ) : null}
+            </div>
+            <div
+              className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground"
+              title={formatMountDisplayTarget(mount)}
+            >
+              {formatShortDisplayPath(formatMountDisplayTarget(mount))}
+            </div>
+          </div>
+          {mount.isWorktree ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSwitchWorktree(mount, { resetToOrigin: true })}
+              className="shrink-0 rounded-md px-1.5 py-1 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:opacity-50"
+            >
+              {t('popover.resetToMain')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 2. 分支过滤行 */}
       {showFilterBar ? (
         <PopoverSearchRow
           value={branchQuery}
@@ -569,19 +580,23 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
           ariaLabel={t('popover.filterBranchAria')}
           clearAriaLabel={t('popover.clearBranchFilterAria')}
           trailingSlot={
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
-              {worktrees.length}
-            </span>
+            !isInspector ? (
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                {unifiedEntries.length}
+              </span>
+            ) : undefined
           }
         />
-      ) : (
+      ) : !isInspector ? (
         <PopoverSectionLabel
           title={
             <span className="inline-flex min-w-0 items-center gap-1">
-              <span className="truncate">{t('popover.branchSectionTitle', { alias: mount.mountAlias })}</span>
-              {!loading && worktrees.length > 0 ? (
+              <span className="truncate">
+                {t('popover.branchSectionTitle', { alias: mount.mountAlias })}
+              </span>
+              {!loading && unifiedEntries.length > 0 ? (
                 <span className="shrink-0 font-mono text-[10.5px] opacity-80 tabular">
-                  ({worktrees.length})
+                  ({unifiedEntries.length})
                 </span>
               ) : null}
             </span>
@@ -602,9 +617,9 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             ) : null
           }
         />
-      )}
+      ) : null}
 
-      {showFilterBar && mount.isWorktree ? (
+      {!isInspector && showFilterBar && mount.isWorktree ? (
         <div className="mt-1 flex justify-end px-2">
           <button
             type="button"
@@ -620,220 +635,202 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
         </div>
       ) : null}
 
-      {/* 2. 中段独立工作目录 / 分支清单 */}
-      <div className="mt-1 max-h-[220px] overflow-y-auto">
+      {/* 3. 中段工作目录清单 */}
+      <div
+        className={cn(
+          'mt-1.5 flex-1 overflow-y-auto',
+          isInspector ? 'max-h-[268px]' : 'max-h-[236px]',
+        )}
+      >
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-muted-foreground">
             <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.8} />
             <span>{t('popover.loadingWorktrees')}</span>
           </div>
-        ) : worktrees.length === 0 ? (
+        ) : unifiedEntries.length === 0 ? (
           <PopoverEmptyState
             title={t('popover.emptyWorktreesTitle')}
             description={t('popover.emptyWorktreesDesc')}
           />
-        ) : filteredWorktrees.length === 0 ? (
-          <div className="py-5 text-center text-[11.5px] text-muted-foreground">
+        ) : filteredEntries.length === 0 ? (
+          <div className="py-6 text-center text-[11.5px] text-muted-foreground">
             {t('popover.noMatchingBranch', { query: branchQuery.trim() })}
           </div>
-        ) : (
-          <div className="space-y-0.5">
-            {filteredWorktrees.map((wt) => {
-              const isCurrent = isSameNormalizedPath(wt.path, mount.activeTargetPath);
-              const isOrigin = isSameNormalizedPath(wt.path, mount.originRootPath);
-              const alreadyMountedElsewhere =
-                !isCurrent &&
-                mountedTargetPaths.some((mountedPath) => isSameNormalizedPath(mountedPath, wt.path));
-              const branchTitle = wt.branch || formatShortDisplayPath(wt.path);
-              return (
-                <div
-                  key={wt.path}
-                  className={cn(
-                    'group flex w-full items-center gap-1 rounded-md px-1.5 py-1 tx-fast',
-                    isCurrent
-                      ? 'bg-emphasis/10 text-emphasis'
-                      : 'text-foreground/90 hover:bg-accent/70',
-                  )}
-                >
-                  <button
-                    type="button"
-                    data-slot="branch-option-row"
-                    data-current={isCurrent ? 'true' : 'false'}
-                    disabled={busy || isCurrent}
-                    onClick={async () => {
-                      await onSwitchWorktree(mount, { targetWorktreePath: wt.path });
-                      onClose?.();
-                    }}
-                    className="flex min-w-0 flex-1 items-start gap-2 rounded-sm px-1 py-0.5 text-left cursor-pointer disabled:cursor-default"
-                  >
-                    <GitBranch
-                      className={cn(
-                        'mt-0.5 size-3.5 shrink-0',
-                        isCurrent
-                          ? 'text-emphasis'
-                          : 'text-muted-foreground group-hover:text-foreground',
-                      )}
-                      strokeWidth={1.8}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-mono text-[12px] font-medium">
-                          {branchTitle}
-                        </span>
-                        {isOrigin ? (
-                          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground">
-                            {t('common.mainDir')}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div
-                        className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground"
-                        title={wt.path}
+        ) : hasGroupedSections ? (
+          <div className="space-y-2.5">
+            {mountedEntries.length > 0 ? (
+              <div className="space-y-0.5">
+                <PopoverSectionLabel title={t('popover.mountedWorktreesSection')} />
+                {mountedEntries.map(renderWorktreeRow)}
+              </div>
+            ) : null}
+
+            {discoveredEntries.length > 0 ? (
+              <div className="space-y-0.5" data-slot="inspector-discovered-section">
+                <PopoverSectionLabel
+                  title={
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-1.5 rounded-full bg-emphasis" aria-hidden="true" />
+                      <span>
+                        {t('popover.discoveredWorktreesSection')}{' '}
+                        <span className="font-mono tabular">({discoveredEntries.length})</span>
+                      </span>
+                    </span>
+                  }
+                  trailing={
+                    onDismissDiscoveredWorktree && discoveredEntries.length > 1 ? (
+                      <button
+                        type="button"
+                        disabled={busy || Boolean(attachingWorktreePath)}
+                        onClick={() => {
+                          for (const entry of discoveredEntries) {
+                            if (entry.discoveredItem) {
+                              onDismissDiscoveredWorktree(entry.discoveredItem);
+                            }
+                          }
+                        }}
+                        className="shrink-0 text-[11px] font-normal text-muted-foreground tx-fast cursor-pointer hover:text-foreground disabled:opacity-50"
                       >
-                        {formatShortDisplayPath(wt.path)}
-                      </div>
-                    </div>
-                  </button>
-                  {isCurrent ? (
-                    <span className="inline-flex shrink-0 items-center px-1 text-emphasis">
-                      <Check className="size-3.5" strokeWidth={2.2} />
+                        {t('popover.dismissAllDiscovered')}
+                      </button>
+                    ) : null
+                  }
+                />
+                {discoveredEntries.map(renderWorktreeRow)}
+              </div>
+            ) : null}
+
+            {otherEntries.length > 0 ? (
+              <div className="space-y-0.5">
+                <PopoverSectionLabel
+                  title={
+                    <span>
+                      {t('popover.otherWorktreesSection')}{' '}
+                      <span className="font-mono tabular">({otherEntries.length})</span>
                     </span>
-                  ) : alreadyMountedElsewhere ? (
-                    <span
-                      data-slot="branch-already-mounted-badge"
-                      className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                    >
-                      {t('popover.alreadyParallel')}
-                    </span>
-                  ) : onAttachWorktree ? (
-                    <button
-                      type="button"
-                      data-slot="branch-parallel-attach-btn"
-                      disabled={busy}
-                      title={t('popover.attachParallelTitle')}
-                      onClick={async () => {
-                        await onAttachWorktree(mount, {
-                          targetWorktreePath: wt.path,
-                          worktreeBranch: wt.branch,
-                        });
-                        onClose?.();
-                      }}
-                      className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm border border-border/80 bg-card/85 px-1.5 text-[10.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-emphasis/40 hover:bg-emphasis/10 hover:text-emphasis disabled:opacity-50"
-                    >
-                      <Plus className="size-2.5" strokeWidth={2} />
-                      <span>{t('popover.attachParallel')}</span>
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
+                  }
+                />
+                {otherEntries.map(renderWorktreeRow)}
+              </div>
+            ) : null}
           </div>
+        ) : (
+          <div className="space-y-0.5">{filteredEntries.map(renderWorktreeRow)}</div>
         )}
       </div>
 
-      {/* 3. 末行紧凑内联新建条（支持原地切换新建或并列挂载新建分支目录） */}
-      {allowCreateBranch ? (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const branch = newBranchName.trim();
-            if (!branch || busy) return;
-            await onSwitchWorktree(mount, { createBranch: branch });
-            setNewBranchName('');
-            onClose?.();
-          }}
-          className="mt-1.5 flex items-center gap-1 rounded-md border border-transparent bg-muted/55 p-1 pl-2 tx-fast focus-within:border-primary/40 focus-within:bg-background/80"
-        >
-          <input
-            type="text"
-            value={newBranchName}
-            onChange={(e) => setNewBranchName(e.target.value)}
-            placeholder={t('popover.newBranchPlaceholder')}
-            aria-label={t('popover.newBranchAria')}
-            disabled={busy}
-            className="h-6 min-w-0 flex-1 select-text bg-transparent font-mono text-[11px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-          />
-          {onAttachWorktree ? (
-            <button
-              type="button"
-              data-slot="branch-parallel-create-btn"
-              disabled={busy || !newBranchName.trim()}
-              title={t('popover.createParallelTitle')}
-              onClick={async () => {
-                const branch = newBranchName.trim();
-                if (!branch || busy) return;
-                await onAttachWorktree(mount, { createBranch: branch });
-                setNewBranchName('');
-                onClose?.();
-              }}
-              className={cn(
-                'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-                newBranchName.trim()
-                  ? 'border border-emphasis/30 bg-card text-emphasis hover:bg-emphasis/10'
-                  : 'text-muted-foreground',
-              )}
-            >
-              <Plus className="size-3" strokeWidth={1.9} />
-              <span>{t('popover.attachParallel')}</span>
-            </button>
-          ) : null}
-          <button
-            type="submit"
-            disabled={busy || !newBranchName.trim()}
-            title={t('popover.createSwitchTitle')}
-            className={cn(
-              'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-              newBranchName.trim()
-                ? 'bg-emphasis/14 text-emphasis hover:bg-emphasis/20'
-                : 'text-muted-foreground',
-            )}
-          >
-            {busy ? (
-              <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
-            ) : (
-              <>
-                <Plus className="size-3" strokeWidth={1.9} />
-                <span>{t('common.create')}</span>
-              </>
-            )}
-          </button>
-        </form>
-      ) : null}
-
-      {/* 4. 已挂载 Git 主项目底部：自动挂入后续新建工作目录开关（design/0105） */}
-      {showAutoAttachSwitch && onToggleAutoAttachNewWorktrees ? (
+      {/* 4. 底部原地新建分支（双图标按钮 + Tooltip）与自动挂入微语开关 */}
+      {allowCreateBranch || (showAutoAttachSwitch && onToggleAutoAttachNewWorktrees) ? (
         <div
-          data-slot="worktree-auto-attach-row"
-          title={t('worktreeDiscovery.autoAttachSwitchDesc')}
-          className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-muted/45 px-2 py-1.5"
+          className={cn(
+            'mt-auto space-y-1.5 pt-2',
+            isInspector && 'border-t border-[var(--hovercard-hairline)]',
+          )}
         >
-          <span className="min-w-0 truncate text-[11px] text-foreground/90">
-            {t('worktreeDiscovery.autoAttachSwitchLabel')}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoAttachNewWorktrees}
-            aria-label={t('worktreeDiscovery.autoAttachSwitchLabel')}
-            data-slot="worktree-auto-attach-switch"
-            disabled={busy || autoAttachBusy}
-            onClick={() => void onToggleAutoAttachNewWorktrees(mount, !autoAttachNewWorktrees)}
-            className={cn(
-              'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
-              autoAttachNewWorktrees
-                ? 'border-primary bg-primary'
-                : 'border-input bg-input/75 dark:bg-input',
-            )}
-          >
-            <span
-              className={cn(
-                'block size-2.5 rounded-full shadow-xs transition-transform duration-150',
-                autoAttachNewWorktrees
-                  ? 'translate-x-3 bg-primary-foreground'
-                  : 'translate-x-0 bg-card dark:bg-foreground/80',
-              )}
-            />
-          </button>
+          {allowCreateBranch ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!trimmedNewBranch || busy) return;
+                await onSwitchWorktree(mount, { createBranch: trimmedNewBranch });
+                setNewBranchName('');
+                if (!isInspector) onClose?.();
+              }}
+              className="flex items-center gap-1 rounded-md border border-transparent bg-muted/55 p-1 pl-2 tx-fast focus-within:border-emphasis/45 focus-within:bg-background/80"
+            >
+              <Plus className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <input
+                type="text"
+                value={newBranchName}
+                onChange={(e) => setNewBranchName(e.target.value)}
+                placeholder={t('popover.newBranchPlaceholder')}
+                aria-label={t('popover.newBranchAria')}
+                disabled={busy}
+                className="h-6 min-w-0 flex-1 select-text bg-transparent font-mono text-[11px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+              />
+              <ActionTooltip content={t('popover.createSwitchTitle')} side="top">
+                <button
+                  type="submit"
+                  data-slot="branch-switch-create-btn"
+                  aria-label={t('popover.createSwitchTitle')}
+                  disabled={busy || !trimmedNewBranch}
+                  className={cn(
+                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-40',
+                    trimmedNewBranch
+                      ? 'bg-emphasis/14 text-emphasis hover:bg-emphasis/22'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  {busy ? (
+                    <Loader2 className="size-3 spin-slow" strokeWidth={1.85} aria-hidden="true" />
+                  ) : (
+                    <CornerDownLeft className="size-3" strokeWidth={1.9} aria-hidden="true" />
+                  )}
+                </button>
+              </ActionTooltip>
+              {onAttachWorktree ? (
+                <ActionTooltip content={t('popover.createParallelTitle')} side="top">
+                  <button
+                    type="button"
+                    data-slot="branch-parallel-create-btn"
+                    aria-label={t('popover.createParallelTitle')}
+                    disabled={busy || !trimmedNewBranch}
+                    onClick={async () => {
+                      if (!trimmedNewBranch || busy) return;
+                      await onAttachWorktree(mount, { createBranch: trimmedNewBranch });
+                      setNewBranchName('');
+                      if (!isInspector) onClose?.();
+                    }}
+                    className={cn(
+                      'inline-flex size-6 shrink-0 items-center justify-center rounded-md border tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-40',
+                      trimmedNewBranch
+                        ? 'border-emphasis/35 bg-card text-emphasis hover:bg-emphasis/12'
+                        : 'border-transparent text-muted-foreground',
+                    )}
+                  >
+                    <CopyPlus className="size-3" strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
+              ) : null}
+            </form>
+          ) : null}
+
+          {showAutoAttachSwitch && onToggleAutoAttachNewWorktrees ? (
+            <div
+              data-slot="worktree-auto-attach-row"
+              className="flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5"
+            >
+              <ActionTooltip content={t('worktreeDiscovery.autoAttachSwitchDesc')} side="top">
+                <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                  {t('worktreeDiscovery.autoAttachSwitchLabel')}
+                </span>
+              </ActionTooltip>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoAttachNewWorktrees}
+                aria-label={t('worktreeDiscovery.autoAttachSwitchLabel')}
+                data-slot="worktree-auto-attach-switch"
+                disabled={busy || autoAttachBusy}
+                onClick={() => void onToggleAutoAttachNewWorktrees(mount, !autoAttachNewWorktrees)}
+                className={cn(
+                  'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+                  autoAttachNewWorktrees
+                    ? 'border-primary bg-primary'
+                    : 'border-input bg-input/75 dark:bg-input',
+                )}
+              >
+                <span
+                  className={cn(
+                    'block size-2.5 rounded-full shadow-xs transition-transform duration-150',
+                    autoAttachNewWorktrees
+                      ? 'translate-x-3 bg-primary-foreground'
+                      : 'translate-x-0 bg-card dark:bg-foreground/80',
+                  )}
+                />
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -842,19 +839,18 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
 ProjectBranchPopoverCard.displayName = 'ProjectBranchPopoverCard';
 
 // ==============================
-// 导出 Raycast 式文件夹命令弹出层主体
+// 导出主从双栏挂载命令弹出层（方向 C · 一卡双轨）
 // ==============================
 
 /**
- * `[Renderer]` 方向二（Raycast × Linear Command Popover）项目文件夹与独立工作目录选择器主体。
+ * `[Renderer]` 方向 C（一卡双轨 · 左目录右细部）项目文件夹与独立工作目录双栏检视弹出层。
  *
  * @remarks
- * 供顶栏 {@link ProjectMountCapsule} 与输入舱底座 {@link SessionContextStrip} 共享复用：
- * - 置顶无边框一体搜索栏（支持 `↑↓` 键盘焦点、`Enter` 切换关联、`Esc` 先清词再关弹层）；
- * - 「已关联 / 虚拟工作区 / 项目库」统一检索和键盘导航，保留项目短路径；
- * - 已关联行内放置青金石藏蓝分支微丸，点击通过嵌套 `@base-ui/react/popover` 在侧边弹出独立二级分支卡片
- *   {@link ProjectBranchPopoverCard}（主列表零挤压，空间不足自动翻转）；
- * - 贴底动作脚栏直达「添加本地文件夹…」与「管理项目库 →」。
+ * - **左轨（项目与工作区台账）**：置顶无边框搜索、已关联项目（带新发现计数微丸，零堆叠工作树）、虚拟工作区与项目库，
+ *   贴底归口「临时克隆远程仓库」「添加本地文件夹」「管理项目库 / 工作区」；
+ * - **右栏（实时细部检视）**：选中左轨任意项目即以纯原地高斯模糊（`blur 2.2px / y = 0`）呈现该仓库全部分支、
+ *   新发现工作目录（含「切换 / 并列 / 忽略」图标按钮与受控 Tooltip）、原地新建分支及自动挂入开关；
+ *   选中临时克隆、缺失目录或未关联仓库时展示对应上下文摘要与直达操作。
  */
 export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps> = ({
   workspace,
@@ -898,9 +894,11 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   const [query, setQuery] = React.useState('');
   const [cursor, setCursor] = React.useState(0);
   const [focusedWorkspace, setFocusedWorkspace] = React.useState<string | null>(null);
+  const [selectedRowKey, setSelectedRowKey] = React.useState<string | null>(expandedMountId);
   const [tempCloneFormOpen, setTempCloneFormOpen] = React.useState(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
+
   React.useEffect(() => {
     searchInputRef.current?.focus({ preventScroll: true });
   }, []);
@@ -928,13 +926,37 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         .filter(Boolean),
     [activeMountsForSelection],
   );
+
+  // 按仓库与主挂载归集未挂载的新发现独立工作目录，驱动左轨微丸计数与右栏检视分组
+  const discoveredByRepoId = React.useMemo(() => {
+    const map = new Map<string, DiscoveredWorktreeItem__Output[]>();
+    if (!isSessionMode || !supportsTempCloneWorktree || discoveredWorktrees.length === 0) {
+      return map;
+    }
+    for (const item of discoveredWorktrees) {
+      const alreadyMounted = mountedTargetPaths.some((p) =>
+        isSameNormalizedPath(p, item.worktreePath),
+      );
+      if (item.alreadyMounted || alreadyMounted) continue;
+      const bucket = map.get(item.repoId) ?? [];
+      bucket.push(item);
+      map.set(item.repoId, bucket);
+    }
+    return map;
+  }, [discoveredWorktrees, isSessionMode, mountedTargetPaths, supportsTempCloneWorktree]);
+
   const allRows = React.useMemo<CommandRepoRow[]>(() => {
     const rows: CommandRepoRow[] = [];
     const linkedCountByRepo = new Map<string, number>();
+    const discoveredOwnerMountIdByRepo = new Map<string, string>();
     if (selection.linked) {
       for (const { repoId, mount } of selection.linked) {
         if (!repoId || mount.mountKind === 'temp_clone') continue;
         linkedCountByRepo.set(repoId, (linkedCountByRepo.get(repoId) ?? 0) + 1);
+        const existingOwner = discoveredOwnerMountIdByRepo.get(repoId);
+        if (!existingOwner || !mount.isWorktree) {
+          discoveredOwnerMountIdByRepo.set(repoId, mount.mountId);
+        }
       }
     }
     function append(repoId: string, checked: boolean, matchedMount?: ProjectMount__Output) {
@@ -942,7 +964,8 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       if (!repo && !matchedMount) return;
       const isTempClone = matchedMount?.mountKind === 'temp_clone';
       const rawPath = matchedMount
-        ? formatMountDisplayTarget(matchedMount) || (isTempClone ? t('tempClone.remoteTargetFallback') : '')
+        ? formatMountDisplayTarget(matchedMount) ||
+          (isTempClone ? t('tempClone.remoteTargetFallback') : '')
         : repo?.originRootPath || '';
       const shortPath = isTempClone ? rawPath : formatShortDisplayPath(rawPath);
       const isCoexistingMount = Boolean(
@@ -951,7 +974,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       const isGitRepo = repo ? repo.gitMeta?.isGitRepo !== false : true;
       let branchMount: ProjectMount__Output | undefined;
       if (!isTempClone) {
-        if (matchedMount && (isSessionMode || supportsTempCloneWorktree)) {
+        if (matchedMount && isGitRepo && (isSessionMode || supportsTempCloneWorktree)) {
           branchMount = matchedMount;
         } else if (!isSessionMode && supportsTempCloneWorktree && repo && isGitRepo) {
           branchMount = {
@@ -973,6 +996,15 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
           };
         }
       }
+      const isDiscoveredOwnerRow = Boolean(
+        matchedMount &&
+          !isTempClone &&
+          repoId &&
+          discoveredOwnerMountIdByRepo.get(repoId) === matchedMount.mountId,
+      );
+      const discoveredCount = isDiscoveredOwnerRow
+        ? (discoveredByRepoId.get(repoId)?.length ?? 0)
+        : 0;
       rows.push({
         rowKey: matchedMount?.mountId || repoId,
         repoId,
@@ -986,10 +1018,16 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         checked,
         matchedMount,
         branchMount,
-        branchLabel: matchedMount?.activeWorktreeBranch || matchedMount?.cloneRef || undefined,
+        branchLabel:
+          matchedMount?.activeWorktreeBranch ||
+          matchedMount?.cloneRef ||
+          repo?.gitMeta?.currentBranch ||
+          undefined,
         isCoexistingMount,
         isTempClone,
         isMissing: matchedMount?.status === 'missing',
+        isGitRepo,
+        discoveredCount,
       });
     }
     if (selection.linked) {
@@ -1001,7 +1039,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       if (!selection.selected.has(id)) append(id, false);
     }
     return rows;
-  }, [isSessionMode, selection, supportsTempCloneWorktree, t]);
+  }, [discoveredByRepoId, isSessionMode, selection, supportsTempCloneWorktree, t]);
 
   const trimmedQuery = query.trim().toLowerCase();
   const filteredRows = React.useMemo(() => {
@@ -1028,11 +1066,13 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   const anyBusy = Boolean(busyKey || workspace?.busy);
   const groupDisabled = anyBusy || Boolean(workspace?.loading || workspace?.error || forceConflict);
   const workspaceError = actionError || workspace?.error;
+
   const manage = () => {
     onCloseWorktree?.();
     onClose?.();
     workspace?.manage();
   };
+
   const activateGroup = async (group: (typeof groups)[number]) => {
     if (!workspace || groupDisabled) return;
     if (group.repair) return manage();
@@ -1045,42 +1085,85 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       if (/\u5f85\u6838\u5bf9/.test(reason)) setActionError(t('popover.errorVerifyResult'));
-      else if (/ABORTED|NOT_FOUND|^(10|5) /.test(reason)) setActionError(t('popover.errorWorkspaceChanged'));
-      else if (/FAILED_PRECONDITION|^9 /.test(reason)) setActionError(t('popover.errorProjectUnavailable'));
+      else if (/ABORTED|NOT_FOUND|^(10|5) /.test(reason))
+        setActionError(t('popover.errorWorkspaceChanged'));
+      else if (/FAILED_PRECONDITION|^9 /.test(reason))
+        setActionError(t('popover.errorProjectUnavailable'));
       else setActionError(reason || t('popover.errorRetryRefresh'));
     }
   };
 
-  // 加入后已关联区会变长，焦点随工作区移动，避免再次按 Enter 误删项目。
-  const groupIndex = focusedWorkspace ? groups.findIndex((group) => group.preset.workspaceId === focusedWorkspace) : -1;
-  const focusedIndex = groupIndex >= 0 ? linkedRows.length + groupIndex : Math.min(cursor, Math.max(0, orderedRows.length - 1));
+  // 解析当前右侧检视面板绑定的行：搜索时仅匹配过滤后可见行，避免左右栏脱节
+  const inspectedRow = React.useMemo<CommandRepoRow | null>(() => {
+    const candidateRows = trimmedQuery ? filteredRows : allRows;
+    if (selectedRowKey) {
+      const exact = candidateRows.find((r) => r.rowKey === selectedRowKey);
+      if (exact) return exact;
+    }
+    if (expandedMountId) {
+      const byExpanded = candidateRows.find(
+        (r) => r.branchMount?.mountId === expandedMountId || r.rowKey === expandedMountId,
+      );
+      if (byExpanded) return byExpanded;
+    }
+    return linkedRows[0] ?? libraryRows[0] ?? null;
+  }, [allRows, expandedMountId, filteredRows, libraryRows, linkedRows, selectedRowKey, trimmedQuery]);
+
+  const inspectedBranchMount = inspectedRow?.branchMount;
+  const inspectedBranchMountId = inspectedBranchMount?.mountId ?? null;
+
+  // 选中可切换工作目录的仓库时，若该 mount 尚未缓存且未加载，自动触发拉取
+  React.useEffect(() => {
+    if (!inspectedBranchMount || !inspectedBranchMountId) return;
+    if (inspectedRow?.isMissing || inspectedRow?.isTempClone) return;
+    const hasCached = Object.prototype.hasOwnProperty.call(
+      worktreesByMountId,
+      inspectedBranchMountId,
+    );
+    if (!hasCached && loadingWtMountId !== inspectedBranchMountId) {
+      void onToggleWorktree(inspectedBranchMount);
+    }
+  }, [
+    inspectedBranchMount,
+    inspectedBranchMountId,
+    inspectedRow?.isMissing,
+    inspectedRow?.isTempClone,
+    loadingWtMountId,
+    onToggleWorktree,
+    worktreesByMountId,
+  ]);
+
+  const groupIndex = focusedWorkspace
+    ? groups.findIndex((group) => group.preset.workspaceId === focusedWorkspace)
+    : -1;
+  const focusedIndex =
+    groupIndex >= 0
+      ? linkedRows.length + groupIndex
+      : Math.min(cursor, Math.max(0, orderedRows.length - 1));
   const setFocusedIndex = (index: number) => {
     const target = orderedRows[index];
     setFocusedWorkspace(target && 'preset' in target ? target.preset.workspaceId : null);
     setCursor(index);
   };
+
   React.useEffect(() => {
     if (document.activeElement === searchInputRef.current) {
       listRef.current?.querySelector('[data-focused="true"]')?.scrollIntoView({ block: 'nearest' });
     }
   }, [focusedIndex, query]);
 
-  const hasAnyLinked = React.useMemo(
-    () => allRows.some((row) => row.checked),
-    [allRows],
-  );
+  const hasAnyLinked = React.useMemo(() => allRows.some((row) => row.checked), [allRows]);
 
-  const closeBranchPopover = React.useCallback(
-    (mount?: ProjectMount__Output) => {
-      if (onCloseWorktree) {
-        onCloseWorktree(mount?.mountId);
-        return;
-      }
-      if (mount && expandedMountId === mount.mountId) {
-        void onToggleWorktree(mount);
+  const selectRowForInspector = React.useCallback(
+    (row: CommandRepoRow) => {
+      setSelectedRowKey(row.rowKey);
+      if (row.branchMount && !row.isMissing && !row.isTempClone) {
+        if (expandedMountId !== row.branchMount.mountId) {
+          void onToggleWorktree(row.branchMount);
+        }
       }
     },
-    [expandedMountId, onCloseWorktree, onToggleWorktree],
+    [expandedMountId, onToggleWorktree],
   );
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1088,13 +1171,23 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     if (event.key === 'ArrowDown') {
       if (orderedRows.length === 0) return;
       event.preventDefault();
-      setFocusedIndex((focusedIndex + 1) % orderedRows.length);
+      const nextIdx = (focusedIndex + 1) % orderedRows.length;
+      setFocusedIndex(nextIdx);
+      const nextTarget = orderedRows[nextIdx];
+      if (nextTarget && !('preset' in nextTarget)) {
+        selectRowForInspector(nextTarget);
+      }
       return;
     }
     if (event.key === 'ArrowUp') {
       if (orderedRows.length === 0) return;
       event.preventDefault();
-      setFocusedIndex((focusedIndex - 1 + orderedRows.length) % orderedRows.length);
+      const nextIdx = (focusedIndex - 1 + orderedRows.length) % orderedRows.length;
+      setFocusedIndex(nextIdx);
+      const nextTarget = orderedRows[nextIdx];
+      if (nextTarget && !('preset' in nextTarget)) {
+        selectRowForInspector(nextTarget);
+      }
       return;
     }
     if (event.key === 'Enter' && orderedRows.length > 0) {
@@ -1118,53 +1211,155 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     }
   };
 
-  const renderRepoRow = (row: CommandRepoRow, flatIndex: number) => {
+  const renderRailRepoRow = (row: CommandRepoRow, flatIndex: number) => {
     const branchId = row.branchMount?.mountId;
     const isRowBusy =
       (row.repoId ? busyKey === row.repoId : false) ||
       (row.matchedMount ? busyKey === row.matchedMount.mountId : false) ||
       (branchId ? busyKey === `wt:${branchId}` : false);
-    const isExpanded = Boolean(branchId && expandedMountId === branchId);
-    const wtList = branchId ? (worktreesByMountId[branchId] ?? []) : [];
+    const isSelected = inspectedRow?.rowKey === row.rowKey;
+    const isFocused = flatIndex === focusedIndex;
+
+    const sublineText = row.isTempClone
+      ? row.branchLabel || row.shortPath
+      : row.matchedMount
+        ? row.matchedMount.isWorktree
+          ? row.branchLabel || t('common.worktree')
+          : `${row.branchLabel || t('common.defaultBranch')} · ${t('common.mainDir')}`
+        : row.branchLabel || row.shortPath;
 
     return (
-      <CommandRepoRowItem
+      <div
         key={row.rowKey}
-        row={row}
-        isSessionMode={isSessionMode}
-        supportsTempCloneWorktree={supportsTempCloneWorktree}
-        flatIndex={flatIndex}
-        isFocused={flatIndex === focusedIndex}
-        isRowBusy={isRowBusy}
-        anyBusy={anyBusy}
-        isExpanded={isExpanded}
-        wtList={wtList}
-        loadingWt={Boolean(branchId && loadingWtMountId === branchId)}
-        allowCreateBranch={allowCreateBranch || (!isSessionMode && supportsTempCloneWorktree)}
-        mountedTargetPaths={mountedTargetPaths}
-        autoAttachBusy={Boolean(
-          row.matchedMount && autoAttachBusyMountId === row.matchedMount.mountId,
+        data-focused={isFocused}
+        data-selected={isSelected ? 'true' : 'false'}
+        data-slot={row.matchedMount ? 'mounted-repo-item' : 'library-repo-item'}
+        data-mount-kind={row.isTempClone ? 'temp_clone' : undefined}
+        onMouseEnter={() => setFocusedIndex(flatIndex)}
+        onClick={() => selectRowForInspector(row)}
+        className={cn(
+          'group flex items-center gap-2 rounded-md px-2 py-1.5 tx-fast cursor-pointer',
+          isSelected
+            ? 'bg-accent/95 ring-1 ring-border/80'
+            : isFocused
+              ? 'bg-accent/65'
+              : row.checked
+                ? 'bg-accent/30 hover:bg-accent/60'
+                : 'hover:bg-accent/55',
         )}
-        onHover={setFocusedIndex}
-        onToggleRepo={onToggleRepo}
-        onRemoveTempClone={onRemoveTempClone}
-        onPromoteTempClone={onPromoteTempClone}
-        onToggleWorktree={onToggleWorktree}
-        onCloseBranchPopover={closeBranchPopover}
-        onSwitchWorktree={onSwitchWorktree}
-        onAttachWorktree={onAttachWorktree}
-        onToggleAutoAttachNewWorktrees={onToggleAutoAttachNewWorktrees}
-        onOpenProjectSettings={onOpenProjectSettings}
-        onCloseMain={onClose}
-      />
+      >
+        <button
+          type="button"
+          disabled={anyBusy}
+          data-slot="repo-mount-option"
+          data-repo-id={row.repoId}
+          data-mount-id={row.matchedMount?.mountId}
+          aria-pressed={row.checked}
+          aria-label={row.displayName}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (row.isTempClone && row.matchedMount && onRemoveTempClone) {
+              void onRemoveTempClone(row.matchedMount);
+              return;
+            }
+            setSelectedRowKey(row.rowKey);
+            void onToggleRepo(row.repoId, row.matchedMount);
+          }}
+          className={cn(
+            'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast cursor-pointer disabled:opacity-60',
+            row.checked
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-input bg-background/70 group-hover:border-muted-foreground/60',
+          )}
+        >
+          {isRowBusy ? (
+            <Loader2 className="size-3 spin-slow" strokeWidth={2} />
+          ) : row.checked ? (
+            <Check className="size-3" strokeWidth={2.4} />
+          ) : null}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12px] font-medium text-foreground">
+              {row.displayName}
+            </span>
+            {row.isTempClone ? (
+              <span
+                data-slot="temp-clone-badge"
+                className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
+              >
+                {t('tempClone.badge')}
+              </span>
+            ) : null}
+            {row.isCoexistingMount && !row.isTempClone ? (
+              <span
+                data-slot="coexisting-mount-badge"
+                className="shrink-0 rounded-sm bg-muted px-1 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
+              >
+                {row.matchedMount?.isWorktree ? t('popover.coexistingBranch') : t('common.mainDir')}
+              </span>
+            ) : null}
+            {row.isMissing ? (
+              <span className="shrink-0 rounded-sm bg-amber/15 px-1 py-0.5 text-[9.5px] font-medium leading-none text-amber">
+                {t('popover.dirMissing')}
+              </span>
+            ) : null}
+          </div>
+
+          <div
+            data-slot={row.branchMount && !row.isTempClone ? 'project-branch-pill' : undefined}
+            className="mt-0.5 flex items-center gap-1 truncate font-mono text-[10.5px] text-muted-foreground"
+            title={row.rawPath}
+          >
+            {row.isTempClone ? (
+              <Globe className="size-2.5 shrink-0 text-emphasis/80" strokeWidth={1.75} />
+            ) : row.isGitRepo ? (
+              <GitBranch className="size-2.5 shrink-0 opacity-75" strokeWidth={1.75} />
+            ) : null}
+            <span className="truncate">{sublineText}</span>
+          </div>
+        </div>
+
+        {row.discoveredCount > 0 ? (
+          <ActionTooltip
+            content={t('popover.discoveredCountTitle', { count: row.discoveredCount })}
+            side="top"
+          >
+            <span
+              data-slot="repo-discovered-count-badge"
+              className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-emphasis/14 px-1.5 font-mono text-[10px] font-semibold text-emphasis tabular"
+            >
+              <span className="size-1.5 rounded-full bg-emphasis" aria-hidden="true" />
+              <span>{row.discoveredCount}</span>
+            </span>
+          </ActionTooltip>
+        ) : null}
+      </div>
     );
   };
 
   const canTempCloneInSession = Boolean(isSessionMode && supportsTempCloneWorktree && projectId);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const inspectorBlurPreset = React.useMemo(
+    () => createBlurViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
+    [isWindowVisible, resolvedMotionMode],
+  );
+  const inspectorMotionRef = React.useRef<HTMLDivElement | null>(null);
 
   if (canTempCloneInSession && tempCloneFormOpen) {
     return (
-      <div className="flex select-none flex-col overflow-hidden p-1.5">
+      <div
+        className="flex select-none flex-col overflow-hidden p-2"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            setTempCloneFormOpen(false);
+          }
+        }}
+      >
         <TempCloneInlineForm
           mode="session"
           projectId={projectId}
@@ -1179,287 +1374,487 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     );
   }
 
-  return (
-    <div className="flex select-none flex-col overflow-hidden p-1.5">
-      {/* 1. 顶部内嵌柔底搜索行（无横线、无重页眉） */}
-      <PopoverSearchRow
-        value={query}
-        onChange={(nextValue) => {
-          setQuery(nextValue);
-          setCursor(0);
-          setFocusedWorkspace(null);
-          if (expandedMountId) {
-            onCloseWorktree?.();
-          }
-        }}
-        inputRef={searchInputRef}
-        onKeyDown={handleSearchKeyDown}
-        clearOnEscape={false}
-        focusOnClear
-        placeholder={workspace ? t('popover.searchWorkspacesOrProjectsPlaceholder') : t('popover.searchProjectsPlaceholder')}
-        ariaLabel={workspace ? t('popover.searchWorkspacesOrProjectsAria') : t('popover.searchProjectsAria')}
-        clearAriaLabel={t('popover.clearSearchAria')}
-      />
+  const inspectedDiscovered =
+    inspectedRow && !inspectedRow.isTempClone && inspectedRow.repoId
+      ? (discoveredByRepoId.get(inspectedRow.repoId) ?? [])
+      : [];
+  const inspectedShowAutoAttach = Boolean(
+    isSessionMode &&
+      supportsTempCloneWorktree &&
+      inspectedRow?.matchedMount &&
+      !inspectedRow.isTempClone &&
+      !inspectedRow.matchedMount.isWorktree &&
+      onToggleAutoAttachNewWorktrees,
+  );
+  const inspectorKey = inspectedRow?.rowKey ?? '__empty__';
 
-      {/* 异常/告警反馈区（仅存在时柔和展开，无全宽横线） */}
-      {missingMounts.length > 0 || forceConflict || errorText ? (
-        <div className="mt-1.5 space-y-1.5">
-          {missingMounts.length > 0 ? (
-            <div
-              role="alert"
-              data-slot="missing-mount-alert"
-              className="flex items-start gap-2 rounded-lg bg-amber/10 px-2.5 py-2 text-[11.5px] text-foreground"
-            >
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-              <div className="min-w-0 flex-1 space-y-1">
-                <div>
-                  {t('popover.missingMountNotice', {
-                    names: missingMounts.map((m) => m.mountAlias).join(t('common.listSeparator')),
-                  })}
+  return (
+    <div
+      data-slot="project-split-popover"
+      className="grid min-h-[380px] select-none grid-cols-1 overflow-hidden sm:grid-cols-[260px_minmax(0,1fr)]"
+    >
+      {/* 左轨：项目与工作区台账（彻底零工作树堆叠） */}
+      <div className="flex flex-col border-b border-[var(--hovercard-hairline)] p-2 sm:border-b-0 sm:border-r">
+        <PopoverSearchRow
+          value={query}
+          onChange={(nextValue) => {
+            setQuery(nextValue);
+            setCursor(0);
+            setFocusedWorkspace(null);
+          }}
+          inputRef={searchInputRef}
+          onKeyDown={handleSearchKeyDown}
+          clearOnEscape={false}
+          focusOnClear
+          placeholder={
+            workspace
+              ? t('popover.searchWorkspacesOrProjectsPlaceholder')
+              : t('popover.searchProjectsPlaceholder')
+          }
+          ariaLabel={
+            workspace
+              ? t('popover.searchWorkspacesOrProjectsAria')
+              : t('popover.searchProjectsAria')
+          }
+          clearAriaLabel={t('popover.clearSearchAria')}
+        />
+
+        {/* 异常/告警反馈区（仅存在时柔和展开） */}
+        {missingMounts.length > 0 ||
+        forceConflict ||
+        errorText ||
+        workspace?.loading ||
+        workspaceError ? (
+          <div className="mt-1.5 space-y-1.5">
+            {missingMounts.length > 0 ? (
+              <div
+                role="alert"
+                data-slot="missing-mount-alert"
+                className="flex items-start gap-2 rounded-lg bg-amber/10 px-2.5 py-2 text-[11px] text-foreground"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div>
+                    {t('popover.missingMountNotice', {
+                      names: missingMounts.map((m) => m.mountAlias).join(t('common.listSeparator')),
+                    })}
+                  </div>
+                  {onOpenProjectSettings ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenProjectSettings(missingMounts[0]?.repoId || undefined);
+                      }}
+                      className="font-medium text-emphasis underline-offset-4 hover:underline cursor-pointer"
+                    >
+                      {t('popover.viewProjectDetail')}
+                    </button>
+                  ) : null}
                 </div>
+              </div>
+            ) : null}
+
+            {forceConflict ? (
+              <div
+                role="alert"
+                data-slot="write-lock-conflict"
+                className="space-y-2 rounded-lg bg-amber/10 p-2.5 text-[11px]"
+              >
+                <p className="text-foreground">{forceConflict.message}</p>
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={onCancelForceConflict}
+                  >
+                    {t('popover.waitFinish')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    className="h-6 px-2 text-[11px]"
+                    disabled={anyBusy}
+                    onClick={() => void onConfirmForceConflict?.()}
+                  >
+                    {t('popover.forceAction')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {errorText ? (
+              <div
+                role="alert"
+                className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
+              >
+                <ErrorMessage error={errorText} action={t('popover.updateProjectFailed')} />
+              </div>
+            ) : null}
+
+            {workspace?.loading ? (
+              <div
+                role="status"
+                className="px-2 py-0.5 text-[11px] text-muted-foreground"
+              >
+                {t('popover.loadingProjectsAndWorkspaces')}
+              </div>
+            ) : workspaceError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-md bg-destructive/8 px-2 py-1 text-[11px]"
+              >
+                <ErrorMessage error={workspaceError} action={t('popover.updateWorkspaceFailed')} />
+                <button
+                  type="button"
+                  className="shrink-0 cursor-pointer text-emphasis hover:underline"
+                  onClick={() => {
+                    setActionError(null);
+                    workspace?.refresh();
+                  }}
+                >
+                  {t('popover.refreshRetry')}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* 左轨滚动主体 */}
+        <div
+          ref={listRef}
+          className="mt-1.5 max-h-[180px] flex-1 space-y-2.5 overflow-y-auto sm:max-h-[304px]"
+        >
+          {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
+            <PopoverEmptyState
+              title={t('popover.emptyLibraryTitle')}
+              description={t('popover.emptyLibraryDesc')}
+            />
+          ) : orderedRows.length === 0 ? (
+            workspace?.loading || workspace?.error ? null : (
+              <div className="py-5 text-center text-[11.5px] text-muted-foreground">
+                {workspace
+                  ? t('popover.noMatchWorkspacesOrProjects', { query: query.trim() })
+                  : t('popover.noMatchProjectFolders', { query: query.trim() })}
+              </div>
+            )
+          ) : (
+            <>
+              {linkedRows.length > 0 ? (
+                <div className="space-y-0.5">
+                  <PopoverSectionLabel
+                    title={
+                      <span>
+                        {t('popover.linkedSection')}{' '}
+                        <span className="font-mono tabular">({linkedRows.length})</span>
+                      </span>
+                    }
+                    trailing={
+                      hasAnyLinked && onClearAll ? (
+                        <button
+                          type="button"
+                          disabled={anyBusy}
+                          onClick={() => {
+                            onCloseWorktree?.();
+                            void onClearAll();
+                          }}
+                          className="shrink-0 text-[11px] font-normal text-emphasis hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {t('popover.clearAllLinks')}
+                        </button>
+                      ) : null
+                    }
+                  />
+                  <div className="space-y-0.5">
+                    {linkedRows.map((row, idx) => renderRailRepoRow(row, idx))}
+                  </div>
+                </div>
+              ) : null}
+
+              {groups.length > 0 ? (
+                <div className="space-y-0.5" data-slot="workspace-group">
+                  <PopoverSectionLabel
+                    title={t('common.workspaces')}
+                    trailing={
+                      <span className="inline-flex items-center gap-1.5">
+                        {!trimmedQuery && workspace && workspace.presets.length > 5 ? (
+                          <button
+                            type="button"
+                            className="shrink-0 cursor-pointer font-normal text-emphasis hover:underline"
+                            onClick={() => setShowAll(!showAll)}
+                          >
+                            {showAll ? t('popover.collapseList') : t('popover.viewAllList')}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="shrink-0 cursor-pointer font-normal text-muted-foreground hover:text-foreground"
+                          onClick={manage}
+                        >
+                          {t('popover.manageWorkspaces')}
+                        </button>
+                      </span>
+                    }
+                  />
+                  {groups.map((group, idx) => (
+                    <WorkspaceCommandRow
+                      key={group.preset.workspaceId}
+                      row={group}
+                      focused={focusedIndex === linkedRows.length + idx}
+                      disabled={groupDisabled}
+                      onHover={() => setFocusedIndex(linkedRows.length + idx)}
+                      onAction={() => void activateGroup(group)}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              {libraryRows.length > 0 ? (
+                <div className="space-y-0.5">
+                  <PopoverSectionLabel
+                    title={
+                      <span>
+                        {t('library.title')}{' '}
+                        <span className="font-mono tabular">({libraryRows.length})</span>
+                      </span>
+                    }
+                  />
+                  <div className="space-y-0.5">
+                    {libraryRows.map((row, idx) =>
+                      renderRailRepoRow(row, linkedRows.length + groups.length + idx),
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        {/* 左轨底部快捷动作区 */}
+        {canTempCloneInSession || onOpenProjectSettings || workspace ? (
+          <div className="mt-2 space-y-0.5 border-t border-[var(--hovercard-hairline)] pt-1.5">
+            {canTempCloneInSession ? (
+              <PopoverActionRow
+                data-slot="temp-clone-entry-btn"
+                disabled={anyBusy}
+                onClick={() => {
+                  onCloseWorktree?.();
+                  setTempCloneFormOpen(true);
+                }}
+                icon={<Globe className="size-3.5 text-emphasis" strokeWidth={1.75} />}
+              >
+                {t('tempClone.entryButton')}
+              </PopoverActionRow>
+            ) : null}
+
+            {onOpenProjectSettings || workspace ? (
+              <div className="flex items-center gap-1">
+                {onOpenProjectSettings ? (
+                  <PopoverActionRow
+                    onClick={() => {
+                      onCloseWorktree?.();
+                      onClose?.();
+                      onOpenProjectSettings();
+                    }}
+                    icon={<FolderPlus className="size-3.5 text-emphasis" strokeWidth={1.75} />}
+                  >
+                    {t('popover.addLocalFolder')}
+                  </PopoverActionRow>
+                ) : (
+                  <div className="flex-1" />
+                )}
+                {workspace && groups.length === 0 ? (
+                  <ActionTooltip content={t('popover.manageWorkspaces')} side="top">
+                    <button
+                      type="button"
+                      aria-label={t('popover.manageWorkspaces')}
+                      onClick={manage}
+                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
+                    >
+                      <Layers className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
+                ) : null}
                 {onOpenProjectSettings ? (
                   <button
                     type="button"
                     onClick={() => {
+                      onCloseWorktree?.();
                       onClose?.();
-                      onOpenProjectSettings(missingMounts[0]?.repoId || undefined);
+                      onOpenProjectSettings();
                     }}
-                    className="font-medium text-emphasis underline-offset-4 hover:underline cursor-pointer"
+                    className="shrink-0 rounded-md px-2 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                   >
-                    {t('popover.viewProjectDetail')}
+                    {t('popover.manageLibrary')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 右栏：选中仓库的实时工作目录与上下文检视（纯原地高斯模糊切换，终态归零 filter: none） */}
+      <div
+        data-slot="project-inspector-pane"
+        className="flex min-w-0 flex-col bg-[var(--hovercard-well)] p-2.5"
+      >
+        <m.div
+          key={inspectorKey}
+          ref={inspectorMotionRef}
+          initial={inspectorBlurPreset.enter.initial}
+          animate={inspectorBlurPreset.enter.animate}
+          transition={inspectorBlurPreset.enter.transition}
+          onAnimationComplete={() => clearInlineMotionFilter(inspectorMotionRef.current)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {!inspectedRow ? (
+            <div className="flex flex-1 flex-col items-start justify-center gap-2 px-3 py-6">
+              <div className="text-[12.5px] font-semibold text-foreground">
+                {t('popover.emptyInspectorTitle')}
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                {t('popover.emptyInspectorDesc')}
+              </p>
+            </div>
+          ) : inspectedRow.isTempClone && inspectedRow.matchedMount ? (
+            <div className="flex flex-1 flex-col justify-between gap-4 p-1.5">
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <Globe className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
+                  <span className="truncate text-[13px] font-semibold text-foreground">
+                    {inspectedRow.displayName}
+                  </span>
+                  <span className="shrink-0 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emphasis">
+                    {t('tempClone.badge')}
+                  </span>
+                </div>
+                {inspectedRow.branchLabel ? (
+                  <div className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                    <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+                    <span>{inspectedRow.branchLabel}</span>
+                  </div>
+                ) : null}
+                <div
+                  className="break-all rounded-md bg-muted/45 px-2.5 py-2 font-mono text-[11px] text-muted-foreground select-text"
+                  title={inspectedRow.rawPath}
+                >
+                  {inspectedRow.rawPath}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--hovercard-hairline)] pt-2.5">
+                {isSessionMode && onPromoteTempClone ? (
+                  <button
+                    type="button"
+                    disabled={anyBusy}
+                    data-slot="temp-clone-promote-btn"
+                    onClick={() => {
+                      onClose?.();
+                      onPromoteTempClone(inspectedRow.matchedMount!);
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emphasis/35 bg-emphasis/12 px-2.5 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20 disabled:opacity-50"
+                  >
+                    <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{t('tempClone.promoteAction')}</span>
+                  </button>
+                ) : null}
+                {onRemoveTempClone ? (
+                  <button
+                    type="button"
+                    disabled={anyBusy}
+                    onClick={() => void onRemoveTempClone(inspectedRow.matchedMount!)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-destructive/40 hover:bg-destructive/8 hover:text-destructive disabled:opacity-50"
+                  >
+                    <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{t('popover.removeTempCloneAction')}</span>
                   </button>
                 ) : null}
               </div>
             </div>
-          ) : null}
-
-          {forceConflict ? (
-            <div
-              role="alert"
-              data-slot="write-lock-conflict"
-              className="space-y-2 rounded-lg bg-amber/10 p-2.5 text-[11.5px]"
-            >
-              <p className="text-foreground">{forceConflict.message}</p>
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-[11px]"
-                  onClick={onCancelForceConflict}
-                >
-                  {t('popover.waitFinish')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  className="h-7 px-2 text-[11px]"
-                  disabled={anyBusy}
-                  onClick={() => void onConfirmForceConflict?.()}
-                >
-                  {t('popover.forceAction')}
-                </Button>
+          ) : inspectedRow.isMissing ? (
+            <div className="flex flex-1 flex-col items-start justify-center gap-3 px-2 py-4">
+              <div className="flex items-center gap-2 text-amber">
+                <AlertTriangle className="size-4 shrink-0" strokeWidth={1.75} />
+                <span className="text-[12.5px] font-semibold">{inspectedRow.displayName}</span>
               </div>
+              <p className="font-mono text-[11px] text-muted-foreground">{inspectedRow.shortPath}</p>
+              <p className="text-[11.5px] text-muted-foreground">
+                {t('popover.missingMountNotice', { names: inspectedRow.displayName })}
+              </p>
+              {onOpenProjectSettings ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onOpenProjectSettings(inspectedRow.repoId || undefined);
+                  }}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber/40 bg-amber/12 px-2.5 text-[11.5px] font-medium text-amber tx-fast cursor-pointer hover:bg-amber/20"
+                >
+                  {t('popover.relocate')}
+                </button>
+              ) : null}
             </div>
-          ) : null}
-
-          {errorText ? (
-            <div
-              role="alert"
-              className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
-            >
-              <ErrorMessage error={errorText} action={t('popover.updateProjectFailed')} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {workspace ? (
-        <div className="mt-1 flex items-center justify-between gap-2 px-2 py-0.5 text-[11px] text-muted-foreground">
-          {workspace.loading ? (
-            <span role="status" className="truncate">{t('popover.loadingProjectsAndWorkspaces')}</span>
-          ) : workspaceError ? (
-            <div role="alert" className="flex min-w-0 items-center gap-2">
-              <ErrorMessage error={workspaceError} action={t('popover.updateWorkspaceFailed')} />
+          ) : inspectedRow.branchMount ? (
+            <ProjectBranchPopoverCard
+              variant="inspector"
+              mount={inspectedRow.branchMount}
+              worktrees={worktreesByMountId[inspectedRow.branchMount.mountId] ?? []}
+              loading={loadingWtMountId === inspectedRow.branchMount.mountId}
+              busy={anyBusy}
+              allowCreateBranch={allowCreateBranch || (!isSessionMode && supportsTempCloneWorktree)}
+              onSwitchWorktree={onSwitchWorktree}
+              onAttachWorktree={onAttachWorktree}
+              mountedTargetPaths={mountedTargetPaths}
+              discoveredWorktrees={inspectedDiscovered}
+              attachingWorktreePath={attachingWorktreePath}
+              onAttachDiscoveredWorktree={onAttachDiscoveredWorktree}
+              onDismissDiscoveredWorktree={onDismissDiscoveredWorktree}
+              showAutoAttachSwitch={inspectedShowAutoAttach}
+              autoAttachNewWorktrees={Boolean(inspectedRow.matchedMount?.autoAttachNewWorktrees)}
+              autoAttachBusy={Boolean(
+                inspectedRow.matchedMount &&
+                  autoAttachBusyMountId === inspectedRow.matchedMount.mountId,
+              )}
+              onToggleAutoAttachNewWorktrees={onToggleAutoAttachNewWorktrees}
+              onClose={onClose}
+            />
+          ) : (
+            <div className="flex flex-1 flex-col items-start justify-center gap-2.5 px-2.5 py-4">
+              <div className="text-[13px] font-semibold text-foreground">
+                {inspectedRow.displayName}
+              </div>
+              <div
+                className="max-w-full truncate font-mono text-[11px] text-muted-foreground"
+                title={inspectedRow.rawPath}
+              >
+                {inspectedRow.shortPath}
+              </div>
+              {inspectedRow.branchLabel ? (
+                <div className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+                  <span>{inspectedRow.branchLabel}</span>
+                </div>
+              ) : null}
+              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                {t('popover.unlinkedRepoInspectorHint')}
+              </p>
               <button
                 type="button"
-                className="shrink-0 cursor-pointer text-emphasis hover:underline"
-                onClick={() => {
-                  setActionError(null);
-                  workspace.refresh();
-                }}
+                disabled={anyBusy}
+                onClick={() => void onToggleRepo(inspectedRow.repoId, inspectedRow.matchedMount)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emphasis/35 bg-emphasis/12 px-3 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20 disabled:opacity-50"
               >
-                {t('popover.refreshRetry')}
+                <Plus className="size-3.5 shrink-0" strokeWidth={1.9} />
+                <span>{t('popover.linkRepoAction')}</span>
               </button>
             </div>
-          ) : null}
-          <button
-            type="button"
-            className="ml-auto shrink-0 cursor-pointer rounded-sm px-1 py-0.5 hover:bg-accent hover:text-foreground"
-            onClick={manage}
-          >
-            {t('popover.manageWorkspaces')}
-          </button>
-        </div>
-      ) : null}
-
-      {/* 新发现独立工作目录轻提示条（仅会话态且存在未忽略候选时呈现） */}
-      {isSessionMode &&
-      supportsTempCloneWorktree &&
-      projectId &&
-      discoveredWorktrees.length > 0 &&
-      onAttachDiscoveredWorktree &&
-      onDismissDiscoveredWorktree ? (
-        <div className="mt-1.5">
-          <WorktreeDiscoveredBanner
-            projectId={projectId}
-            candidates={discoveredWorktrees}
-            attachingPath={attachingWorktreePath}
-            onAttach={onAttachDiscoveredWorktree}
-            onDismiss={onDismissDiscoveredWorktree}
-            variant="inline"
-          />
-        </div>
-      ) : null}
-
-      {/* 2. 已关联、虚拟工作区与其余项目共享同一键盘顺序 */}
-      <div ref={listRef} className="mt-1.5 max-h-[300px] space-y-2.5 overflow-y-auto">
-        {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
-          <PopoverEmptyState
-            title={t('popover.emptyLibraryTitle')}
-            description={t('popover.emptyLibraryDesc')}
-          />
-        ) : orderedRows.length === 0 ? workspace?.loading || workspace?.error ? null : (
-          <div className="py-5 text-center text-[11.5px] text-muted-foreground">
-            {workspace
-              ? t('popover.noMatchWorkspacesOrProjects', { query: query.trim() })
-              : t('popover.noMatchProjectFolders', { query: query.trim() })}
-          </div>
-        ) : (
-          <>
-            {linkedRows.length > 0 ? (
-              <div className="space-y-0.5">
-                <PopoverSectionLabel
-                  title={
-                    <span>
-                      {t('popover.linkedSection')} <span className="font-mono tabular">({linkedRows.length})</span>
-                    </span>
-                  }
-                  trailing={
-                    hasAnyLinked && onClearAll ? (
-                      <button
-                        type="button"
-                        disabled={anyBusy}
-                        onClick={() => {
-                          onCloseWorktree?.();
-                          void onClearAll();
-                        }}
-                        className="shrink-0 text-[11px] font-normal text-emphasis hover:underline cursor-pointer disabled:opacity-50"
-                      >
-                        {t('popover.clearAllLinks')}
-                      </button>
-                    ) : null
-                  }
-                />
-                <div className="space-y-0.5">
-                  {linkedRows.map((row, idx) => renderRepoRow(row, idx))}
-                </div>
-              </div>
-            ) : null}
-
-            {groups.length > 0 ? (
-              <div className="space-y-0.5" data-slot="workspace-group">
-                <PopoverSectionLabel
-                  title={t('common.workspaces')}
-                  trailing={
-                    !trimmedQuery && workspace && workspace.presets.length > 5 ? (
-                      <button
-                        type="button"
-                        className="shrink-0 cursor-pointer font-normal text-emphasis hover:underline"
-                        onClick={() => setShowAll(!showAll)}
-                      >
-                        {showAll ? t('popover.collapseList') : t('popover.viewAllList')}
-                      </button>
-                    ) : null
-                  }
-                />
-                {groups.map((group, idx) => (
-                  <WorkspaceCommandRow
-                    key={group.preset.workspaceId}
-                    row={group}
-                    focused={focusedIndex === linkedRows.length + idx}
-                    disabled={groupDisabled}
-                    onHover={() => setFocusedIndex(linkedRows.length + idx)}
-                    onAction={() => void activateGroup(group)}
-                  />
-                ))}
-              </div>
-            ) : null}
-
-            {libraryRows.length > 0 ? (
-              <div className="space-y-0.5">
-                <PopoverSectionLabel
-                  title={
-                    <span>
-                      {t('library.title')} <span className="font-mono tabular">({libraryRows.length})</span>
-                    </span>
-                  }
-                />
-                <div className="space-y-0.5">
-                  {libraryRows.map((row, idx) =>
-                    renderRepoRow(row, linkedRows.length + groups.length + idx),
-                  )}
-                </div>
-              </div>
-            ) : null}
-          </>
-        )}
+          )}
+        </m.div>
       </div>
-
-      {/* 3. 远端临时克隆入口（仅在已开启对话的顶栏「添加项目」面板且节点支持 temp_clone_worktree_v1 时展示） */}
-      {canTempCloneInSession ? (
-        <div className="mt-1.5">
-          <PopoverActionRow
-            data-slot="temp-clone-entry-btn"
-            disabled={anyBusy}
-            onClick={() => {
-              onCloseWorktree?.();
-              setTempCloneFormOpen(true);
-            }}
-            icon={<Globe className="size-3.5 text-emphasis" strokeWidth={1.75} />}
-          >
-            {t('tempClone.entryButton')}
-          </PopoverActionRow>
-        </div>
-      ) : null}
-
-      {/* 4. 末行双端自然融入动作（零横线、零脚栏底色） */}
-      {onOpenProjectSettings ? (
-        <div className="mt-1 flex items-center gap-1">
-          <PopoverActionRow
-            onClick={() => {
-              onCloseWorktree?.();
-              onClose?.();
-              onOpenProjectSettings();
-            }}
-            icon={<FolderPlus className="size-3.5 text-emphasis" strokeWidth={1.75} />}
-          >
-            {t('popover.addLocalFolder')}
-          </PopoverActionRow>
-          <button
-            type="button"
-            onClick={() => {
-              onCloseWorktree?.();
-              onClose?.();
-              onOpenProjectSettings();
-            }}
-            className="shrink-0 rounded-md px-2 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-          >
-            {t('popover.manageLibrary')}
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 };

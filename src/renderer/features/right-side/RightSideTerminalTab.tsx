@@ -75,6 +75,7 @@ import {
 } from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useAutomationStore } from '@/stores/automation.store';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -1889,90 +1890,99 @@ export function RightSideTerminalTab({
               </span>
             ) : null}
             {selectedPort ? (
-              <button
-                type="button"
-                data-slot="terminal-toolbar-port-chip"
-                title={t('terminal.tab.openPortTitle', { url: selectedPort.url })}
-                onClick={() => openPortInBrowser(selectedPort.url)}
-                className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-emphasis/12 px-1.5 font-mono text-[10.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
-              >
-                <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>:{selectedPort.port}</span>
-              </button>
+              <ActionTooltip content={t('terminal.tab.openPortTitle', { url: selectedPort.url })} side="bottom">
+                <button
+                  type="button"
+                  data-slot="terminal-toolbar-port-chip"
+                  onClick={() => openPortInBrowser(selectedPort.url)}
+                  className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-emphasis/12 px-1.5 font-mono text-[10.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
+                >
+                  <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>:{selectedPort.port}</span>
+                </button>
+              </ActionTooltip>
             ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
             {isSelectedAnsiStream ? (
               <>
-                <button
-                  type="button"
-                  data-slot="right-terminal-search-btn"
-                  aria-label={t('terminal.tab.find')}
-                  title={t('terminal.tab.findShortcut')}
-                  aria-pressed={searchOpen}
-                  disabled={!selectedId}
-                  onClick={() =>
-                    selectedId && useTerminalStore.getState().setSearchOpen(selectedId, !searchOpen)
-                  }
-                  className={cn(
-                    toolbarIconButton,
-                    searchOpen && 'bg-emphasis/15 text-emphasis hover:bg-emphasis/20 hover:text-emphasis',
-                  )}
+                <ActionTooltip content={t('terminal.tab.findShortcut')} side="bottom">
+                  <button
+                    type="button"
+                    data-slot="right-terminal-search-btn"
+                    aria-label={t('terminal.tab.find')}
+                    aria-pressed={searchOpen}
+                    disabled={!selectedId}
+                    onClick={() =>
+                      selectedId && useTerminalStore.getState().setSearchOpen(selectedId, !searchOpen)
+                    }
+                    className={cn(
+                      toolbarIconButton,
+                      searchOpen && 'bg-emphasis/15 text-emphasis hover:bg-emphasis/20 hover:text-emphasis',
+                    )}
+                  >
+                    <Search className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
+                <ActionTooltip
+                  content={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')}
+                  side="bottom"
                 >
-                  <Search className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  data-slot="right-terminal-scroll-toggle"
-                  aria-label={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')}
-                  title={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')}
-                  aria-pressed={paused}
-                  disabled={!selectedId}
-                  onClick={() =>
-                    selectedId && useTerminalStore.getState().toggleScrollPaused(selectedId)
-                  }
-                  className={cn(
-                    toolbarIconButton,
-                    paused && 'bg-emphasis/15 text-emphasis hover:bg-emphasis/20 hover:text-emphasis',
-                  )}
-                >
-                  <ArrowDownToLine className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  data-slot="right-terminal-clear"
-                  aria-label={t('terminal.tab.clearScreen')}
-                  title={t('terminal.tab.clearScreen')}
-                  disabled={!selectedId}
-                  onClick={clearSelectedViewport}
-                  className={toolbarIconButton}
-                >
-                  <Eraser className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    data-slot="right-terminal-scroll-toggle"
+                    aria-label={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')}
+                    aria-pressed={paused}
+                    disabled={!selectedId}
+                    onClick={() =>
+                      selectedId && useTerminalStore.getState().toggleScrollPaused(selectedId)
+                    }
+                    className={cn(
+                      toolbarIconButton,
+                      paused && 'bg-emphasis/15 text-emphasis hover:bg-emphasis/20 hover:text-emphasis',
+                    )}
+                  >
+                    <ArrowDownToLine className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
+                <ActionTooltip content={t('terminal.tab.clearScreen')} side="bottom">
+                  <button
+                    type="button"
+                    data-slot="right-terminal-clear"
+                    aria-label={t('terminal.tab.clearScreen')}
+                    disabled={!selectedId}
+                    onClick={clearSelectedViewport}
+                    className={toolbarIconButton}
+                  >
+                    <Eraser className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
+                <ActionTooltip content={t('terminal.tab.quoteLogTitle')} side="bottom">
+                  <button
+                    type="button"
+                    data-slot="right-terminal-quote"
+                    aria-label={t('terminal.tab.quoteLog')}
+                    disabled={!selectedId}
+                    onClick={() => quoteTaskOutput(selected)}
+                    className={toolbarIconButton}
+                  >
+                    <MessageSquareQuote className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
+              </>
+            ) : selected ? (
+              <ActionTooltip content={t('terminal.tab.quoteLogTitle')} side="bottom">
                 <button
                   type="button"
                   data-slot="right-terminal-quote"
                   aria-label={t('terminal.tab.quoteLog')}
-                  title={t('terminal.tab.quoteLogTitle')}
-                  disabled={!selectedId}
                   onClick={() => quoteTaskOutput(selected)}
                   className={toolbarIconButton}
                 >
                   <MessageSquareQuote className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
-              </>
-            ) : selected ? (
-              <button
-                type="button"
-                data-slot="right-terminal-quote"
-                aria-label={t('terminal.tab.quoteLog')}
-                title={t('terminal.tab.quoteLogTitle')}
-                onClick={() => quoteTaskOutput(selected)}
-                className={toolbarIconButton}
-              >
-                <MessageSquareQuote className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              </ActionTooltip>
             ) : null}
 
             {selected ? (
@@ -1980,20 +1990,21 @@ export function RightSideTerminalTab({
                 <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-border" />
                 {selectedIsUserPty ? (
                   <>
-                    <button
-                      type="button"
-                      data-slot="terminal-toolbar-close"
-                      aria-label={t('terminal.tab.closeTerminal')}
-                      title={t('terminal.tab.closeTerminal')}
-                      disabled={isSelectedActive ? !canAttach : !connected}
-                      onClick={() => void handleCloseOrRemoveTask(selected)}
-                      className={cn(
-                        toolbarIconButton,
-                        'hover:bg-destructive/12 hover:text-destructive',
-                      )}
-                    >
-                      <X className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-                    </button>
+                    <ActionTooltip content={t('terminal.tab.closeTerminal')} side="bottom">
+                      <button
+                        type="button"
+                        data-slot="terminal-toolbar-close"
+                        aria-label={t('terminal.tab.closeTerminal')}
+                        disabled={isSelectedActive ? !canAttach : !connected}
+                        onClick={() => void handleCloseOrRemoveTask(selected)}
+                        className={cn(
+                          toolbarIconButton,
+                          'hover:bg-destructive/12 hover:text-destructive',
+                        )}
+                      >
+                        <X className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    </ActionTooltip>
                     {selectedCapabilities.canStopDirectly &&
                     isSelectedActive &&
                     selectedId &&
@@ -2012,44 +2023,49 @@ export function RightSideTerminalTab({
                 ) : (
                   <>
                     {selectedAutomationId ? (
-                      <button
-                        type="button"
-                        data-slot="terminal-toolbar-pause"
-                        aria-label={
+                      <ActionTooltip
+                        content={
                           selectedAutomationPaused
                             ? t('terminal.schedule.resumeAutomation')
                             : t('terminal.schedule.pauseAutomation')
                         }
-                        title={
-                          selectedAutomationPaused
-                            ? t('terminal.schedule.resumeAutomation')
-                            : t('terminal.schedule.pauseAutomation')
-                        }
-                        disabled={!connected || automationBusyId === selected.taskId}
-                        onClick={() => void handleToggleAutomationPause(selected)}
-                        className={cn(
-                          toolbarIconButton,
-                          selectedAutomationPaused && 'bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)]',
-                        )}
+                        side="bottom"
                       >
-                        {selectedAutomationPaused ? (
-                          <Play className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-                        ) : (
-                          <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        )}
-                      </button>
+                        <button
+                          type="button"
+                          data-slot="terminal-toolbar-pause"
+                          aria-label={
+                            selectedAutomationPaused
+                              ? t('terminal.schedule.resumeAutomation')
+                              : t('terminal.schedule.pauseAutomation')
+                          }
+                          disabled={!connected || automationBusyId === selected.taskId}
+                          onClick={() => void handleToggleAutomationPause(selected)}
+                          className={cn(
+                            toolbarIconButton,
+                            selectedAutomationPaused && 'bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)]',
+                          )}
+                        >
+                          {selectedAutomationPaused ? (
+                            <Play className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                          ) : (
+                            <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                        </button>
+                      </ActionTooltip>
                     ) : selectedCapabilities.canStopDirectly && isSelectedActive ? (
-                      <button
-                        type="button"
-                        data-slot="terminal-toolbar-stop"
-                        aria-label={t('terminal.tab.stopProcess')}
-                        title={t('terminal.tab.stopProcess')}
-                        disabled={!canAttach}
-                        onClick={() => selectedId && void stop(selectedId, false)}
-                        className={toolbarIconButton}
-                      >
-                        <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      </button>
+                      <ActionTooltip content={t('terminal.tab.stopProcess')} side="bottom">
+                        <button
+                          type="button"
+                          data-slot="terminal-toolbar-stop"
+                          aria-label={t('terminal.tab.stopProcess')}
+                          disabled={!canAttach}
+                          onClick={() => selectedId && void stop(selectedId, false)}
+                          className={toolbarIconButton}
+                        >
+                          <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      </ActionTooltip>
                     ) : canAskAgentStopSelected ? (
                       renderAskAgentStopPopover(
                         selected,
@@ -2211,16 +2227,17 @@ export function RightSideTerminalTab({
           )}
         >
           {isCompactRail ? (
-            <button
-              type="button"
-              data-slot="right-terminal-rail-toggle"
-              aria-label={t('terminal.tab.expandRail')}
-              title={t('terminal.tab.expandRail')}
-              onClick={() => setRailCompact(false)}
-              className={toolbarIconButton}
-            >
-              <PanelRightOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <ActionTooltip content={t('terminal.tab.expandRail')} side="left">
+              <button
+                type="button"
+                data-slot="right-terminal-rail-toggle"
+                aria-label={t('terminal.tab.expandRail')}
+                onClick={() => setRailCompact(false)}
+                className={toolbarIconButton}
+              >
+                <PanelRightOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </ActionTooltip>
           ) : (
             <>
               <div className="flex min-w-0 items-center gap-1.5">
@@ -2244,16 +2261,17 @@ export function RightSideTerminalTab({
 
               {showTerminalView ? (
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    data-slot="right-terminal-rail-toggle"
-                    aria-label={t('terminal.tab.collapseRail')}
-                    title={t('terminal.tab.collapseRail')}
-                    onClick={() => setRailCompact(true)}
-                    className={toolbarIconButton}
-                  >
-                    <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('terminal.tab.collapseRail')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="right-terminal-rail-toggle"
+                      aria-label={t('terminal.tab.collapseRail')}
+                      onClick={() => setRailCompact(true)}
+                      className={toolbarIconButton}
+                    >
+                      <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 </div>
               ) : null}
             </>
@@ -2290,17 +2308,18 @@ export function RightSideTerminalTab({
           {!tasks.length ? (
             isCompactRail ? (
               <div className="flex flex-col items-center">
-                <button
-                  type="button"
-                  data-slot="right-terminal-new-btn"
-                  aria-label={t('terminal.tab.newUserTerminal')}
-                  title={t('terminal.tab.newUserTerminal')}
-                  disabled={!canAttach || creating}
-                  onClick={() => void create()}
-                  className="flex size-[34px] items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
-                </button>
+                <ActionTooltip content={t('terminal.tab.newUserTerminal')} side="left">
+                  <button
+                    type="button"
+                    data-slot="right-terminal-new-btn"
+                    aria-label={t('terminal.tab.newUserTerminal')}
+                    disabled={!canAttach || creating}
+                    onClick={() => void create()}
+                    className="flex size-[34px] items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
               </div>
             ) : (
               <div

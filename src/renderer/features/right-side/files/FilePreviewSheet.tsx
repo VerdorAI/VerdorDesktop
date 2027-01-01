@@ -66,6 +66,7 @@ import {
 } from '@/lib/motion';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { getVerdorClient } from '@/platform/runtime';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -939,26 +940,28 @@ export function FilePreviewSheet({
                   slot="file-toolbar-action-motion"
                 >
                   <div className="inline-flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      data-slot="file-diff-prev-hunk-btn"
-                      title={t('common:diff.prevChange')}
-                      aria-label={t('common:diff.prevChange')}
-                      className={toolbarIconButton}
-                      onClick={() => ribbonDiffHandleRef.current?.navigateHunk('prev')}
-                    >
-                      <ChevronUp className="size-3.5" strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      data-slot="file-diff-next-hunk-btn"
-                      title={t('common:diff.nextChange')}
-                      aria-label={t('common:diff.nextChange')}
-                      className={toolbarIconButton}
-                      onClick={() => ribbonDiffHandleRef.current?.navigateHunk('next')}
-                    >
-                      <ChevronDown className="size-3.5" strokeWidth={1.75} />
-                    </button>
+                    <ActionTooltip content={t('common:diff.prevChange')} side="bottom">
+                      <button
+                        type="button"
+                        data-slot="file-diff-prev-hunk-btn"
+                        aria-label={t('common:diff.prevChange')}
+                        className={toolbarIconButton}
+                        onClick={() => ribbonDiffHandleRef.current?.navigateHunk('prev')}
+                      >
+                        <ChevronUp className="size-3.5" strokeWidth={1.75} />
+                      </button>
+                    </ActionTooltip>
+                    <ActionTooltip content={t('common:diff.nextChange')} side="bottom">
+                      <button
+                        type="button"
+                        data-slot="file-diff-next-hunk-btn"
+                        aria-label={t('common:diff.nextChange')}
+                        className={toolbarIconButton}
+                        onClick={() => ribbonDiffHandleRef.current?.navigateHunk('next')}
+                      >
+                        <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                      </button>
+                    </ActionTooltip>
                   </div>
                   {!previewSingleSide ? (
                     <SegmentedControl<DiffLayoutMode>
@@ -1000,17 +1003,21 @@ export function FilePreviewSheet({
                   motionMode={effectiveMotionMode}
                   slot="file-toolbar-action-motion"
                 >
-                  <button
-                    type="button"
-                    data-slot="source-wrap-btn"
-                    title={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-                    aria-label={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-                    aria-pressed={globalCodeWrap}
-                    className={cn(toolbarIconButton, globalCodeWrap && 'bg-accent text-emphasis')}
-                    onClick={() => ui().toggleCodeWrap()}
+                  <ActionTooltip
+                    content={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+                    side="bottom"
                   >
-                    <WrapText className="size-3.5" strokeWidth={1.75} />
-                  </button>
+                    <button
+                      type="button"
+                      data-slot="source-wrap-btn"
+                      aria-label={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+                      aria-pressed={globalCodeWrap}
+                      className={cn(toolbarIconButton, globalCodeWrap && 'bg-accent text-emphasis')}
+                      onClick={() => ui().toggleCodeWrap()}
+                    >
+                      <WrapText className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                  </ActionTooltip>
                 </ToolbarActionSlide>
               ) : null}
 
@@ -1020,20 +1027,21 @@ export function FilePreviewSheet({
                   motionMode={effectiveMotionMode}
                   slot="file-toolbar-action-motion"
                 >
-                  <button
-                    type="button"
-                    data-slot="source-copy-btn"
-                    title={t('files.preview.copyFileContent')}
-                    aria-label={t('files.preview.copyFileContent')}
-                    className={cn(toolbarIconButton, copiedContent && 'text-emphasis')}
-                    onClick={() => void handleCopySourceContent()}
-                  >
-                    {copiedContent ? (
-                      <Check className="size-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <ClipboardCopy className="size-3.5" strokeWidth={1.75} />
-                    )}
-                  </button>
+                  <ActionTooltip content={t('files.preview.copyFileContent')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="source-copy-btn"
+                      aria-label={t('files.preview.copyFileContent')}
+                      className={cn(toolbarIconButton, copiedContent && 'text-emphasis')}
+                      onClick={() => void handleCopySourceContent()}
+                    >
+                      {copiedContent ? (
+                        <Check className="size-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <ClipboardCopy className="size-3.5" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  </ActionTooltip>
                 </ToolbarActionSlide>
               ) : null}
 
@@ -1078,22 +1086,26 @@ export function FilePreviewSheet({
           {/* 区域 3：右侧固定 ButtonGroup（[🔍 ···]，折叠树时附带展开树；最大化收归卡片右上角顶栏） */}
           <span aria-hidden="true" className={toolbarDividerClass} />
           <div data-slot="file-preview-fixed-actions" className="inline-flex items-center gap-0.5">
-            <button
-              type="button"
-              data-slot="file-preview-find-btn"
-              disabled={findViewMode === 'none'}
-              aria-pressed={findController.open}
-              className={cn(toolbarIconButton, findController.open && 'bg-accent text-emphasis')}
-              title={
+            <ActionTooltip
+              content={
                 findViewMode === 'source' && canWrite
                   ? t('files.preview.findAndReplaceShortcut')
                   : t('files.preview.findShortcut')
               }
-              aria-label={t('files.preview.findInFileAria')}
-              onClick={findController.toggleFind}
+              side="bottom"
             >
-              <Search className="size-3.5" strokeWidth={1.75} />
-            </button>
+              <button
+                type="button"
+                data-slot="file-preview-find-btn"
+                disabled={findViewMode === 'none'}
+                aria-pressed={findController.open}
+                className={cn(toolbarIconButton, findController.open && 'bg-accent text-emphasis')}
+                aria-label={t('files.preview.findInFileAria')}
+                onClick={findController.toggleFind}
+              >
+                <Search className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </ActionTooltip>
             <LocalFileActionsMenuButton
               physicalPath={physicalLocalPath}
               dataSlot="file-preview-local-actions"
@@ -1101,16 +1113,17 @@ export function FilePreviewSheet({
               extraItems={moreFileActionItems}
             />
             {isTreeCollapsed && onExpandTree ? (
-              <button
-                type="button"
-                data-slot="files-tree-expand-btn"
-                className={toolbarIconButton}
-                title={t('files.preview.expandFileTree')}
-                aria-label={t('files.preview.expandFileTree')}
-                onClick={onExpandTree}
-              >
-                <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
-              </button>
+              <ActionTooltip content={t('files.preview.expandFileTree')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="files-tree-expand-btn"
+                  className={toolbarIconButton}
+                  aria-label={t('files.preview.expandFileTree')}
+                  onClick={onExpandTree}
+                >
+                  <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
+                </button>
+              </ActionTooltip>
             ) : null}
           </div>
         </div>
@@ -1694,15 +1707,20 @@ function ReaderTypographyPopover({
         syncOpenCount(next);
       }}
     >
-      <Popover.Trigger
-        type="button"
-        title={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
-        aria-label={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
-        data-slot="reader-typography-trigger"
-        className={cn(toolbarIconButton, open && 'bg-accent text-foreground')}
+      <ActionTooltip
+        content={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
+        side="bottom"
+        disabled={open}
       >
-        <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
-      </Popover.Trigger>
+        <Popover.Trigger
+          type="button"
+          aria-label={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
+          data-slot="reader-typography-trigger"
+          className={cn(toolbarIconButton, open && 'bg-accent text-foreground')}
+        >
+          <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
+        </Popover.Trigger>
+      </ActionTooltip>
       <Popover.Portal>
         <Popover.Positioner
           side="bottom"

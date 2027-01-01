@@ -29,6 +29,7 @@ import {
 } from '@/lib/motion';
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
   PLUGIN_RAIL_WIDTH_DEFAULT,
@@ -558,17 +559,18 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               </div>
               {showInlineCloseButton ? (
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    data-slot="right-plugin-inline-close-btn"
-                    onClick={() => collapsePaneSheet(paneIdx)}
-                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    title={t('shell.backToList')}
-                    aria-label={t('shell.backToList')}
-                  >
-                    <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t('shell.backToList')}</span>
-                  </button>
+                  <ActionTooltip content={t('shell.backToList')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="right-plugin-inline-close-btn"
+                      onClick={() => collapsePaneSheet(paneIdx)}
+                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      aria-label={t('shell.backToList')}
+                    >
+                      <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{t('shell.backToList')}</span>
+                    </button>
+                  </ActionTooltip>
                 </div>
               ) : null}
             </div>
@@ -577,82 +579,86 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               data-slot="right-plugin-narrow-sheet-bar"
               className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2.5 text-[12px] select-none"
             >
-              <button
-                type="button"
-                data-slot="right-plugin-narrow-back-btn"
-                onClick={() => collapsePaneSheet(paneIdx)}
-                className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                title={t('shell.backToList')}
-                aria-label={t('shell.backToList')}
-              >
-                <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>{t('shell.backToList')}</span>
-              </button>
+              <ActionTooltip content={t('shell.backToList')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="right-plugin-narrow-back-btn"
+                  onClick={() => collapsePaneSheet(paneIdx)}
+                  className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  aria-label={t('shell.backToList')}
+                >
+                  <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('shell.backToList')}</span>
+                </button>
+              </ActionTooltip>
               {sheetDocTitle ? (
                 <span className="min-w-0 flex-1 truncate text-center text-[11.5px] text-muted-foreground">
                   {sheetDocTitle}
                 </span>
               ) : null}
-              <button
-                type="button"
-                data-slot="right-plugin-narrow-refresh-btn"
-                disabled={narrowRefreshing}
-                aria-busy={narrowRefreshing || undefined}
-                onClick={handleNarrowSheetRefresh}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                title={t('shell.refresh')}
-                aria-label={t('shell.refresh')}
-              >
-                <RefreshCw
-                  className={cn(
-                    'size-3.5',
-                    shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
-                  )}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-              </button>
+              <ActionTooltip content={t('shell.refresh')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="right-plugin-narrow-refresh-btn"
+                  disabled={narrowRefreshing}
+                  aria-busy={narrowRefreshing || undefined}
+                  onClick={handleNarrowSheetRefresh}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label={t('shell.refresh')}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'size-3.5',
+                      shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
+                    )}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                </button>
+              </ActionTooltip>
             </div>
           ) : isEdgeChrome && showInlineCloseButton ? (
             <div
               data-slot="right-plugin-inline-back-bar"
               className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2.5 text-[12px] select-none"
             >
-              <button
-                type="button"
-                data-slot="right-plugin-inline-close-btn"
-                onClick={() => collapsePaneSheet(paneIdx)}
-                className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                title={t('shell.backToList')}
-                aria-label={t('shell.backToList')}
-              >
-                <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>{t('shell.backToList')}</span>
-              </button>
+              <ActionTooltip content={t('shell.backToList')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="right-plugin-inline-close-btn"
+                  onClick={() => collapsePaneSheet(paneIdx)}
+                  className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  aria-label={t('shell.backToList')}
+                >
+                  <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('shell.backToList')}</span>
+                </button>
+              </ActionTooltip>
               {sheetDocTitle ? (
                 <span className="min-w-0 flex-1 truncate text-center text-[11.5px] text-muted-foreground">
                   {sheetDocTitle}
                 </span>
               ) : null}
-              <button
-                type="button"
-                data-slot="right-plugin-inline-refresh-btn"
-                disabled={narrowRefreshing}
-                aria-busy={narrowRefreshing || undefined}
-                onClick={handleNarrowSheetRefresh}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                title={t('shell.refresh')}
-                aria-label={t('shell.refresh')}
-              >
-                <RefreshCw
-                  className={cn(
-                    'size-3.5',
-                    shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
-                  )}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-              </button>
+              <ActionTooltip content={t('shell.refresh')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="right-plugin-inline-refresh-btn"
+                  disabled={narrowRefreshing}
+                  aria-busy={narrowRefreshing || undefined}
+                  onClick={handleNarrowSheetRefresh}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label={t('shell.refresh')}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'size-3.5',
+                      shouldSpinNarrowRefresh && 'motion-safe:animate-spin',
+                    )}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                </button>
+              </ActionTooltip>
             </div>
           ) : null}
 

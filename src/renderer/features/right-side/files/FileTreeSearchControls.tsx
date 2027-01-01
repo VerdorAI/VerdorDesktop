@@ -12,6 +12,7 @@
 import * as React from 'react';
 import { Check, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -248,42 +249,44 @@ export const FileTreeSearchControls: React.FC<FileTreeSearchControlsProps> = ({
           className="h-full min-w-0 flex-1 select-text bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/80 focus:outline-none"
         />
         {value.length > 0 && !disabled ? (
-          <button
-            type="button"
-            data-slot="files-search-clear-btn"
-            onClick={() => updateValue('', true)}
-            aria-label={t('common:actions.clearSearch')}
-            title={t('common:actions.clear')}
-            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3" strokeWidth={1.75} />
-          </button>
+          <ActionTooltip content={t('common:actions.clear')} side="bottom">
+            <button
+              type="button"
+              data-slot="files-search-clear-btn"
+              onClick={() => updateValue('', true)}
+              aria-label={t('common:actions.clearSearch')}
+              className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3" strokeWidth={1.75} />
+            </button>
+          </ActionTooltip>
         ) : null}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                data-slot="files-search-filter-trigger"
-                data-active-filters={activeFilterCount}
-                disabled={disabled}
-                aria-label={t('files.search.filterMenuAria')}
-                title={t('files.search.filterMenuTitle')}
-                className={cn(
-                  'relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
-                  (filterOpen || activeFilterCount > 0) && 'bg-accent text-foreground',
-                )}
-              />
-            }
-          >
-            <SlidersHorizontal className="size-3" strokeWidth={1.75} />
-            {activeFilterCount > 0 ? (
-              <span
-                aria-hidden="true"
-                className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary"
-              />
-            ) : null}
-          </PopoverTrigger>
+          <ActionTooltip content={t('files.search.filterMenuTitle')} side="bottom" disabled={filterOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-slot="files-search-filter-trigger"
+                  data-active-filters={activeFilterCount}
+                  disabled={disabled}
+                  aria-label={t('files.search.filterMenuAria')}
+                  className={cn(
+                    'relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
+                    (filterOpen || activeFilterCount > 0) && 'bg-accent text-foreground',
+                  )}
+                />
+              }
+            >
+              <SlidersHorizontal className="size-3" strokeWidth={1.75} />
+              {activeFilterCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary"
+                />
+              ) : null}
+            </PopoverTrigger>
+          </ActionTooltip>
           <PopoverContent
             align="end"
             side="bottom"

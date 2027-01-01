@@ -21,6 +21,7 @@ import {
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { getVerdorClient } from '@/platform/runtime';
 import { type ArtifactWithNodeDto, useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -347,16 +348,17 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
       {/* 顶栏 */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            data-slot="artifact-trash-back-btn"
-            onClick={onClose}
-            aria-label={t('artifacts.actions.close')}
-            title={t('artifacts.actions.close')}
-            className="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          <ActionTooltip content={t('artifacts.actions.close')} side="bottom">
+            <button
+              type="button"
+              data-slot="artifact-trash-back-btn"
+              onClick={onClose}
+              aria-label={t('artifacts.actions.close')}
+              className="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </ActionTooltip>
           <Trash2 className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate text-[12.5px] font-medium text-foreground">
             {t('artifacts.trash.title')}
@@ -374,20 +376,21 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
               {t('artifacts.actions.purgeExpired')}
             </button>
           ) : null}
-          <button
-            type="button"
-            aria-label={t('artifacts.actions.refresh')}
-            title={t('artifacts.actions.refresh')}
-            disabled={loading}
-            onClick={() => void loadDeleted()}
-            className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-50"
-          >
-            <RefreshCw
-              className={cn('size-3.5', loading && 'animate-spin')}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </button>
+          <ActionTooltip content={t('artifacts.actions.refresh')} side="bottom">
+            <button
+              type="button"
+              aria-label={t('artifacts.actions.refresh')}
+              disabled={loading}
+              onClick={() => void loadDeleted()}
+              className="flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw
+                className={cn('size-3.5', loading && 'animate-spin')}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+          </ActionTooltip>
         </div>
       </div>
 

@@ -37,6 +37,7 @@ import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   artifactVersionDetailKey,
   commentTargetKey,
@@ -877,25 +878,26 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  data-slot="artifact-version-trigger"
-                  aria-pressed={sheetSubView === 'history'}
-                  onClick={() =>
-                    setSheetSubView((prev) => (prev === 'history' ? 'viewer' : 'history'))
-                  }
-                  title={t('artifacts.actions.openHistory')}
-                  className={cn(
-                    'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 font-mono text-[11px] tabular tx-fast',
-                    sheetSubView === 'history'
-                      ? 'border-emphasis/40 bg-emphasis/10 text-emphasis'
-                      : 'border-border/80 bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
-                >
-                  <History className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{t('artifacts.badges.versionTag', { version: effectiveVersion })}</span>
-                  <ChevronDown className="size-3 opacity-75" strokeWidth={1.75} aria-hidden="true" />
-                </button>
+                <ActionTooltip content={t('artifacts.actions.openHistory')} side="bottom">
+                  <button
+                    type="button"
+                    data-slot="artifact-version-trigger"
+                    aria-pressed={sheetSubView === 'history'}
+                    onClick={() =>
+                      setSheetSubView((prev) => (prev === 'history' ? 'viewer' : 'history'))
+                    }
+                    className={cn(
+                      'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 font-mono text-[11px] tabular tx-fast',
+                      sheetSubView === 'history'
+                        ? 'border-emphasis/40 bg-emphasis/10 text-emphasis'
+                        : 'border-border/80 bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )}
+                  >
+                    <History className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('artifacts.badges.versionTag', { version: effectiveVersion })}</span>
+                    <ChevronDown className="size-3 opacity-75" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
 
                 {isOfflineCached ? (
                   <StatusMicroBadge
@@ -909,96 +911,104 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
 
               <div className="flex shrink-0 items-center gap-0.5">
                 {activeArtifact.headVersion >= 2 ? (
+                  <ActionTooltip content={t('artifacts.actions.openDiff')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="artifact-diff-toggle"
+                      aria-pressed={sheetSubView === 'diff'}
+                      aria-label={t('artifacts.actions.openDiff')}
+                      onClick={handleToggleDiffView}
+                      className={cn(
+                        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium tx-fast',
+                        sheetSubView === 'diff'
+                          ? 'bg-accent text-foreground'
+                          : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                      )}
+                    >
+                      <GitCompareArrows className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="hidden sm:inline">{t('artifacts.actions.openDiff')}</span>
+                    </button>
+                  </ActionTooltip>
+                ) : null}
+
+                <ActionTooltip
+                  content={
+                    sheetSubView === 'raw'
+                      ? t('artifacts.actions.viewRendered')
+                      : t('artifacts.actions.viewRawFiles')
+                  }
+                  side="bottom"
+                >
                   <button
                     type="button"
-                    data-slot="artifact-diff-toggle"
-                    aria-pressed={sheetSubView === 'diff'}
-                    aria-label={t('artifacts.actions.openDiff')}
-                    title={t('artifacts.actions.openDiff')}
-                    onClick={handleToggleDiffView}
+                    data-slot="artifact-raw-toggle"
+                    aria-pressed={sheetSubView === 'raw'}
+                    aria-label={
+                      sheetSubView === 'raw'
+                        ? t('artifacts.actions.viewRendered')
+                        : t('artifacts.actions.viewRawFiles')
+                    }
+                    onClick={() =>
+                      setSheetSubView((prev) => (prev === 'raw' ? 'viewer' : 'raw'))
+                    }
                     className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium tx-fast',
-                      sheetSubView === 'diff'
+                      'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast',
+                      sheetSubView === 'raw'
                         ? 'bg-accent text-foreground'
                         : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
                     )}
                   >
-                    <GitCompareArrows className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="hidden sm:inline">{t('artifacts.actions.openDiff')}</span>
+                    {sheetSubView === 'raw' ? (
+                      <Eye className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <FileCode2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    )}
                   </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  data-slot="artifact-raw-toggle"
-                  aria-pressed={sheetSubView === 'raw'}
-                  aria-label={
-                    sheetSubView === 'raw'
-                      ? t('artifacts.actions.viewRendered')
-                      : t('artifacts.actions.viewRawFiles')
-                  }
-                  title={
-                    sheetSubView === 'raw'
-                      ? t('artifacts.actions.viewRendered')
-                      : t('artifacts.actions.viewRawFiles')
-                  }
-                  onClick={() =>
-                    setSheetSubView((prev) => (prev === 'raw' ? 'viewer' : 'raw'))
-                  }
-                  className={cn(
-                    'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast',
-                    sheetSubView === 'raw'
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-                  )}
-                >
-                  {sheetSubView === 'raw' ? (
-                    <Eye className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <FileCode2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                </button>
+                </ActionTooltip>
 
                 {!isReadOnly ? (
                   <>
-                    <button
-                      type="button"
-                      data-slot="artifact-rename-btn"
-                      aria-label={t('artifacts.actions.rename')}
-                      title={t('artifacts.actions.rename')}
-                      onClick={() => setRenamingHeader(true)}
-                      className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
-                    >
-                      <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
+                    <ActionTooltip content={t('artifacts.actions.rename')} side="bottom">
+                      <button
+                        type="button"
+                        data-slot="artifact-rename-btn"
+                        aria-label={t('artifacts.actions.rename')}
+                        onClick={() => setRenamingHeader(true)}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                      >
+                        <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </ActionTooltip>
 
-                    <button
-                      type="button"
-                      data-slot="artifact-delete-btn"
-                      aria-label={t('artifacts.actions.delete')}
-                      title={t('artifacts.actions.delete')}
-                      onClick={() => void handleDelete(activeArtifact)}
-                      className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
+                    <ActionTooltip content={t('artifacts.actions.delete')} side="bottom">
+                      <button
+                        type="button"
+                        data-slot="artifact-delete-btn"
+                        aria-label={t('artifacts.actions.delete')}
+                        onClick={() => void handleDelete(activeArtifact)}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </ActionTooltip>
                   </>
                 ) : null}
 
                 {!isMobileViewport && inlineDetail ? (
-                  <button
-                    type="button"
-                    data-slot="artifact-close-inline-btn"
-                    aria-label={t('artifacts.actions.close')}
-                    title={t('artifacts.actions.close')}
-                    onClick={() => {
-                      setLocalSelectedVersion(null);
-                      collapsePaneSheet(paneIdx);
-                    }}
-                    className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('artifacts.actions.close')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="artifact-close-inline-btn"
+                      aria-label={t('artifacts.actions.close')}
+                      onClick={() => {
+                        setLocalSelectedVersion(null);
+                        collapsePaneSheet(paneIdx);
+                      }}
+                      className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 ) : null}
               </div>
             </div>

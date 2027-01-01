@@ -73,21 +73,11 @@ import { useSessionStore } from '@/stores/session.store';
 
 const LEAKY_HASH = 'deadbeefcafebabe';
 const TEMP_CLONE_MOUNT: ProjectMount__Output = {
-  mountId: 'mnt-tc-1',
-  repoId: '',
-  mountAlias: 'open-repo',
-  originRootPath: '',
+  mountId: 'mnt-tc-1', repoId: '', mountAlias: 'open-repo', originRootPath: '',
   activeTargetPath: `/Users/demo/.verdor/daemon/p/${LEAKY_HASH}/open-repo`,
-  activeWorktreeBranch: 'main',
-  status: 'active',
-  isWorktree: false,
-  sortOrder: 0,
-  mountKind: 'temp_clone',
-  remoteUrl: 'https://github.com/verdor/open-repo.git',
-  cloneRef: 'main',
-  cloneDepth: 1,
-  parentMountId: '',
-  autoAttachNewWorktrees: false,
+  activeWorktreeBranch: 'main', status: 'active', isWorktree: false, sortOrder: 0,
+  mountKind: 'temp_clone', remoteUrl: 'https://github.com/verdor/open-repo.git',
+  cloneRef: 'main', cloneDepth: 1, parentMountId: '', autoAttachNewWorktrees: false,
 };
 
 const MAIN_REPO: RegisteredRepo__Output = {
@@ -219,13 +209,7 @@ describe('Wave 4A: 临时克隆表单、脏卸载确认弹窗与转正弹窗', (
     };
 
     const lockedHtml = renderToStaticMarkup(
-      <TempCloneDetachConfirmModal
-        mount={TEMP_CLONE_MOUNT}
-        inspection={dirtyInspection}
-        onOpenChange={vi.fn()}
-        onRequestPromote={vi.fn()}
-        onConfirmForceDiscard={vi.fn()}
-      />,
+      <TempCloneDetachConfirmModal mount={TEMP_CLONE_MOUNT} inspection={dirtyInspection} onOpenChange={vi.fn()} onRequestPromote={vi.fn()} onConfirmForceDiscard={vi.fn()} />,
     );
     expect(lockedHtml).toContain('data-slot="detach-temp-clone-inspect-failed"');
     expect(lockedHtml).toContain('3 个未提交文件');
@@ -239,14 +223,7 @@ describe('Wave 4A: 临时克隆表单、脏卸载确认弹窗与转正弹窗', (
     expect(lockedBtn).toContain(' disabled=""');
 
     const unlockedHtml = renderToStaticMarkup(
-      <TempCloneDetachConfirmModal
-        mount={TEMP_CLONE_MOUNT}
-        inspection={dirtyInspection}
-        defaultConfirmed
-        onOpenChange={vi.fn()}
-        onRequestPromote={vi.fn()}
-        onConfirmForceDiscard={vi.fn()}
-      />,
+      <TempCloneDetachConfirmModal mount={TEMP_CLONE_MOUNT} inspection={dirtyInspection} defaultConfirmed onOpenChange={vi.fn()} onRequestPromote={vi.fn()} onConfirmForceDiscard={vi.fn()} />,
     );
     const unlockedBtn = unlockedHtml.match(/<button[^>]*data-slot="detach-temp-clone-force-btn"[^>]*>/)?.[0] ?? '';
     expect(unlockedBtn).not.toContain(' disabled=""');
@@ -291,9 +268,26 @@ describe('Wave 4A: 新工作目录发现条、Tooltip 脱敏与能力位平滑�
       <WorktreeDiscoveredBanner projectId="proj-1" candidates={DISCOVERED_ITEMS} onAttach={vi.fn()} onDismiss={vi.fn()} />,
     );
     expect(multiHtml).toContain('发现 2 个新建的独立工作目录');
+
+    const mountPopoverWithDiscovered = renderToStaticMarkup(
+      <ProjectCommandPopoverBody
+        isSessionMode supportsTempCloneWorktree projectId="proj-tc-1"
+        registeredRepos={[MAIN_REPO]} mounts={[MAIN_MOUNT]} discoveredWorktrees={DISCOVERED_ITEMS}
+        onAttachDiscoveredWorktree={vi.fn()} onDismissDiscoveredWorktree={vi.fn()}
+        busyKey={null} expandedMountId={null} loadingWtMountId={null} worktreesByMountId={{}}
+        onToggleRepo={vi.fn()} onToggleWorktree={vi.fn()} onSwitchWorktree={vi.fn()}
+      />,
+    );
+    expect(mountPopoverWithDiscovered).toContain('data-slot="project-split-popover"');
+    expect(mountPopoverWithDiscovered).toContain('data-slot="repo-discovered-count-badge"');
+    expect(mountPopoverWithDiscovered).toContain('data-slot="inspector-discovered-section"');
+    expect(mountPopoverWithDiscovered).toContain('data-slot="branch-switch-btn"');
+    expect(mountPopoverWithDiscovered).toContain('data-slot="branch-parallel-attach-btn"');
+    expect(mountPopoverWithDiscovered).toContain('data-slot="worktree-discovered-dismiss-btn"');
+    expect(mountPopoverWithDiscovered).not.toContain('data-slot="worktree-discovered-banner"');
   });
 
-  it('Capsule / PopoverBody / HoverCard / projectTreeHelpers 全链路零 p/<hash> 泄露且支持自动挂入开关', async () => {
+  it('Capsule / PopoverBody / HoverCard / projectTreeHelpers 全链路零 p/<hash> 泄露且顶栏不渲染发现条', async () => {
     const session = makeSession([TEMP_CLONE_MOUNT]);
     const badge = formatSessionMountBadge(session, {});
     expect(badge?.title).toBe('https://github.com/verdor/open-repo.git');
@@ -326,12 +320,14 @@ describe('Wave 4A: 新工作目录发现条、Tooltip 脱敏与能力位平滑�
 
     const router = createVerdorRouter(undefined, { history: createMemoryHistory({ initialEntries: ['/connect'] }) });
     await router.load();
+    useProjectStore.setState({ discoveredWorktreesByProjectId: { [session.projectId]: DISCOVERED_ITEMS } });
     useSessionStore.setState({ activeSessionId: session.sessionId, view: { ...useSessionStore.getState().view, session } });
     const capsuleHtml = renderToStaticMarkup(
       <RouterContextProvider router={router}><ProjectMountCapsule mode="session" /></RouterContextProvider>,
     );
     expect(capsuleHtml).toContain('data-slot="capsule-temp-clone-badge"');
     expect(capsuleHtml).toContain('https://github.com/verdor/open-repo.git');
+    expect(capsuleHtml).not.toContain('data-slot="worktree-discovered-banner"');
     expect(capsuleHtml).not.toContain(LEAKY_HASH);
 
     const hoverHtml = renderToStaticMarkup(

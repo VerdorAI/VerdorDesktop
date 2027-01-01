@@ -43,6 +43,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
 import { detectHostPlatform } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   formatBrowserIssuesForQuote,
   parseBrowserSurfaceKey,
@@ -666,42 +667,57 @@ export const RightSideBrowserTab: React.FC<{
           }}
           className="flex h-10 shrink-0 items-center gap-1 border-b border-border/80 bg-card/70 px-2"
         >
-          <button
-            type="button"
-            aria-label={t('browser.back')}
-            title={t('browser.back')}
-            disabled={!bridge || !navState?.canGoBack || isControlLocked}
-            onClick={() => bridge && !isControlLocked && runNative(() => bridge.goBack(activeSurfaceKey))}
-            className={toolbarIconButton}
+          <ActionTooltip
+            content={t('browser.back')}
+            side="top"
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
           >
-            <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label={t('browser.forward')}
-            title={t('browser.forward')}
-            disabled={!bridge || !navState?.canGoForward || isControlLocked}
-            onClick={() => bridge && !isControlLocked && runNative(() => bridge.goForward(activeSurfaceKey))}
-            className={toolbarIconButton}
+            <button
+              type="button"
+              aria-label={t('browser.back')}
+              disabled={!bridge || !navState?.canGoBack || isControlLocked}
+              onClick={() => bridge && !isControlLocked && runNative(() => bridge.goBack(activeSurfaceKey))}
+              className={toolbarIconButton}
+            >
+              <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip
+            content={t('browser.forward')}
+            side="top"
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
           >
-            <ArrowRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label={t('browser.reload')}
-            title={t('browser.reload')}
-            disabled={!url || isControlLocked}
-            onClick={() => {
-              if (!isControlLocked) reloadCurrent();
-            }}
-            className={toolbarIconButton}
+            <button
+              type="button"
+              aria-label={t('browser.forward')}
+              disabled={!bridge || !navState?.canGoForward || isControlLocked}
+              onClick={() => bridge && !isControlLocked && runNative(() => bridge.goForward(activeSurfaceKey))}
+              className={toolbarIconButton}
+            >
+              <ArrowRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip
+            content={t('browser.reload')}
+            side="top"
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
           >
-            <RotateCw
-              className={cn('size-3.5', isLoading && 'animate-spin')}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </button>
+            <button
+              type="button"
+              aria-label={t('browser.reload')}
+              disabled={!url || isControlLocked}
+              onClick={() => {
+                if (!isControlLocked) reloadCurrent();
+              }}
+              className={toolbarIconButton}
+            >
+              <RotateCw
+                className={cn('size-3.5', isLoading && 'animate-spin')}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+          </ActionTooltip>
 
           <input
             ref={urlInputRef}
@@ -715,85 +731,110 @@ export const RightSideBrowserTab: React.FC<{
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 select-text"
           />
 
-          <button
-            type="button"
-            aria-label={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
-            title={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
-            disabled={isControlLocked}
-            data-slot="right-browser-preset-toggle"
-            onClick={() =>
-              !isControlLocked &&
-              useBrowserStore
-                .getState()
-                .setPreset(paneKey, preset === 'fill' ? 'mobile_390' : 'fill')
-            }
-            className={cn(
-              toolbarIconButton,
-              preset === 'mobile_390' && 'bg-accent text-foreground',
-            )}
+          <ActionTooltip
+            content={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
+            side="top"
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
           >
-            {preset === 'fill' ? (
-              <Monitor className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <Smartphone className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            )}
-          </button>
+            <button
+              type="button"
+              aria-label={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
+              disabled={isControlLocked}
+              data-slot="right-browser-preset-toggle"
+              onClick={() =>
+                !isControlLocked &&
+                useBrowserStore
+                  .getState()
+                  .setPreset(paneKey, preset === 'fill' ? 'mobile_390' : 'fill')
+              }
+              className={cn(
+                toolbarIconButton,
+                preset === 'mobile_390' && 'bg-accent text-foreground',
+              )}
+            >
+              {preset === 'fill' ? (
+                <Monitor className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Smartphone className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          </ActionTooltip>
 
           {bridge ? (
             <>
-              <button
-                type="button"
-                aria-label={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
-                title={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
-                disabled={!url}
-                data-slot="right-browser-annotate-toggle"
-                onClick={handleToggleAnnotation}
-                className={cn(
-                  toolbarIconButton,
-                  isAnnotatingCurrent && 'bg-emphasis/15 text-emphasis',
-                )}
+              <ActionTooltip
+                content={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
+                side="top"
+                collisionAvoidance={{ side: 'none', align: 'shift' }}
               >
-                <MousePointerClick className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  aria-label={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
+                  disabled={!url}
+                  data-slot="right-browser-annotate-toggle"
+                  onClick={handleToggleAnnotation}
+                  className={cn(
+                    toolbarIconButton,
+                    isAnnotatingCurrent && 'bg-emphasis/15 text-emphasis',
+                  )}
+                >
+                  <MousePointerClick className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
 
-              <button
-                type="button"
-                aria-label={t('browser.openDevTools')}
-                title={t('browser.openDevTools')}
-                disabled={!url}
-                data-slot="right-browser-devtools"
-                onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
-                className={toolbarIconButton}
+              <ActionTooltip
+                content={t('browser.openDevTools')}
+                side="top"
+                collisionAvoidance={{ side: 'none', align: 'shift' }}
               >
-                <Wrench className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  aria-label={t('browser.openDevTools')}
+                  disabled={!url}
+                  data-slot="right-browser-devtools"
+                  onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
+                  className={toolbarIconButton}
+                >
+                  <Wrench className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             </>
           ) : null}
 
-          <button
-            type="button"
-            aria-label={t('browser.openExternal')}
-            title={t('browser.openExternal')}
-            disabled={!url && !inputValue.trim()}
-            data-slot="right-browser-open-external"
-            onClick={openExternalCurrent}
-            className={toolbarIconButton}
+          <ActionTooltip
+            content={t('browser.openExternal')}
+            side="top"
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
           >
-            <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-
-          {issueCount > 0 ? (
             <button
               type="button"
-              aria-label={t('browser.quoteErrorsAria', { count: issueCount })}
-              title={t('browser.quoteErrorsTitle')}
-              data-slot="right-browser-quote-errors"
-              onClick={quoteErrors}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium tabular-nums text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
+              aria-label={t('browser.openExternal')}
+              disabled={!url && !inputValue.trim()}
+              data-slot="right-browser-open-external"
+              onClick={openExternalCurrent}
+              className={toolbarIconButton}
             >
-              <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>{issueCount}</span>
+              <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
+          </ActionTooltip>
+
+          {issueCount > 0 ? (
+            <ActionTooltip
+              content={t('browser.quoteErrorsTitle')}
+              side="top"
+              collisionAvoidance={{ side: 'none', align: 'shift' }}
+            >
+              <button
+                type="button"
+                aria-label={t('browser.quoteErrorsAria', { count: issueCount })}
+                data-slot="right-browser-quote-errors"
+                onClick={quoteErrors}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium tabular-nums text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
+              >
+                <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>{issueCount}</span>
+              </button>
+            </ActionTooltip>
           ) : null}
         </form>
 
@@ -1086,18 +1127,24 @@ export const RightSideBrowserTab: React.FC<{
       >
         {isCompactRail ? (
           <>
-            {/* 紧凑 50px 图标轨顶栏：居中展开按钮 */}
+            {/* 紧凑 50px 图标轨顶栏：居中展开按钮（向上弹出并右对齐，严禁探入左侧原生 WebContentsView） */}
             <div className="flex h-10 shrink-0 items-center justify-center border-b border-border/80">
-              <button
-                type="button"
-                data-slot="right-browser-rail-toggle"
-                aria-label={t('browser.expandTabRail')}
-                title={t('browser.expandTabRail')}
-                onClick={() => setTabRailCompact(false)}
-                className={toolbarIconButton}
+              <ActionTooltip
+                content={t('browser.expandTabRail')}
+                side="top"
+                align="end"
+                collisionAvoidance={{ side: 'none', align: 'shift' }}
               >
-                <PanelRightOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  data-slot="right-browser-rail-toggle"
+                  aria-label={t('browser.expandTabRail')}
+                  onClick={() => setTabRailCompact(false)}
+                  className={toolbarIconButton}
+                >
+                  <PanelRightOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             </div>
 
             {/* 紧凑 50px 图标轨主区：Sidebar 同款滑板 + 34×34 rounded-lg 图标瓷砖 + 下方 + 按钮 */}
@@ -1204,22 +1251,28 @@ export const RightSideBrowserTab: React.FC<{
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  data-slot="right-browser-new-tab"
-                  aria-label={t('browser.newTabBtn')}
-                  title={t('browser.newTabBtn')}
-                  onClick={handleCreateBlankTab}
-                  onMouseEnter={(event) => {
-                    if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
-                  }}
-                  onFocus={(event) => {
-                    if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
-                  }}
-                  className="relative z-[1] flex size-[34px] shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                <ActionTooltip
+                  content={t('browser.newTabBtn')}
+                  side="top"
+                  align="end"
+                  collisionAvoidance={{ side: 'none', align: 'shift' }}
                 >
-                  <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    data-slot="right-browser-new-tab"
+                    aria-label={t('browser.newTabBtn')}
+                    onClick={handleCreateBlankTab}
+                    onMouseEnter={(event) => {
+                      if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                    }}
+                    onFocus={(event) => {
+                      if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                    }}
+                    className="relative z-[1] flex size-[34px] shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                </ActionTooltip>
               </div>
             </div>
           </>
@@ -1240,16 +1293,17 @@ export const RightSideBrowserTab: React.FC<{
               </div>
               {showBrowserView ? (
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    data-slot="right-browser-rail-toggle"
-                    aria-label={t('browser.collapseTabRail')}
-                    title={t('browser.collapseTabRail')}
-                    onClick={() => setTabRailCompact(true)}
-                    className={toolbarIconButton}
-                  >
-                    <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('browser.collapseTabRail')} side="bottom">
+                    <button
+                      type="button"
+                      data-slot="right-browser-rail-toggle"
+                      aria-label={t('browser.collapseTabRail')}
+                      onClick={() => setTabRailCompact(true)}
+                      className={toolbarIconButton}
+                    >
+                      <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 </div>
               ) : null}
             </div>
@@ -1404,17 +1458,18 @@ export const RightSideBrowserTab: React.FC<{
                               className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:grid-cols-[1fr] group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto has-[:focus-visible]:grid-cols-[1fr] has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto"
                             >
                               <div className="flex min-w-0 items-center overflow-hidden pl-1.5 translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-visible:translate-x-0 has-[:focus-visible]:translate-x-0">
-                                <button
-                                  type="button"
-                                  aria-label={t('browser.closeTabAria', { title: displayTitle })}
-                                  title={t('browser.closeTabTitle')}
-                                  data-slot="right-browser-close-tab"
-                                  onPointerDown={(event) => event.stopPropagation()}
-                                  onClick={(event) => handleCloseTab(event, tab.id)}
-                                  className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/70 hover:text-foreground"
-                                >
-                                  <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                                </button>
+                                <ActionTooltip content={t('browser.closeTabTitle')} side="top">
+                                  <button
+                                    type="button"
+                                    aria-label={t('browser.closeTabAria', { title: displayTitle })}
+                                    data-slot="right-browser-close-tab"
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onClick={(event) => handleCloseTab(event, tab.id)}
+                                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/70 hover:text-foreground"
+                                  >
+                                    <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                                  </button>
+                                </ActionTooltip>
                               </div>
                             </div>
                           </div>
@@ -1432,22 +1487,23 @@ export const RightSideBrowserTab: React.FC<{
 
                   {/* Chrome 风格：全宽 + 按钮紧贴最后一个标签正下方（与标签共用滑板，滚动溢出时吸底） */}
                   <div className="sticky bottom-0 mt-1 pt-0.5">
-                    <button
-                      type="button"
-                      data-slot="right-browser-new-tab"
-                      aria-label={t('browser.newTabBtn')}
-                      title={t('browser.newTabBtn')}
-                      onClick={handleCreateBlankTab}
-                      onMouseEnter={(event) => {
-                        if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
-                      }}
-                      onFocus={(event) => {
-                        if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
-                      }}
-                      className="relative z-[1] flex h-[34px] w-full items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
-                    </button>
+                    <ActionTooltip content={t('browser.newTabBtn')} side="top">
+                      <button
+                        type="button"
+                        data-slot="right-browser-new-tab"
+                        aria-label={t('browser.newTabBtn')}
+                        onClick={handleCreateBlankTab}
+                        onMouseEnter={(event) => {
+                          if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                        }}
+                        onFocus={(event) => {
+                          if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                        }}
+                        className="relative z-[1] flex h-[34px] w-full items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                      </button>
+                    </ActionTooltip>
                   </div>
                 </div>
               )}

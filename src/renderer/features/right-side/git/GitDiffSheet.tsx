@@ -66,6 +66,7 @@ import {
 import { selectProgressiveDiffTargets } from '@/stores/workspace/diffSync';
 import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition, useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { FileLoadError } from '../FileLoadError';
@@ -1140,45 +1141,54 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         </div>
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
         <div data-slot="git-diff-utility-actions" className="inline-flex items-center gap-1">
-          <button
-            type="button"
-            data-slot="git-diff-find-btn"
-            aria-pressed={findController.open}
-            disabled={!activeFile}
-            title={t('git.diffSheet.findInDiffTitle')}
-            aria-label={t('git.diffSheet.findInDiffAria')}
-            className={cn(iconButton, findController.open && 'bg-accent text-emphasis')}
-            onClick={findController.toggleFind}
+          <ActionTooltip content={t('git.diffSheet.findInDiffTitle')} side="bottom">
+            <button
+              type="button"
+              data-slot="git-diff-find-btn"
+              aria-pressed={findController.open}
+              disabled={!activeFile}
+              aria-label={t('git.diffSheet.findInDiffAria')}
+              className={cn(iconButton, findController.open && 'bg-accent text-emphasis')}
+              onClick={findController.toggleFind}
+            >
+              <Search className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip
+            content={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+            side="bottom"
           >
-            <Search className="size-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            data-slot="git-diff-wrap-toggle"
-            title={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-            aria-label={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
-            aria-pressed={wrapLines}
-            className={cn(iconButton, wrapLines && 'bg-accent text-emphasis')}
-            onClick={() => useUiStore.getState().toggleCodeWrap()}
+            <button
+              type="button"
+              data-slot="git-diff-wrap-toggle"
+              aria-label={wrapLines ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+              aria-pressed={wrapLines}
+              className={cn(iconButton, wrapLines && 'bg-accent text-emphasis')}
+              onClick={() => useUiStore.getState().toggleCodeWrap()}
+            >
+              <WrapText className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip
+            content={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
+            side="bottom"
           >
-            <WrapText className="size-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            data-slot="git-diff-collapse-all-btn"
-            aria-pressed={allFolded}
-            disabled={!files.length}
-            title={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
-            aria-label={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
-            className={cn(iconButton, allFolded && 'bg-accent text-foreground')}
-            onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}
-          >
-            {allFolded ? (
-              <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
-            ) : (
-              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
-            )}
-          </button>
+            <button
+              type="button"
+              data-slot="git-diff-collapse-all-btn"
+              aria-pressed={allFolded}
+              disabled={!files.length}
+              aria-label={allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
+              className={cn(iconButton, allFolded && 'bg-accent text-foreground')}
+              onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}
+            >
+              {allFolded ? (
+                <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
+              ) : (
+                <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          </ActionTooltip>
         </div>
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
         <SegmentedControl
@@ -2162,8 +2172,13 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, isLast = 
           {gitStatusLetter(file.status)}
         </span>
         <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />
-        {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title={t('git.pane.jumpToFileComment')}
-          onClick={() => onComment(comments[0])}>{comments.length}</button>}
+        {comments.length > 0 && (
+          <ActionTooltip content={t('git.pane.jumpToFileComment')} side="bottom">
+            <button type="button" className="rounded bg-review/15 px-1.5 text-review" onClick={() => onComment(comments[0])}>
+              {comments.length}
+            </button>
+          </ActionTooltip>
+        )}
         {conflict && writable ? (
           <>
             <button
@@ -2181,28 +2196,30 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, index, isLast = 
           </>
         ) : null}
         {!isDeletedFile ? (
-          <button
-            type="button"
-            data-slot="git-section-open-in-files-btn"
-            className={iconButton}
-            title={t('git.diffSheet.openInFiles')}
-            aria-label={t('git.diffSheet.openInFiles')}
-            onClick={() => onOpenInFiles(file)}
-          >
-            <FileCode2 className="size-3.5" />
-          </button>
+          <ActionTooltip content={t('git.diffSheet.openInFiles')} side="bottom">
+            <button
+              type="button"
+              data-slot="git-section-open-in-files-btn"
+              className={iconButton}
+              aria-label={t('git.diffSheet.openInFiles')}
+              onClick={() => onOpenInFiles(file)}
+            >
+              <FileCode2 className="size-3.5" />
+            </button>
+          </ActionTooltip>
         ) : null}
         {canOpenLocalFiles && physicalPath ? (
-          <button
-            type="button"
-            data-slot="git-section-open-default-btn"
-            className={iconButton}
-            title={t('common:ui.localFileMenu.openWithDefaultApp')}
-            aria-label={t('common:ui.localFileMenu.openWithDefaultApp')}
-            onClick={() => void openLocalFileWithFeedback(physicalPath)}
-          >
-            <ExternalLink className="size-3.5" />
-          </button>
+          <ActionTooltip content={t('common:ui.localFileMenu.openWithDefaultApp')} side="bottom">
+            <button
+              type="button"
+              data-slot="git-section-open-default-btn"
+              className={iconButton}
+              aria-label={t('common:ui.localFileMenu.openWithDefaultApp')}
+              onClick={() => void openLocalFileWithFeedback(physicalPath)}
+            >
+              <ExternalLink className="size-3.5" />
+            </button>
+          </ActionTooltip>
         ) : null}
         <LocalFileActionsMenuButton
           physicalPath={physicalPath}

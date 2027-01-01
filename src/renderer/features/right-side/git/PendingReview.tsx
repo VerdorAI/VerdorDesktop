@@ -15,6 +15,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArtifactStore } from '@/stores/artifact.store';
@@ -708,27 +709,29 @@ export function PendingReview({
                   {!isEditing ? (
                     <div className="flex shrink-0 items-center gap-0.5">
                       {canInlineEdit ? (
+                        <ActionTooltip content={t('files.reviewDraft.editAria')} side="top">
+                          <button
+                            type="button"
+                            data-slot="review-comment-edit-btn"
+                            className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+                            aria-label={t('files.reviewDraft.editAria')}
+                            onClick={() => setEditingId(item.id)}
+                          >
+                            <Pencil className="size-3" strokeWidth={1.75} />
+                          </button>
+                        </ActionTooltip>
+                      ) : null}
+                      <ActionTooltip content={t('git.pendingReview.removeCommentTitle')} side="top">
                         <button
                           type="button"
-                          data-slot="review-comment-edit-btn"
-                          className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
-                          aria-label={t('files.reviewDraft.editAria')}
-                          title={t('files.reviewDraft.editAria')}
-                          onClick={() => setEditingId(item.id)}
+                          data-slot="pending-review-remove-btn"
+                          className="rounded p-1 text-muted-foreground tx-fast hover:text-destructive cursor-pointer"
+                          aria-label={t('files.reviewDraft.deleteAria')}
+                          onClick={() => removeSingleItem(item)}
                         >
-                          <Pencil className="size-3" strokeWidth={1.75} />
+                          <X className="size-3.5" />
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        data-slot="pending-review-remove-btn"
-                        className="rounded p-1 text-muted-foreground tx-fast hover:text-destructive cursor-pointer"
-                        aria-label={t('files.reviewDraft.deleteAria')}
-                        title={t('git.pendingReview.removeCommentTitle')}
-                        onClick={() => removeSingleItem(item)}
-                      >
-                        <X className="size-3.5" />
-                      </button>
+                      </ActionTooltip>
                     </div>
                   ) : null}
                 </div>

@@ -7,24 +7,18 @@
 
 import * as React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type {
-  DiscoveredWorktreeItem__Output,
-  GitCommitSummary__Output,
-} from '@shared/types/index';
+import type { GitCommitSummary__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
 import {
   ChevronDown,
   ChevronRight,
   FolderGit2,
-  FolderPlus,
   FolderTree,
   GitBranch,
-  GitFork,
   List,
   RefreshCw,
   RotateCcw,
-  X,
 } from 'lucide-react';
 import {
   buildFileLabelDragDescriptor,
@@ -52,12 +46,12 @@ import {
 } from '@/lib/asyncRender';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   formatMountDisplayTarget,
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,
   useEffectiveMounts,
-  useHasTempCloneWorktreeCapability,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -163,10 +157,6 @@ function buildDuplicateBasenameHints(
     }
   }
   return hints;
-}
-
-function normalizeDiscoveredWorktreePathKey(rawPath: string | null | undefined): string {
-  return (rawPath ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
 /** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
@@ -320,39 +310,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [committedTurns, activeTurnToolSig]);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
-  const sessionProjectId = session?.projectId?.trim() || '';
-  const discoveredWorktrees = useProjectStore((state) =>
-    sessionProjectId ? state.discoveredWorktreesByProjectId[sessionProjectId] : undefined,
-  );
-  const dismissedWorktreePaths = useProjectStore((state) =>
-    sessionProjectId ? state.dismissedWorktreePathsByProjectId[sessionProjectId] : undefined,
-  );
-  const canTempCloneWorktree = useHasTempCloneWorktreeCapability();
   const { mounts, activeMount, setActiveMountId } = useEffectiveMounts();
-  const hasRepoLinkMount = React.useMemo(
-    () => mounts.some((m) => m.mountKind !== 'temp_clone'),
-    [mounts],
-  );
-  const visibleDiscoveredWorktrees = React.useMemo<readonly DiscoveredWorktreeItem__Output[]>(() => {
-    if (!sessionProjectId || !discoveredWorktrees || discoveredWorktrees.length === 0) return [];
-    const dismissedSet = new Set(
-      (dismissedWorktreePaths ?? []).map((p) => normalizeDiscoveredWorktreePathKey(p)),
-    );
-    const mountedPaths = new Set(
-      mounts
-        .map((m) => normalizeDiscoveredWorktreePathKey(m.activeTargetPath || m.originRootPath))
-        .filter(Boolean),
-    );
-    return discoveredWorktrees.filter((item) => {
-      if (item.alreadyMounted) return false;
-      const norm = normalizeDiscoveredWorktreePathKey(item.worktreePath);
-      if (!norm) return false;
-      if (dismissedSet.has(norm) || mountedPaths.has(norm)) return false;
-      return true;
-    });
-  }, [discoveredWorktrees, dismissedWorktreePaths, mounts, sessionProjectId]);
-  const [attachingWorktreePath, setAttachingWorktreePath] = React.useState<string | null>(null);
-  const [refreshingDiscovery, setRefreshingDiscovery] = React.useState(false);
   // 有会话走会话聚焦挂载/旧单仓；欢迎态走已选草稿项目（design/0102）。
   const home = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
@@ -1444,54 +1402,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     />
   );
 
-  const handleRefreshWorktreeDiscovery = React.useCallback(async () => {
-    if (!sessionProjectId || refreshingDiscovery) return;
-    setRefreshingDiscovery(true);
-    try {
-      await useProjectStore.getState().discoverProjectWorktrees({ projectId: sessionProjectId });
-    } catch {
-      // 旧版服务或瞬时故障静默保持现状，不打断 Git 面板主浏览流。
-    } finally {
-      setRefreshingDiscovery(false);
-    }
-  }, [refreshingDiscovery, sessionProjectId]);
-
-  const handleAttachDiscoveredWorktree = React.useCallback(
-    async (item: DiscoveredWorktreeItem__Output) => {
-      if (!sessionProjectId || attachingWorktreePath) return;
-      const targetKey = normalizeDiscoveredWorktreePathKey(item.worktreePath);
-      setAttachingWorktreePath(targetKey);
-      try {
-        await useProjectStore.getState().attachMount({
-          projectId: sessionProjectId,
-          repoId: item.repoId,
-          worktreePath: item.worktreePath,
-          ...(item.branch.trim() ? { worktreeBranch: item.branch.trim() } : {}),
-          ...(item.parentMountId.trim() ? { parentMountId: item.parentMountId.trim() } : {}),
-        });
-        ui().pushToast(
-          t('git.worktreeDiscovery.attachedToast', {
-            branch: item.branch || getFileBasename(item.worktreePath) || item.repoDisplayName,
-          }),
-          'success',
-        );
-      } catch {
-        ui().pushToast(t('git.worktreeDiscovery.attachFailedToast'), 'error');
-      } finally {
-        setAttachingWorktreePath(null);
-      }
-    },
-    [attachingWorktreePath, sessionProjectId, t, ui],
-  );
-
-  const handleDismissDiscoveredWorktree = React.useCallback(
-    (item: DiscoveredWorktreeItem__Output) => {
-      if (!sessionProjectId) return;
-      useProjectStore.getState().dismissDiscoveredWorktree(sessionProjectId, item.worktreePath);
-    },
-    [sessionProjectId],
-  );
-
   const branchLabel = !root
     ? t('git.pane.unmounted')
     : isMultiMount
@@ -1608,16 +1518,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
               )}
             >
-              <button
-                type="button"
-                disabled={busy}
-                className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
-                onClick={() => discardInRoot(m.root, file)}
+              <ActionTooltip
+                content={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                side="left"
               >
-                {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-              </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                  aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
+                  onClick={() => discardInRoot(m.root, file)}
+                >
+                  {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+                </button>
+              </ActionTooltip>
             </div>
           </div>
         )}
@@ -1666,8 +1580,13 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           startPendingLabelDrag(event, descriptor);
         }}
       >
-        {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
-          title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
+        {fileComments.length > 0 && (
+          <ActionTooltip content={t('git.pane.jumpToFileComment')} side="top">
+            <button type="button" className="rounded bg-review/15 px-1 text-review" onClick={() => jumpReview(fileComments[0])}>
+              {fileComments.length}
+            </button>
+          </ActionTooltip>
+        )}
         <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
         {writable && !conflict && (
           <div
@@ -1687,12 +1606,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
               )}
             >
-              <button type="button" disabled={busy}
-                className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
-                aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
-                {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
-              </button>
+              <ActionTooltip
+                content={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                side="left"
+              >
+                <button type="button" disabled={busy}
+                  className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                  aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
+                  {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+                </button>
+              </ActionTooltip>
             </div>
           </div>
         )}
@@ -1788,85 +1711,61 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             <GitAggregateDiffBadge entries={headerAggregateEntries} />
           ) : null}
           {subView === 'changes' ? (
-            <button
-              type="button"
-              data-slot="git-view-mode-toggle-btn"
-              data-view-mode={gitChangesViewMode}
-              className={action}
-              aria-label={
+            <ActionTooltip
+              content={
                 gitChangesViewMode === 'tree'
                   ? t('git.pane.switchToListView')
                   : t('git.pane.switchToTreeView')
               }
-              title={
-                gitChangesViewMode === 'tree'
-                  ? t('git.pane.switchToListView')
-                  : t('git.pane.switchToTreeView')
-              }
-              onClick={() => {
-                setGitChangesViewMode(gitChangesViewMode === 'tree' ? 'list' : 'tree');
-              }}
+              side="bottom"
             >
-              {gitChangesViewMode === 'tree' ? (
-                <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <FolderTree className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-          ) : null}
-          {subView === 'changes' &&
-          hasSession &&
-          sessionProjectId &&
-          hasRepoLinkMount &&
-          (canTempCloneWorktree || visibleDiscoveredWorktrees.length > 0) ? (
-            <button
-              type="button"
-              data-slot="git-discover-worktrees-btn"
-              className={action}
-              disabled={refreshingDiscovery}
-              aria-label={
-                refreshingDiscovery
-                  ? t('git.worktreeDiscovery.refreshingDiscovery')
-                  : t('git.worktreeDiscovery.refreshDiscovery')
-              }
-              title={
-                refreshingDiscovery
-                  ? t('git.worktreeDiscovery.refreshingDiscovery')
-                  : t('git.worktreeDiscovery.refreshDiscovery')
-              }
-              onClick={() => void handleRefreshWorktreeDiscovery()}
-            >
-              <GitFork
-                className={cn('size-3.5', refreshingDiscovery && 'animate-pulse')}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </button>
+              <button
+                type="button"
+                data-slot="git-view-mode-toggle-btn"
+                data-view-mode={gitChangesViewMode}
+                className={action}
+                aria-label={
+                  gitChangesViewMode === 'tree'
+                    ? t('git.pane.switchToListView')
+                    : t('git.pane.switchToTreeView')
+                }
+                onClick={() => {
+                  setGitChangesViewMode(gitChangesViewMode === 'tree' ? 'list' : 'tree');
+                }}
+              >
+                {gitChangesViewMode === 'tree' ? (
+                  <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <FolderTree className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </ActionTooltip>
           ) : null}
           {subView !== 'history' && (
-            <button
-              type="button"
-              data-slot="git-refresh-status-btn"
-              className={action}
-              disabled={subView === 'changes' ? !root || loading : !hasSession}
-              aria-label={t('git.pane.refreshStatus')}
-              title={t('git.pane.refreshStatus')}
-              onClick={() => {
-                if (subView === 'checkpoints') {
-                  ws().bumpCheckpointRevision();
-                  return;
-                }
-                if (isMultiMount) {
-                  for (const m of mountRepos) {
-                    ws().invalidateDirectories(m.root, [], true);
+            <ActionTooltip content={t('git.pane.refreshStatus')} side="bottom">
+              <button
+                type="button"
+                data-slot="git-refresh-status-btn"
+                className={action}
+                disabled={subView === 'changes' ? !root || loading : !hasSession}
+                aria-label={t('git.pane.refreshStatus')}
+                onClick={() => {
+                  if (subView === 'checkpoints') {
+                    ws().bumpCheckpointRevision();
+                    return;
                   }
-                } else {
-                  ws().invalidateDirectories(root, [], true);
-                }
-              }}
-            >
-              <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            </button>
+                  if (isMultiMount) {
+                    for (const m of mountRepos) {
+                      ws().invalidateDirectories(m.root, [], true);
+                    }
+                  } else {
+                    ws().invalidateDirectories(root, [], true);
+                  }
+                }}
+              >
+                <RefreshCw className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </ActionTooltip>
           )}
         </div>
         {!root ? (
@@ -1930,110 +1829,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         )}
         {subView === 'changes' && (
           <>
-            {visibleDiscoveredWorktrees.length > 0 ? (
-              <section
-                data-slot="git-worktree-discovery-banner"
-                aria-label={t('git.worktreeDiscovery.bannerTitle', {
-                  repo: visibleDiscoveredWorktrees[0]!.repoDisplayName,
-                })}
-                className="mx-2 mb-1.5 flex shrink-0 flex-col gap-1.5 rounded-lg border border-emphasis/30 bg-emphasis/8 px-2.5 py-2 text-xs select-none"
-              >
-                {visibleDiscoveredWorktrees.map((item, idx) => {
-                  const normPath = normalizeDiscoveredWorktreePathKey(item.worktreePath);
-                  const isAttaching = attachingWorktreePath === normPath;
-                  const subtitle = item.branch
-                    ? t('git.worktreeDiscovery.bannerSubtitle', {
-                        branch: item.branch,
-                        path: item.worktreePath,
-                      })
-                    : t('git.worktreeDiscovery.bannerSubtitleNoBranch', {
-                        path: item.worktreePath,
-                      });
-                  return (
-                    <div
-                      key={`${item.repoId}:${normPath}`}
-                      data-slot="git-worktree-discovery-item"
-                      className={cn(
-                        'flex flex-col gap-1.5',
-                        idx > 0 && 'border-t border-emphasis/20 pt-1.5',
-                      )}
-                    >
-                      <div className="flex items-start gap-1.5">
-                        <GitFork
-                          className="mt-0.5 size-3.5 shrink-0 text-emphasis"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[11.5px] font-medium text-foreground">
-                            {t('git.worktreeDiscovery.bannerTitle', {
-                              repo: item.repoDisplayName || item.repoId,
-                            })}
-                          </p>
-                          <p
-                            className="truncate font-mono text-[10.5px] text-muted-foreground select-text"
-                            title={item.worktreePath}
-                          >
-                            {subtitle}
-                          </p>
-                        </div>
-                        {idx === 0 ? (
-                          <button
-                            type="button"
-                            data-slot="git-worktree-discovery-refresh-btn"
-                            disabled={refreshingDiscovery}
-                            aria-label={
-                              refreshingDiscovery
-                                ? t('git.worktreeDiscovery.refreshingDiscovery')
-                                : t('git.worktreeDiscovery.refreshDiscovery')
-                            }
-                            title={
-                              refreshingDiscovery
-                                ? t('git.worktreeDiscovery.refreshingDiscovery')
-                                : t('git.worktreeDiscovery.refreshDiscovery')
-                            }
-                            onClick={() => void handleRefreshWorktreeDiscovery()}
-                            className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-45"
-                          >
-                            <RefreshCw
-                              className={cn('size-3', refreshingDiscovery && 'animate-spin')}
-                              strokeWidth={1.75}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        ) : null}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 pl-5">
-                        <button
-                          type="button"
-                          data-slot="git-worktree-discovery-attach-btn"
-                          disabled={Boolean(attachingWorktreePath)}
-                          onClick={() => void handleAttachDiscoveredWorktree(item)}
-                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
-                        >
-                          <FolderPlus className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                          <span>
-                            {isAttaching
-                              ? t('git.worktreeDiscovery.attaching')
-                              : t('git.worktreeDiscovery.attachToChat')}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          data-slot="git-worktree-discovery-dismiss-btn"
-                          disabled={isAttaching}
-                          onClick={() => handleDismissDiscoveredWorktree(item)}
-                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-55"
-                        >
-                          <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                          <span>{t('git.worktreeDiscovery.dismiss')}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </section>
-            ) : null}
             <div
               ref={(node) => {
                 listScrollRef.current = node;
@@ -2150,15 +1945,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               ) : null}
                               <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
                                 <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
-                                  <button
-                                    type="button"
-                                    className={action}
-                                    aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
-                                    title={t('git.pane.refreshRepoChanges', { label: m.label })}
-                                    onClick={() => ws().invalidateDirectories(m.root, [], true)}
-                                  >
-                                    <RefreshCw className="size-3" strokeWidth={1.75} />
-                                  </button>
+                                  <ActionTooltip content={t('git.pane.refreshRepoChanges', { label: m.label })} side="left">
+                                    <button
+                                      type="button"
+                                      className={action}
+                                      aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
+                                      onClick={() => ws().invalidateDirectories(m.root, [], true)}
+                                    >
+                                      <RefreshCw className="size-3" strokeWidth={1.75} />
+                                    </button>
+                                  </ActionTooltip>
                                 </div>
                               </div>
                               </div>
@@ -2302,15 +2098,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                           ) : null}
                           <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
                             <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
-                              <button
-                                type="button"
-                                className={action}
-                                aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
-                                title={t('git.pane.refreshRepoChanges', { label: m.label })}
-                                onClick={() => ws().invalidateDirectories(m.root, [], true)}
-                              >
-                                <RefreshCw className="size-3" strokeWidth={1.75} />
-                              </button>
+                              <ActionTooltip content={t('git.pane.refreshRepoChanges', { label: m.label })} side="left">
+                                <button
+                                  type="button"
+                                  className={action}
+                                  aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
+                                  onClick={() => ws().invalidateDirectories(m.root, [], true)}
+                                >
+                                  <RefreshCw className="size-3" strokeWidth={1.75} />
+                                </button>
+                              </ActionTooltip>
                             </div>
                           </div>
                           </div>

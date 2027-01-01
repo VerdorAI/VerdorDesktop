@@ -73,6 +73,7 @@ import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
 import { PluginViewTabIcon } from './RightPluginViewTabList';
 import { useRightTabDragContext } from './RightTabDragContext';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { useTransientLocalBlur } from './files/filePreview';
 import { splitSheetItemPath } from './rightSideHelpers';
 
@@ -615,17 +616,18 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           data-mobile-sheet-header={paneIdx}
           className="relative flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2.5"
         >
-          <button
-            type="button"
-            data-mobile-sheet-back="true"
-            onClick={() => collapsePaneSheet(paneIdx)}
-            aria-label={t('shell.backToList')}
-            title={t('shell.backToList')}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-          >
-            <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('shell.backToList')}</span>
-          </button>
+          <ActionTooltip content={t('shell.backToList')} side="bottom">
+            <button
+              type="button"
+              data-mobile-sheet-back="true"
+              onClick={() => collapsePaneSheet(paneIdx)}
+              aria-label={t('shell.backToList')}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            >
+              <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('shell.backToList')}</span>
+            </button>
+          </ActionTooltip>
 
           <div
             ref={headerTitleRef}
@@ -642,16 +644,17 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             ) : null}
           </div>
 
-          <button
-            type="button"
-            data-mobile-sheet-close="true"
-            onClick={() => setRightOpen(false)}
-            aria-label={t('shell.closeBackToChat')}
-            title={t('shell.closeBackToChat')}
-            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          <ActionTooltip content={t('shell.closeBackToChat')} side="bottom">
+            <button
+              type="button"
+              data-mobile-sheet-close="true"
+              onClick={() => setRightOpen(false)}
+              aria-label={t('shell.closeBackToChat')}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </ActionTooltip>
         </header>
       ) : (
         <header
@@ -758,19 +761,20 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     />
                     <span className="whitespace-nowrap">{tabLabel}</span>
                   </button>
-                  <button
-                    type="button"
-                    data-tab-close="true"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTabInPane(paneIdx, tabId);
-                    }}
-                    aria-label={t('shell.closeTab', { label: tabLabel })}
-                    title={t('shell.closeTab', { label: tabLabel })}
-                    className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('shell.closeTab', { label: tabLabel })} side="bottom">
+                    <button
+                      type="button"
+                      data-tab-close="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeTabInPane(paneIdx, tabId);
+                      }}
+                      aria-label={t('shell.closeTab', { label: tabLabel })}
+                      className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 </div>
               );
             })}
@@ -839,19 +843,20 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     />
                     <span className="whitespace-nowrap">{slot.title}</span>
                   </button>
-                  <button
-                    type="button"
-                    data-tab-close="true"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closePluginTabInPane(paneIdx, pluginTabId);
-                    }}
-                    aria-label={t('shell.closeTab', { label: slot.title })}
-                    title={t('shell.closeTab', { label: slot.title })}
-                    className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('shell.closeTab', { label: slot.title })} side="bottom">
+                    <button
+                      type="button"
+                      data-tab-close="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closePluginTabInPane(paneIdx, pluginTabId);
+                      }}
+                      aria-label={t('shell.closeTab', { label: slot.title })}
+                      className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 </div>
               );
             })}
@@ -888,87 +893,95 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             />
 
             {showPaneMaximizeBtn ? (
-              <button
-                type="button"
-                data-slot="file-preview-maximize-btn"
-                aria-pressed={isFilePreviewMaximized}
-                onClick={() => toggleFilePreviewMaximize(paneIdx)}
-                aria-label={
-                  isFilePreviewMaximized
-                    ? t('files.preview.exitMaximize')
-                    : t('files.preview.maximizeInApp')
-                }
-                title={
+              <ActionTooltip
+                content={
                   isFilePreviewMaximized
                     ? t('files.preview.exitMaximizeShortcut')
                     : t('files.preview.maximizeInApp')
                 }
-                className={cn(
-                  'flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
-                  isFilePreviewMaximized && 'bg-accent text-emphasis',
-                )}
+                side="bottom"
               >
-                {isFilePreviewMaximized ? (
-                  <Minimize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  data-slot="file-preview-maximize-btn"
+                  aria-pressed={isFilePreviewMaximized}
+                  onClick={() => toggleFilePreviewMaximize(paneIdx)}
+                  aria-label={
+                    isFilePreviewMaximized
+                      ? t('files.preview.exitMaximize')
+                      : t('files.preview.maximizeInApp')
+                  }
+                  className={cn(
+                    'flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+                    isFilePreviewMaximized && 'bg-accent text-emphasis',
+                  )}
+                >
+                  {isFilePreviewMaximized ? (
+                    <Minimize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+              </ActionTooltip>
             ) : null}
 
             {!activeTabInactive && !isMobileViewport && activePluginSlot && popOutBlueprint ? (
-              <button
-                type="button"
-                data-slot="right-plugin-pop-out-btn"
-                data-plugin-id={activePluginSlot.pluginId}
-                onClick={() => void handlePopOutPluginTab()}
-                aria-label={t('shell.popOutToWindow')}
-                title={t('shell.popOutToWindow')}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('shell.popOutToWindow')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="right-plugin-pop-out-btn"
+                  data-plugin-id={activePluginSlot.pluginId}
+                  onClick={() => void handlePopOutPluginTab()}
+                  aria-label={t('shell.popOutToWindow')}
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             ) : null}
 
             {!activeTabInactive &&
             !isMobileViewport &&
             isOverlaySheet &&
             !isFilePreviewMaximized ? (
-              <button
-                type="button"
-                onClick={() => collapsePaneSheet(paneIdx)}
-                aria-label={t('shell.collapseDetail')}
-                title={t('shell.collapseDetail')}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('shell.collapseDetail')} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => collapsePaneSheet(paneIdx)}
+                  aria-label={t('shell.collapseDetail')}
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             ) : null}
 
             {!isMobileViewport && (paneIdx === 0 || isOverlaySheet || isFilePreviewMaximized) ? (
-              <button
-                type="button"
-                data-right-close="true"
-                onClick={() => setRightOpen(false)}
-                aria-label={t('shell.closeRightPanel')}
-                title={t('shell.closeRightPanelShortcut')}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <PanelRightClose className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('shell.closeRightPanelShortcut')} side="bottom">
+                <button
+                  type="button"
+                  data-right-close="true"
+                  onClick={() => setRightOpen(false)}
+                  aria-label={t('shell.closeRightPanel')}
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <PanelRightClose className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             ) : null}
 
             {isMobileViewport ? (
-              <button
-                type="button"
-                data-mobile-right-close="true"
-                onClick={() => setRightOpen(false)}
-                aria-label={t('shell.closeBackToChat')}
-                title={t('shell.closeBackToChat')}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('shell.closeBackToChat')} side="bottom">
+                <button
+                  type="button"
+                  data-mobile-right-close="true"
+                  onClick={() => setRightOpen(false)}
+                  aria-label={t('shell.closeBackToChat')}
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             ) : null}
 
             {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
@@ -1038,7 +1051,6 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   data-external={fileTab.isExternal ? 'true' : undefined}
                   data-pinned={fileTab.pinned ? 'true' : 'false'}
                   data-label-dragging-source={isDraggingFileTab ? 'true' : undefined}
-                  title={`${fileTab.path}${fileTab.isExternal ? t('shell.externalReadOnlySuffix') : ''}${fileTab.pinned ? t('shell.pinnedSuffix') : t('shell.previewDoubleClickPinSuffix')}`}
                   onMouseDown={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
@@ -1059,6 +1071,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
+                    title={`${fileTab.path}${fileTab.isExternal ? t('shell.externalReadOnlySuffix') : ''}${fileTab.pinned ? t('shell.pinnedSuffix') : t('shell.previewDoubleClickPinSuffix')}`}
                     onPointerDown={
                       isMobileViewport
                         ? undefined
@@ -1130,21 +1143,22 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                       </span>
                     ) : null}
                   </button>
-                  <button
-                    type="button"
-                    data-file-tab-close="true"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void closeFileTabGuarded(paneIdx, fileTab.root, fileTab.path, {
-                        activeRoot: activeFilesRoot,
-                      });
-                    }}
-                    aria-label={t('shell.closeTab', { label: fileName || fileTab.path })}
-                    title={t('shell.closeTab', { label: fileName || fileTab.path })}
-                    className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <ActionTooltip content={t('shell.closeTab', { label: fileName || fileTab.path })} side="bottom">
+                    <button
+                      type="button"
+                      data-file-tab-close="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void closeFileTabGuarded(paneIdx, fileTab.root, fileTab.path, {
+                          activeRoot: activeFilesRoot,
+                        });
+                      }}
+                      aria-label={t('shell.closeTab', { label: fileName || fileTab.path })}
+                      className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </ActionTooltip>
                 </div>
               );
             });
@@ -1198,7 +1212,6 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     data-view-id={viewTab.viewId}
                     data-active={isActive ? 'true' : 'false'}
                     data-label-dragging-source={isDraggingPluginTab ? 'true' : undefined}
-                    title={tooltipText}
                     onMouseDown={(e) => {
                       if (e.button === 1) {
                         e.preventDefault();
@@ -1287,6 +1300,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                       type="button"
                       role="tab"
                       aria-selected={isActive}
+                      title={tooltipText}
                       onClick={(event) => {
                         if (shouldSuppressLabelDragClick()) {
                           event.preventDefault();
@@ -1339,23 +1353,24 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         </span>
                       ) : null}
                     </button>
-                    <button
-                      type="button"
-                      data-plugin-view-tab-close="true"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        closePluginViewTabInPane(
-                          paneIdx,
-                          activePluginSlot.pluginId,
-                          viewTab.entityKey,
-                        );
-                      }}
-                      aria-label={t('shell.closeTab', { label: closeLabel })}
-                      title={t('shell.closeTab', { label: closeLabel })}
-                      className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
-                    >
-                      <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
+                    <ActionTooltip content={t('shell.closeTab', { label: closeLabel })} side="bottom">
+                      <button
+                        type="button"
+                        data-plugin-view-tab-close="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closePluginViewTabInPane(
+                            paneIdx,
+                            activePluginSlot.pluginId,
+                            viewTab.entityKey,
+                          );
+                        }}
+                        aria-label={t('shell.closeTab', { label: closeLabel })}
+                        className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                      >
+                        <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </ActionTooltip>
                   </div>
                 </React.Fragment>
               );

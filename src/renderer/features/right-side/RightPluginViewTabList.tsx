@@ -37,6 +37,7 @@ import {
 } from '@/features/link-preview/resolveLabelPresentation';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import {
   normalizePluginViewTabIdentity,
   resolvePluginViewTabEntityDragInfo,
@@ -424,19 +425,20 @@ export const RightPluginViewTabList: React.FC<RightPluginViewTabListProps> = ({
                   ) : null}
                 </div>
               </button>
-              <button
-                type="button"
-                data-plugin-compact-tab-close="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closePluginViewTabInPane(paneIdx, slot.pluginId, viewTab.entityKey);
-                }}
-                aria-label={t('shell.closeTab', { label: closeLabel })}
-                title={t('shell.closeTab', { label: closeLabel })}
-                className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 opacity-75 tx-fast cursor-pointer group-hover:opacity-100 hover:bg-background/80 hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('shell.closeTab', { label: closeLabel })} side="left">
+                <button
+                  type="button"
+                  data-plugin-compact-tab-close="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closePluginViewTabInPane(paneIdx, slot.pluginId, viewTab.entityKey);
+                  }}
+                  aria-label={t('shell.closeTab', { label: closeLabel })}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 opacity-75 tx-fast cursor-pointer group-hover:opacity-100 hover:bg-background/80 hover:text-foreground"
+                >
+                  <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             </div>
           );
         })}

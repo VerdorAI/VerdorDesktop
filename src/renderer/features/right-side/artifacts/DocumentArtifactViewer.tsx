@@ -44,6 +44,7 @@ import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/Re
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { getVerdorClient } from '@/platform/runtime';
 import {
   artifactVersionDetailKey,
@@ -780,28 +781,30 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
             <span>{t('artifacts.badges.commentCount', { count: effectiveThreads.length })}</span>
           </button>
 
-          <button
-            type="button"
-            data-slot="document-artifact-copy-btn"
-            title={t('artifacts.actions.copyContent')}
-            aria-label={t('artifacts.actions.copyContent')}
-            onClick={() => void handleCopyContent()}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            {copied ? <Check className="size-3.5 text-emphasis" /> : <ClipboardCopy className="size-3.5" />}
-          </button>
-
-          {onInspectRawFiles ? (
+          <ActionTooltip content={t('artifacts.actions.copyContent')} side="bottom">
             <button
               type="button"
-              data-slot="document-artifact-raw-btn"
-              title={t('artifacts.actions.viewRawFiles')}
-              aria-label={t('artifacts.actions.viewRawFiles')}
-              onClick={onInspectRawFiles}
+              data-slot="document-artifact-copy-btn"
+              aria-label={t('artifacts.actions.copyContent')}
+              onClick={() => void handleCopyContent()}
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
-              <FileCode2 className="size-3.5" strokeWidth={1.75} />
+              {copied ? <Check className="size-3.5 text-emphasis" /> : <ClipboardCopy className="size-3.5" />}
             </button>
+          </ActionTooltip>
+
+          {onInspectRawFiles ? (
+            <ActionTooltip content={t('artifacts.actions.viewRawFiles')} side="bottom">
+              <button
+                type="button"
+                data-slot="document-artifact-raw-btn"
+                aria-label={t('artifacts.actions.viewRawFiles')}
+                onClick={onInspectRawFiles}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <FileCode2 className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </ActionTooltip>
           ) : null}
         </div>
       </div>

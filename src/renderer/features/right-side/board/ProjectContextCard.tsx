@@ -17,6 +17,7 @@ import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import type { SessionViewState } from '@/entities/timeline';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { ActionTooltip } from '@/components/ui/tooltip';
 import { resolveContextUsageSeverity } from '@/lib/contextUsageSeverity';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -243,16 +244,17 @@ export function ProjectContextCard({
               ) : null}
             </div>
             {overlay && onCollapseToPill ? (
-              <button
-                type="button"
-                data-slot="floating-board-collapse-pill-btn"
-                aria-label={t('board.collapseToPillAria')}
-                title={t('board.collapseToPillTitle')}
-                onClick={onCollapseToPill}
-                className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <Minimize2 className="size-3.5" aria-hidden="true" />
-              </button>
+              <ActionTooltip content={t('board.collapseToPillTitle')} side="bottom">
+                <button
+                  type="button"
+                  data-slot="floating-board-collapse-pill-btn"
+                  aria-label={t('board.collapseToPillAria')}
+                  onClick={onCollapseToPill}
+                  className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <Minimize2 className="size-3.5" aria-hidden="true" />
+                </button>
+              </ActionTooltip>
             ) : null}
           </div>
 
@@ -325,19 +327,20 @@ export function ProjectContextCard({
                       ))}
                     </dl>
                     {effectiveCwd ? (
-                      <button
-                        type="button"
-                        title={t('board.project.copyWorkdirTitle', { path: effectiveCwd })}
-                        aria-label={t('board.project.copyWorkdirAria')}
-                        onClick={copyPath}
-                        className="mt-2 flex w-full cursor-pointer items-center gap-1.5 rounded-md bg-card/85 px-2 py-1 font-mono text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-                      >
-                        <Folder aria-hidden="true" className="size-3.5 shrink-0" />
-                        <span dir="rtl" className="flex-1 truncate text-left select-text">
-                          <bdi>{effectiveCwd}</bdi>
-                        </span>
-                        <Copy aria-hidden="true" className="size-3 shrink-0" />
-                      </button>
+                      <ActionTooltip content={t('board.project.copyWorkdirTitle', { path: effectiveCwd })} side="top">
+                        <button
+                          type="button"
+                          aria-label={t('board.project.copyWorkdirAria')}
+                          onClick={copyPath}
+                          className="mt-2 flex w-full cursor-pointer items-center gap-1.5 rounded-md bg-card/85 px-2 py-1 font-mono text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          <Folder aria-hidden="true" className="size-3.5 shrink-0" />
+                          <span dir="rtl" className="flex-1 truncate text-left select-text">
+                            <bdi>{effectiveCwd}</bdi>
+                          </span>
+                          <Copy aria-hidden="true" className="size-3 shrink-0" />
+                        </button>
+                      </ActionTooltip>
                     ) : null}
                   </div>
                 </div>
