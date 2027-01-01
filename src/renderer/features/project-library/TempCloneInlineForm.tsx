@@ -132,10 +132,12 @@ export const TempCloneInlineForm: React.FC<TempCloneInlineFormProps> = ({
   const [errorText, setErrorText] = React.useState<string | null>(null);
 
   const abortRef = React.useRef<AbortController | null>(null);
+  const urlInputRef = React.useRef<HTMLInputElement | null>(null);
   const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
     mountedRef.current = true;
+    urlInputRef.current?.focus({ preventScroll: true });
     return () => {
       mountedRef.current = false;
     };
@@ -304,6 +306,7 @@ export const TempCloneInlineForm: React.FC<TempCloneInlineFormProps> = ({
           {t('tempClone.urlLabel')}
         </label>
         <input
+          ref={urlInputRef}
           type="text"
           value={url}
           onChange={(e) => {

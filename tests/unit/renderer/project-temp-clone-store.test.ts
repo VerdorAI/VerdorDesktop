@@ -153,7 +153,9 @@ describe('Wave 3A: temp clone & direct worktree core', () => {
     expect(formatMountDisplayTarget({ ...tempMount, remoteUrl: '' })).toBe('demo-repo');
     expect(formatMountDisplayTarget(makeMount({ activeTargetPath: '/Users/dev/wt/feat' }))).toBe('/Users/dev/wt/feat');
     expect(isPlainHttpGitUrl('http://git.internal/org/repo.git')).toBe(true);
+    expect(isPlainHttpGitUrl('git://git.internal/org/repo.git')).toBe(true);
     expect(isPlainHttpGitUrl('https://github.com/org/repo.git')).toBe(false);
+    expect(isPlainHttpGitUrl('git+ssh://git@github.com/org/repo.git')).toBe(false);
     expect(parseBootstrapPhase('temp_clone:demo-repo')).toEqual({ kind: 'temp_clone', alias: 'demo-repo' });
     expect(parseBootstrapPhase('worktree_create', 'feat/x')).toEqual({ kind: 'worktree_create', target: 'feat/x' });
 

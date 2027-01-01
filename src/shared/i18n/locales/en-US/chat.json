@@ -1317,8 +1317,8 @@
       "depthLabel": "Clone Mode",
       "shallowValue": "Shallow clone (depth {{depth}})",
       "fullCloneValue": "Full history clone",
-      "plainHttpWarningTitle": "Unencrypted HTTP Repository URL",
-      "plainHttpWarningDesc": "This remote repository uses unencrypted HTTP. Verify the host is trusted before approving.",
+      "plainHttpWarningTitle": "Unencrypted Repository URL (HTTP / git://)",
+      "plainHttpWarningDesc": "This remote repository uses an unencrypted protocol. Verify the host is trusted before approving.",
       "allowButton": "Allow Temporary Clone",
       "denyButton": "Deny",
       "derivedMainRepoHighlight": "Creating isolated branch folder from linked main project \"{{repo}}\""

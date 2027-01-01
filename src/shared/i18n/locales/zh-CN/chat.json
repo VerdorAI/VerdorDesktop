@@ -1317,8 +1317,8 @@
       "depthLabel": "克隆方式",
       "shallowValue": "浅克隆（深度 {{depth}}）",
       "fullCloneValue": "完整历史克隆",
-      "plainHttpWarningTitle": "非加密明文 HTTP 地址",
-      "plainHttpWarningDesc": "该远端仓库使用明文 HTTP 协议，请确认主机可信后再批准临时克隆。",
+      "plainHttpWarningTitle": "非加密明文仓库地址（HTTP / git://）",
+      "plainHttpWarningDesc": "该远端仓库使用非加密明文协议，请确认主机可信后再批准临时克隆。",
       "allowButton": "允许临时克隆",
       "denyButton": "拒绝",
       "derivedMainRepoHighlight": "基于已挂载主项目「{{repo}}」新建隔离工作目录"

@@ -13,7 +13,7 @@
 
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { ChevronUp, FolderOpen, GitBranch, Globe, Plus, Search, X } from 'lucide-react';
+import { ChevronUp, FolderOpen, GitBranch, Plus, Search, X } from 'lucide-react';
 import { AnimatePresence, animate, m } from 'motion/react';
 import type {
   DraftMountSpec,
@@ -43,8 +43,6 @@ import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useOpenProjectsHub } from '@/features/projects';
 import {
-  buildDraftProjectMounts,
-  formatMountDisplayTarget,
   resolveEffectiveDraftMountSpecs,
   useHasTempCloneWorktreeCapability,
   useProjectStore,
@@ -54,7 +52,6 @@ import {
   ProjectBranchPopoverCard,
   formatShortDisplayPath,
 } from './ProjectCommandPopoverBody';
-import { TempCloneInlineForm } from './TempCloneInlineForm';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
@@ -294,7 +291,6 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
   const toggleDraftRepoId = useProjectStore((s) => s.toggleDraftRepoId);
   const upsertDraftRepoMountSpec = useProjectStore((s) => s.upsertDraftRepoMountSpec);
-  const removeDraftMountSpec = useProjectStore((s) => s.removeDraftMountSpec);
   const clearDraftMounts = useProjectStore((s) => s.clearDraftMounts);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
@@ -317,7 +313,6 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [addingRepo, setAddingRepo] = React.useState(false);
-  const [tempCloneOpen, setTempCloneOpen] = React.useState(false);
   const [openBranchRepoId, setOpenBranchRepoId] = React.useState<string | null>(null);
   const [worktreesByRepoId, setWorktreesByRepoId] = React.useState<
     Record<string, WorktreeInfo__Output[]>
@@ -348,31 +343,25 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     targetConnected,
   ]);
 
-  // 节点切换时清空局部悬停、筛选词与草稿临时克隆展开态。
+  // 节点切换时清空局部悬停、筛选词与分支展开态。
   React.useEffect(() => {
     setHoveredWsId(null);
     setSearchOpen(false);
     setSearchQuery('');
-    setTempCloneOpen(false);
     setOpenBranchRepoId(null);
   }, [nodeKey]);
 
   const effectiveDraftSpecs = React.useMemo(
-    () => resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds),
+    () =>
+      resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds).filter(
+        (spec) => !spec.tempClone?.remoteUrl?.trim(),
+      ),
     [draftMountSpecs, draftRepoIds],
-  );
-  const draftMounts = React.useMemo(
-    () => buildDraftProjectMounts(effectiveDraftSpecs, registeredRepos),
-    [effectiveDraftSpecs, registeredRepos],
-  );
-  const draftTempCloneMounts = React.useMemo(
-    () => draftMounts.filter((m) => m.mountKind === 'temp_clone'),
-    [draftMounts],
   );
   const draftSpecByRepoId = React.useMemo(() => {
     const map = new Map<string, DraftMountSpec[]>();
     for (const spec of effectiveDraftSpecs) {
-      if (spec.tempClone?.remoteUrl?.trim() || !spec.repoId) continue;
+      if (!spec.repoId) continue;
       const list = map.get(spec.repoId) ?? [];
       list.push(spec);
       map.set(spec.repoId, list);
@@ -757,7 +746,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     );
   }
 
-  // 2. 项目库为空（首次启动；若节点支持临时克隆则同步提供远端临时克隆入口与已加入草稿芯片）
+  // 2. 项目库为空（首次启动；远端临时克隆仅在开启对话后的顶栏「添加项目」或 AI 工具中触发）
   if (!loadingRepos && registeredRepos.length === 0) {
     return (
       <section
@@ -765,87 +754,25 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         data-mode="empty-library"
         aria-label={t('welcome.emptyAria')}
         className={cn(
-          'flex min-h-[44px] w-full flex-col gap-2 rounded-xl border border-border/55 bg-muted/25 px-4 py-2.5 select-none',
+          'flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl border border-border/55 bg-muted/25 px-4 py-2 select-none',
           isReadOnly && 'opacity-70',
           className,
         )}
       >
-        <div className="flex w-full flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
-            <span className="truncate">{t('welcome.emptyHint')}</span>
-            <button
-              type="button"
-              disabled={isReadOnly || addingRepo}
-              data-slot="welcome-add-repo-btn"
-              onClick={() => void handleAddProject()}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-45"
-            >
-              <Plus className="size-3.5" strokeWidth={1.85} />
-              <span>{t('library.addProject')}</span>
-            </button>
-            {supportsTempCloneWorktree ? (
-              <button
-                type="button"
-                disabled={isReadOnly}
-                data-slot="welcome-temp-clone-trigger"
-                onClick={() => setTempCloneOpen((prev) => !prev)}
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:pointer-events-none disabled:opacity-45"
-              >
-                <Globe className="size-3.5" strokeWidth={1.75} />
-                <span>{t('tempClone.entryButton')}</span>
-              </button>
-            ) : null}
-          </div>
-          {skillsNode}
+        <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-muted-foreground">
+          <span className="truncate">{t('welcome.emptyHint')}</span>
+          <button
+            type="button"
+            disabled={isReadOnly || addingRepo}
+            data-slot="welcome-add-repo-btn"
+            onClick={() => void handleAddProject()}
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-45"
+          >
+            <Plus className="size-3.5" strokeWidth={1.85} />
+            <span>{t('library.addProject')}</span>
+          </button>
         </div>
-
-        {draftTempCloneMounts.length > 0 ? (
-          <div data-slot="welcome-temp-clone-list" className="flex flex-wrap items-center gap-1.5">
-            {draftTempCloneMounts.map((tcMount) => {
-              const displayTarget = formatMountDisplayTarget(tcMount);
-              return (
-                <span
-                  key={tcMount.mountId}
-                  data-slot="welcome-temp-clone-chip"
-                  title={`${displayTarget}\n${t('tempClone.draftPendingHint')}`}
-                  className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 pl-2 pr-1 text-[11.5px] text-foreground"
-                >
-                  <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
-                  <span className="truncate font-medium">{tcMount.mountAlias}</span>
-                  <span
-                    data-slot="temp-clone-badge"
-                    className="shrink-0 rounded-sm bg-emphasis/15 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
-                  >
-                    {t('tempClone.badge')}
-                  </span>
-                  {tcMount.cloneRef ? (
-                    <span className="max-w-[72px] truncate font-mono text-[10.5px] text-muted-foreground">
-                      {tcMount.cloneRef}
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    disabled={isReadOnly}
-                    aria-label={t('common.remove')}
-                    onClick={() => removeDraftMountSpec(tcMount.mountId, draftTargetNodeId)}
-                    className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.85} />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {supportsTempCloneWorktree && tempCloneOpen ? (
-          <TempCloneInlineForm
-            mode="draft"
-            targetNodeId={effectiveTargetNodeId || undefined}
-            disabled={isReadOnly}
-            onClose={() => setTempCloneOpen(false)}
-          />
-        ) : null}
+        {skillsNode}
       </section>
     );
   }
@@ -1487,75 +1414,6 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                     })}
                   </div>
                 )}
-
-                {/* 远端临时克隆草稿芯片与内联入口（仅支持 temp_clone_worktree_v1 能力位时展示） */}
-                {supportsTempCloneWorktree ? (
-                  <div className="mt-1 space-y-1.5">
-                    {draftTempCloneMounts.length > 0 ? (
-                      <div
-                        data-slot="welcome-temp-clone-list"
-                        className="flex flex-wrap items-center gap-1.5"
-                      >
-                        {draftTempCloneMounts.map((tcMount) => {
-                          const displayTarget = formatMountDisplayTarget(tcMount);
-                          return (
-                            <span
-                              key={tcMount.mountId}
-                              data-slot="welcome-temp-clone-chip"
-                              title={`${displayTarget}\n${t('tempClone.draftPendingHint')}`}
-                              className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 pl-2 pr-1 text-[11.5px] text-foreground"
-                            >
-                              <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
-                              <span className="truncate font-medium">{tcMount.mountAlias}</span>
-                              <span
-                                data-slot="temp-clone-badge"
-                                className="shrink-0 rounded-sm bg-emphasis/15 px-1 py-0.5 text-[9.5px] font-medium leading-none text-emphasis"
-                              >
-                                {t('tempClone.badge')}
-                              </span>
-                              {tcMount.cloneRef ? (
-                                <span className="max-w-[72px] truncate font-mono text-[10.5px] text-muted-foreground">
-                                  {tcMount.cloneRef}
-                                </span>
-                              ) : null}
-                              <button
-                                type="button"
-                                disabled={isReadOnly}
-                                aria-label={t('common.remove')}
-                                onClick={() => removeDraftMountSpec(tcMount.mountId, draftTargetNodeId)}
-                                className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                              >
-                                <X className="size-3" strokeWidth={1.85} />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-
-                    {tempCloneOpen ? (
-                      <TempCloneInlineForm
-                        mode="draft"
-                        targetNodeId={effectiveTargetNodeId || undefined}
-                        disabled={isReadOnly}
-                        onClose={() => setTempCloneOpen(false)}
-                      />
-                    ) : (
-                      <div className="flex items-center">
-                        <button
-                          type="button"
-                          disabled={isReadOnly}
-                          data-slot="welcome-temp-clone-trigger"
-                          onClick={() => setTempCloneOpen(true)}
-                          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                        >
-                          <Globe className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
-                          <span>{t('tempClone.entryButton')}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : null}
               </div>
             </m.div>
           )}

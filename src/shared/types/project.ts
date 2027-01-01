@@ -391,10 +391,10 @@ export function hasTempCloneMountSpec(
   return specs.some((item) => Boolean(item?.tempClone && item.tempClone.remoteUrl?.trim()));
 }
 
-/** 判断远端地址是否使用明文非加密 `http://` 传输协议（用于渲染层琥珀色风险提示）。 */
+/** 判断远端地址是否使用明文非加密传输协议（`http://` 或 `git://`，用于渲染层琥珀色风险提示）。 */
 export function isPlainHttpGitUrl(rawUrl: string | null | undefined): boolean {
   const trimmed = (rawUrl ?? '').trim().toLowerCase();
-  return trimmed.startsWith('http://');
+  return trimmed.startsWith('http://') || trimmed.startsWith('git://');
 }
 
 /** 从临时克隆规格推导用于展示的简洁名称（优先 `mountAlias`，其次取地址末段仓库名）。 */

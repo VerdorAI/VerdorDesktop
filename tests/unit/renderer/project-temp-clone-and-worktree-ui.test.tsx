@@ -183,14 +183,19 @@ afterEach(() => {
 });
 
 describe('Wave 4A: 临时克隆表单、脏卸载确认弹窗与转正弹窗', () => {
-  it('TempCloneInlineForm 对 http:// 即时渲染琥珀色明文警示，对 https:// 不渲染警示', () => {
+  it('TempCloneInlineForm 对 http:// 与 git:// 即时渲染琥珀色明文警示，对 https:// 不渲染警示', () => {
     const httpHtml = renderToStaticMarkup(
-      <TempCloneInlineForm mode="draft" initialUrl="http://git.internal/team/repo.git" />,
+      <TempCloneInlineForm mode="session" projectId="proj-1" initialUrl="http://git.internal/team/repo.git" />,
     );
     expect(httpHtml).toContain('data-slot="temp-clone-plain-http-warning"');
     expect(httpHtml).toContain('border-amber/40');
-    expect(httpHtml).toContain('正在使用明文 HTTP 非加密连接');
-    expect(httpHtml).toContain('加入本次对话');
+    expect(httpHtml).toContain('正在使用明文非加密连接（HTTP / git://）');
+    expect(httpHtml).toContain('开始临时克隆');
+
+    const gitProtoHtml = renderToStaticMarkup(
+      <TempCloneInlineForm mode="session" projectId="proj-1" initialUrl="git://git.internal/team/repo.git" />,
+    );
+    expect(gitProtoHtml).toContain('data-slot="temp-clone-plain-http-warning"');
 
     const httpsHtml = renderToStaticMarkup(
       <TempCloneInlineForm mode="session" projectId="proj-1" initialUrl="https://github.com/org/repo.git" />,
@@ -340,7 +345,7 @@ describe('Wave 4A: 新工作目录发现条、Tooltip 脱敏与能力位平滑�
     expect(hoverHtml).not.toContain(LEAKY_HASH);
   });
 
-  it('旧节点缺少 temp_clone_worktree_v1 能力位时平滑隐藏临时克隆与草稿直挂入口，新节点正常解锁', () => {
+  it('首页欢迎卡不展示临时克隆入口且仅在已开对话顶栏添加项目面板提供，能力位缺失时隐藏草稿直挂', () => {
     useProjectStore.setState({
       registeredRepos: [MAIN_REPO],
       draftRepoIds: ['repo-core'],
@@ -360,17 +365,31 @@ describe('Wave 4A: 新工作目录发现条、Tooltip 脱敏与能力位平滑�
     expect(legacyWelcomeHtml).not.toContain('data-slot="welcome-temp-clone-trigger"');
     expect(legacyWelcomeHtml).not.toContain('data-slot="welcome-repo-branch-trigger"');
 
+    const capableDraftPopoverHtml = renderToStaticMarkup(
+      <ProjectCommandPopoverBody
+        isSessionMode={false} supportsTempCloneWorktree registeredRepos={[MAIN_REPO]} mounts={[]} draftRepoIds={['repo-core']}
+        busyKey={null} expandedMountId={null} loadingWtMountId={null} worktreesByMountId={{}}
+        onToggleRepo={vi.fn()} onToggleWorktree={vi.fn()} onSwitchWorktree={vi.fn()}
+      />,
+    );
+    expect(capableDraftPopoverHtml).not.toContain('data-slot="temp-clone-entry-btn"');
+    expect(capableDraftPopoverHtml).toContain('data-slot="project-branch-pill"');
+
+    const capableSessionPopoverHtml = renderToStaticMarkup(
+      <ProjectCommandPopoverBody
+        isSessionMode supportsTempCloneWorktree projectId="proj-live-1" registeredRepos={[MAIN_REPO]} mounts={[]}
+        busyKey={null} expandedMountId={null} loadingWtMountId={null} worktreesByMountId={{}}
+        onToggleRepo={vi.fn()} onToggleWorktree={vi.fn()} onSwitchWorktree={vi.fn()}
+      />,
+    );
+    expect(capableSessionPopoverHtml).toContain('data-slot="temp-clone-entry-btn"');
+
     useConnectionStore.setState({
-      activeNodeId: 'local-default',
-      focusedNodeId: 'local-default',
-      connection: {
-        ...useConnectionStore.getState().connection,
-        status: 'connected',
-        handshake: { daemonId: 'local-default', daemonVersion: '1.0.0', capabilities: [CAPABILITY_TEMP_CLONE_WORKTREE_V1] } as never,
-      },
+      activeNodeId: 'local-default', focusedNodeId: 'local-default',
+      connection: { ...useConnectionStore.getState().connection, status: 'connected', handshake: { daemonId: 'local-default', daemonVersion: '1.0.0', capabilities: [CAPABILITY_TEMP_CLONE_WORKTREE_V1] } as never },
     });
     const capableWelcomeHtml = renderToStaticMarkup(<WelcomeProjectCard />);
-    expect(capableWelcomeHtml).toContain('data-slot="welcome-temp-clone-trigger"');
+    expect(capableWelcomeHtml).not.toContain('data-slot="welcome-temp-clone-trigger"');
     expect(capableWelcomeHtml).toContain('data-slot="welcome-repo-branch-trigger"');
     expect(capableWelcomeHtml).toContain('data-slot="welcome-repo-branch-badge"');
     expect(capableWelcomeHtml).toContain('feat/new');

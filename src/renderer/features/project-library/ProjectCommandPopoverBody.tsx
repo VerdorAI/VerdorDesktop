@@ -1160,6 +1160,25 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     );
   };
 
+  const canTempCloneInSession = Boolean(isSessionMode && supportsTempCloneWorktree && projectId);
+
+  if (canTempCloneInSession && tempCloneFormOpen) {
+    return (
+      <div className="flex select-none flex-col overflow-hidden p-1.5">
+        <TempCloneInlineForm
+          mode="session"
+          projectId={projectId}
+          targetNodeId={targetNodeId}
+          disabled={anyBusy}
+          onCompleted={() => {
+            onTempCloneAttached?.();
+          }}
+          onClose={() => setTempCloneFormOpen(false)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex select-none flex-col overflow-hidden p-1.5">
       {/* 1. 顶部内嵌柔底搜索行（无横线、无重页眉） */}
@@ -1398,33 +1417,20 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         )}
       </div>
 
-      {/* 3. 远端临时克隆内联入口（仅当连接节点支持 temp_clone_worktree_v1 能力位时展示） */}
-      {supportsTempCloneWorktree ? (
+      {/* 3. 远端临时克隆入口（仅在已开启对话的顶栏「添加项目」面板且节点支持 temp_clone_worktree_v1 时展示） */}
+      {canTempCloneInSession ? (
         <div className="mt-1.5">
-          {tempCloneFormOpen ? (
-            <TempCloneInlineForm
-              mode={isSessionMode ? 'session' : 'draft'}
-              projectId={projectId}
-              targetNodeId={targetNodeId}
-              disabled={anyBusy}
-              onCompleted={() => {
-                onTempCloneAttached?.();
-              }}
-              onClose={() => setTempCloneFormOpen(false)}
-            />
-          ) : (
-            <PopoverActionRow
-              data-slot="temp-clone-entry-btn"
-              disabled={anyBusy}
-              onClick={() => {
-                onCloseWorktree?.();
-                setTempCloneFormOpen(true);
-              }}
-              icon={<Globe className="size-3.5 text-emphasis" strokeWidth={1.75} />}
-            >
-              {t('tempClone.entryButton')}
-            </PopoverActionRow>
-          )}
+          <PopoverActionRow
+            data-slot="temp-clone-entry-btn"
+            disabled={anyBusy}
+            onClick={() => {
+              onCloseWorktree?.();
+              setTempCloneFormOpen(true);
+            }}
+            icon={<Globe className="size-3.5 text-emphasis" strokeWidth={1.75} />}
+          >
+            {t('tempClone.entryButton')}
+          </PopoverActionRow>
         </div>
       ) : null}
 

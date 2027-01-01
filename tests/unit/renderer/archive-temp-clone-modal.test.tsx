@@ -159,7 +159,7 @@ describe('Wave 4B · 审批增强、归档阶段 4 临时克隆、重克恢复�
 
     const httpHtml = renderApproval(httpApr);
     expect(httpHtml).toContain('data-slot="approval-temp-clone-http-warning"');
-    expect(httpHtml).toContain('非加密明文 HTTP 地址');
+    expect(httpHtml).toContain('非加密明文仓库地址（HTTP / git://）');
     expect(httpHtml).toContain('git.internal:8080');
     expect(httpHtml).toContain('默认分支');
     expect(httpHtml).not.toContain('secret123');
