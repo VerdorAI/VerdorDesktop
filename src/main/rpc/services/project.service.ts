@@ -123,9 +123,9 @@ import { formatGrpcError, type GrpcClientPool } from '../client-pool';
  * 错误经 {@link formatGrpcError} 保留 `[gRPC <STATUS>]` 前缀，供渲染层精准识别旧版 Daemon `UNIMPLEMENTED` 降级。
  */
 export class ProjectRpcService {
-  /** 在途临时克隆一元调用表（`clientOperationId -> ClientUnaryCall`），供取消信号穿透中止底层 gRPC 调用。 */
+  /** 在途临时克隆一元调用表（`nodeKey::clientOperationId -> ClientUnaryCall`），供取消信号按节点隔离穿透中止底层 gRPC 调用。 */
   private readonly activeTempCloneCalls = new Map<string, ClientUnaryCall>();
-  /** 竞态取消保护集合：若取消请求先于拨号抵达，立即拦阻并释放定时器。 */
+  /** 竞态取消保护集合（`nodeKey::clientOperationId -> Timer`）：若取消请求先于拨号抵达，立即拦阻并释放定时器。 */
   private readonly cancelledTempCloneOps = new Map<string, ReturnType<typeof setTimeout>>();
 
   /**
@@ -352,13 +352,7 @@ export class ProjectRpcService {
     );
     if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
     return {
-      project: {
-        ...res.project,
-        archivedUnixMs: String(res.project.archivedUnixMs ?? 0),
-        mounts: Array.isArray(res.project.mounts)
-          ? res.project.mounts.map((item) => normalizeProjectMount(item))
-          : [],
-      },
+      project: normalizeProjectSummary(res.project),
       addedRepoIds: res.addedRepoIds ?? [],
       existingRepoIds: res.existingRepoIds ?? [],
     };
@@ -507,11 +501,12 @@ export class ProjectRpcService {
     return normalizeProjectSummary(res.project);
   }
 
-  /** 原子热切已挂载仓库的 Git Worktree 或回切主仓。 */
+  /** 原子热切已挂载仓库的 Git Worktree 或回切主仓（含新建分支时自动升至 60s 超时）。 */
   public async switchMountWorktree(
     req: SwitchMountWorktreeInput,
     nodeId?: string,
   ): Promise<SwitchMountWorktreeResult> {
+    const timeoutMs = req.createBranch?.trim() ? 60_000 : undefined;
     const res = await this.invoke<SwitchMountWorktreeRequest, SwitchMountWorktreeResponse__Output>(
       (project) => project.switchMountWorktree,
       {
@@ -524,6 +519,7 @@ export class ProjectRpcService {
         force: Boolean(req.force),
       },
       nodeId,
+      { timeoutMs },
     );
     if (!res.project) {
       throw new Error('SwitchMountWorktree returned empty project');
@@ -565,6 +561,7 @@ export class ProjectRpcService {
     nodeId?: string,
   ): Promise<AttachTempCloneMountResult> {
     const opId = req.clientOperationId?.trim() || crypto.randomUUID();
+    const opKey = this.resolveTempCloneOpKey(opId, nodeId);
     const res = await this.invoke<
       AttachTempCloneMountRequest,
       AttachTempCloneMountResponse__Output
@@ -582,7 +579,7 @@ export class ProjectRpcService {
         clientOperationId: opId,
       },
       nodeId,
-      { timeoutMs: PROJECT_LONG_RPC_TIMEOUT_MS, operationTrackingKey: opId },
+      { timeoutMs: PROJECT_LONG_RPC_TIMEOUT_MS, operationTrackingKey: opKey },
     );
     if (!res.project) {
       throw new Error('AttachTempCloneMount returned empty project');
@@ -596,13 +593,13 @@ export class ProjectRpcService {
     };
   }
 
-  /** 按 `clientOperationId` 中止正在进行的临时克隆一元 gRPC 调用（穿透 `call.cancel()`）。 */
-  public cancelTempCloneOperation(clientOperationId: string, _nodeId?: string): boolean {
-    const opId = (clientOperationId ?? '').trim();
-    if (!opId) return false;
-    const call = this.activeTempCloneCalls.get(opId);
+  /** 按节点隔离的 `clientOperationId` 中止正在进行的临时克隆一元 gRPC 调用（穿透 `call.cancel()`）。 */
+  public cancelTempCloneOperation(clientOperationId: string, nodeId?: string): boolean {
+    const opKey = this.resolveTempCloneOpKey(clientOperationId, nodeId);
+    if (!opKey) return false;
+    const call = this.activeTempCloneCalls.get(opKey);
     if (call) {
-      this.activeTempCloneCalls.delete(opId);
+      this.activeTempCloneCalls.delete(opKey);
       try {
         call.cancel();
       } catch {
@@ -610,13 +607,13 @@ export class ProjectRpcService {
       }
       return true;
     }
-    const prevTimer = this.cancelledTempCloneOps.get(opId);
+    const prevTimer = this.cancelledTempCloneOps.get(opKey);
     if (prevTimer) clearTimeout(prevTimer);
     const cleanupTimer = setTimeout(() => {
-      this.cancelledTempCloneOps.delete(opId);
+      this.cancelledTempCloneOps.delete(opKey);
     }, 30_000);
     cleanupTimer.unref?.();
-    this.cancelledTempCloneOps.set(opId, cleanupTimer);
+    this.cancelledTempCloneOps.set(opKey, cleanupTimer);
     return false;
   }
 
@@ -721,6 +718,16 @@ export class ProjectRpcService {
   // 私有一元调用封装
   // ==============================
 
+  private resolveTempCloneOpKey(opId: string, nodeId?: string): string {
+    const cleanOpId = (opId ?? '').trim();
+    if (!cleanOpId) return '';
+    const nodeKey =
+      (nodeId ?? '').trim() ||
+      (typeof this.pool.getActiveNodeId === 'function' ? this.pool.getActiveNodeId() : '') ||
+      'default';
+    return `${nodeKey}::${cleanOpId}`;
+  }
+
   private invoke<TRequest, TResponse>(
     select: (
       project: ProjectServiceClient,
@@ -758,13 +765,16 @@ export class ProjectRpcService {
         : () => {};
 
     return new Promise((resolve, reject) => {
-      const call = select(conn.project).call(
+      let settled = false;
+      let call: ClientUnaryCall | undefined;
+      call = select(conn.project).call(
         conn.project,
         req,
         conn.buildMetadata(),
         conn.buildCallOptions(opts?.timeoutMs),
         (err, res) => {
-          if (opKey) {
+          settled = true;
+          if (opKey && call && this.activeTempCloneCalls.get(opKey) === call) {
             this.activeTempCloneCalls.delete(opKey);
           }
           releaseInFlight();
@@ -777,7 +787,7 @@ export class ProjectRpcService {
           }
         },
       );
-      if (opKey) {
+      if (opKey && !settled) {
         this.activeTempCloneCalls.set(opKey, call);
       }
     });

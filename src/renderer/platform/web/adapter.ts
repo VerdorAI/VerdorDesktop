@@ -590,7 +590,10 @@ export class WebConnectAdapter implements VerdorClient {
       () => this.getEndpointConfig(),
       () => this.resolveTargetNodeId(),
     );
-    this.project = this.buildProjectBridge(() => this.getEndpointConfig());
+    this.project = this.buildProjectBridge(
+      () => this.getEndpointConfig(),
+      () => this.resolveTargetNodeId(),
+    );
     this.hubClient = new WebHubClient({
       tofuStore: options.tofuStore,
       fetchImpl: options.fetchImpl,
@@ -2275,7 +2278,10 @@ export class WebConnectAdapter implements VerdorClient {
         enumerable: true,
       },
       project: {
-        value: this.buildProjectBridge(() => this.getEndpointConfigForNode(cleanId)),
+        value: this.buildProjectBridge(
+          () => this.getEndpointConfigForNode(cleanId),
+          () => cleanId,
+        ),
         enumerable: true,
       },
       updater: {
@@ -2390,7 +2396,11 @@ export class WebConnectAdapter implements VerdorClient {
     };
   }
 
-  private buildProjectBridge(getEndpoint: () => ConnectEndpointConfig): DesktopProjectBridge {
+  private buildProjectBridge(
+    getEndpoint: () => ConnectEndpointConfig,
+    getNodeId: () => string | undefined,
+  ): DesktopProjectBridge {
+    const toOpKey = (opId: string): string => `${(getNodeId() ?? '').trim() || 'default'}::${opId}`;
     return {
       registerRepo: (req) => serviceRpc.registerRepoViaConnect(getEndpoint(), req),
       listRegisteredRepos: (query) =>
@@ -2427,6 +2437,7 @@ export class WebConnectAdapter implements VerdorClient {
           (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? crypto.randomUUID()
             : `temp-clone-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+        const opKey = toOpKey(opId);
         const externalSignal = options?.signal;
         if (externalSignal?.aborted) {
           return Promise.reject(new Error('[canceled] 临时克隆操作已取消'));
@@ -2436,7 +2447,7 @@ export class WebConnectAdapter implements VerdorClient {
           controller.abort(externalSignal?.reason ?? new Error('临时克隆操作已取消'));
         };
         externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-        this.root.activeTempCloneControllers.set(opId, controller);
+        this.root.activeTempCloneControllers.set(opKey, controller);
         return serviceRpc
           .attachTempCloneMountViaConnect(
             getEndpoint(),
@@ -2444,8 +2455,8 @@ export class WebConnectAdapter implements VerdorClient {
             { signal: controller.signal },
           )
           .finally(() => {
-            if (this.root.activeTempCloneControllers.get(opId) === controller) {
-              this.root.activeTempCloneControllers.delete(opId);
+            if (this.root.activeTempCloneControllers.get(opKey) === controller) {
+              this.root.activeTempCloneControllers.delete(opKey);
             }
             externalSignal?.removeEventListener('abort', onExternalAbort);
           });
@@ -2453,9 +2464,10 @@ export class WebConnectAdapter implements VerdorClient {
       cancelTempCloneOperation: (clientOperationId) => {
         const opId = (clientOperationId ?? '').trim();
         if (!opId) return Promise.resolve(false);
-        const controller = this.root.activeTempCloneControllers.get(opId);
+        const opKey = toOpKey(opId);
+        const controller = this.root.activeTempCloneControllers.get(opKey);
         if (!controller) return Promise.resolve(false);
-        this.root.activeTempCloneControllers.delete(opId);
+        this.root.activeTempCloneControllers.delete(opKey);
         controller.abort(new Error('临时克隆操作已取消'));
         return Promise.resolve(true);
       },

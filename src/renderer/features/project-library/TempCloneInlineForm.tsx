@@ -67,6 +67,20 @@ const KNOWN_PROGRESS_STAGES = new Set([
   'failed',
 ]);
 
+const PROGRESS_STAGE_ALIASES: Readonly<Record<string, string>> = {
+  ready: 'completed',
+  validating: 'preparing',
+};
+
+/**
+ * 将服务端推送的临时克隆进度阶段名规范化为 `projects:tempClone.stages.*` 键名。
+ */
+export function resolveTempCloneProgressStageKey(rawStage: string | null | undefined): string {
+  const normalized = (rawStage ?? '').trim().toLowerCase();
+  const mapped = PROGRESS_STAGE_ALIASES[normalized] ?? normalized;
+  return KNOWN_PROGRESS_STAGES.has(mapped) ? mapped : 'preparing';
+}
+
 function generateOperationId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -139,8 +153,7 @@ export const TempCloneInlineForm: React.FC<TempCloneInlineFormProps> = ({
   const isBusy = disabled || cloning;
 
   const progressStageText = React.useMemo(() => {
-    const rawStage = (liveProgress?.stage ?? '').trim().toLowerCase();
-    const stageKey = KNOWN_PROGRESS_STAGES.has(rawStage) ? rawStage : 'preparing';
+    const stageKey = resolveTempCloneProgressStageKey(liveProgress?.stage);
     return t(`tempClone.stages.${stageKey}`);
   }, [liveProgress?.stage, t]);
 
@@ -188,7 +201,7 @@ export const TempCloneInlineForm: React.FC<TempCloneInlineFormProps> = ({
     setErrorText(null);
 
     if (mode === 'draft') {
-      addDraftTempCloneSpec(spec);
+      addDraftTempCloneSpec(spec, undefined, cleanNodeId || undefined);
       setUrl('');
       setCloneRef('');
       setFullClone(false);

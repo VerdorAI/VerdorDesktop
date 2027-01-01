@@ -28,7 +28,17 @@ const preset = {
   updatedUnixMs: '200',
 };
 const project = { projectId: 'p' };
-const normalizedProject = { projectId: 'p', archivedUnixMs: '0', mounts: [] };
+const normalizedProject = {
+  projectId: 'p',
+  projectHash: '',
+  displayName: '',
+  projectionDir: '',
+  layoutMode: 'empty',
+  mounts: [],
+  createdUnixMs: '0',
+  updatedUnixMs: '0',
+  archivedUnixMs: '0',
+};
 const result = { project, addedRepoIds: ['z', 'a'], existingRepoIds: ['b', 'c'] };
 
 function setup(runtime: string, responses: Record<string, object>) {

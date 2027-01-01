@@ -39,7 +39,7 @@ export interface WorkspacePresetSlice {
     input: DeleteWorkspacePresetInput,
     targetNodeId?: string,
   ): Promise<boolean>;
-  addWorkspaceToDraft(preset: WorkspacePreset__Output): void;
+  addWorkspaceToDraft(preset: WorkspacePreset__Output, targetNodeId?: string): void;
   addWorkspaceToSession(
     input: AddWorkspaceToSessionInput,
     targetNodeId?: string,
@@ -124,6 +124,9 @@ export function createPresetSlice(
         | 'addWorkspaceUnsupported'
         | 'presetError'
         | 'addingWorkspace'
+        | 'draftRepoIds'
+        | 'draftMountSpecs'
+        | 'draftSelectionWarning'
       >
     >,
   ) => void,
@@ -146,6 +149,9 @@ export function createPresetSlice(
         | 'addWorkspaceUnsupported'
         | 'presetError'
         | 'addingWorkspace'
+        | 'draftRepoIds'
+        | 'draftMountSpecs'
+        | 'draftSelectionWarning'
       >
     >,
   ) {
@@ -160,6 +166,24 @@ export function createPresetSlice(
     const state = get();
     if (nodeKey === state.activeNodeId) return state.workspacePresets;
     return state.byNode[nodeKey]?.workspacePresets ?? [];
+  }
+
+  function registeredReposForNode(nodeKey: string) {
+    const state = get();
+    if (nodeKey === state.activeNodeId) return state.registeredRepos;
+    return state.byNode[nodeKey]?.registeredRepos ?? [];
+  }
+
+  function draftRepoIdsForNode(nodeKey: string): string[] {
+    const state = get();
+    if (nodeKey === state.activeNodeId) return state.draftRepoIds;
+    return state.byNode[nodeKey]?.draftRepoIds ?? [];
+  }
+
+  function draftMountSpecsForNode(nodeKey: string) {
+    const state = get();
+    if (nodeKey === state.activeNodeId) return state.draftMountSpecs;
+    return state.byNode[nodeKey]?.draftMountSpecs ?? [];
   }
 
   function presetsUnsupportedForNode(nodeKey: string): boolean {
@@ -292,8 +316,8 @@ export function createPresetSlice(
       );
     },
 
-    addWorkspaceToDraft: (preset) => {
-      const nodeKey = resolveNodeKey();
+    addWorkspaceToDraft: (preset, targetNodeId) => {
+      const nodeKey = resolveNodeKey(targetNodeId);
       const current = requireRevision(
         { workspaceId: preset.workspaceId, expectedRevision: preset.revision },
         nodeKey,
@@ -301,18 +325,18 @@ export function createPresetSlice(
       if (!current.repoIds.length) {
         throw new Error('该工作区尚未添加任何项目，无法加入当前对话');
       }
-      const registered = new Set(get().registeredRepos.map((repo) => repo.repoId));
+      const registered = new Set(registeredReposForNode(nodeKey).map((repo) => repo.repoId));
       const missing = current.repoIds.filter((id) => !registered.has(id));
       if (missing.length) {
         throw new Error(`项目不可用，本次未加入：${missing.join('、')}`);
       }
-      set((state) => {
-        const nextRepoIds = [...new Set([...state.draftRepoIds, ...current.repoIds])];
-        const nextSpecs = resolveEffectiveDraftMountSpecs(state.draftMountSpecs, nextRepoIds);
-        return {
-          draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
-          draftMountSpecs: nextSpecs,
-        };
+      const prevDraftRepoIds = draftRepoIdsForNode(nodeKey);
+      const prevDraftMountSpecs = draftMountSpecsForNode(nodeKey);
+      const nextRepoIds = [...new Set([...prevDraftRepoIds, ...current.repoIds])];
+      const nextSpecs = resolveEffectiveDraftMountSpecs(prevDraftMountSpecs, nextRepoIds);
+      applyPatch(nodeKey, {
+        draftRepoIds: deriveDraftRepoIdsFromSpecs(nextSpecs),
+        draftMountSpecs: nextSpecs,
       });
     },
 

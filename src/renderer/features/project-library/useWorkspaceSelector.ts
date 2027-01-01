@@ -42,7 +42,11 @@ export function useWorkspaceSelector(
     async onAddWorkspace(preset: WorkspacePreset__Output) {
       const state = useProjectStore.getState();
       if (draft) {
-        state.addWorkspaceToDraft(preset);
+        if (targetNodeId) {
+          state.addWorkspaceToDraft(preset, targetNodeId);
+        } else {
+          state.addWorkspaceToDraft(preset);
+        }
       } else if (session && !state.addingWorkspace) {
         const req = {
           sessionId: session.sessionId,

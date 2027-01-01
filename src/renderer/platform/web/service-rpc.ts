@@ -20,6 +20,7 @@ import {
   normalizeInspectTempCloneMountResult,
   normalizePreviewArchiveSessionResponse,
   normalizeProjectMount,
+  normalizeProjectSummary,
   normalizeSessionRuntimeState,
   toWireProjectMountSpec,
   type ArchiveRequest,
@@ -3846,19 +3847,11 @@ export async function deleteProjectViaConnect(
   return Boolean(res.deleted);
 }
 
-/** 归一化 Connect-Web ProtoJSON 响应中的 ProjectSummary，补齐可能被省略的空 mounts 数组与 `design/0105` 新增挂载字段。 */
-function normalizeConnectProjectSummary(
+/** 归一化 Connect-Web ProtoJSON 响应中的 ProjectSummary，完整委托共享层归一化函数补齐被省略的默认字段与空数组。 @internal */
+export function normalizeConnectProjectSummary(
   project: ProjectSummary__Output | Record<string, unknown>,
 ): ProjectSummary__Output {
-  const rec = project as Record<string, unknown>;
-  const rawMounts = rec.mounts;
-  return {
-    ...(project as ProjectSummary__Output),
-    archivedUnixMs: String(rec.archivedUnixMs ?? rec.archived_unix_ms ?? 0),
-    mounts: Array.isArray(rawMounts)
-      ? rawMounts.map((item) => normalizeProjectMount(item as Record<string, unknown>))
-      : [],
-  };
+  return normalizeProjectSummary(project);
 }
 
 /** 向远端节点虚拟项目动态挂载项目库仓库（支持直选工作目录、新建分支与自动挂入新工作目录）。 @internal */
@@ -3897,15 +3890,22 @@ export async function detachProjectMountViaConnect(
   return normalizeConnectProjectSummary(res.project);
 }
 
-/** 原子热切远端节点挂载仓库的 Git Worktree 或回切主仓。 @internal */
+/** 原子热切远端节点挂载仓库的 Git Worktree 或回切主仓（含新建分支时自动升至 60s 超时）。 @internal */
 export async function switchMountWorktreeViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SwitchMountWorktreeInput,
 ): Promise<SwitchMountWorktreeResult> {
+  const timeoutMs = req.createBranch?.trim() ? 60_000 : undefined;
   const res = await invokeConnectUnary<
     SwitchMountWorktreeInput,
     { project?: ProjectSummary__Output; mount?: ProjectMount__Output }
-  >(endpoint, 'verdor.core.v1.ProjectService', 'SwitchMountWorktree', req);
+  >(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'SwitchMountWorktree',
+    req,
+    timeoutMs ? { timeoutMs } : undefined,
+  );
   if (!res.project) throw new Error('SwitchMountWorktree 返回空项目信息');
   return {
     project: normalizeConnectProjectSummary(res.project),

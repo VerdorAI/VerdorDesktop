@@ -408,6 +408,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     [getScopedClient, isReadOnly, supportsTempCloneWorktree],
   );
 
+  const draftTargetNodeId = effectiveTargetNodeId || undefined;
+
   const handleDraftSelectWorktree = React.useCallback(
     (
       repo: RegisteredRepo__Output,
@@ -419,6 +421,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         upsertDraftRepoMountSpec(
           { ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}), repoId: repo.repoId },
           { parallel },
+          draftTargetNodeId,
         );
         return;
       }
@@ -430,6 +433,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
             createBranch: opts.createBranch.trim(),
           },
           { parallel },
+          draftTargetNodeId,
         );
         return;
       }
@@ -441,6 +445,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
           upsertDraftRepoMountSpec(
             { ...(existingDraftId && !parallel ? { draftId: existingDraftId } : {}), repoId: repo.repoId },
             { parallel },
+            draftTargetNodeId,
           );
         } else {
           const matched = (worktreesByRepoId[repo.repoId] ?? []).find(
@@ -454,11 +459,12 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
               ...(matched?.branch ? { worktreeBranch: matched.branch } : {}),
             },
             { parallel },
+            draftTargetNodeId,
           );
         }
       }
     },
-    [upsertDraftRepoMountSpec, worktreesByRepoId],
+    [draftTargetNodeId, upsertDraftRepoMountSpec, worktreesByRepoId],
   );
 
   // 搜索态开启后自动聚焦输入。
@@ -638,15 +644,15 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         preset,
         validPresets,
       );
-      setDraftRepoIds(nextRepoIds);
+      setDraftRepoIds(nextRepoIds, draftTargetNodeId);
     },
-    [context.missingCountByWorkspaceId, draftRepoIds, handleOpenSettings, isReadOnly, pushToast, setDraftRepoIds, t, validPresets],
+    [context.missingCountByWorkspaceId, draftRepoIds, draftTargetNodeId, handleOpenSettings, isReadOnly, pushToast, setDraftRepoIds, t, validPresets],
   );
 
   const handleClearSelection = React.useCallback(() => {
     if (isReadOnly) return;
-    clearDraftMounts();
-  }, [clearDraftMounts, isReadOnly]);
+    clearDraftMounts(draftTargetNodeId);
+  }, [clearDraftMounts, draftTargetNodeId, isReadOnly]);
 
   const handleAddProject = React.useCallback(async () => {
     if (isReadOnly || addingRepo) return;
@@ -661,8 +667,13 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       if (!picked) return;
       const explicitNode = effectiveTargetNodeId || undefined;
       const created = await registerRepo({ originRootPath: picked }, explicitNode);
-      if (created.repoId && !useProjectStore.getState().draftRepoIds.includes(created.repoId)) {
-        toggleDraftRepoId(created.repoId);
+      const latestProjectState = useProjectStore.getState();
+      const targetDraftIds =
+        explicitNode && explicitNode !== latestProjectState.activeNodeId
+          ? (latestProjectState.byNode[explicitNode]?.draftRepoIds ?? [])
+          : latestProjectState.draftRepoIds;
+      if (created.repoId && !targetDraftIds.includes(created.repoId)) {
+        toggleDraftRepoId(created.repoId, explicitNode);
       }
       pushToast(t('welcome.addedAndLinkedToast', { name: created.displayName }));
     } catch (err) {
@@ -816,7 +827,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                     type="button"
                     disabled={isReadOnly}
                     aria-label={t('common.remove')}
-                    onClick={() => removeDraftMountSpec(tcMount.mountId)}
+                    onClick={() => removeDraftMountSpec(tcMount.mountId, draftTargetNodeId)}
                     className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.85} />
@@ -1349,7 +1360,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                           title={`${roleHint} · ${shortPath || displayTargetPath}`}
                           onClick={() => {
                             if (isReadOnly) return;
-                            toggleDraftRepoId(repo.repoId);
+                            toggleDraftRepoId(repo.repoId, draftTargetNodeId);
                           }}
                           className={cn(
                             'group flex h-7 min-w-0 flex-1 items-center gap-[7.5px] rounded-md px-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
@@ -1511,7 +1522,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                                 type="button"
                                 disabled={isReadOnly}
                                 aria-label={t('common.remove')}
-                                onClick={() => removeDraftMountSpec(tcMount.mountId)}
+                                onClick={() => removeDraftMountSpec(tcMount.mountId, draftTargetNodeId)}
                                 className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                               >
                                 <X className="size-3" strokeWidth={1.85} />

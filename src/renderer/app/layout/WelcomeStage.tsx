@@ -177,17 +177,15 @@ interface FrozenPendingTurn {
   readonly providerName: string;
 }
 
-function buildInitialMountsForWelcomeDraft(
+export function buildInitialMountsForWelcomeDraft(
   draftMountSpecs: readonly DraftMountSpec[],
   draftRepoIds: readonly string[],
   supportsTempCloneWorktree: boolean,
 ): {
   readonly initialMounts?: ProjectMountSpecInput[];
   readonly hasLongBootstrapMounts: boolean;
+  readonly unsupportedStructuredMounts?: boolean;
 } {
-  if (!supportsTempCloneWorktree) {
-    return { hasLongBootstrapMounts: false };
-  }
   const effective = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
   const needsStructured = effective.some((spec) =>
     Boolean(
@@ -199,6 +197,12 @@ function buildInitialMountsForWelcomeDraft(
   );
   if (!needsStructured || effective.length === 0) {
     return { hasLongBootstrapMounts: false };
+  }
+  if (!supportsTempCloneWorktree) {
+    return {
+      unsupportedStructuredMounts: true,
+      hasLongBootstrapMounts: false,
+    };
   }
   const initialMounts: ProjectMountSpecInput[] = effective.map((spec) => {
     const wire = toWireProjectMountSpec(spec);
@@ -295,6 +299,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const { t } = useAppTranslation('nav');
   const { t: tCommon } = useAppTranslation('common');
   const { t: tChat } = useAppTranslation('chat');
+  const { t: tProjects } = useAppTranslation('projects');
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -1007,6 +1012,16 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const hasStructuredMounts = Boolean(
         !legacyDaemonMode && frozen.initialMounts && frozen.initialMounts.length > 0,
       );
+      if (hasStructuredMounts && !hasTempCloneWorktreeCapability(bootstrapTargetNodeId || undefined)) {
+        submittingRef.current = false;
+        settleSubmitOutcome('failed');
+        const hint = tProjects('tempClone.unsupportedHint');
+        setError(hint);
+        useUiStore.getState().pushToast(hint, 'warning');
+        setFrozenTurn(null);
+        setBootstrapPhase('idle');
+        return;
+      }
 
       const streamHandle = runSessionBootstrapStream(
         {
@@ -1152,7 +1167,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 }
 
                 if (!legacyDaemonMode) {
-                  clearDraftMounts();
+                  clearDraftMounts(bootstrapTargetNodeId || undefined);
                 }
                 if (frozen.initialTagIds.length > 0) {
                   setDraftTagIds([]);
@@ -1366,6 +1381,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       setDraftTagIds,
       settleSubmitOutcome,
       t,
+      tProjects,
     ],
   );
 
@@ -1446,11 +1462,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
       const supportsTempCloneWorktree =
         !legacyDaemonMode && hasTempCloneWorktreeCapability(effectiveTargetNodeId || undefined);
-      const mountResolution = buildInitialMountsForWelcomeDraft(
-        draftMountSpecs,
-        draftRepoIds,
-        supportsTempCloneWorktree,
-      );
+      const mountResolution = legacyDaemonMode
+        ? { hasLongBootstrapMounts: false }
+        : buildInitialMountsForWelcomeDraft(
+            draftMountSpecs,
+            draftRepoIds,
+            supportsTempCloneWorktree,
+          );
+      if (mountResolution.unsupportedStructuredMounts) {
+        const hint = tProjects('tempClone.unsupportedHint');
+        setError(hint);
+        useUiStore.getState().pushToast(hint, 'warning');
+        return 'failed';
+      }
       const frozen: FrozenPendingTurn = {
         draft,
         model,
@@ -1492,6 +1516,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       legacyDaemonMode,
       selectedProviderId,
       t,
+      tProjects,
     ],
   );
 
@@ -1501,8 +1526,26 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       handleCancelAndRestoreDraft();
       return;
     }
+    if (
+      !legacyDaemonMode &&
+      frozenTurn.initialMounts?.length &&
+      !hasTempCloneWorktreeCapability(frozenTurn.targetNodeId || effectiveTargetNodeId || undefined)
+    ) {
+      handleCancelAndRestoreDraft();
+      const hint = tProjects('tempClone.unsupportedHint');
+      setError(hint);
+      useUiStore.getState().pushToast(hint, 'warning');
+      return;
+    }
     launchBootstrapStream(frozenTurn);
-  }, [frozenTurn, handleCancelAndRestoreDraft, launchBootstrapStream, legacyDaemonMode]);
+  }, [
+    effectiveTargetNodeId,
+    frozenTurn,
+    handleCancelAndRestoreDraft,
+    launchBootstrapStream,
+    legacyDaemonMode,
+    tProjects,
+  ]);
 
   const openProjectsHub = useOpenProjectsHub();
 

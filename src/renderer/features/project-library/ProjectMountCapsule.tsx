@@ -367,10 +367,12 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     [openProjectsHub],
   );
 
+  const draftTargetNodeId = effectiveTargetNodeId || undefined;
+
   const handleRemoveTempClone = React.useCallback(
     async (mount: ProjectMount__Output) => {
       if (!isSessionMode || !session?.projectId) {
-        removeDraftMountSpec(mount.mountId);
+        removeDraftMountSpec(mount.mountId, draftTargetNodeId);
         return;
       }
       setErrorText(null);
@@ -424,6 +426,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     },
     [
       detachMount,
+      draftTargetNodeId,
       effectiveTargetNodeId,
       inspectTempCloneMount,
       isSessionMode,
@@ -466,9 +469,9 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     }
     if (!isSessionMode || !session?.projectId) {
       if (existingMount?.mountId && existingMount.isWorktree) {
-        removeDraftMountSpec(existingMount.mountId);
+        removeDraftMountSpec(existingMount.mountId, draftTargetNodeId);
       } else {
-        toggleDraftRepoId(repoId);
+        toggleDraftRepoId(repoId, draftTargetNodeId);
       }
       return;
     }
@@ -543,7 +546,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
 
   const handleClearAllMounts = async () => {
     if (!isSessionMode || !session?.projectId) {
-      clearDraftMounts();
+      clearDraftMounts(draftTargetNodeId);
       return;
     }
     if (mounts.length === 0 || busyKey) return;
@@ -614,18 +617,26 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       const isExistingDraftEntry = !mount.mountId.startsWith('draft-pick:');
       const draftId = isExistingDraftEntry ? mount.mountId : undefined;
       if (opts.resetToOrigin) {
-        upsertDraftRepoMountSpec({
-          ...(draftId ? { draftId } : {}),
-          repoId: mount.repoId,
-        });
+        upsertDraftRepoMountSpec(
+          {
+            ...(draftId ? { draftId } : {}),
+            repoId: mount.repoId,
+          },
+          undefined,
+          draftTargetNodeId,
+        );
         return;
       }
       if (opts.createBranch?.trim()) {
-        upsertDraftRepoMountSpec({
-          ...(draftId ? { draftId } : {}),
-          repoId: mount.repoId,
-          createBranch: opts.createBranch.trim(),
-        });
+        upsertDraftRepoMountSpec(
+          {
+            ...(draftId ? { draftId } : {}),
+            repoId: mount.repoId,
+            createBranch: opts.createBranch.trim(),
+          },
+          undefined,
+          draftTargetNodeId,
+        );
         return;
       }
       if (opts.targetWorktreePath?.trim()) {
@@ -635,20 +646,28 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           targetPath.replace(/\\/g, '/').replace(/\/+$/, '') ===
             mount.originRootPath.replace(/\\/g, '/').replace(/\/+$/, '');
         if (isMain) {
-          upsertDraftRepoMountSpec({
-            ...(draftId ? { draftId } : {}),
-            repoId: mount.repoId,
-          });
+          upsertDraftRepoMountSpec(
+            {
+              ...(draftId ? { draftId } : {}),
+              repoId: mount.repoId,
+            },
+            undefined,
+            draftTargetNodeId,
+          );
         } else {
           const matchedWt = (worktreesByMountId[mount.mountId] ?? []).find(
             (wt) => wt.path === targetPath,
           );
-          upsertDraftRepoMountSpec({
-            ...(draftId ? { draftId } : {}),
-            repoId: mount.repoId,
-            worktreePath: targetPath,
-            ...(matchedWt?.branch ? { worktreeBranch: matchedWt.branch } : {}),
-          });
+          upsertDraftRepoMountSpec(
+            {
+              ...(draftId ? { draftId } : {}),
+              repoId: mount.repoId,
+              worktreePath: targetPath,
+              ...(matchedWt?.branch ? { worktreeBranch: matchedWt.branch } : {}),
+            },
+            undefined,
+            draftTargetNodeId,
+          );
         }
       }
       return;
@@ -710,6 +729,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         upsertDraftRepoMountSpec(
           { repoId: mount.repoId, createBranch: opts.createBranch.trim() },
           { parallel: true },
+          draftTargetNodeId,
         );
       } else if (opts.targetWorktreePath?.trim()) {
         upsertDraftRepoMountSpec(
@@ -719,6 +739,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
             ...(opts.worktreeBranch?.trim() ? { worktreeBranch: opts.worktreeBranch.trim() } : {}),
           },
           { parallel: true },
+          draftTargetNodeId,
         );
       }
       return;

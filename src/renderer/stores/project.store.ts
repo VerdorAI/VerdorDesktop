@@ -720,22 +720,27 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   /** 设置 Sidebar 按已登记项目库筛选的 `repoId`。 */
   setSelectedFilterRepoId: (repoId: string | null) => void;
   /** 设置新建会话草稿态预选挂载的 `repoId` 列表（自动保留已有临时克隆草稿并同步 `draftMountSpecs`）。 */
-  setDraftRepoIds: (repoIds: string[]) => void;
+  setDraftRepoIds: (repoIds: string[], targetNodeId?: string) => void;
   /** 切换新建会话草稿态预选挂载的某个 `repoId`（与 `draftMountSpecs` 同步）。 */
-  toggleDraftRepoId: (repoId: string) => void;
+  toggleDraftRepoId: (repoId: string, targetNodeId?: string) => void;
   /** 直接设置新建会话草稿态的结构化挂载规格列表并自动派生 `draftRepoIds`。 */
-  setDraftMountSpecs: (specs: DraftMountSpec[]) => void;
+  setDraftMountSpecs: (specs: DraftMountSpec[], targetNodeId?: string) => void;
   /** 新增或更新一条已登记项目库的结构化草稿挂载（支持直选已有独立工作目录或新建分支）。 */
   upsertDraftRepoMountSpec: (
     spec: DraftMountSpec & { repoId: string },
     options?: { readonly parallel?: boolean },
+    targetNodeId?: string,
   ) => void;
   /** 向新建会话草稿追加或更新一条远端临时克隆挂载规格，返回其稳定 `draftId`。 */
-  addDraftTempCloneSpec: (spec: TempCloneSpecInput, draftId?: string) => string;
+  addDraftTempCloneSpec: (
+    spec: TempCloneSpecInput,
+    draftId?: string,
+    targetNodeId?: string,
+  ) => string;
   /** 按 `draftId` 或 `repoId` 移除指定草稿挂载条目并同步 `draftRepoIds`。 */
-  removeDraftMountSpec: (draftIdOrRepoId: string) => void;
+  removeDraftMountSpec: (draftIdOrRepoId: string, targetNodeId?: string) => void;
   /** 一键清空欢迎态草稿挂载（同时清空 `draftMountSpecs`、`draftRepoIds` 与草稿警告）。 */
-  clearDraftMounts: () => void;
+  clearDraftMounts: (targetNodeId?: string) => void;
   /** 请求打开顶栏动态挂载项目 Popover（供 Sidebar 右键菜单或 Right Side 空态引导调用）。 */
   requestOpenMountPopover: () => void;
   /**
@@ -1664,7 +1669,17 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return res;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        commitBucketPatch(nodeKey, () => ({ lastError: message }));
+        commitBucketPatch(nodeKey, (bucket) => {
+          if (!bucket.tempCloneProgressByOpId[opId]) {
+            return { lastError: message };
+          }
+          const nextProgress = { ...bucket.tempCloneProgressByOpId };
+          delete nextProgress[opId];
+          return {
+            lastError: message,
+            tempCloneProgressByOpId: nextProgress,
+          };
+        });
         throw err;
       }
     },
@@ -1854,10 +1869,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       set({ selectedFilterRepoId: repoId });
     },
 
-    setDraftRepoIds: (repoIds) => {
+    setDraftRepoIds: (repoIds, targetNodeId) => {
       const cleanIds = [...new Set(repoIds.map((id) => id.trim()).filter(Boolean))];
-      set((prev) => {
-        const nextSpecs = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, cleanIds);
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const nextSpecs = resolveEffectiveDraftMountSpecs(bucket.draftMountSpecs, cleanIds);
         return {
           draftRepoIds: cleanIds,
           draftMountSpecs: nextSpecs,
@@ -1865,15 +1881,16 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
 
-    toggleDraftRepoId: (repoId) => {
+    toggleDraftRepoId: (repoId, targetNodeId) => {
       const rid = repoId.trim();
       if (!rid) return;
-      set((prev) => {
-        const exists = prev.draftRepoIds.includes(rid);
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const exists = bucket.draftRepoIds.includes(rid);
         const nextIds = exists
-          ? prev.draftRepoIds.filter((id) => id !== rid)
-          : [...prev.draftRepoIds, rid];
-        const nextSpecs = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, nextIds);
+          ? bucket.draftRepoIds.filter((id) => id !== rid)
+          : [...bucket.draftRepoIds, rid];
+        const nextSpecs = resolveEffectiveDraftMountSpecs(bucket.draftMountSpecs, nextIds);
         return {
           draftRepoIds: nextIds,
           draftMountSpecs: nextSpecs,
@@ -1881,21 +1898,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
 
-    setDraftMountSpecs: (specs) => {
+    setDraftMountSpecs: (specs, targetNodeId) => {
       const normalized = specs
         .filter((item) => Boolean(item && (isTempCloneDraftSpec(item) || item.repoId?.trim())))
         .map((item, idx) => normalizeDraftMountSpec(item, idx));
-      set({
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, () => ({
         draftMountSpecs: normalized,
         draftRepoIds: deriveDraftRepoIdsFromSpecs(normalized),
-      });
+      }));
     },
 
-    upsertDraftRepoMountSpec: (spec, options) => {
+    upsertDraftRepoMountSpec: (spec, options, targetNodeId) => {
       const rid = spec.repoId.trim();
       if (!rid) return;
-      set((prev) => {
-        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const effective = resolveEffectiveDraftMountSpecs(bucket.draftMountSpecs, bucket.draftRepoIds);
         const normalized = normalizeDraftMountSpec({ ...spec, repoId: rid }, effective.length);
         const parallel = Boolean(options?.parallel);
 
@@ -1931,12 +1950,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
 
-    addDraftTempCloneSpec: (spec, draftId) => {
+    addDraftTempCloneSpec: (spec, draftId, targetNodeId) => {
       const remoteUrl = spec.remoteUrl.trim();
       if (!remoteUrl) return '';
       let assignedId = '';
-      set((prev) => {
-        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const effective = resolveEffectiveDraftMountSpecs(bucket.draftMountSpecs, bucket.draftRepoIds);
         const cleanDraftId =
           (draftId ?? '').trim() ||
           `draft:temp_clone:${typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${effective.length}`}`;
@@ -1962,11 +1982,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       return assignedId;
     },
 
-    removeDraftMountSpec: (draftIdOrRepoId) => {
+    removeDraftMountSpec: (draftIdOrRepoId, targetNodeId) => {
       const key = draftIdOrRepoId.trim();
       if (!key) return;
-      set((prev) => {
-        const effective = resolveEffectiveDraftMountSpecs(prev.draftMountSpecs, prev.draftRepoIds);
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, (bucket) => {
+        const effective = resolveEffectiveDraftMountSpecs(bucket.draftMountSpecs, bucket.draftRepoIds);
         const hasExactDraftId = effective.some((item) => item.draftId === key);
         const nextSpecs = hasExactDraftId
           ? effective.filter((item) => item.draftId !== key)
@@ -1978,12 +1999,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
 
-    clearDraftMounts: () => {
-      set({
+    clearDraftMounts: (targetNodeId) => {
+      const nodeKey = (targetNodeId ?? '').trim() || get().activeNodeId || resolveCurrentNodeKey();
+      commitBucketPatch(nodeKey, () => ({
         draftMountSpecs: [],
         draftRepoIds: [],
         draftSelectionWarning: null,
-      });
+      }));
     },
 
     requestOpenMountPopover: () => {

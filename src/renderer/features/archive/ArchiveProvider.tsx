@@ -870,15 +870,18 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   }, [actions, shortcut, supported, t]);
 
   const handlePromoteTempClone = React.useCallback(
-    (_mountId: string) => {
+    async (_mountId: string) => {
       const target = modalStateRef.current.sessions[0];
       closeArchiveModal();
       if (target && useSessionStore.getState().activeSessionId !== target.sessionId) {
         const targetNodeId = resolveSessionArchiveNodeId(target.sessionId);
-        void (targetNodeId
-          ? useSessionStore.getState().selectSession(target.sessionId, targetNodeId)
-          : useSessionStore.getState().selectSession(target.sessionId)
-        ).catch(() => {});
+        try {
+          await (targetNodeId
+            ? useSessionStore.getState().selectSession(target.sessionId, targetNodeId)
+            : useSessionStore.getState().selectSession(target.sessionId));
+        } catch {
+          return;
+        }
       }
       useProjectStore.getState().requestOpenMountPopover();
     },

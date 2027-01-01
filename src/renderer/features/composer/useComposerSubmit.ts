@@ -8,6 +8,7 @@
 
 import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import {
   isSubSessionSummary,
   toWireProjectMountSpec,
@@ -327,7 +328,11 @@ function buildSubmissionSignature(params: {
   return `${params.sessionId}\0${params.intent}\0${params.prompt}\0${params.mentions.join(',')}\0${attachKey}`;
 }
 
-function resolveDraftCreateSessionMounts(
+/**
+ * 解析新建会话提交时的挂载载荷：纯主仓列表走 `repoIds`，含临时克隆/直选工作目录/新建分支/自动挂入等结构化意图时走 `initialMounts`；
+ * 若目标节点缺少 `temp_clone_worktree_v1` 能力位则明确抛错拦截，严禁静默降级为主仓 `repoIds`。
+ */
+export function resolveDraftCreateSessionMounts(
   draftMountSpecs: readonly DraftMountSpec[],
   draftRepoIds: readonly string[],
   legacyDaemonMode: boolean,
@@ -335,9 +340,6 @@ function resolveDraftCreateSessionMounts(
 ): { readonly repoIds?: string[]; readonly initialMounts?: ProjectMountSpecInput[] } {
   if (legacyDaemonMode) {
     return {};
-  }
-  if (!hasTempCloneWorktreeCapability(targetNodeId)) {
-    return { repoIds: [...draftRepoIds] };
   }
   const effective = resolveEffectiveDraftMountSpecs(draftMountSpecs, draftRepoIds);
   const needsStructured = effective.some((spec) =>
@@ -350,6 +352,16 @@ function resolveDraftCreateSessionMounts(
   );
   if (!needsStructured || effective.length === 0) {
     return { repoIds: [...draftRepoIds] };
+  }
+  if (!hasTempCloneWorktreeCapability(targetNodeId)) {
+    throw new Error(
+      String(
+        rendererI18n.t('tempClone.unsupportedHint', {
+          ns: 'projects',
+          lng: getActiveRendererLocale(),
+        }),
+      ),
+    );
   }
   const initialMounts: ProjectMountSpecInput[] = effective.map((spec) => {
     const wire = toWireProjectMountSpec(spec);
@@ -981,7 +993,7 @@ export function useComposerSubmit({
             }
             clearSentExternalFiles();
           }
-          if (!legacyDaemonMode) projectState.clearDraftMounts();
+          if (!legacyDaemonMode) projectState.clearDraftMounts(effectiveTargetNodeId || undefined);
           if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
           removeSentQuotes();
 
@@ -1830,7 +1842,7 @@ export function useComposerSubmit({
           effectiveTargetNodeId,
           { entranceMode: 'none' },
         );
-        if (!legacyDaemonMode) projectState.clearDraftMounts();
+        if (!legacyDaemonMode) projectState.clearDraftMounts(effectiveTargetNodeId || undefined);
         if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
 
         const connState = useConnectionStore.getState();
